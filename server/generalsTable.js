@@ -68,22 +68,45 @@ function rarityOf(random, weights) {
   return 'white';
 }
 
-function pickOf(rarity, random) {
-  const pool = GENERALS.filter((general) => general.rarity === rarity);
-  return pool[Math.floor(random() * pool.length)];
+function pickOf(rarity, random, pools) {
+  const order = [rarity, 'orange', 'purple', 'blue', 'green', 'white'];
+  const seen = new Set();
+  for (const key of order) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const pool = pools
+      ? (pools[key] || [])
+      : GENERALS.filter((general) => general.rarity === key);
+    if (pool.length) return pool[Math.floor(random() * pool.length)];
+  }
+  return GENERALS[0];
 }
 
-/** pity 是距离上次橙之后已经抽过的次数。满 pityMax 的这一抽必出橙，出橙后归零。 */
-export function rollDraws(count, pity, random = Math.random, weights = DEFAULT_WEIGHTS, pityMax = PITY_MAX) {
+/** pity 是距离上次五星之后的次数，pityStar4 是距离上次四星或五星之后的次数。到保底必出对应星级，五星优先。 */
+export function rollDraws(count, pity, random = Math.random, weights = DEFAULT_WEIGHTS, pityMax = PITY_MAX, pityStar4 = 0, pityStar4Max = 5, pools = null) {
   const results = [];
-  let cursor = Math.max(0, Number(pity) || 0);
+  let orangeCursor = Math.max(0, Number(pity) || 0);
+  let purpleCursor = Math.max(0, Number(pityStar4) || 0);
   const times = Math.max(0, Number(count) || 0);
-  const cap = Math.max(1, Math.round(Number(pityMax) || PITY_MAX));
+  const orangeCap = Math.max(1, Math.round(Number(pityMax) || PITY_MAX));
+  const purpleCap = Math.max(1, Math.round(Number(pityStar4Max) || 5));
   const table = { ...DEFAULT_WEIGHTS, ...(weights || {}) };
   for (let i = 0; i < times; i += 1) {
-    const rarity = cursor + 1 >= cap ? 'orange' : rarityOf(random, table);
-    results.push(pickOf(rarity, random));
-    cursor = rarity === 'orange' ? 0 : cursor + 1;
+    let rarity;
+    if (orangeCursor + 1 >= orangeCap) rarity = 'orange';
+    else if (purpleCursor + 1 >= purpleCap) rarity = 'purple';
+    else rarity = rarityOf(random, table);
+    results.push(pickOf(rarity, random, pools));
+    if (rarity === 'orange') {
+      orangeCursor = 0;
+      purpleCursor = 0;
+    } else if (rarity === 'purple') {
+      orangeCursor += 1;
+      purpleCursor = 0;
+    } else {
+      orangeCursor += 1;
+      purpleCursor += 1;
+    }
   }
-  return { results, pity: cursor };
+  return { results, pity: orangeCursor, pityStar4: purpleCursor };
 }

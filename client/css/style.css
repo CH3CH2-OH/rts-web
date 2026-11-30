@@ -1548,6 +1548,22 @@ body {
   font-size: 16px;
 }
 
+.build-modal-title {
+  min-width: 0;
+}
+
+.build-modal .build-modal-block {
+  margin: 2px 0 0;
+  color: #e23b3b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.build-modal-block:empty {
+  display: none;
+}
+
 .build-modal .pp-help-tip {
   left: 0;
   right: 0;
@@ -5910,7 +5926,7 @@ span.pp-office-avatar {
   font-size: 60px;
   overflow: hidden;
   filter: drop-shadow(0 0 16px rgba(232, 180, 70, 0.4)) drop-shadow(0 12px 20px rgba(0, 0, 0, 0.5));
-  cursor: default;
+  cursor: pointer;
   background-color: transparent;
   background-image: url("/img/hall-btn-campaign.png");
   box-shadow: none;
@@ -5918,32 +5934,11 @@ span.pp-office-avatar {
 .hall-diamond-campaign > span {
   position: relative;
   z-index: 1;
-  transition: opacity 0.2s ease;
   pointer-events: none;
   filter: drop-shadow(0 2px 1px rgba(40, 18, 0, 0.8)) drop-shadow(0 0 12px rgba(255, 196, 80, 0.55));
 }
-.hall-diamond-campaign::after {
-  content: "";
-  position: absolute;
-  top: -30%;
-  bottom: -30%;
-  left: 0;
-  width: 34%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.82), transparent);
-  transform: translateX(-220%);
-  pointer-events: none;
-  z-index: 2;
-}
-.hall-diamond-campaign.is-sweep::after {
-  animation: hall-campaign-sweep 0.65s ease;
-}
-.hall-diamond-campaign.is-sweep > span,
 .hall-diamond-campaign.is-ready > span {
   opacity: 0;
-}
-@keyframes hall-campaign-sweep {
-  from { transform: translateX(-220%); }
-  to { transform: translateX(460%); }
 }
 .hall-campaign-modes {
   position: absolute;
@@ -5958,7 +5953,6 @@ span.pp-office-avatar {
   transform: translate(-50%, -50%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.22s ease;
 }
 .hall-diamond-campaign.is-ready .hall-campaign-modes {
   opacity: 1;
@@ -6067,17 +6061,16 @@ span.pp-office-avatar {
   margin-bottom: 12px;
 }
 .match-lord-countdown {
-  position: absolute;
-  left: 50%;
-  top: 50%;
+  position: static;
   z-index: 2;
-  transform: translate(-50%, -50%);
+  margin: 0 0 0 18px;
   color: #f3e2b8;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+  text-shadow: 0 1px 1px rgba(48, 28, 6, 0.55);
 }
 .match-lord-countdown[hidden] { display: none; }
 
@@ -6786,6 +6779,10 @@ button.small {
   border-radius: 12px;
   background: rgba(8, 16, 32, 0.55);
 }
+.lobby-card.is-assembly .room-seat.me,
+.lobby-card.is-match-party .party-seat.me {
+  border: 2px solid #f2c14e;
+}
 .room-seat-avatar {
   width: 60px;
   height: 60px;
@@ -6999,7 +6996,7 @@ button.small {
 }
 .lobby-card.is-room-lord #hallPageBar {
   justify-content: center;
-  width: 100%;
+  width: auto;
 }
 .lobby-card.is-room-lord #hallPageBackWrap { pointer-events: auto; }
 .lobby-card.is-room-lord #hallPageBack {
@@ -7111,7 +7108,8 @@ button.room-seat-invite:disabled {
 button.party-seat-invite:disabled,
 button.room-seat-invite:disabled {
   cursor: not-allowed;
-  filter: saturate(0.85) brightness(0.92);
+  opacity: 0.45;
+  filter: grayscale(1) brightness(0.72);
 }
 #matchPage > .room-seat-actions {
   position: absolute;
@@ -8242,6 +8240,10 @@ button.tiny {
 }
 
 /* 弹窗：被顶号后询问是否重新登录 */
+.modal-mask.invite-front {
+  z-index: 80;
+}
+
 .modal-mask {
   position: fixed;
   inset: 0;
@@ -10916,16 +10918,31 @@ button.tiny {
   text-shadow: 0 1px 2px rgba(20, 12, 6, 0.9), 0 0 8px rgba(20, 12, 6, 0.65);
 }
 .ranked-reward-row {
+  --ranked-reward-w: 124px;
+  --ranked-reward-gap: 12px;
   display: flex;
-  gap: 12px;
+  gap: var(--ranked-reward-gap);
+  width: min(100%, calc(5 * var(--ranked-reward-w) + 4 * var(--ranked-reward-gap)));
   overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(224, 186, 104, 0.75) transparent;
+}
+.ranked-reward-row::-webkit-scrollbar {
+  height: 8px;
+}
+.ranked-reward-row::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(224, 186, 104, 0.75);
 }
 .ranked-reward {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  flex: 0 0 124px;
+  flex: 0 0 var(--ranked-reward-w);
+  scroll-snap-align: start;
   min-height: 148px;
   padding: 10px 8px 8px;
   border: 1px solid rgba(224, 186, 104, 0.72);
@@ -11321,6 +11338,37 @@ button.tiny {
   background:
     radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
     linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
+}
+.shop-hall-body {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.shop-side-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+  width: 88px;
+}
+.shop-side-tab {
+  min-height: 40px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  color: #f4f1ea;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, 0.28) 100%),
+    linear-gradient(90deg, #171b1f 0%, #31373c 30%, #464d54 50%, #31373c 70%, #171b1f 100%);
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%);
+}
+.shop-side-tab.is-on {
+  color: #3d311c;
+  background:
+    linear-gradient(180deg, #fff6d4 0%, #f0d48a 46%, #c4842a 100%);
 }
 .shop-hall-goods {
   display: grid;
@@ -12154,8 +12202,13 @@ button.tiny {
   font-size: 13px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
-.gaze-currency {
+.gaze-currencies {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.gaze-currency {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -12164,6 +12217,35 @@ button.tiny {
   border-radius: 99px;
   background: rgba(20, 16, 12, 0.55);
   border: 1px solid rgba(232, 196, 120, 0.35);
+}
+.gaze-currency-name {
+  color: rgba(246, 241, 230, 0.82);
+  font-size: 13px;
+}
+.gaze-disk {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 5px, rgba(90, 50, 10, 0.35) 6px 7px, transparent 8px),
+    radial-gradient(circle at 35% 35%, #d7ecff, #7eb6e6 48%, #2d5f8a);
+  box-shadow: inset 0 0 0 1px rgba(20, 40, 70, 0.45);
+}
+.shop-premium-nav {
+  margin-left: 0;
+}
+.shop-premium-nav button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #e2b15a;
+  color: #3d311c;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  cursor: pointer;
 }
 .gaze-coin {
   width: 18px;
@@ -12343,15 +12425,17 @@ button.tiny {
 .gaze-rate-list li {
   position: relative;
   margin: 0 0 12px;
-  padding-left: 16px;
+  padding-left: 28px;
   color: #cfc8bc;
   font-size: 15px;
   line-height: 1.7;
 }
 .gaze-rate-list li::before {
-  content: "·";
+  content: "[]";
   position: absolute;
   left: 0;
+  color: #e0b15a;
+  letter-spacing: 0;
 }
 .gaze-pool-group { margin-bottom: 18px; }
 .gaze-pool-row {
@@ -12391,7 +12475,30 @@ button.tiny {
   align-items: center;
   gap: 8px;
 }
-.gaze-draws { display: flex; gap: 18px; }
+.gaze-draws { display: flex; gap: 18px; align-items: flex-end; }
+.gaze-draw-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.gaze-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(240, 195, 106, 0.72);
+  border-radius: 999px;
+  background: rgba(16, 12, 8, 0.55);
+  color: #f6e3ae;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+.gaze-price .gaze-coin,
+.gaze-price .gaze-disk { width: 14px; height: 14px; }
+.gaze-price b { font-weight: 700; }
 .gaze-draw {
   display: inline-flex;
   align-items: center;
@@ -12399,7 +12506,7 @@ button.tiny {
   gap: 10px;
   min-width: 188px;
   height: 48px;
-  padding: 0 18px 0 8px;
+  padding: 0 18px;
   border: 0;
   border-radius: 6px;
   cursor: pointer;
@@ -12414,19 +12521,6 @@ button.tiny {
   background: linear-gradient(180deg, #f0c36a 0%, #c4842a 100%);
 }
 .gaze-draw:disabled { opacity: 0.55; cursor: default; }
-.gaze-draw i {
-  display: grid;
-  place-items: center;
-  min-width: 36px;
-  height: 32px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.12);
-  font-style: normal;
-  font-size: 13px;
-  letter-spacing: 0;
-}
-.gaze-draw-five i { background: rgba(0, 0, 0, 0.18); }
 .gaze-pity {
   margin: 0;
   color: rgba(255, 248, 230, 0.92);

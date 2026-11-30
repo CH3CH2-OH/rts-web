@@ -98,6 +98,60 @@ function clampWeight(value, fallback) {
   return Math.min(100, Math.max(0.1, Math.round(next * 10) / 10));
 }
 
+function clampQueueCount(value) {
+  const count = Math.round(Number(value));
+  if (!Number.isFinite(count)) return 12;
+  return Math.min(12, Math.max(1, count));
+}
+
+export function normalizeRankSettingSchemes(raw, playerCount = 12) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const hasSchemes = Array.isArray(source.schemes);
+  const incoming = hasSchemes
+    ? source.schemes
+    : [{
+      id: 'scheme-default',
+      name: '方案1',
+      playerCount,
+      protectThrough: source.protectThrough,
+      victory: source.victory,
+      ladder: Array.isArray(source.tiers) ? source.tiers : raw,
+    }];
+  const schemes = [];
+  const seen = new Set();
+  for (const item of incoming) {
+    if (!item || typeof item !== 'object') continue;
+    let id = String(item.id || '').slice(0, 40);
+    if (!/^scheme-[A-Za-z0-9-]+$/.test(id) || seen.has(id)) id = `scheme-${schemes.length + 1}`;
+    seen.add(id);
+    const rules = normalizeRankRules({
+      tiers: item.ladder || item.tiers,
+      protectThrough: item.protectThrough,
+      victory: item.victory,
+    });
+    schemes.push({
+      id,
+      name: String(item.name || '').trim().slice(0, 24) || `方案${schemes.length + 1}`,
+      playerCount: clampQueueCount(item.playerCount != null ? item.playerCount : playerCount),
+      protectThrough: rules.protectThrough,
+      victory: rules.victory,
+      ladder: rules.tiers,
+    });
+    if (schemes.length >= 20) break;
+  }
+  const activeId = schemes.some((row) => row.id === source.activeId) ? source.activeId : (schemes[0] ? schemes[0].id : '');
+  const active = schemes.find((row) => row.id === activeId);
+  const live = active
+    ? normalizeRankRules({ tiers: active.ladder, protectThrough: active.protectThrough, victory: active.victory })
+    : normalizeRankRules([]);
+  return {
+    ...live,
+    activeId,
+    schemes,
+    playerCount: active ? active.playerCount : clampQueueCount(playerCount),
+  };
+}
+
 export function normalizeRankRules(raw) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { tiers: raw };
   const tiers = normalizeRankPromotion(Array.isArray(source.tiers) ? source.tiers : (Array.isArray(raw) ? raw : []));
@@ -385,7 +439,7 @@ export function publicRank(rank) {
 const STAR_CAPS = [3, 4, 5, 6, 6, 7, 50];
 
 const REWARD_STAR_MAX = [3, 4, 5, 6, 6, 7, 50, 99];
-const REWARD_TYPES = new Set(['ticket', 'premium', 'general', 'token', 'avatar', 'frame', 'skin']);
+const REWARD_TYPES = new Set(['ticket', 'disk', 'premium', 'general', 'token', 'avatar', 'frame', 'skin']);
 const NAMED_REWARD_TYPES = new Set(['general', 'token', 'avatar', 'frame', 'skin']);
 
 export function normalizeRankRewardItems(list) {

@@ -82,6 +82,22 @@ function paintRoomHeading() {
   const mode = lobby.config && lobby.config.roomModeName;
   title.hidden = false;
   title.textContent = mode ? `${mode} ${lobby.roomName}` : lobby.roomName;
+  paintMatchLordClock();
+}
+
+function paintMatchLordClock() {
+  const clock = document.getElementById('matchLordCountdown');
+  if (!clock) return;
+  const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
+  const until = Number(lobby.matchLordUntil) || 0;
+  const seconds = assembly && until ? Math.max(0, Math.ceil((until - Date.now()) / 1000)) : 0;
+  if (!seconds || lobby.phase === 'playing' || lobby.phase === 'result') {
+    clock.hidden = true;
+    clock.textContent = '';
+    return;
+  }
+  clock.hidden = false;
+  clock.textContent = `${seconds}秒`;
 }
 
 function roomSeat(p) {
@@ -108,6 +124,7 @@ function renderSeats() {
   refs.playerList.replaceChildren();
   const closed = new Set((lobby.closedSeats || []).map((seat) => Number(seat)));
   const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
+  document.querySelector('.lobby-card')?.classList.toggle('is-assembly', assembly);
   const canInvite = !assembly && me.role === 'player' && (lobby.phase === 'lobby' || lobby.phase === 'countdown');
   for (let seat = 1; seat <= lobby.capacity; seat++) {
     const p = lobby.players.find((x) => x.role === 'player' && Number(x.seat) === seat);
@@ -199,6 +216,7 @@ function renderActions() {
 
 /** 房间里选好主公后可以准备，准备后可以取消。房主点开始时才锁定自己的主公。 */
 export function initLobbyActions() {
+  setInterval(paintMatchLordClock, 250);
   refs.readyBtn.addEventListener('click', () => {
     if (lobby.phase === 'countdown' || lobby.phase === 'playing' || lobby.phase === 'result') return;
     if (me.ready) {

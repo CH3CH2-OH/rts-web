@@ -3,10 +3,12 @@
  * 上阵只是账号选择，不改变本局战斗。
  */
 
-import { DRAW_COST, generalById, GENERALS, PITY_MAX, publicGeneral, rollDraws } from '../generalsTable.js';
+import { generalById, GENERALS, PITY_MAX, publicGeneral, rollDraws } from '../generalsTable.js';
 import { defaultDrawRates } from '../drawRates.js';
 import {
+  grantCosmetic,
   grantGeneralIfEmpty,
+  grantGeneralTokens,
   loadGeneralRecord,
   loadStarterGeneralId,
   resetOwnedGeneralsToStarter,
@@ -58,7 +60,11 @@ function viewOf(uid) {
   return {
     pity: record.pity,
     pityMax: rates.pityMax || PITY_MAX,
+    pityStar4: record.pityStar4 || 0,
+    pityStar4Max: rates.pityStar4 || 5,
+    rateNote: rates.rateNote || defaultDrawRates().rateNote,
     premium: api.premiumOfUid(uid),
+    starDisks: typeof api.starDisksOfUid === 'function' ? api.starDisksOfUid(uid) : 0,
     activeId: active ? active.id : '',
     generals: record.owned.map((row) => {
       const general = generalById(row.id);
@@ -71,7 +77,7 @@ function viewOf(uid) {
     }).filter(Boolean),
     catalogSize: GENERALS.length,
     rates: { ...rates.generals },
-    pool: GENERALS.map((general) => publicGeneral(general)),
+    pool: previewPool(rates),
     ownedIds,
     record,
   };
@@ -83,10 +89,13 @@ function publicState(uid) {
     ok: true,
     pity: view.pity,
     pityMax: view.pityMax,
+    rateNote: view.rateNote,
     premium: view.premium,
+    starDisks: view.starDisks,
     activeId: view.activeId,
-    costs: { single: DRAW_COST[1], five: DRAW_COST[5] },
+    costs: configuredDrawCosts(),
     rates: view.rates,
+    starRates: (api.drawRates && api.drawRates.starRates) || defaultDrawRates().starRates,
     pool: view.pool,
     generals: view.generals,
     tokens: view.tokens,
@@ -98,44 +107,196 @@ function pushPremium(uid, premium) {
   if (online && online.ws) send(online.ws, { t: 'premium', premium });
 }
 
+function configuredStarPools(rates) {
+  const raw = (rates && rates.starPools) || defaultDrawRates().starPools;
+  return {
+    star5: Array.isArray(raw.star5) ? raw.star5 : [],
+    star4: Array.isArray(raw.star4) ? raw.star4 : [],
+    star3: Array.isArray(raw.star3) ? raw.star3 : [],
+  };
+}
+
+const PRIZE_NAMES = { voucher: '代金券', premium: '氪金', disk: '星盘' };
+
+function prizeAmount(entry) {
+  return Math.max(1, Math.round(Number(entry && entry.amount) || 1));
+}
+
+function rollEntry(entry, rarity) {
+  if (entry == null) return null;
+  if (typeof entry === 'string' || !entry.type || entry.type === 'general') {
+    const general = generalById(typeof entry === 'string' ? entry : (entry.targetId || entry.id));
+    return general ? { ...general, rarity, type: 'general', amount: prizeAmount(entry) } : null;
+  }
+  const amount = prizeAmount(entry);
+  if (entry.type === 'token') {
+    const general = generalById(entry.targetId);
+    if (!general) return null;
+    return { type: 'token', targetId: general.id, targetName: general.name, amount, rarity, id: general.id, name: `${general.name}信物` };
+  }
+  if (entry.type === 'skin' || entry.type === 'frame') {
+    const targetName = String(entry.targetName || '').trim();
+    if (!targetName) return null;
+    return {
+      type: entry.type,
+      targetId: String(entry.targetId || targetName),
+      targetName,
+      amount,
+      rarity,
+      id: String(entry.targetId || targetName),
+      name: targetName,
+    };
+  }
+  return {
+    type: entry.type,
+    targetId: '',
+    targetName: '',
+    amount,
+    rarity,
+    id: entry.type,
+    name: PRIZE_NAMES[entry.type] || entry.type,
+  };
+}
+
+function membersOf(list, rarity) {
+  return (Array.isArray(list) ? list : []).map((entry) => rollEntry(entry, rarity)).filter(Boolean);
+}
+
+function rollPoolsOf(rates) {
+  const pools = configuredStarPools(rates);
+  return {
+    orange: membersOf(pools.star5, 'orange'),
+    purple: membersOf(pools.star4, 'purple'),
+    blue: membersOf(pools.star3, 'blue'),
+    green: [],
+    white: [],
+  };
+}
+
+function previewPool(rates) {
+  const pools = configuredStarPools(rates);
+  const rows = [];
+  const add = (list, rarity, star) => {
+    for (const prize of membersOf(list, rarity)) {
+      if (prize.type === 'general') {
+        const shown = prize.amount > 1 ? `${prize.name}×${prize.amount}` : prize.name;
+        rows.push(publicGeneral(prize, { star, amount: prize.amount, rewardType: 'general', name: shown }));
+      } else {
+        rows.push({
+          id: prize.id,
+          name: prize.amount > 1 ? `${prize.name}×${prize.amount}` : prize.name,
+          rarity: prize.rarity,
+          star,
+          amount: prize.amount,
+          rewardType: prize.type,
+        });
+      }
+    }
+  };
+  add(pools.star5, 'orange', 5);
+  add(pools.star4, 'purple', 4);
+  add(pools.star3, 'blue', 3);
+  return rows;
+}
+
+function configuredDrawCosts() {
+  const rates = api.drawRates || defaultDrawRates();
+  const costs = (rates && rates.costs) || defaultDrawRates().costs;
+  return {
+    single: Math.max(0, Math.round(Number(costs.single) || 0)),
+    five: Math.max(0, Math.round(Number(costs.five) || 0)),
+  };
+}
+
+function drawPayment(count, disks, costs) {
+  const table = costs || configuredDrawCosts();
+  if (count === 5) return { use: 0, premium: table.five };
+  const have = Math.max(0, Math.round(Number(disks) || 0));
+  if (have >= 1) return { use: 1, premium: 0 };
+  return { use: 0, premium: table.single };
+}
+
 function drawFor(acc, count) {
-  const cost = DRAW_COST[count];
-  if (!cost) return { ok: false, status: 400, error: '只能单抽或五连' };
+  if (count !== 1 && count !== 5) return { ok: false, status: 400, error: '只能单抽或五连' };
+  const costs = configuredDrawCosts();
   const hit = api.findUserByUid(acc.uid);
   if (!hit || !hit.user) return { ok: false, status: 401, error: '账号无效或不存在，请重新登录' };
+  const disks = typeof api.starDisksOfUser === 'function' ? api.starDisksOfUser(hit.user) : 0;
+  const pay = drawPayment(count, disks, costs);
   const balance = api.premiumOfUser(hit.user);
-  if (balance < cost) return { ok: false, status: 400, error: `氪金不足：需要 ${cost}，当前 ${balance}` };
+  if (balance < pay.premium) {
+    return { ok: false, status: 400, error: `氪金不足：还需要 ${pay.premium}，当前 ${balance}` };
+  }
 
   const before = viewOf(acc.uid);
   const rates = api.drawRates || defaultDrawRates();
-  const rolled = rollDraws(count, before.record.pity, Math.random, rates.generals, rates.pityMax);
+  const rolled = rollDraws(
+    count,
+    before.record.pity,
+    Math.random,
+    rates.generals,
+    rates.pityMax,
+    before.record.pityStar4,
+    rates.pityStar4,
+    rollPoolsOf(rates),
+  );
   const owned = new Set(before.ownedIds);
   const newIds = [];
   const tokenCount = new Map();
   const results = [];
-  for (const general of rolled.results) {
-    const duplicate = owned.has(general.id);
-    if (duplicate) tokenCount.set(general.id, (tokenCount.get(general.id) || 0) + 1);
-    else {
-      owned.add(general.id);
-      newIds.push(general.id);
+  let gainedPremium = 0;
+  let gainedDisks = 0;
+  for (const prize of rolled.results) {
+    const amount = prizeAmount(prize);
+    if (!prize.type || prize.type === 'general') {
+      const general = generalById(prize.id);
+      if (!general) continue;
+      let duplicate = owned.has(general.id);
+      for (let i = 0; i < amount; i += 1) {
+        if (duplicate) tokenCount.set(general.id, (tokenCount.get(general.id) || 0) + 1);
+        else {
+          owned.add(general.id);
+          newIds.push(general.id);
+          duplicate = true;
+        }
+      }
+      const text = amount > 1
+        ? `获得${general.name}×${amount}`
+        : (owned.has(general.id) && !newIds.includes(general.id) ? `${general.name}转化为${general.name}信物` : `获得${general.name}`);
+      results.push(publicGeneral(general, { duplicate: !newIds.includes(general.id), amount, text }));
+      continue;
     }
-    results.push(publicGeneral(general, {
-      duplicate,
-      text: duplicate ? `${general.name}转化为${general.name}信物` : `获得${general.name}`,
-    }));
+    if (prize.type === 'token') grantGeneralTokens(acc.uid, prize.id, amount);
+    else if (prize.type === 'premium') gainedPremium += amount;
+    else if (prize.type === 'disk') gainedDisks += amount;
+    else if (prize.type === 'voucher') grantCosmetic(acc.uid, 'voucher', 'cash-voucher', '代金券', amount);
+    else if (prize.type === 'skin' || prize.type === 'frame') {
+      grantCosmetic(acc.uid, prize.type, prize.targetId || prize.name, prize.name, amount);
+    }
+    const label = prize.name || PRIZE_NAMES[prize.type] || '奖品';
+    results.push({
+      id: prize.id,
+      name: label,
+      rarity: prize.rarity,
+      rarityLabel: prize.rarity === 'orange' ? '橙' : prize.rarity === 'purple' ? '紫' : '蓝',
+      amount,
+      rewardType: prize.type,
+      text: `获得${label}×${amount}`,
+    });
   }
   const activeId = before.activeId || newIds[0] || '';
-  hit.user.premium = balance - cost;
+  hit.user.starDisks = disks - pay.use + gainedDisks;
+  hit.user.premium = balance - pay.premium + gainedPremium;
   api.saveAccounts();
   saveGeneralDraw(acc.uid, {
     pity: rolled.pity,
+    pityStar4: rolled.pityStar4,
     newIds,
     tokenAdds: [...tokenCount.entries()].map(([id, qty]) => ({ id, count: qty })),
     activeId: before.activeId ? '' : activeId,
   });
   pushPremium(acc.uid, hit.user.premium);
-  return { ok: true, status: 200, body: { ...publicState(acc.uid), cost, results } };
+  return { ok: true, status: 200, body: { ...publicState(acc.uid), cost: pay.premium, starDisksSpent: pay.use, results } };
 }
 
 /* BEGIN API */

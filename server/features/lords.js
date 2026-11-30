@@ -42,6 +42,17 @@ function lordById(lordId) {
   return lordCatalog.find((row) => row.id === Number(lordId)) || null;
 }
 
+export function pickOwnedLordId(ids, random = Math.random) {
+  const list = [];
+  for (const raw of ids || []) {
+    const id = Number(raw);
+    if (id > 0 && !list.includes(id)) list.push(id);
+  }
+  if (!list.length) return 0;
+  const index = Math.min(list.length - 1, Math.floor(Number(random()) * list.length));
+  return list[index] || 0;
+}
+
 function accountOf(token) {
   const acc = api.findAccount(String(token || ''));
   return acc && acc.uid ? acc : null;
@@ -104,13 +115,30 @@ function publicLord(row, owned, tokens) {
   };
 }
 
+function matchRoomHidesAccountLord(uid) {
+  const id = Number(uid);
+  for (const room of rooms.values()) {
+    if (!room || !room.state || !room.state.players.has(id)) continue;
+    let hidden = false;
+    inRoom(room, () => {
+      const live = state.players.get(id);
+      const choosing = state.phase === 'lobby' || state.phase === 'countdown';
+      const match = room.origin === 'match' || room.origin === 'ranked';
+      if (live && match && choosing && !(Number(live.lordId) > 0)) hidden = true;
+    });
+    if (hidden) return true;
+  }
+  return false;
+}
+
 function publicPayload(uid) {
   const record = generalRecord(uid);
   const owned = new Set(record.owned.map((row) => row.id));
   const tokens = new Map(record.tokens.map((row) => [row.id, Math.max(0, Number(row.count) || 0)]));
+  const stored = picks.get(Number(uid)) || 0;
   return {
     ok: true,
-    activeId: picks.get(Number(uid)) || 0,
+    activeId: matchRoomHidesAccountLord(uid) ? 0 : stored,
     lords: lordCatalog.map((row) => publicLord(row, owned, tokens)),
   };
 }
@@ -937,6 +965,24 @@ function lordSkillStatus(uid) {
 Object.assign(api, {
   lordPickOf(uid) {
     return picks.get(Number(uid)) || 0;
+  },
+  randomOwnedLordId(uid, random = Math.random) {
+    if (typeof api.ensureStarterGeneral === 'function') api.ensureStarterGeneral(uid);
+    const record = generalRecord(uid);
+    const ids = [];
+    for (const row of record.owned || []) {
+      const lord = lordCatalog.find((item) => item.portrait === row.id);
+      if (lord) ids.push(lord.id);
+    }
+    return pickOwnedLordId(ids, random);
+  },
+  assignLordPick(uid, lordId) {
+    const lord = lordById(lordId);
+    if (!lord) return false;
+    picks.set(Number(uid), lord.id);
+    persistPicks();
+    pushPick(Number(uid));
+    return true;
   },
   lordPortraitUrlOf(lordId) {
     const lord = lordById(lordId);

@@ -152,6 +152,10 @@ function premiumOfUser(user) {
   return Math.max(0, Math.ceil(Number(user && user.premium) || 0));
 }
 
+function starDisksOfUser(user) {
+  return Math.max(0, Math.round(Number(user && user.starDisks) || 0));
+}
+
 function findUserByUid(uid) {
   for (const [key, user] of Object.entries(accounts.users)) {
     if (Number(user.uid) === Number(uid)) return { key, user };
@@ -162,6 +166,11 @@ function findUserByUid(uid) {
 function premiumOfUid(uid) {
   const hit = findUserByUid(uid);
   return hit ? premiumOfUser(hit.user) : 0;
+}
+
+function starDisksOfUid(uid) {
+  const hit = findUserByUid(uid);
+  return hit ? starDisksOfUser(hit.user) : 0;
 }
 
 function defaultName(uid) {
@@ -247,6 +256,7 @@ function createUser(username, name, avatar = '', avatarDefault = false) {
     lastSeen: Date.now(),
     lastIp: '',
     premium: 0,
+    starDisks: 0,
     avatar: String(avatar || ''),
     avatarDefault: !!avatarDefault,
   };
@@ -360,6 +370,8 @@ async function handleLoginApi(req, res, url) {
       username: acc.username,
       avatar: acc.avatar || '',
       gender: genderOf(acc),
+      premium: premiumOfUser(acc),
+      starDisks: starDisksOfUser(acc),
       rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
     });
   }
@@ -567,8 +579,10 @@ Object.assign(api, {
   saveAccounts,
   playerId,
   premiumOfUser,
+  starDisksOfUser,
   findUserByUid,
   premiumOfUid,
+  starDisksOfUid,
   defaultName,
   isAccountToken,
   findAccount,

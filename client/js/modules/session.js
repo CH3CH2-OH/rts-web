@@ -829,6 +829,10 @@ function applyLobby(msg) {
   lobby.roomSettings = msg.roomSettings || null;
   lobby.origin = msg.origin || '';
   if (msg.roomCode) lobby.roomCode = msg.roomCode;
+  const lordRemain = Math.max(0, Number(msg.matchLordRemainMs) || 0);
+  lobby.matchLordUntil = (lobby.origin === 'match' || lobby.origin === 'ranked') && lordRemain
+    ? Date.now() + lordRemain
+    : 0;
 
   const mine = cardOf(msg.you);
   if (mine) {

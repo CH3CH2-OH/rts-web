@@ -139,18 +139,6 @@ function buildingCityId(entry) {
   return String((myCities.list[0] && myCities.list[0].id) || '');
 }
 
-/** 某城的已完成 / 在建建筑数量 */
-function cityBuildingCounts(city) {
-  if (!city) return { completed: 0, pending: 0 };
-  const completed = (Array.isArray(myBuildings.completed) ? myBuildings.completed : []).filter(
-    (entry) => entry && buildingCityId(entry) === city.id,
-  ).length;
-  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).filter(
-    (entry) => entry && String(entry.cityId || '') === city.id,
-  ).length;
-  return { completed, pending };
-}
-
 function numberOrZero(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
@@ -964,13 +952,6 @@ const TASK_TABS = [
   { id: 'capital', empty: '暂无迁都' },
 ];
 
-function cityBuildCapped(city) {
-  const limit = Number(lobby.config && lobby.config.buildingLimit);
-  if (!city || !Number.isFinite(limit) || limit <= 0) return false;
-  const counts = cityBuildingCounts(city);
-  return counts.completed + counts.pending >= limit;
-}
-
 function ownMainCity() {
   return cityList().find((city) => city && city.isMain === true && city.isVassal !== true) || null;
 }
@@ -991,11 +972,10 @@ function abandonShieldText(city) {
 function renderManageActions(selected) {
   const locked = !selected || selected.isVassal === true || me.deprived === true;
   if (refs.ppOpenTransportBtn) refs.ppOpenTransportBtn.disabled = locked;
-  const buildCapped = !locked && cityBuildCapped(selected);
-  if (refs.ppOpenBuildBtn) refs.ppOpenBuildBtn.disabled = locked || buildCapped;
+  if (refs.ppOpenBuildBtn) refs.ppOpenBuildBtn.disabled = locked;
   if (refs.ppOpenDefenseBtn) refs.ppOpenDefenseBtn.disabled = locked;
   const buildTip = document.getElementById('ppOpenBuildTip');
-  if (buildTip) buildTip.title = buildCapped ? '以达到最大建造量' : '';
+  if (buildTip) buildTip.title = '';
   if (refs.ppOpenRecruitBtn) refs.ppOpenRecruitBtn.disabled = !selected || selected.isVassal === true;
   const mainCity = !!(selected && selected.isMain === true && selected.isVassal !== true);
   const shieldText = abandonShieldText(selected);

@@ -1116,6 +1116,7 @@ const RANK_PROMOTION_DEFAULTS = [
 let rankStarMax = RANK_PROMOTION_DEFAULTS.map((row) => (row.starCap == null ? 99 : row.starCap));
 const RANK_REWARD_TYPES = [
   { id: 'ticket', label: '抽卡券' },
+  { id: 'disk', label: '星盘' },
   { id: 'premium', label: '氪金' },
   { id: 'general', label: '主公' },
   { id: 'token', label: '主公信物' },
@@ -1772,18 +1773,246 @@ function renderRankRules(state) {
   if (member && document.activeElement !== member) member.value = String(victory.memberWeight || 1);
 }
 
+let rankSettingSchemes = [];
+let rankSettingActiveId = '';
+let rankSettingId = '';
+let rankSettingMode = '';
+let rankSettingsDirty = false;
+
+function blankRankSetting() {
+  const rows = promotionRows({});
+  return {
+    id: `scheme-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: `方案${rankSettingSchemes.length + 1}`,
+    playerCount: 12,
+    protectThrough: 3,
+    victory: { totalPoints: 100, leaderWeight: 1.5, memberWeight: 1 },
+    ladder: rows.map((row) => ({
+      starCap: row.starCap,
+      costPoints: row.costPoints,
+      starCosts: row.starCosts.slice(),
+      lossPoints: row.lossPoints,
+    })),
+  };
+}
+
+function loadRankSettingSchemes(state) {
+  const settings = (state && state.matchSettings) || {};
+  const rules = settings.rankRules && typeof settings.rankRules === 'object' ? settings.rankRules : {};
+  const source = Array.isArray(rules.schemes)
+    ? rules.schemes
+    : [{
+      id: 'scheme-default',
+      name: '方案1',
+      playerCount: settings.rankedPlayerCount || 12,
+      protectThrough: rules.protectThrough,
+      victory: rules.victory,
+      ladder: Array.isArray(settings.rankLadder) ? settings.rankLadder : rules.tiers,
+    }];
+  rankSettingSchemes = source.map((raw, index) => {
+    const id = /^scheme-[A-Za-z0-9-]+$/.test(String(raw && raw.id || '')) ? String(raw.id) : `scheme-${index + 1}`;
+    const rows = promotionRows({ rankLadder: raw && (raw.ladder || raw.tiers) });
+    const victory = raw && raw.victory && typeof raw.victory === 'object' ? raw.victory : {};
+    return {
+      id,
+      name: String(raw && raw.name || '').trim() || `方案${index + 1}`,
+      playerCount: Math.min(12, Math.max(1, Math.round(Number(raw && raw.playerCount) || settings.rankedPlayerCount || 12))),
+      protectThrough: Number.isFinite(Number(raw && raw.protectThrough))
+        ? Math.min(7, Math.max(0, Math.round(Number(raw.protectThrough))))
+        : 3,
+      victory: {
+        totalPoints: clampPromotionPoints(victory.totalPoints, 100),
+        leaderWeight: clampRankWeight(victory.leaderWeight, 1.5),
+        memberWeight: clampRankWeight(victory.memberWeight, 1),
+      },
+      ladder: rows.map((row) => ({
+        starCap: row.starCap,
+        costPoints: row.costPoints,
+        starCosts: row.starCosts.slice(),
+        lossPoints: row.lossPoints,
+      })),
+    };
+  });
+  rankSettingActiveId = rankSettingSchemes.some((row) => row.id === rules.activeId)
+    ? rules.activeId
+    : (rankSettingSchemes[0] ? rankSettingSchemes[0].id : '');
+  rankSettingMode = '';
+  rankSettingId = '';
+}
+
+function currentRankSetting() {
+  return rankSettingSchemes.find((row) => row.id === rankSettingId) || null;
+}
+
+function flushRankSettingForm() {
+  const scheme = currentRankSetting();
+  if (!scheme || rankSettingMode !== 'edit') return;
+  const rules = readRankRules();
+  const count = Math.round(Number(el('rankedQueueSize') && el('rankedQueueSize').value));
+  scheme.playerCount = Number.isFinite(count) ? Math.min(12, Math.max(1, count)) : scheme.playerCount;
+  scheme.protectThrough = rules.protectThrough;
+  scheme.victory = rules.victory;
+  scheme.ladder = rules.ladder;
+}
+
+function renderRankSettingList() {
+  const list = el('rankSettingList');
+  if (!list) return;
+  list.replaceChildren();
+  if (!rankSettingSchemes.length) {
+    const empty = document.createElement('p');
+    empty.className = 'rank-reward-empty';
+    empty.textContent = '还没有排位方案。点「增加方案」添加。';
+    list.append(empty);
+    return;
+  }
+  for (const scheme of rankSettingSchemes) {
+    const cell = document.createElement('div');
+    cell.className = `rank-scheme-cell${scheme.id === rankSettingActiveId ? ' is-active' : ''}`;
+    const checkWrap = document.createElement('label');
+    checkWrap.className = 'rank-scheme-check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = scheme.id === rankSettingActiveId;
+    box.setAttribute('aria-label', `使用${scheme.name || '这个方案'}`);
+    box.addEventListener('change', () => {
+      rankSettingActiveId = box.checked ? scheme.id : '';
+      rankSettingsDirty = true;
+      renderRankSettingList();
+    });
+    checkWrap.append(box);
+    const name = document.createElement('span');
+    name.className = 'rank-scheme-name';
+    name.textContent = scheme.name || '未命名方案';
+    const count = document.createElement('span');
+    count.className = 'rank-scheme-count';
+    count.textContent = `开房 ${scheme.playerCount} 人`;
+    const view = document.createElement('button');
+    view.type = 'button';
+    view.className = 'btn ghost small';
+    view.textContent = '查看';
+    view.addEventListener('click', () => openRankSetting(scheme.id, 'view'));
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn ghost small';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => openRankSetting(scheme.id, 'edit'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn ghost small';
+    remove.textContent = '删除';
+    remove.addEventListener('click', () => {
+      rankSettingSchemes = rankSettingSchemes.filter((row) => row.id !== scheme.id);
+      if (rankSettingActiveId === scheme.id) rankSettingActiveId = rankSettingSchemes[0] ? rankSettingSchemes[0].id : '';
+      rankSettingsDirty = true;
+      renderRankSettingList();
+    });
+    cell.append(checkWrap, name, count, view, edit, remove);
+    list.append(cell);
+  }
+}
+
+function renderRankSettingHead() {
+  const head = el('rankSettingHead');
+  const scheme = currentRankSetting();
+  if (!head || !scheme) return;
+  head.replaceChildren();
+  const locked = rankSettingMode !== 'edit';
+  const note = document.createElement('p');
+  note.className = 'rank-scheme-note';
+  note.textContent = locked ? '正在查看这个方案，不能修改。' : '正在编辑这个方案。改完后点「保存设置」。';
+  const name = document.createElement('input');
+  name.type = 'text';
+  name.maxLength = 24;
+  name.value = scheme.name;
+  name.disabled = locked;
+  name.addEventListener('input', () => {
+    scheme.name = name.value.slice(0, 24);
+    rankSettingsDirty = true;
+  });
+  head.append(note, rankRewardField('方案名称', name));
+}
+
+function applyRankSettingForm(scheme) {
+  const locked = rankSettingMode !== 'edit';
+  const state = {
+    matchSettings: {
+      rankedPlayerCount: scheme.playerCount,
+      rankLadder: scheme.ladder,
+      rankRules: {
+        tiers: scheme.ladder,
+        protectThrough: scheme.protectThrough,
+        victory: scheme.victory,
+      },
+    },
+  };
+  const input = el('rankedQueueSize');
+  if (input) input.value = String(scheme.playerCount);
+  renderRankPromotion(state);
+  renderRankRules(state);
+  const editor = el('rankSettingEditor');
+  if (!editor) return;
+  for (const node of editor.querySelectorAll('input, select, textarea')) node.disabled = locked;
+  const emperor = editor.querySelector('.rank-promotion-stars[disabled], .rank-promotion-stars[placeholder="不再晋级"]');
+  if (!locked && emperor) emperor.disabled = true;
+}
+
+function renderRankSettingScreen() {
+  const editing = rankSettingMode === 'view' || rankSettingMode === 'edit';
+  const list = el('rankSettingList');
+  const editor = el('rankSettingEditor');
+  const addBtn = el('addRankSettingBtn');
+  const backBtn = el('backRankSettingBtn');
+  if (list) list.hidden = editing;
+  if (editor) editor.hidden = !editing;
+  if (addBtn) addBtn.hidden = editing;
+  if (backBtn) backBtn.hidden = !editing;
+  if (!editing) renderRankSettingList();
+  else {
+    renderRankSettingHead();
+    const scheme = currentRankSetting();
+    if (scheme) applyRankSettingForm(scheme);
+  }
+}
+
+function openRankSetting(id, mode) {
+  rankSettingId = id;
+  rankSettingMode = mode;
+  rankSettingsDirty = true;
+  renderRankSettingScreen();
+}
+
+function addRankSetting() {
+  const scheme = blankRankSetting();
+  rankSettingSchemes.push(scheme);
+  if (!rankSettingActiveId) rankSettingActiveId = scheme.id;
+  openRankSetting(scheme.id, 'edit');
+}
+
+function readRankSettingPayload() {
+  if (rankSettingMode === 'edit') flushRankSettingForm();
+  return {
+    activeId: rankSettingActiveId,
+    schemes: rankSettingSchemes.map((scheme) => ({
+      id: scheme.id,
+      name: scheme.name.trim() || '方案',
+      playerCount: scheme.playerCount,
+      protectThrough: scheme.protectThrough,
+      victory: scheme.victory,
+      ladder: scheme.ladder,
+    })),
+  };
+}
+
 function renderQueueSizes(state) {
   const settings = (state && state.matchSettings) || {};
   const matchInput = el('matchQueueSize');
-  const rankedInput = el('rankedQueueSize');
   if (matchInput && document.activeElement !== matchInput) {
     matchInput.value = String(settings.matchPlayerCount || 12);
   }
-  if (rankedInput && document.activeElement !== rankedInput) {
-    rankedInput.value = String(settings.rankedPlayerCount || 12);
-  }
-  renderRankPromotion(state);
-  renderRankRules(state);
+  if (rankSettingMode || rankSettingsDirty) return;
+  loadRankSettingSchemes(state);
+  renderRankSettingScreen();
 }
 
 async function saveQueueSize(mode) {
@@ -1792,18 +2021,26 @@ async function saveQueueSize(mode) {
   const status = el(ranked ? 'rankedQueueStatus' : 'matchQueueStatus');
   const count = Math.round(Number(input && input.value));
   try {
-    const body = { mode: ranked ? 'ranked' : 'match', count };
-    if (ranked) Object.assign(body, readRankRules());
+    const body = ranked
+      ? { mode: 'ranked', ...readRankSettingPayload() }
+      : { mode: 'match', count };
     const data = await api('/queue-size', {
       method: 'PUT',
       body: JSON.stringify(body),
     });
     snapshot = data;
+    if (ranked) {
+      rankSettingsDirty = false;
+      rankSettingMode = '';
+      rankSettingId = '';
+    }
     renderQueueSizes(data);
     if (status) {
       status.className = 'status-line ok';
+      const active = rankSettingSchemes.find((row) => row.id === rankSettingActiveId);
+      const rankedCount = active ? active.playerCount : count;
       status.textContent = ranked
-        ? `已保存。排位队列凑满 ${count} 人后才创建房间，段位按新的晋级条件计算。`
+        ? `已保存。排位队列凑满 ${rankedCount} 人后才创建房间，段位按正在使用的方案计算。`
         : `已保存。匹配队列凑满 ${count} 人后才创建房间。`;
     }
     toast(ranked ? '已保存排位设置' : '已保存匹配开房人数');
@@ -7145,6 +7382,29 @@ for (const id of ['matchRoomRuleSelect', 'rankedRoomRuleSelect']) {
 if (el('saveRankedQueueBtn')) {
   el('saveRankedQueueBtn').addEventListener('click', () => saveQueueSize('ranked'));
 }
+if (el('addRankSettingBtn')) {
+  el('addRankSettingBtn').addEventListener('click', () => addRankSetting());
+}
+if (el('backRankSettingBtn')) {
+  el('backRankSettingBtn').addEventListener('click', () => {
+    if (rankSettingMode === 'edit') flushRankSettingForm();
+    rankSettingMode = '';
+    rankSettingId = '';
+    renderRankSettingScreen();
+  });
+}
+if (el('rankSettingEditor')) {
+  el('rankSettingEditor').addEventListener('input', () => {
+    if (rankSettingMode !== 'edit') return;
+    flushRankSettingForm();
+    rankSettingsDirty = true;
+  });
+  el('rankSettingEditor').addEventListener('change', () => {
+    if (rankSettingMode !== 'edit') return;
+    flushRankSettingForm();
+    rankSettingsDirty = true;
+  });
+}
 if (el('saveMatchQueueBtn')) {
   el('saveMatchQueueBtn').addEventListener('click', () => saveQueueSize('match'));
 }
@@ -8310,7 +8570,7 @@ document.getElementById('lordResetBtn')?.addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 
 const DRAW_NPC_FIELDS = [['N', 'N'], ['R', 'R'], ['SR', 'SR'], ['SSR', 'SSR']];
-const DRAW_GENERAL_FIELDS = [['white', '白'], ['green', '绿'], ['blue', '蓝'], ['purple', '紫'], ['orange', '橙']];
+const DRAW_STAR_FIELDS = [['star3', 'drawStar3', '三星'], ['star4', 'drawStar4', '四星'], ['star5', 'drawStar5', '五星']];
 
 let drawRates = null;
 let drawAdminTab = 'npc';
@@ -8337,27 +8597,48 @@ function paintDrawRates() {
     const input = document.getElementById(`drawNpc-${key}`);
     if (input && document.activeElement !== input) input.value = drawRates.npc[key];
   }
-  for (const [key] of DRAW_GENERAL_FIELDS) {
-    const input = document.getElementById(`drawGeneral-${key}`);
-    if (input && document.activeElement !== input) input.value = drawRates.generals[key];
+  const starRates = drawRates.starRates || { star3: 62, star4: 30, star5: 8 };
+  for (const [key, id] of DRAW_STAR_FIELDS) {
+    const input = document.getElementById(id);
+    if (input && document.activeElement !== input) input.value = starRates[key];
   }
   const pity = document.getElementById('drawPityMax');
   if (pity && document.activeElement !== pity) pity.value = drawRates.pityMax;
+  const pityStar4 = document.getElementById('drawPityStar4');
+  if (pityStar4 && document.activeElement !== pityStar4) pityStar4.value = drawRates.pityStar4 ?? 5;
+  const note = document.getElementById('drawRateNote');
+  if (note && document.activeElement !== note) note.value = drawRates.rateNote || '';
+  const costs = drawRates.costs || { single: 80, five: 390 };
+  const single = document.getElementById('drawCostSingle');
+  const five = document.getElementById('drawCostFive');
+  if (single && document.activeElement !== single) single.value = costs.single;
+  if (five && document.activeElement !== five) five.value = costs.five;
   const starter = document.getElementById('starterGeneral');
   if (starter && document.activeElement !== starter && starterGeneralId) starter.value = starterGeneralId;
   const npcPreview = document.getElementById('drawNpcPreview');
   const generalPreview = document.getElementById('drawGeneralPreview');
   if (npcPreview) npcPreview.textContent = `当前品质概率：${drawPercent(drawRates.npc)}`;
-  if (generalPreview) {
-    const labels = { white: '白', green: '绿', blue: '蓝', purple: '紫', orange: '橙' };
-    const named = Object.fromEntries(Object.entries(drawRates.generals).map(([key, value]) => [labels[key] || key, value]));
-    generalPreview.textContent = `当前品质概率：${drawPercent(named)}。保底 ${drawRates.pityMax} 抽。`;
-  }
+  if (generalPreview) generalPreview.textContent = generalPreviewText();
+  paintStarPools();
+}
+
+function generalPreviewText() {
+  const price = drawRates.costs || { single: 80, five: 390 };
+  const starRates = drawRates.starRates || { star3: 62, star4: 30, star5: 8 };
+  const named = Object.fromEntries(DRAW_STAR_FIELDS.map(([key, , label]) => [label, starRates[key]]));
+  const pools = drawRates.starPools || {};
+    const pieces = (key) => (pools[key] || []).length;
+    const counts = `五星 ${pieces('star5')} 件，四星 ${pieces('star4')} 件，三星 ${pieces('star3')} 件`;
+  return `当前星级概率：${drawPercent(named)}。${counts}。四星保底 ${drawRates.pityStar4 ?? 5} 抽，五星保底 ${drawRates.pityMax} 抽。观星一次 ${price.single} 氪金，观星五次 ${price.five} 氪金。`;
+}
+
+function refreshPoolPreview() {
+  const generalPreview = document.getElementById('drawGeneralPreview');
+  if (generalPreview && drawRates) generalPreview.textContent = generalPreviewText();
 }
 
 function renderDrawInputs() {
   const npcGrid = document.getElementById('drawNpcGrid');
-  const generalGrid = document.getElementById('drawGeneralGrid');
   if (npcGrid && !npcGrid.childElementCount) {
     for (const [key, label] of DRAW_NPC_FIELDS) {
       const wrap = document.createElement('label');
@@ -8374,24 +8655,6 @@ function renderDrawInputs() {
       });
       wrap.append(input);
       npcGrid.append(wrap);
-    }
-  }
-  if (generalGrid && !generalGrid.childElementCount) {
-    for (const [key, label] of DRAW_GENERAL_FIELDS) {
-      const wrap = document.createElement('label');
-      wrap.textContent = label;
-      const input = document.createElement('input');
-      input.id = `drawGeneral-${key}`;
-      input.type = 'number';
-      input.min = '0';
-      input.max = '10000';
-      input.step = '1';
-      input.addEventListener('input', () => {
-        drawRates.generals[key] = input.value;
-        paintDrawRates();
-      });
-      wrap.append(input);
-      generalGrid.append(wrap);
     }
   }
 }
@@ -8414,10 +8677,356 @@ function setDrawAdminTab(tab) {
 
 function collectDrawRates() {
   const npc = {};
-  const generals = {};
+  const starRates = {};
   for (const [key] of DRAW_NPC_FIELDS) npc[key] = readDrawNumber(`drawNpc-${key}`);
-  for (const [key] of DRAW_GENERAL_FIELDS) generals[key] = readDrawNumber(`drawGeneral-${key}`);
-  return { npc, generals, pityMax: readDrawNumber('drawPityMax') };
+  for (const [key, id] of DRAW_STAR_FIELDS) starRates[key] = readDrawNumber(id);
+  return {
+    npc,
+    starRates,
+    pityMax: readDrawNumber('drawPityMax'),
+    pityStar4: readDrawNumber('drawPityStar4'),
+    rateNote: document.getElementById('drawRateNote') ? document.getElementById('drawRateNote').value : '',
+    costs: {
+      single: readDrawNumber('drawCostSingle'),
+      five: readDrawNumber('drawCostFive'),
+    },
+    starPools: collectStarPools(),
+  };
+}
+
+const POOL_REWARD_TYPES = [
+  { id: 'general', label: '主公' },
+  { id: 'token', label: '主公信物' },
+  { id: 'voucher', label: '代金券' },
+  { id: 'premium', label: '氪金' },
+  { id: 'skin', label: '皮肤' },
+  { id: 'frame', label: '头像框' },
+  { id: 'disk', label: '星盘' },
+];
+let poolAddTier = '';
+let poolAddType = 'general';
+let poolAddId = '';
+let poolAddName = '';
+let poolAddCount = '1';
+
+function emptyStarPools() {
+  return { star5: [], star4: [], star3: [] };
+}
+
+function poolPrize(raw) {
+  if (typeof raw === 'string') {
+    const general = starterGeneralOptions.find((row) => row.id === raw);
+    return { type: 'general', targetId: raw, targetName: general ? general.name : raw, amount: 1 };
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const type = POOL_REWARD_TYPES.some((row) => row.id === raw.type) ? raw.type : 'general';
+  const amount = Math.max(1, Math.min(999999, Math.round(Number(raw.amount || raw.count) || 1)));
+  const targetId = String(raw.targetId || (type === 'general' || type === 'token' ? raw.id || '' : raw.targetName || ''));
+  const named = starterGeneralOptions.find((row) => row.id === targetId);
+  const targetName = type === 'general' || type === 'token'
+    ? (named ? named.name : String(raw.targetName || targetId))
+    : String(raw.targetName || '');
+  return { type, targetId, targetName, amount };
+}
+
+function poolEntries(list) {
+  const entries = [];
+  const index = new Map();
+  for (const raw of list || []) {
+    const prize = poolPrize(raw);
+    if (!prize) continue;
+    const key = `${prize.type}\n${prize.targetId}\n${prize.targetName}`;
+    if (index.has(key)) entries[index.get(key)].amount += prize.amount;
+    else {
+      index.set(key, entries.length);
+      entries.push(prize);
+    }
+  }
+  return entries;
+}
+
+function currentStarPools() {
+  const pools = (drawRates && drawRates.starPools) || emptyStarPools();
+  return {
+    star5: Array.isArray(pools.star5) ? pools.star5.slice() : [],
+    star4: Array.isArray(pools.star4) ? pools.star4.slice() : [],
+    star3: Array.isArray(pools.star3) ? pools.star3.slice() : [],
+  };
+}
+
+function generalInPool(id) {
+  const pools = currentStarPools();
+  return ['star5', 'star4', 'star3'].some((key) => poolEntries(pools[key]).some((row) => row.type === 'general' && row.targetId === id));
+}
+
+function writeStarPools(next) {
+  if (!drawRates) return;
+  drawRates.starPools = next;
+}
+
+function prizeKey(row) {
+  return [row.type, row.targetId, row.targetName].join('|');
+}
+
+function setPoolPrize(tier, prize, count) {
+  const pools = currentStarPools();
+  const entries = poolEntries(pools[tier]);
+  const key = prizeKey(prize);
+  const at = entries.findIndex((row) => prizeKey(row) === key);
+  const n = Math.round(Number(count) || 0);
+  if (n > 0) {
+    const next = { ...prize, amount: Math.min(999999, n) };
+    if (at >= 0) entries[at] = next;
+    else entries.push(next);
+  } else if (at >= 0) {
+    entries.splice(at, 1);
+  }
+  pools[tier] = entries;
+  writeStarPools(pools);
+}
+
+function collectStarPools() {
+  const section = document.querySelector('#drawStarPools .draw-pool-section');
+  if (!section) return currentStarPools();
+  const starPools = emptyStarPools();
+  for (const input of section.querySelectorAll('[data-pool-count]')) {
+    const tier = input.dataset.poolTier;
+    if (!starPools[tier]) continue;
+    const type = input.dataset.poolType || 'general';
+    const prize = poolPrize({
+      type,
+      targetId: input.dataset.poolTarget || '',
+      targetName: input.dataset.poolName || '',
+      amount: input.value,
+    });
+    if (prize) starPools[tier].push(prize);
+  }
+  return starPools;
+}
+
+function renderStarPools() {
+  const box = document.getElementById('drawStarPools');
+  if (!box || !starterGeneralOptions.length) return;
+  const activeCount = document.activeElement && document.activeElement.dataset
+    ? document.activeElement.dataset.poolCount
+    : '';
+  box.replaceChildren();
+  const section = document.createElement('section');
+  section.className = 'draw-pool-section';
+  const title = document.createElement('h3');
+  title.textContent = '卡池';
+  const grid = document.createElement('div');
+  grid.className = 'draw-pool-tiers';
+  const pools = currentStarPools();
+  const columns = [['star5', '一等好礼'], ['star4', '二等好礼'], ['star3', '三等好礼'], ['', '不进卡池']];
+  for (const [value, label] of columns) {
+    const column = document.createElement('div');
+    column.className = 'draw-pool-tier';
+    const head = document.createElement('div');
+    head.className = 'draw-pool-tier-head';
+    const heading = document.createElement('h4');
+    heading.textContent = label;
+    head.append(heading);
+    if (value) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'btn ghost small draw-pool-add';
+      add.textContent = '+';
+      add.title = '增加奖池物品';
+      add.addEventListener('click', () => {
+        poolAddTier = poolAddTier === value ? '' : value;
+        poolAddType = 'general';
+        poolAddId = '';
+        poolAddName = '';
+        poolAddCount = '1';
+        renderStarPools();
+      });
+      head.append(add);
+    }
+    const list = document.createElement('div');
+    list.className = 'draw-pool-tier-list';
+    if (value && poolAddTier === value) list.append(poolAddForm(value));
+    if (value) {
+      const entries = poolEntries(pools[value]);
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.className = 'draw-pool-empty';
+        empty.textContent = '还没有物品';
+        list.append(empty);
+      }
+      for (const entry of entries) list.append(poolItemRow(value, entry));
+    } else {
+      const outside = starterGeneralOptions.filter((row) => !generalInPool(row.id));
+      if (!outside.length) {
+        const empty = document.createElement('p');
+        empty.className = 'draw-pool-empty';
+        empty.textContent = '都已进卡池';
+        list.append(empty);
+      }
+      for (const general of outside) {
+        const name = document.createElement('span');
+        name.className = 'draw-pool-name';
+        name.textContent = general.name;
+        list.append(name);
+      }
+    }
+    column.append(head, list);
+    grid.append(column);
+  }
+  section.append(title, grid);
+  box.append(section);
+  if (activeCount) {
+    const next = box.querySelector(`[data-pool-count="${CSS.escape(activeCount)}"]`);
+    if (next) next.focus();
+  }
+}
+
+function poolEntryLabel(entry) {
+  const kind = POOL_REWARD_TYPES.find((row) => row.id === entry.type);
+  const typeName = kind ? kind.label : entry.type;
+  if (entry.type === 'general' || entry.type === 'token' || entry.type === 'skin' || entry.type === 'frame') {
+    return `${typeName}·${entry.targetName || entry.targetId}`;
+  }
+  return typeName;
+}
+
+function poolItemRow(tier, entry) {
+  const row = document.createElement('div');
+  row.className = 'draw-pool-item';
+  const name = document.createElement('span');
+  name.className = 'draw-pool-name';
+  name.textContent = poolEntryLabel(entry);
+  const countLabel = document.createElement('label');
+  countLabel.textContent = '数量';
+  const count = document.createElement('input');
+  count.type = 'number';
+  count.min = '1';
+  count.max = '999999';
+  count.step = '1';
+  count.value = String(entry.amount);
+  count.dataset.poolCount = prizeKey(entry);
+  count.dataset.poolTier = tier;
+  count.dataset.poolType = entry.type;
+  count.dataset.poolTarget = entry.targetId;
+  count.dataset.poolName = entry.targetName;
+  count.addEventListener('input', () => {
+    const n = Math.round(Number(count.value));
+    if (!Number.isFinite(n) || n < 1 || n > 999999) return;
+    setPoolPrize(tier, entry, n);
+    refreshPoolPreview();
+  });
+  countLabel.append(count);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'btn ghost small';
+  remove.textContent = '移出';
+  remove.addEventListener('click', () => {
+    setPoolPrize(tier, entry, 0);
+    paintDrawRates();
+  });
+  row.append(name, countLabel, remove);
+  return row;
+}
+
+function poolAddForm(tier) {
+  const form = document.createElement('div');
+  form.className = 'draw-pool-add-form';
+  const typeLabel = document.createElement('label');
+  typeLabel.textContent = '类型';
+  const type = document.createElement('select');
+  for (const kind of POOL_REWARD_TYPES) {
+    const option = document.createElement('option');
+    option.value = kind.id;
+    option.textContent = kind.label;
+    type.append(option);
+  }
+  type.value = POOL_REWARD_TYPES.some((kind) => kind.id === poolAddType) ? poolAddType : 'general';
+  type.addEventListener('change', () => {
+    poolAddType = type.value;
+    poolAddId = '';
+    poolAddName = '';
+    renderStarPools();
+  });
+  typeLabel.append(type);
+  form.append(typeLabel);
+  const needsGeneral = poolAddType === 'general' || poolAddType === 'token';
+  const needsName = poolAddType === 'skin' || poolAddType === 'frame';
+  if (needsGeneral) {
+    const targetLabel = document.createElement('label');
+    targetLabel.textContent = '主公';
+    const target = document.createElement('select');
+    const available = poolAddType === 'general'
+      ? starterGeneralOptions.filter((row) => !generalInPool(row.id))
+      : starterGeneralOptions;
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = available.length ? '选择主公' : '没有可加入的主公';
+    target.append(blank);
+    for (const general of available) {
+      const option = document.createElement('option');
+      option.value = general.id;
+      option.textContent = general.name;
+      target.append(option);
+    }
+    target.value = available.some((row) => row.id === poolAddId) ? poolAddId : '';
+    target.addEventListener('change', () => { poolAddId = target.value; });
+    targetLabel.append(target);
+    form.append(targetLabel);
+  }
+  if (needsName) {
+    const nameLabel = document.createElement('label');
+    nameLabel.textContent = '名称';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.maxLength = 24;
+    name.value = poolAddName;
+    name.placeholder = poolAddType === 'skin' ? '皮肤名称' : '头像框名称';
+    name.addEventListener('input', () => { poolAddName = name.value.trim().slice(0, 24); });
+    nameLabel.append(name);
+    form.append(nameLabel);
+  }
+  const countLabel = document.createElement('label');
+  countLabel.textContent = '数量';
+  const count = document.createElement('input');
+  count.type = 'number';
+  count.min = '1';
+  count.max = '999999';
+  count.step = '1';
+  count.value = poolAddCount;
+  count.addEventListener('input', () => { poolAddCount = count.value; });
+  countLabel.append(count);
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'btn primary small';
+  ok.textContent = '加入';
+  ok.addEventListener('click', () => {
+    const n = Math.min(999999, Math.max(1, Math.round(Number(poolAddCount) || 1)));
+    let prize = null;
+    if (needsGeneral) {
+      const general = starterGeneralOptions.find((row) => row.id === poolAddId);
+      if (!general) return;
+      prize = { type: poolAddType, targetId: general.id, targetName: general.name, amount: n };
+    } else if (needsName) {
+      const targetName = poolAddName.trim().slice(0, 24);
+      if (!targetName) return;
+      prize = { type: poolAddType, targetId: targetName, targetName, amount: n };
+    } else {
+      prize = { type: poolAddType, targetId: '', targetName: '', amount: n };
+    }
+    setPoolPrize(tier, prize, n);
+    poolAddTier = '';
+    poolAddType = 'general';
+    poolAddId = '';
+    poolAddName = '';
+    poolAddCount = '1';
+    paintDrawRates();
+  });
+  form.append(countLabel, ok);
+  return form;
+}
+
+function paintStarPools() {
+  renderStarPools();
 }
 
 function renderStarterGeneral() {
@@ -8446,6 +9055,7 @@ async function loadDrawAdmin() {
   }
   renderDrawInputs();
   renderStarterGeneral();
+  renderStarPools();
   paintDrawRates();
   const status = document.getElementById('drawStatus');
   if (status) status.textContent = '权重已读取';
@@ -8460,6 +9070,35 @@ document.getElementById('drawPityMax')?.addEventListener('input', (event) => {
   drawRates.pityMax = event.target.value;
   paintDrawRates();
 });
+
+document.getElementById('drawPityStar4')?.addEventListener('input', (event) => {
+  if (!drawRates) return;
+  drawRates.pityStar4 = event.target.value;
+  paintDrawRates();
+});
+
+document.getElementById('drawRateNote')?.addEventListener('input', (event) => {
+  if (!drawRates) return;
+  drawRates.rateNote = event.target.value;
+});
+
+for (const [key, id] of DRAW_STAR_FIELDS) {
+  document.getElementById(id)?.addEventListener('input', (event) => {
+    if (!drawRates) return;
+    if (!drawRates.starRates) drawRates.starRates = { star5: 8, star4: 30, star3: 62 };
+    drawRates.starRates[key] = event.target.value;
+    paintDrawRates();
+  });
+}
+
+for (const [id, key] of [['drawCostSingle', 'single'], ['drawCostFive', 'five']]) {
+  document.getElementById(id)?.addEventListener('input', (event) => {
+    if (!drawRates) return;
+    if (!drawRates.costs) drawRates.costs = { single: 80, five: 390 };
+    drawRates.costs[key] = event.target.value;
+    paintDrawRates();
+  });
+}
 
 document.getElementById('drawSaveBtn')?.addEventListener('click', async () => {
   try {

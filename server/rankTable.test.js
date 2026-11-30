@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   activeRankRewardItems, applyRankDelta, collectDeltas, decideRewardClaim, emptyRank, emptyRewardConfig, formatRankPoints,
-  normalizeRankRewardItems, planStandingUpdates, publicRank, raiseRewardPeaks, rankResultLine, rewardList, rewardPeaksFromRank,
+  normalizeRankRewardItems, normalizeRankSettingSchemes, planStandingUpdates, publicRank, raiseRewardPeaks, rankResultLine, rewardList, rewardPeaksFromRank,
   selectTitle, setRankPromotion, settlementParticipants, tierLoss, victoryPointRule,
 } from './rankTable.js';
 
@@ -86,6 +86,26 @@ test('庶扣 0，星和进度不变，仍能生成段位行', () => {
   assert.equal(planned.rankRows.length, 1);
   assert.equal(planned.rankRows[0].tier, 0);
   assert.equal(planned.changes[0].line, '庶民 0星（0/20）');
+});
+
+test('胜方附庸记 0 分，不再被当成失败扣分', () => {
+  const deltas = collectDeltas({
+    awards: [
+      { uid: 1, points: points(100), name: '宗主' },
+      { uid: 2, points: 0, name: '胜方附庸' },
+    ],
+    participants: [
+      { uid: 1, name: '宗主', loss: points(10) },
+      { uid: 2, name: '胜方附庸', loss: points(10) },
+      { uid: 3, name: '败方附庸', loss: points(8) },
+    ],
+    userExists: () => true,
+  });
+  assert.deepEqual(deltas, [
+    { uid: 1, delta: points(100), name: '宗主' },
+    { uid: 2, delta: 0, name: '胜方附庸' },
+    { uid: 3, delta: -points(8), name: '败方附庸' },
+  ]);
 });
 
 test('胜方不再扣分，没有账号的人不记', () => {
@@ -225,8 +245,10 @@ test('只发放勾选的奖励方案', () => {
   const avatar = normalizeRankRewardItems([
     { id: 'reward-skin-1', tier: 1, stars: 0, rewardType: 'skin', amount: 2, targetName: '龙纹' },
     { id: 'reward-lord-0', tier: 1, stars: 0, rewardType: 'general', amount: 1 },
+    { id: 'reward-disk-1', tier: 1, stars: 0, rewardType: 'disk', amount: 4 },
   ]);
-  assert.deepEqual(avatar.map((row) => row.targetName), ['龙纹']);
+  assert.deepEqual(avatar.map((row) => row.rewardType), ['skin', 'disk']);
+  assert.deepEqual(avatar.map((row) => row.targetName), ['龙纹', '']);
 });
 
 test('王只列出已达到的星和下一星', () => {
@@ -269,6 +291,31 @@ test('同一段位不同星级按各自积分升降', () => {
   } finally {
     setRankPromotion(null);
   }
+});
+
+test('旧的排位设置会变成一套默认方案，勾选的方案决定实际规则', () => {
+  const legacy = normalizeRankSettingSchemes({
+    tiers: [{ starCap: 2, starCosts: [11, 12], lossPoints: 3 }],
+    protectThrough: 1,
+    victory: { totalPoints: 80, leaderWeight: 2, memberWeight: 1 },
+  }, 8);
+  assert.equal(legacy.schemes.length, 1);
+  assert.equal(legacy.schemes[0].name, '方案1');
+  assert.equal(legacy.playerCount, 8);
+  assert.equal(legacy.protectThrough, 1);
+  assert.equal(legacy.tiers[0].starCap, 2);
+  const picked = normalizeRankSettingSchemes({
+    activeId: 'scheme-b',
+    schemes: [
+      { id: 'scheme-a', name: '甲', playerCount: 4, protectThrough: 0, ladder: [] },
+      { id: 'scheme-b', name: '乙', playerCount: 6, protectThrough: 2, victory: { totalPoints: 50, leaderWeight: 1.5, memberWeight: 1 }, ladder: [] },
+    ],
+  }, 12);
+  assert.equal(picked.activeId, 'scheme-b');
+  assert.equal(picked.playerCount, 6);
+  assert.equal(picked.protectThrough, 2);
+  assert.equal(picked.victory.totalPoints, 50);
+  assert.equal(picked.schemes[0].playerCount, 4);
 });
 
 test('保护等级及以下失败不掉段，失败扣分和胜利规则按设置', () => {

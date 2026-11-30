@@ -12,6 +12,7 @@ import { openTradePanel } from './trade.js';
 import { openKinshipPropose } from './kinship.js';
 import { showNotice } from './march.js';
 import { showGameToast } from './modals.js';
+import { dropInvitePrefix, holdMask } from './inviteStack.js';
 
 const chat = {
   channel: 'public', // public | pm | group | system
@@ -542,7 +543,7 @@ export function dismissHallPopups() {
   const rail = document.getElementById('friendRail');
   if (rail) rail.hidden = true;
   document.getElementById('playerActionMask')?.remove();
-  document.getElementById('groupInviteMask')?.remove();
+  dropInvitePrefix('group:');
   for (const mask of document.querySelectorAll('[data-friend-request]')) {
     if (mask.dataset.friendRequest) friendPromptIds.delete(mask.dataset.friendRequest);
     mask.remove();
@@ -1702,10 +1703,7 @@ function showEnfeoffAssets(player, city) {
 /** 被发起方：附庸请求弹窗（发起人 / 同意 / 拒绝） */
 function showVassalRequest(msg) {
   if (!msg || !msg.requestId) return;
-  if (document.getElementById('vassalRequestMask')) document.getElementById('vassalRequestMask').remove();
-
   const mask = document.createElement('div');
-  mask.id = 'vassalRequestMask';
   mask.className = 'modal-mask';
   const card = document.createElement('div');
   card.className = 'modal-card chat-modal-card';
@@ -1729,36 +1727,30 @@ function showVassalRequest(msg) {
   reject.type = 'button';
   reject.className = 'ghost';
   reject.textContent = '拒绝';
-  reject.addEventListener('click', () => {
-    mask.remove();
-    net.send({ t: 'vassal-response', requestId: msg.requestId, accept: false });
-  });
-
   const accept = document.createElement('button');
   accept.type = 'button';
   accept.className = 'primary';
   accept.textContent = '同意';
-  accept.addEventListener('click', () => {
-    mask.remove();
-    net.send({ t: 'vassal-response', requestId: msg.requestId, accept: true });
+  const finish = holdMask(`vassal:${msg.requestId}`, mask, {
+    onSettle(agreed) {
+      net.send({ t: 'vassal-response', requestId: msg.requestId, accept: agreed });
+    },
   });
+  reject.addEventListener('click', () => finish(false));
+  accept.addEventListener('click', () => finish(true));
   actions.append(reject, accept);
 
   card.append(title, fromLine, desc, actions);
   mask.append(card);
   mask.addEventListener('click', (e) => {
-    if (e.target === mask) mask.remove();
+    if (e.target === mask) finish(false);
   });
-  document.body.append(mask);
 }
 
 /** 被邀请方：群组邀请面板（群组名 / 邀请人 / 同意 / 拒绝） */
 function showGroupInvite(msg) {
   if (!msg || !msg.groupId) return;
-  if (document.getElementById('groupInviteMask')) document.getElementById('groupInviteMask').remove();
-
   const mask = document.createElement('div');
-  mask.id = 'groupInviteMask';
   mask.className = 'modal-mask';
   const card = document.createElement('div');
   card.className = 'modal-card chat-modal-card';
@@ -1778,26 +1770,28 @@ function showGroupInvite(msg) {
   reject.type = 'button';
   reject.className = 'ghost';
   reject.textContent = '拒绝';
-  reject.addEventListener('click', () => mask.remove());
-
   const accept = document.createElement('button');
   accept.type = 'button';
   accept.className = 'primary';
   accept.textContent = '同意';
-  accept.addEventListener('click', () => {
-    mask.remove();
-    pendingGroupOpen = msg.groupId;
-    net.send({ t: 'group-join', id: msg.groupId });
-    addChat({ sys: true, text: `已同意加入群组「${msg.groupName || '群组'}」` });
+  const fromId = (msg.from && msg.from.id) || 'player';
+  const finish = holdMask(`group:${msg.groupId}:${fromId}:${msg.at || Date.now()}`, mask, {
+    onSettle(agreed) {
+      if (!agreed) return;
+      pendingGroupOpen = msg.groupId;
+      net.send({ t: 'group-join', id: msg.groupId });
+      addChat({ sys: true, text: `已同意加入群组「${msg.groupName || '群组'}」` });
+    },
   });
+  reject.addEventListener('click', () => finish(false));
+  accept.addEventListener('click', () => finish(true));
   actions.append(reject, accept);
 
   card.append(title, groupLine, fromLine, actions);
   mask.append(card);
   mask.addEventListener('click', (e) => {
-    if (e.target === mask) mask.remove();
+    if (e.target === mask) finish(false);
   });
-  document.body.append(mask);
 }
 
 function sendChat() {

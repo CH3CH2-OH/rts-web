@@ -15,6 +15,7 @@ import { offerMatchReconnect } from './matchmaking.js';
 import { avatarElement } from './avatar.js';
 import { lobby, me, reconnectExit, rejoinLoad, tileCodeAt, tileIndexOfCode } from './state.js';
 import { incomingInviteBlock } from './inviteGuard.js';
+import { dropInvitesWhere, holdInvite, releaseInvite } from './inviteStack.js';
 import { bindRoomLordChrome, closeRoomGeneralBoard, closeRoomLordScreen, initGenerals, openRoomLordScreen, roomLordIsOpen, roomLordOriginOf, setHallHomeStage, setHallPageTitle, showHallHome, takeRoomLordBack } from './generals.js';
 
 let keepPartyPage = false;
@@ -72,6 +73,7 @@ function setLobbyBodyVisible(visible) {
   const settingsBtn = el('roomSettingsBtn');
   if (settingsBtn) settingsBtn.hidden = !visible;
   document.querySelector('.lobby-card')?.classList.toggle('is-game-room', !!visible);
+  if (!visible) document.querySelector('.lobby-card')?.classList.remove('is-assembly');
   if (visible) setRoomNavVisible(false);
   // 选房时不显示上一间房的人数，避免和「选择房间」区混淆
   const count = el('lobbyCount');
@@ -197,23 +199,10 @@ function hideMatchLordReturn() {
 function paintMatchLordReady() {
   const ready = el('readyBtn');
   const page = el('generalPage');
-  const clock = el('matchLordCountdown');
   const onLord = page && !page.hidden && page.classList.contains('match-lord');
-  if (!onLord) {
-    if (clock) clock.hidden = true;
-    return;
-  }
+  if (!onLord) return;
   hideMatchLordReturn();
   if (ready) ready.textContent = ready.dataset.readyBase || '准备';
-  if (!clock) return;
-  if (!lordRemainUntil) {
-    clock.hidden = true;
-    clock.textContent = '';
-    return;
-  }
-  const seconds = Math.max(0, Math.ceil((lordRemainUntil - Date.now()) / 1000));
-  clock.hidden = false;
-  clock.textContent = `${seconds}秒`;
 }
 
 export function setMatchLordCountdown(remainMs) {
@@ -228,11 +217,6 @@ function clearMatchLordCountdown() {
   lordRemainUntil = 0;
   if (lordCountdownTimer) clearInterval(lordCountdownTimer);
   lordCountdownTimer = null;
-  const clock = el('matchLordCountdown');
-  if (clock) {
-    clock.hidden = true;
-    clock.textContent = '';
-  }
 }
 
 export function renderMatchLordPlayers() {
@@ -931,51 +915,18 @@ function closeFindRoom() {
   el('findRoomModal')?.classList.add('hidden');
 }
 
-/** 征战只是面板。扫光结束后，房间、匹配、排位才变成可点的按钮。 */
+/** 点征战后立刻显示房间、匹配、排位。再点征战或点到外面就收回。 */
 function bindCampaignPanel() {
   const panel = el('hallCampaignBtn');
   if (!panel) return;
-  let timer = 0;
-  let over = false;
-  const inside = (node) => node instanceof Node && panel.contains(node);
-  const close = () => {
-    window.clearTimeout(timer);
-    timer = 0;
-    panel.classList.remove('is-sweep', 'is-ready');
-  };
-  const open = () => {
-    window.clearTimeout(timer);
-    timer = 0;
-    panel.classList.remove('is-sweep');
-    panel.classList.add('is-ready');
-  };
-  const staying = () => over || inside(document.activeElement);
-  const start = () => {
-    if (panel.classList.contains('is-ready') || panel.classList.contains('is-sweep')) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      open();
-      return;
-    }
-    panel.classList.add('is-sweep');
-    timer = window.setTimeout(() => {
-      timer = 0;
-      if (staying()) open();
-      else close();
-    }, 680);
-  };
-  panel.addEventListener('pointerenter', () => {
-    over = true;
-    start();
+  panel.addEventListener('click', (event) => {
+    if (event.target.closest('.hall-campaign-mode')) return;
+    event.stopPropagation();
+    panel.classList.toggle('is-ready');
   });
-  panel.addEventListener('focusin', start);
-  panel.addEventListener('pointerleave', (event) => {
-    if (inside(event.relatedTarget)) return;
-    over = false;
-    close();
-  });
-  panel.addEventListener('focusout', (event) => {
-    if (inside(event.relatedTarget) || panel.matches(':hover')) return;
-    close();
+  document.addEventListener('click', (event) => {
+    if (panel.contains(event.target)) return;
+    panel.classList.remove('is-ready');
   });
 }
 
@@ -1112,24 +1063,34 @@ function closeRoomInvite() {
   modal.classList.add('hidden');
 }
 
-let pendingRoomInvite = null;
+function roomInviteKey(msg) {
+  return `room:${(msg && msg.id) || `${msg && msg.roomId}:${msg && msg.fromUid}`}`;
+}
 
-function showRoomInvitePrompt(msg) {
-  pendingRoomInvite = msg;
+function presentRoomInvite(msg, key) {
   const text = el('roomInvitePromptText');
   if (text) {
     const mode = msg.modeName ? `${msg.modeName} ` : '';
     text.textContent = `${msg.fromName || '好友'} 邀请你加入 ${mode}${msg.roomName || '房间'}`;
   }
-  el('roomInvitePrompt')?.classList.remove('hidden');
+  const modal = el('roomInvitePrompt');
+  if (!modal) return;
+  modal.dataset.inviteKey = key;
+  modal.classList.add('invite-front');
+  modal.classList.remove('hidden');
+}
+
+function concealRoomInvite(key) {
+  const modal = el('roomInvitePrompt');
+  if (!modal || modal.dataset.inviteKey !== key) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('invite-front');
+  modal.dataset.inviteKey = '';
 }
 
 function answerRoomInvite(accept) {
-  el('roomInvitePrompt')?.classList.add('hidden');
-  const msg = pendingRoomInvite;
-  pendingRoomInvite = null;
-  if (!msg) return;
-  net.send({ t: 'room-invite-answer', accept: !!accept });
+  const key = el('roomInvitePrompt')?.dataset.inviteKey;
+  if (key) releaseInvite(key, !!accept);
 }
 
 async function openRoomSettings() {
@@ -1274,16 +1235,38 @@ export function initRoomPicker() {
   el('roomInviteAccept')?.addEventListener('click', () => answerRoomInvite(true));
   el('roomInviteDecline')?.addEventListener('click', () => answerRoomInvite(false));
   net.on('room-invite', (msg) => {
+    const invite = msg || {};
     const blocked = incomingInviteBlock();
     const hard = blocked === '对方正在游戏中'
       || blocked === '对方正在处理断线重连'
       || blocked === '对方正在加载'
       || blocked === '对方正在结算';
     if (hard) {
-      net.send({ t: 'room-invite-answer', accept: false, busy: blocked });
+      net.send({ t: 'room-invite-answer', accept: false, busy: blocked, inviteId: invite.id });
       return;
     }
-    showRoomInvitePrompt(msg || {});
+    const key = roomInviteKey(invite);
+    dropInvitesWhere((item) => item.key.startsWith('room:')
+      && Number(item.fromUid) === Number(invite.fromUid)
+      && String(item.roomId) === String(invite.roomId)
+      && item.key !== key);
+    const waitMs = Number(invite.until) ? invite.until - Date.now() : 30000;
+    holdInvite({
+      key,
+      waitMs,
+      fromUid: invite.fromUid,
+      roomId: invite.roomId,
+      present() { presentRoomInvite(invite, key); },
+      conceal() { concealRoomInvite(key); },
+      settle(accept, why) {
+        net.send({
+          t: 'room-invite-answer',
+          accept: !!accept,
+          inviteId: invite.id,
+          timeout: why === 'timeout',
+        });
+      },
+    });
   });
   net.on('room-invite-result', (msg) => {
     const uid = Number(msg && msg.targetUid);

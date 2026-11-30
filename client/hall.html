@@ -744,12 +744,12 @@
               <p id="hallHomeHint" class="hall-home-hint" hidden></p>
             </div>
               <div class="lobby-head">
-                <span id="matchLordCountdown" class="match-lord-countdown" hidden></span>
               <div class="lobby-title">
                 <h1 id="lobbyTitle" hidden></h1>
                 <div id="hallPageBar" class="hall-page-bar" hidden>
                   <h2 id="hallPageTitle">商城</h2>
                 </div>
+                <span id="matchLordCountdown" class="match-lord-countdown" hidden></span>
                 <span class="lobby-count" id="lobbyCount">玩家 0/12</span>
                 <span class="lobby-room" id="lobbyRoomName"></span>
               </div>
@@ -768,6 +768,11 @@
                   <button id="lordPrevBtn" class="hall-menu-btn" type="button">上一页</button>
                   <button id="lordNextBtn" class="hall-menu-btn" type="button">下一页</button>
                   <button id="lordConfirmBtn" class="hall-menu-btn" type="button">确定</button>
+                </div>
+                <div id="shopPremiumNav" class="gaze-currency shop-premium-nav" hidden>
+                  <span class="gaze-coin" aria-hidden="true"></span>
+                  <b id="shopNavPremium">0</b>
+                  <button id="shopPremiumPlus" type="button" aria-label="购买氪金">+</button>
                 </div>
                 <div id="hallPageBackWrap" class="room-nav-actions" hidden>
                   <button id="hallPageBack" class="hall-back-btn" type="button">返回</button>
@@ -836,7 +841,10 @@
                 <p id="matchHint" class="hall-menu-hint"></p>
               </section>
               <section id="shopPage" class="hall-page" hidden>
-                <div id="shopHallGoods" class="shop-hall-goods"></div>
+                <div class="shop-hall-body">
+                  <div id="shopSideTabs" class="shop-side-tabs" role="tablist" aria-label="当前分类"></div>
+                  <div id="shopHallGoods" class="shop-hall-goods"></div>
+                </div>
                 <div id="shopHallTabs" class="shop-hall-tabs" role="tablist" aria-label="商城分类">
                   <button class="shop-hall-tab nav-ribbon is-on" type="button" role="tab" data-shop-tab="item" aria-selected="true">道具</button>
                   <button class="shop-hall-tab nav-ribbon" type="button" role="tab" data-shop-tab="lord" aria-selected="false">主公</button>
@@ -862,9 +870,16 @@
                     <h2 class="nav-ribbon">观星</h2>
                     <p>观星可获得主公，重复的主公化为信物</p>
                   </div>
-                  <div class="gaze-currency" title="氪金">
-                    <span class="gaze-coin" aria-hidden="true"></span>
-                    <b id="stargazePremium">0</b>
+                  <div class="gaze-currencies">
+                    <div class="gaze-currency" title="星盘">
+                      <span class="gaze-disk" aria-hidden="true"></span>
+                      <b id="stargazeDisks">0</b>
+                      <span class="gaze-currency-name">星盘</span>
+                    </div>
+                    <div class="gaze-currency" title="氪金">
+                      <span class="gaze-coin" aria-hidden="true"></span>
+                      <b id="stargazePremium">0</b>
+                    </div>
                   </div>
                 </header>
                 <div class="gaze-spots" aria-label="橙色主公">
@@ -888,8 +903,14 @@
                   </div>
                   <div class="gaze-dock-main">
                     <div class="gaze-draws">
-                      <button id="drawOneBtn" class="gaze-draw" type="button"><i id="drawOneCost">80</i><span>观星一次</span></button>
-                      <button id="drawFiveBtn" class="gaze-draw gaze-draw-five" type="button"><i id="drawFiveCost">390</i><span>观星五次</span></button>
+                      <div class="gaze-draw-col">
+                        <span class="gaze-price" id="drawOnePrice"><i class="gaze-coin" aria-hidden="true"></i><b>80氪金</b></span>
+                        <button id="drawOneBtn" class="gaze-draw" type="button"><span>观星一次</span></button>
+                      </div>
+                      <div class="gaze-draw-col">
+                        <span class="gaze-price" id="drawFivePrice"><i class="gaze-coin" aria-hidden="true"></i><b>390氪金</b></span>
+                        <button id="drawFiveBtn" class="gaze-draw gaze-draw-five" type="button"><span>观星五次</span></button>
+                      </div>
                     </div>
                     <p class="gaze-pity">再观星<b id="stargazePity">20</b>次，必出橙色主公</p>
                     <p id="stargazeHint" class="gaze-hint"></p>

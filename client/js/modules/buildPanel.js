@@ -147,6 +147,35 @@ function buildSlots(city) {
   };
 }
 
+/** 当前一座都开不了工时，给出标题栏上的原因；能造则返回空。 */
+function buildBlockedText(city, catalog, slots, pool) {
+  if (!catalog.length) return '本局没有可建造的建筑';
+  const limit = Number(lobby.config && lobby.config.buildingLimit);
+  const used = city
+    ? countInCity(myBuildings.completed, city.id) + countInCity(myBuildings.pending, city.id)
+    : 0;
+  if (Number.isFinite(limit) && limit > 0 && used >= limit) {
+    return `「${(city && city.name) || '本城'}」建筑数量已达上限（${limit} 座）`;
+  }
+  if (slots.maxBuilds > 0 && slots.concurrentLeft <= 0) {
+    return `施工量已满（最多同时施工 ${slots.maxBuilds} 座）`;
+  }
+  let typeOpen = false;
+  let affordable = false;
+  for (const building of catalog) {
+    const typeMax = Math.max(0, numberOrZero(building.maxCount));
+    const owned = countInCity(myBuildings.completed, city.id, building.id)
+      + countInCity(myBuildings.pending, city.id, building.id);
+    if (typeMax > 0 && owned >= typeMax) continue;
+    typeOpen = true;
+    const cost = costOf(building);
+    if (RESOURCE_KINDS.every((kind) => pool[kind] >= cost[kind])) affordable = true;
+  }
+  if (!typeOpen) return '这座城的建筑都已达到单种建造上限';
+  if (!affordable) return '资源不足，当前不能建造';
+  return '';
+}
+
 function pendingBuildings() {
   return Array.isArray(myBuildings.pending) ? myBuildings.pending : [];
 }
@@ -191,8 +220,12 @@ export function openBuildModal(options = {}) {
     : `数量是同时开工的座数。当前还可建造 ${slots.left} 座。`;
   const head = document.createElement('div');
   head.className = 'build-modal-head';
+  const titleBox = document.createElement('div');
+  titleBox.className = 'build-modal-title';
   const title = document.createElement('h3');
   title.textContent = `在「${current.name || '城池'}」建造`;
+  const block = document.createElement('p');
+  block.className = 'build-modal-block';
   const help = document.createElement('span');
   help.className = 'pp-help';
   const helpBtn = document.createElement('button');
@@ -214,7 +247,8 @@ export function openBuildModal(options = {}) {
     tip.append(name, detail);
   }
   help.append(helpBtn, tip);
-  head.append(title, help);
+  titleBox.append(title, block);
+  head.append(titleBox, help);
   const list = document.createElement('div');
   list.className = 'build-modal-list';
   const inputs = [];
@@ -326,6 +360,8 @@ export function openBuildModal(options = {}) {
     list.append(row);
   }
   syncQtyControls();
+  const blocked = buildBlockedText(current, catalog, slots, poolBase);
+  block.textContent = blocked;
   const error = document.createElement('p');
   error.className = 'transport-task-error';
   const actions = document.createElement('div');
@@ -338,7 +374,7 @@ export function openBuildModal(options = {}) {
   ok.type = 'button';
   ok.dataset.buildOk = '1';
   ok.textContent = '确定';
-  ok.disabled = !catalog.length;
+  ok.disabled = !!blocked;
   ok.addEventListener('click', () => {
     const orders = [];
     for (const row of inputs) {

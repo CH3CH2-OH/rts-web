@@ -410,10 +410,7 @@ function playerInfoRow(p) {
     online: true,
     traits: api.playerTraitsOf(p.uid),
     lord: (() => {
-      const profile = state.roundProfiles.get(p.uid);
-      const lordId = profile && profile.lordId
-        ? profile.lordId
-        : (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0);
+      const lordId = roundLordId(p);
       const lord = typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
       if (!lord) return null;
       const ready = typeof api.lordSkillReadyOf === 'function' ? api.lordSkillReadyOf(p.uid) : null;
@@ -466,6 +463,17 @@ function playerInfoRow(p) {
   };
 }
 
+function roundLordId(player) {
+  const uid = player && player.uid;
+  const profile = state.roundProfiles.get(uid);
+  const direct = Number(player && player.lordId) || Number(profile && profile.lordId) || 0;
+  if (direct) return direct;
+  const room = currentRoom();
+  const matchRoom = room && (room.origin === 'match' || room.origin === 'ranked');
+  if (matchRoom) return 0;
+  return typeof api.lordPickOf === 'function' ? Number(api.lordPickOf(uid)) || 0 : 0;
+}
+
 function roundProfileOf(uid) {
   const online = state.players.get(uid);
   const saved = state.roundProfiles.get(uid) || null;
@@ -477,6 +485,7 @@ function roundProfileOf(uid) {
       seat: online.seat,
       color: online.color || '',
       avatar: online.avatar || '',
+      lordId: Number(online.lordId) || Number(saved && saved.lordId) || 0,
       online: true,
       cityId: api.playerCity(online)?.id || state.cityAssignments.get(uid) || online.cityId || '',
       homeCityId: online.homeCityId || state.cityAssignments.get(uid) || '',
@@ -1623,10 +1632,7 @@ function mainCityLordBonus(p, cityId) {
   if (!p) return null;
   const mainId = typeof api.designatedMainCityId === 'function' ? api.designatedMainCityId(p) : '';
   if (!mainId || String(cityId) !== String(mainId)) return null;
-  const profile = state.roundProfiles.get(p.uid);
-  const lordId = Number(p.lordId)
-    || Number(profile && profile.lordId)
-    || (typeof api.lordPickOf === 'function' ? Number(api.lordPickOf(p.uid)) || 0 : 0);
+  const lordId = roundLordId(p);
   const lord = lordId && typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
   if (!lord) return null;
   return {

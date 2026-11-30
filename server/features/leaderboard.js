@@ -58,16 +58,40 @@ function awardVictoryPoints(winnerUid) {
   if (!winnerUid) return [];
   const room = currentRoom();
   const awardKey = `${room && room.id ? room.id : 'room'}:${state.round}:${winnerUid}`;
-  const awards = splitVictoryPoints(winningMembers(winnerUid), winnerUid);
+  const awards = composeVictoryAwards(winningMembers(winnerUid), winnerUid, isWinningVassal);
   if (!awards.length) return [];
   const saved = grantLeaderboardPoints(awardKey, awards);
   if (!saved) return [];
   return awards;
 }
 
+function isWinningVassal(uid) {
+  if (!state.vassalInfo) return false;
+  const info = state.vassalInfo.get(uid) || state.vassalInfo.get(Number(uid));
+  return !!(info && info.lordUid);
+}
+
+/** 胜方里的附庸不加分，但仍算胜方，失败时不走这里。 */
+export function composeVictoryAwards(members, leaderUid, isVassal, rule) {
+  const people = Array.isArray(members) ? members.filter((person) => person && person.uid) : [];
+  const vassal = typeof isVassal === 'function' ? isVassal : () => false;
+  const scoring = people.filter((person) => !vassal(person.uid));
+  const awards = splitVictoryPoints(scoring, leaderUid, rule);
+  for (const person of people) {
+    if (!vassal(person.uid)) continue;
+    awards.push({
+      uid: Number(person.uid),
+      name: person.name || '',
+      leader: false,
+      points: 0,
+    });
+  }
+  return awards;
+}
+
 function listVictoryAwards(winnerUid) {
   if (!winnerUid) return [];
-  return splitVictoryPoints(winningMembers(winnerUid), winnerUid);
+  return composeVictoryAwards(winningMembers(winnerUid), winnerUid, isWinningVassal);
 }
 
 function leaderboardPayload() {

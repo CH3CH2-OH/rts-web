@@ -3,7 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { presetError } from '../matchmakingTable.js';
-import { normalizeRankRules, normalizeRankRewardSchemes, setRankPromotion } from '../rankTable.js';
+import { normalizeRankRewardSchemes, normalizeRankSettingSchemes, setRankPromotion } from '../rankTable.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -458,10 +458,15 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (method === 'PUT' && p === '/queue-size') {
-      const body = await readJsonBody(req, 16 * 1024);
+      const body = await readJsonBody(req, 64 * 1024);
       const ranked = body && body.mode === 'ranked';
-      const count = Math.min(12, Math.max(1, Math.round(Number(body && body.count) || 12)));
       const current = getMatchSettings();
+      const pack = ranked && Array.isArray(body && body.schemes)
+        ? normalizeRankSettingSchemes({ activeId: body.activeId, schemes: body.schemes }, current.rankedPlayerCount)
+        : null;
+      const count = pack
+        ? pack.playerCount
+        : Math.min(12, Math.max(1, Math.round(Number(body && body.count) || 12)));
       const ruleId = ranked ? current.rankedRuleId : current.matchRuleId;
       const summary = ruleId && typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(ruleId) : null;
       if (summary && summary.levelOneCities < count) {
@@ -472,14 +477,10 @@ async function handleAdminApi(req, res, url) {
         matchPlayerCount: ranked ? current.matchPlayerCount : count,
         rankedPlayerCount: ranked ? count : current.rankedPlayerCount,
       };
-      if (ranked && Array.isArray(body.ladder)) {
-        next.rankRules = normalizeRankRules({
-          tiers: body.ladder,
-          protectThrough: body.protectThrough,
-          victory: body.victory,
-        });
-        next.rankLadder = next.rankRules.tiers;
-        setRankPromotion(next.rankRules);
+      if (pack) {
+        next.rankRules = pack;
+        next.rankLadder = pack.tiers;
+        setRankPromotion(pack);
       }
       saveMatchSettings(next);
       console.log(`[后台] ${ranked ? '排位' : '匹配'}开房人数改为 ${count}`);

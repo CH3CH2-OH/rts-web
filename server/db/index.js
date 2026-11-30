@@ -15,7 +15,7 @@ import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { normalizeRankRules } from '../rankTable.js';
+import { normalizeRankSettingSchemes } from '../rankTable.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -292,6 +292,18 @@ db.exec(`
     db.exec(`ALTER TABLE users ADD COLUMN premium INTEGER NOT NULL DEFAULT 0`);
     console.log('[存储] users 表已补 premium 列');
   }
+  if (!columns.includes('star_disks')) {
+    db.exec(`ALTER TABLE users ADD COLUMN star_disks INTEGER NOT NULL DEFAULT 0`);
+    console.log('[存储] users 表已补 star_disks 列');
+  }
+}
+
+{
+  const columns = db.prepare('PRAGMA table_info(player_general_pity)').all().map((c) => c.name);
+  if (!columns.includes('pity_star4')) {
+    db.exec('ALTER TABLE player_general_pity ADD COLUMN pity_star4 INTEGER NOT NULL DEFAULT 0');
+    console.log('[存储] player_general_pity 表已补 pity_star4 列');
+  }
 }
 
 // 兼容旧库：users 表补上 avatar 列（注册时上传的方形头像，data URL）
@@ -401,6 +413,7 @@ export function loadAccounts() {
       lastSeen: Number(row.last_seen) || 0,
       lastIp: row.last_ip || '',
       premium: Number(row.premium) || 0,
+      starDisks: Number(row.star_disks) || 0,
       avatar: row.avatar || '',
     };
   }
@@ -424,8 +437,8 @@ export function saveAccounts(accounts) {
     db.exec('DELETE FROM tokens');
 
     const insertUser = db.prepare(`
-      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, avatar)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -439,6 +452,7 @@ export function saveAccounts(accounts) {
         Number(user.lastSeen) || 0,
         String(user.lastIp || ''),
         Math.max(0, Number(user.premium) || 0),
+        Math.max(0, Math.round(Number(user.starDisks) || 0)),
         String(user.avatar || ''),
       );
     }
@@ -1477,17 +1491,18 @@ export function getMatchSettings() {
     FROM match_settings WHERE id = 1
   `).get();
   let rewards = {};
-  let rankRules = normalizeRankRules([]);
+  let storedLadder = [];
   try {
     rewards = JSON.parse((row && row.rewards) || '{}') || {};
   } catch {
     rewards = {};
   }
   try {
-    rankRules = normalizeRankRules(JSON.parse((row && row.rank_ladder) || '[]'));
+    storedLadder = JSON.parse((row && row.rank_ladder) || '[]');
   } catch {
-    rankRules = normalizeRankRules([]);
+    storedLadder = [];
   }
+  const rankRules = normalizeRankSettingSchemes(storedLadder, queuePlayerCount(row && row.ranked_player_count));
   const rankLadder = rankRules.tiers;
   return {
     matchDraftId: row ? String(row.match_draft_id || '') : '',
@@ -1497,7 +1512,7 @@ export function getMatchSettings() {
     matchLordSeconds: lordSelectSeconds(row && row.match_lord_seconds),
     rankedLordSeconds: lordSelectSeconds(row && row.ranked_lord_seconds),
     matchPlayerCount: queuePlayerCount(row && row.match_player_count),
-    rankedPlayerCount: queuePlayerCount(row && row.ranked_player_count),
+    rankedPlayerCount: rankRules.playerCount,
     rankLadder,
     rankRules,
     rewards,
@@ -1513,6 +1528,12 @@ function lordSelectSeconds(value) {
 export function saveMatchSettings(settings) {
   const current = settings || {};
   const previous = getMatchSettings();
+  const rankPack = normalizeRankSettingSchemes(
+    current.rankRules != null
+      ? current.rankRules
+      : (current.rankLadder != null ? current.rankLadder : previous.rankRules),
+    current.rankedPlayerCount != null ? current.rankedPlayerCount : previous.rankedPlayerCount,
+  );
   db.prepare(`
     INSERT INTO match_settings (
       id, match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id,
@@ -1540,8 +1561,8 @@ export function saveMatchSettings(settings) {
     lordSelectSeconds(current.matchLordSeconds != null ? current.matchLordSeconds : previous.matchLordSeconds),
     lordSelectSeconds(current.rankedLordSeconds != null ? current.rankedLordSeconds : previous.rankedLordSeconds),
     queuePlayerCount(current.matchPlayerCount != null ? current.matchPlayerCount : previous.matchPlayerCount),
-    queuePlayerCount(current.rankedPlayerCount != null ? current.rankedPlayerCount : previous.rankedPlayerCount),
-    JSON.stringify(normalizeRankRules(current.rankRules != null ? current.rankRules : (current.rankLadder != null ? current.rankLadder : previous.rankRules))),
+    rankPack.playerCount,
+    JSON.stringify(rankPack),
   );
 }
 
@@ -1569,21 +1590,22 @@ export function listRankBoard() {
 
 export function loadGeneralRecord(uid) {
   const id = Number(uid);
-  const pityRow = db.prepare('SELECT pity FROM player_general_pity WHERE uid = ?').get(id);
+  const pityRow = db.prepare('SELECT pity, pity_star4 FROM player_general_pity WHERE uid = ?').get(id);
   const owned = db.prepare('SELECT general_id, active FROM player_generals WHERE uid = ? ORDER BY general_id').all(id);
   const tokens = db.prepare('SELECT general_id, count FROM player_tokens WHERE uid = ? AND count > 0 ORDER BY general_id').all(id);
   return {
     pity: Math.max(0, Number(pityRow && pityRow.pity) || 0),
+    pityStar4: Math.max(0, Number(pityRow && pityRow.pity_star4) || 0),
     owned: owned.map((row) => ({ id: row.general_id, active: Number(row.active) === 1 })),
     tokens: tokens.map((row) => ({ id: row.general_id, count: Math.max(0, Number(row.count) || 0) })),
   };
 }
 
-export function saveGeneralDraw(uid, { pity, newIds, tokenAdds, activeId }) {
+export function saveGeneralDraw(uid, { pity, pityStar4, newIds, tokenAdds, activeId }) {
   const id = Number(uid);
   const upsertPity = db.prepare(`
-    INSERT INTO player_general_pity (uid, pity) VALUES (?, ?)
-    ON CONFLICT(uid) DO UPDATE SET pity = excluded.pity
+    INSERT INTO player_general_pity (uid, pity, pity_star4) VALUES (?, ?, ?)
+    ON CONFLICT(uid) DO UPDATE SET pity = excluded.pity, pity_star4 = excluded.pity_star4
   `);
   const insertGeneral = db.prepare('INSERT OR IGNORE INTO player_generals (uid, general_id, active) VALUES (?, ?, 0)');
   const addToken = db.prepare(`
@@ -1593,7 +1615,7 @@ export function saveGeneralDraw(uid, { pity, newIds, tokenAdds, activeId }) {
   const clearActive = db.prepare('UPDATE player_generals SET active = 0 WHERE uid = ?');
   const markActive = db.prepare('UPDATE player_generals SET active = 1 WHERE uid = ? AND general_id = ?');
   tx(() => {
-    upsertPity.run(id, Math.max(0, Number(pity) || 0));
+    upsertPity.run(id, Math.max(0, Number(pity) || 0), Math.max(0, Number(pityStar4) || 0));
     for (const generalId of newIds || []) insertGeneral.run(id, generalId);
     for (const row of tokenAdds || []) addToken.run(id, row.id, Math.max(1, Number(row.count) || 1));
     if (activeId) {

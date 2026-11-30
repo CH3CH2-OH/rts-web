@@ -198,6 +198,16 @@ export function handleHttp(req, res, url) {
         return;
       }
       let premium = null;
+      let starDisks = null;
+      if (decision.rewardType === 'disk' && typeof api.findUserByUid === 'function') {
+        const hit = api.findUserByUid(acc.uid);
+        if (hit) {
+          const owned = typeof api.starDisksOfUser === 'function' ? api.starDisksOfUser(hit.user) : 0;
+          hit.user.starDisks = owned + decision.amount;
+          if (typeof api.saveAccounts === 'function') api.saveAccounts();
+          starDisks = hit.user.starDisks;
+        }
+      }
       if (decision.rewardType === 'premium' && typeof api.findUserByUid === 'function') {
         const hit = api.findUserByUid(acc.uid);
         if (hit) {
@@ -213,7 +223,7 @@ export function handleHttp(req, res, url) {
       if (decision.rewardType === 'avatar' || decision.rewardType === 'frame' || decision.rewardType === 'skin') {
         grantCosmetic(acc.uid, decision.rewardType, decision.targetId || decision.targetName, decision.targetName, decision.amount);
       }
-      sendJson(res, 200, { ok: true, tickets, rewardType: decision.rewardType || 'ticket', amount: decision.amount || decision.tickets, premium });
+      sendJson(res, 200, { ok: true, tickets, rewardType: decision.rewardType || 'ticket', amount: decision.amount || decision.tickets, premium, starDisks });
     }).catch(() => {
       sendJson(res, 400, { ok: false, error: '还没达到' });
     });

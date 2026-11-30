@@ -402,7 +402,40 @@ export const wsHandlers = {
   recharge: onRecharge,
   buy: onBuy,
 };
-export const httpClaims = [];
-export function handleHttp(_req, _res, _url) {
-  return false;
+const PREMIUM_PACKS = new Set([60, 300, 680, 1280]);
+
+export const httpClaims = [
+  { method: 'POST', pathname: '/api/recharge' },
+];
+
+export function handleHttp(req, res, url) {
+  if (url.pathname !== '/api/recharge' || req.method !== 'POST') return false;
+  readJsonBody(req, 64 * 1024)
+    .then((body) => {
+      const acc = api.findAccount(body && body.token);
+      if (!acc) {
+        sendJson(res, 401, { ok: false, error: '账号无效或不存在，请重新登录' });
+        return;
+      }
+      const amount = Math.round(Number(body && body.amount));
+      if (!PREMIUM_PACKS.has(amount)) {
+        sendJson(res, 400, { ok: false, error: '没有这个氪金商品' });
+        return;
+      }
+      const hit = api.findUserByUid(acc.uid);
+      const order = createRechargeOrder({
+        id: `R-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
+        uid: acc.uid,
+        usernameKey: hit ? hit.key : '',
+        playerId: acc.id,
+        playerName: acc.name,
+        amount,
+        createdAt: Date.now(),
+      });
+      sendJson(res, 200, { ok: true, order });
+    })
+    .catch(() => {
+      sendJson(res, 400, { ok: false, error: '请求无效' });
+    });
+  return true;
 }

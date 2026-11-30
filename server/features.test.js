@@ -272,6 +272,8 @@ test('创建规则的匹配标签页和地图、资源、条件并列', () => {
   assert.match(html, /段位奖励/);
   assert.match(html, /id="rankRewardTabs"/);
   assert.match(html, /id="rankPromotionList"/);
+  assert.match(html, /id="rankSettingList"/);
+  assert.match(html, /id="addRankSettingBtn"/);
   assert.doesNotMatch(html, /id="view-rankRewards"/);
   assert.match(admin, /增加\$\{name\}奖励/);
   assert.doesNotMatch(ruleEdit, /id="matchDraftSelect"/);
@@ -292,4 +294,68 @@ test('创建规则的匹配标签页和地图、资源、条件并列', () => {
   assert.match(server, /\/queue-size/);
   assert.match(matchmaking, /settings\.matchRuleId/);
   assert.match(matchmaking, /api\.matchRuleSummary/);
+});
+
+test('ranked room keeps the chosen lord when refreshing an online profile', async () => {
+  const { api, gate, rooms, inRoom } = await import('./runtime.js');
+  const resources = await import('./features/resources.js');
+  const roomState = {
+    players: new Map(),
+    roundProfiles: new Map(),
+    cityAssignments: new Map(),
+    cityOwners: new Map(),
+    roundHonor: new Map(),
+    roundResources: new Map(),
+    roundLeft: new Set(),
+    roundDeprived: new Set(),
+    vassalInfo: new Map(),
+  };
+  const room = { id: 'room-lord-test', origin: 'ranked', state: roomState };
+  const previousFallback = gate.fallbackState;
+  const stubNames = [
+    'playerCity', 'designatedMainCityId', 'mapCities', 'ensureRoundResources',
+    'effectiveFactionBadgeOf', 'factionRootNameOf', 'playerTraitsOf', 'lordPublicOf',
+    'premiumOfUid', 'capitalMovePublic', 'ownedCityIdsOf', 'roomBuildings', 'buildingsOf',
+    'traitPointPercent',
+  ];
+  const stubs = Object.fromEntries(stubNames.map((name) => [name, api[name]]));
+  api.playerCity = () => null;
+  api.designatedMainCityId = () => '';
+  api.mapCities = () => [];
+  api.ensureRoundResources = () => ({ money: 0, food: 0, troops: 0, honor: 0 });
+  api.effectiveFactionBadgeOf = (uid) => {
+    api.roundProfileOf(uid);
+    return { glyph: '', color: '', key: '' };
+  };
+  api.factionRootNameOf = () => '';
+  api.playerTraitsOf = () => ({ politics: 1, commerce: 1, military: 1 });
+  api.lordPublicOf = (id) => (Number(id) ? { id: Number(id), name: '枣祗' } : null);
+  api.premiumOfUid = () => 0;
+  api.capitalMovePublic = () => null;
+  api.ownedCityIdsOf = () => [];
+  api.roomBuildings = () => [];
+  api.buildingsOf = () => [];
+  api.traitPointPercent = () => 0;
+  rooms.set(room.id, room);
+  try {
+    const player = {
+      uid: 62, id: 'p62', name: '那骐铄', seat: 1, lordId: 1, color: '', avatar: '', cityIds: [],
+    };
+    inRoom(room, () => {
+      roomState.players.set(player.uid, player);
+      roomState.roundProfiles.set(player.uid, {
+        uid: player.uid, id: player.id, name: player.name, seat: 1, lordId: 1,
+      });
+      const row = api.playerInfoRow(player);
+      assert.equal(row.lord && row.lord.name, '枣祗');
+      assert.equal(roomState.roundProfiles.get(player.uid).lordId, 1);
+    });
+  } finally {
+    rooms.delete(room.id);
+    gate.fallbackState = previousFallback;
+    for (const [name, value] of Object.entries(stubs)) {
+      if (value === undefined) delete api[name];
+      else api[name] = value;
+    }
+  }
 });

@@ -1365,6 +1365,7 @@ function lobbyPayload(p) {
     startManual: !!currentRoom()?.startManual,
     roomCode: roomCodeOf(currentRoom()),
     origin: currentRoom()?.origin || '',
+    matchLordRemainMs: matchLordRemainMs(currentRoom()),
     roomSettings: {
       capacity: cfg().capacity,
       mode: roomMode(),
@@ -1632,7 +1633,7 @@ function beginGame() {
       seat: p.seat,
       color: p.color || '',
       avatar: p.avatar || '',
-      lordId: Number(p.lordId) || (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0),
+      lordId: Number(p.lordId) || (isMatchOrigin(currentRoom()) ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0)),
       cityId: api.playerCity(p)?.id || state.cityAssignments.get(p.uid) || '',
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',
       cityIds: api.playerCities(p).map((city) => city.id),
@@ -3572,10 +3573,43 @@ function clearMatchFlow(room) {
   room.matchStartTimer = null;
 }
 
+function matchLordSecondsOf(room) {
+  const settings = getMatchSettings();
+  return room && room.origin === 'ranked' ? settings.rankedLordSeconds : settings.matchLordSeconds;
+}
+
+function matchLordRemainMs(room) {
+  if (!isMatchOrigin(room) || state.phase !== 'lobby' || room.matchFlowPhase === 'started') return 0;
+  const until = Number(room.matchLordUntil) || 0;
+  return Math.max(0, until - Date.now());
+}
+
 function scheduleMatchFlow(room) {
   clearMatchFlow(room);
   room.matchFlowPhase = 'seats';
   room.matchFlowAt = Date.now();
+  const seconds = matchLordSecondsOf(room);
+  room.matchLordUntil = Date.now() + seconds * 1000;
+  room.matchLordTimer = setTimeout(() => finishMatchLordWait(room), seconds * 1000);
+}
+
+function finishMatchLordWait(room) {
+  if (!room || !rooms.has(room.id)) return;
+  inRoom(room, () => {
+    if (state.phase !== 'lobby' || room.matchFlowPhase === 'started' || room.matchFlowPhase === 'starting') return;
+    const roster = Array.isArray(room.matchRoster) ? room.matchRoster : [];
+    for (const item of roster) {
+      const player = state.players.get(Number(item.uid));
+      if (!player || player.role !== 'player') continue;
+      if (!chosenLordId(player)) {
+        const lordId = typeof api.randomOwnedLordId === 'function' ? api.randomOwnedLordId(player.uid) : 0;
+        if (lordId && typeof api.assignLordPick === 'function') api.assignLordPick(player.uid, lordId);
+        else if (lordId) player.lordId = lordId;
+      }
+      if (chosenLordId(player)) player.ready = true;
+    }
+    forceMatchPreload(room, { requireSocket: false });
+  });
 }
 
 function tryMatchEarlyStart() {
@@ -3592,21 +3626,25 @@ function tryMatchEarlyStart() {
   return true;
 }
 
-function forceMatchPreload(room) {
+function forceMatchPreload(room, options = {}) {
   if (!isMatchOrigin(room) || !rooms.has(room.id) || state.phase !== 'lobby') return;
-  if (room.matchFlowPhase === 'started') return;
+  if (room.matchFlowPhase === 'started' || room.matchFlowPhase === 'starting') return;
+  const requireSocket = options.requireSocket !== false;
   const roster = Array.isArray(room.matchRoster) ? room.matchRoster : [];
   const ready = roster.length > 0 && roster.every((item) => {
     const player = state.players.get(Number(item.uid));
-    return player && player.role === 'player' && socketOpen(player.ws) && player.ready && chosenLordId(player);
+    if (!player || player.role !== 'player') return false;
+    if (requireSocket && !socketOpen(player.ws)) return false;
+    return player.ready && chosenLordId(player);
   });
   if (!ready) return;
-  room.matchFlowPhase = 'started';
+  room.matchFlowPhase = 'starting';
   clearMatchFlow(room);
   clearMatchJoinTimer(room);
   assignPlayerColors();
   api.assignCities();
   beginGame();
+  room.matchFlowPhase = 'started';
 }
 
 function dissolveMatchRoom(room, text) {
@@ -3891,9 +3929,12 @@ Object.assign(api, {
 /* END API */
 
 const roomInvites = new Map();
+const roomInviteTimers = new Map();
 const roomInviteCooldown = new Map();
 const ROOM_INVITE_COOLDOWN_MS = 30000;
+const ROOM_INVITE_WAIT_MS = 30000;
 const roomInviteSeats = new Map();
+let roomInviteSeq = 1;
 
 function inviteSeatKey(roomId, uid) {
   return `${roomId}:${Number(uid)}`;
@@ -3939,6 +3980,65 @@ function playerSeatedInRoom(room, uid) {
   });
 }
 
+function roomInviteRows(uid) {
+  const list = roomInvites.get(Number(uid));
+  return Array.isArray(list) ? list : [];
+}
+
+function saveRoomInvites(uid, list) {
+  if (list.length) roomInvites.set(Number(uid), list);
+  else roomInvites.delete(Number(uid));
+}
+
+function clearRoomInviteTimer(id) {
+  const timer = roomInviteTimers.get(id);
+  if (timer) clearTimeout(timer);
+  roomInviteTimers.delete(id);
+}
+
+function takeRoomInvite(uid, inviteId) {
+  const list = roomInviteRows(uid);
+  const wanted = inviteId ? String(inviteId) : '';
+  const index = wanted ? list.findIndex((item) => item.id === wanted) : list.length - 1;
+  if (index < 0) return null;
+  const [pending] = list.splice(index, 1);
+  saveRoomInvites(uid, list);
+  clearRoomInviteTimer(pending.id);
+  return pending;
+}
+
+function roomInviteName(uid) {
+  if (typeof api.accountBrief === 'function') {
+    const account = api.accountBrief(uid);
+    if (account && account.name) return account.name;
+  }
+  return '好友';
+}
+
+function notifyRoomInviteClosed(pending, targetUid, text, options = {}) {
+  const cooldown = !!options.cooldown;
+  const declined = options.declined !== false;
+  if (cooldown && pending.fromUid) {
+    roomInviteCooldown.set(roomInviteCooldownKey(pending.fromUid, targetUid), Date.now() + ROOM_INVITE_COOLDOWN_MS);
+  }
+  deliverToUid(pending.fromUid, {
+    t: 'room-invite-result',
+    ok: false,
+    declined,
+    targetUid: Number(targetUid),
+    cooldownMs: cooldown ? ROOM_INVITE_COOLDOWN_MS : 0,
+    text,
+  });
+  const room = rooms.get(pending.roomId);
+  if (room) inRoom(room, () => broadcastLobby());
+}
+
+function expireRoomInvite(targetUid, inviteId) {
+  const pending = takeRoomInvite(targetUid, inviteId);
+  if (!pending) return;
+  notifyRoomInviteClosed(pending, targetUid, `${roomInviteName(targetUid)}没有回应房间邀请`, { cooldown: true });
+}
+
 function replyRoomInvite(p, payload) {
   send(p.ws, { t: 'room-invite-result', ...payload });
 }
@@ -3961,11 +4061,13 @@ function onRoomInvite(p, msg) {
   }
   const blocked = inviteeBlock(target) || (typeof api.partyInviteBlock === 'function' ? api.partyInviteBlock(target) : '');
   if (blocked) return fail(blocked);
-  if (roomInvites.has(target)) return fail('对方正在处理别的邀请');
   const cap = cfg().capacity;
   const requested = Math.round(Number(msg && msg.seat)) || 0;
   const seat = requested >= 1 && requested <= cap ? requested : 0;
+  const previous = roomInviteRows(target).filter((item) => item.fromUid === Number(p.uid));
+  const kept = roomInviteRows(target).filter((item) => item.fromUid !== Number(p.uid));
   const invite = {
+    id: `r${roomInviteSeq++}`,
     roomId: room.id,
     seat,
     targetName: String((msg && msg.targetName) || '').slice(0, 24),
@@ -3973,10 +4075,14 @@ function onRoomInvite(p, msg) {
     fromName: p.name || '好友',
     roomName: room.name || '',
     modeName: roomModeName(room.mode),
+    until: Date.now() + ROOM_INVITE_WAIT_MS,
   };
   const sent = deliverToUid(target, { t: 'room-invite', ...invite });
   if (!sent) return fail('对方不在线');
-  roomInvites.set(target, invite);
+  for (const item of previous) clearRoomInviteTimer(item.id);
+  kept.push(invite);
+  roomInvites.set(target, kept);
+  roomInviteTimers.set(invite.id, setTimeout(() => expireRoomInvite(target, invite.id), ROOM_INVITE_WAIT_MS));
   broadcastLobby();
   replyRoomInvite(p, { ok: true, targetUid: target, text: '邀请已送出' });
 }
@@ -4023,34 +4129,27 @@ function assignInviteSeat(room, preferred) {
 function pendingInvitesPayload() {
   const room = currentRoom();
   if (!room) return [];
-  const list = [];
-  for (const inv of roomInvites.values()) {
-    if (!inv || inv.roomId !== room.id || !inv.seat) continue;
-    list.push({ seat: inv.seat, name: inv.targetName || '好友' });
+  const rows = [];
+  for (const list of roomInvites.values()) {
+    for (const inv of Array.isArray(list) ? list : []) {
+      if (!inv || inv.roomId !== room.id || !inv.seat) continue;
+      rows.push({ seat: inv.seat, name: inv.targetName || '好友' });
+    }
   }
-  return list;
+  return rows;
 }
 
 function onRoomInviteAnswer(p, msg) {
-  const pending = roomInvites.get(Number(p.uid));
-  roomInvites.delete(Number(p.uid));
-  if (!pending) return send(p.ws, { t: 'toast', text: '这个邀请已经失效' });
+  const pending = takeRoomInvite(p.uid, msg && msg.inviteId);
+  if (!pending) {
+    if (msg && msg.accept) send(p.ws, { t: 'toast', text: '这个邀请已经失效' });
+    return;
+  }
   if (!msg || !msg.accept) {
     const busy = inviteBusyText(msg && msg.busy);
-    const text = busy || `${p.name || '好友'}拒绝了房间邀请`;
-    if (!busy && pending.fromUid) {
-      roomInviteCooldown.set(roomInviteCooldownKey(pending.fromUid, p.uid), Date.now() + ROOM_INVITE_COOLDOWN_MS);
-    }
-    deliverToUid(pending.fromUid, {
-      t: 'room-invite-result',
-      ok: false,
-      declined: !busy,
-      targetUid: Number(p.uid),
-      cooldownMs: busy ? 0 : ROOM_INVITE_COOLDOWN_MS,
-      text,
-    });
-    const declined = rooms.get(pending.roomId);
-    if (declined) inRoom(declined, () => broadcastLobby());
+    const timedOut = !!(msg && msg.timeout);
+    const text = busy || (timedOut ? `${p.name || '好友'}没有回应房间邀请` : `${p.name || '好友'}拒绝了房间邀请`);
+    notifyRoomInviteClosed(pending, p.uid, text, { cooldown: !busy, declined: !busy });
     return;
   }
   const room = rooms.get(pending.roomId);

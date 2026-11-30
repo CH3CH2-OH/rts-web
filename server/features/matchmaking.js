@@ -41,6 +41,8 @@ export function createMatchmaker(deps) {
   const parties = new Map();
   const memberParty = new Map();
   const invites = new Map();
+  let inviteSeq = 1;
+  const INVITE_MS = 30000;
   const seen = new Map();
   const found = new Map();
   const errors = new Map();
@@ -91,6 +93,7 @@ export function createMatchmaker(deps) {
           memberParty.delete(member.uid);
           errors.set(member.uid, '队伍已解散');
         }
+        dropPartyInvites(party.id);
         parties.delete(party.id);
       }
     }
@@ -216,16 +219,61 @@ export function createMatchmaker(deps) {
     return -1;
   }
 
+  function pendingList(uid) {
+    const list = invites.get(Number(uid));
+    return Array.isArray(list) ? list : [];
+  }
+
+  function savePending(uid, list) {
+    if (list.length) invites.set(Number(uid), list);
+    else invites.delete(Number(uid));
+  }
+
+  function dropPartyInvites(partyId) {
+    for (const [uid, list] of [...invites]) {
+      savePending(uid, (Array.isArray(list) ? list : []).filter((inv) => inv.partyId !== partyId));
+    }
+  }
+
+  function expireInvites() {
+    const now = deps.now();
+    for (const [uid, list] of [...invites]) {
+      const keep = [];
+      for (const inv of Array.isArray(list) ? list : []) {
+        if (inv.until && inv.until <= now) {
+          const account = deps.account(Number(uid));
+          const name = account && account.name ? account.name : '对方';
+          if (inv.fromUid) toasts.set(inv.fromUid, `${name}没有回应邀请`);
+        } else keep.push(inv);
+      }
+      savePending(uid, keep);
+    }
+  }
+
+  function publicInvite(inv) {
+    return {
+      id: inv.id,
+      partyId: inv.partyId,
+      seat: inv.seat,
+      fromUid: inv.fromUid,
+      fromName: inv.fromName,
+      mode: inv.mode,
+      until: inv.until,
+    };
+  }
+
   function pendingSeats(party) {
     const list = [];
-    for (const [target, inv] of invites) {
-      if (!inv || inv.partyId !== party.id) continue;
-      const account = deps.account(target);
-      list.push({
-        seat: Number(inv.seat) || 0,
-        uid: Number(target),
-        name: account && account.name ? account.name : '好友',
-      });
+    for (const [target, rows] of invites) {
+      for (const inv of Array.isArray(rows) ? rows : []) {
+        if (!inv || inv.partyId !== party.id) continue;
+        const account = deps.account(target);
+        list.push({
+          seat: Number(inv.seat) || 0,
+          uid: Number(target),
+          name: account && account.name ? account.name : '好友',
+        });
+      }
     }
     return list;
   }
@@ -250,7 +298,8 @@ export function createMatchmaker(deps) {
       leader: !!(party && party.leaderUid === uid),
       members: party ? partyMembers(party, uid) : [],
       pending: party ? pendingSeats(party) : [],
-      invite: invites.get(uid) || null,
+      invites: pendingList(uid).map(publicInvite),
+      invite: pendingList(uid).length ? publicInvite(pendingList(uid).at(-1)) : null,
       found: activeFound,
       error,
       toast,
@@ -260,6 +309,7 @@ export function createMatchmaker(deps) {
   function state(uid, mode, enter = false) {
     const id = Number(uid);
     seen.set(id, deps.now());
+    expireInvites();
     maintenance();
     if (enter) ensureParty(id, mode);
     packQueues();
@@ -271,13 +321,6 @@ export function createMatchmaker(deps) {
     const party = ensureParty(id, partyOf(id) ? partyOf(id).mode : 'match');
     if (!party || party.leaderUid !== Number(uid)) return { ok: false, error: '只有队长可以开始' };
     if (party.members.some((member) => !fresh(member.uid))) return { ok: false, error: '有人不在游戏大厅' };
-    const missingLord = party.members.filter((member) => {
-      const account = deps.account(member.uid);
-      return !account || !Number(account.lordId);
-    });
-    if (missingLord.length) {
-      return { ok: false, error: `${missingLord.map((member) => member.name).join('、')}还没有选择主公，不能开始` };
-    }
     const need = queueNeed(party.mode);
     if (party.members.length > need) return { ok: false, error: `开房人数是 ${need}，队伍人太多` };
     const problem = presetError(party.mode, deps.preset(party.mode), need);
@@ -319,36 +362,47 @@ export function createMatchmaker(deps) {
     if (!fresh(target)) return { ok: false, error: '对方不在游戏大厅' };
     if (deps.inRoom(target)) return { ok: false, error: '对方已经在房间里' };
     if (memberParty.has(target)) return { ok: false, error: '对方已经在队伍里' };
-    if (invites.has(target)) return { ok: false, error: '对方正在处理别的邀请' };
-    invites.set(target, {
+    expireInvites();
+    const next = pendingList(target).filter((inv) => inv.fromUid !== Number(uid));
+    next.push({
+      id: `i${inviteSeq++}`,
       partyId: party.id,
       seat: wanted,
       fromUid: Number(uid),
       fromName: (party.members.find((member) => member.uid === party.leaderUid) || {}).name || '',
       mode: party.mode === 'ranked' ? 'ranked' : 'match',
+      until: deps.now() + INVITE_MS,
     });
+    invites.set(target, next);
     return { ok: true };
   }
 
-  function answer(uid, accept, busyText) {
+  function answer(uid, accept, busyText, inviteId, timeout) {
     const id = Number(uid);
-    const pending = invites.get(id);
+    expireInvites();
+    const list = pendingList(id);
+    const wanted = inviteId ? String(inviteId) : '';
+    const index = wanted ? list.findIndex((inv) => inv.id === wanted) : list.length - 1;
+    const pending = index >= 0 ? list[index] : null;
+    if (!pending) {
+      if (!accept) return { ok: true };
+      return { ok: false, error: '这个邀请已经失效' };
+    }
+    list.splice(index, 1);
+    savePending(id, list);
     if (!accept) {
-      if (pending && pending.fromUid) {
-        const busy = inviteBusyText(busyText);
+      if (pending.fromUid) {
+        const busy = timeout ? '' : inviteBusyText(busyText);
         if (busy) toasts.set(pending.fromUid, busy);
         else {
           const account = deps.account(id);
           const name = account && account.name ? account.name : '对方';
-          toasts.set(pending.fromUid, `${name}拒绝了邀请`);
+          toasts.set(pending.fromUid, timeout ? `${name}没有回应邀请` : `${name}拒绝了邀请`);
         }
       }
-      invites.delete(id);
       return { ok: true };
     }
-    if (!pending) return { ok: false, error: '队伍已解散' };
     const party = parties.get(pending.partyId);
-    invites.delete(id);
     if (!party) return { ok: false, error: '队伍已解散' };
     if (party.members.length >= partyCap()) return { ok: false, error: '队伍已满' };
     if (party.queued) return { ok: false, error: '队伍已经开始匹配' };
@@ -378,6 +432,7 @@ export function createMatchmaker(deps) {
         memberParty.delete(member.uid);
         if (member.uid !== id) errors.set(member.uid, '队伍已解散');
       }
+      dropPartyInvites(party.id);
       parties.delete(party.id);
     } else {
       party.members = party.members.filter((member) => member.uid !== id);
@@ -445,13 +500,15 @@ export function createMatchmaker(deps) {
   }
 
   function candidates(uid) {
+    expireInvites();
     const party = partyOf(uid);
     if (!party || party.leaderUid !== Number(uid) || party.queued) return [];
     const list = [];
     for (const [target, at] of seen) {
       if (target === Number(uid) || deps.now() - at > HALL_MS) continue;
       if (partyInviteBlock(target) || (typeof deps.inviteBlock === 'function' && deps.inviteBlock(target))) continue;
-      if (deps.inRoom(target) || memberParty.has(target) || invites.has(target)) continue;
+      if (deps.inRoom(target) || memberParty.has(target)) continue;
+      if (pendingList(target).some((inv) => inv.partyId === party.id)) continue;
       const account = deps.account(target);
       if (!account) continue;
       list.push({ uid: target, name: account.name });
@@ -484,6 +541,7 @@ export function createMatchmaker(deps) {
     found.delete(id);
     if (!party.members.length) {
       removeFromQueue(party);
+      dropPartyInvites(party.id);
       parties.delete(party.id);
       return true;
     }
@@ -549,7 +607,9 @@ export function handleHttp(req, res, url) {
       return;
     }
     if (url.pathname === '/api/match/invite') sendJson(res, 200, maker.invite(acc.uid, body.targetUid, body.seat));
-    else if (url.pathname === '/api/match/answer') sendJson(res, 200, maker.answer(acc.uid, body.accept === true, body.busy));
+    else if (url.pathname === '/api/match/answer') {
+      sendJson(res, 200, maker.answer(acc.uid, body.accept === true, body.busy, body.inviteId, body.timeout === true));
+    }
     else if (url.pathname === '/api/match/leave') sendJson(res, 200, maker.leave(acc.uid));
     else if (url.pathname === '/api/match/start') sendJson(res, 200, maker.start(acc.uid));
     else if (url.pathname === '/api/match/cancel') sendJson(res, 200, maker.cancel(acc.uid));

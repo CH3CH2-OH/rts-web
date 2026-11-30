@@ -9,6 +9,7 @@ import { avatarElement } from './avatar.js';
 import { createPartyEmptySeat, createPartySeat } from './seatCard.js';
 import { lobby, me } from './state.js';
 import { bindPartyInviteBusy, incomingInviteBlock } from './inviteGuard.js';
+import { dismissInviteKey, dropInvite, holdInvite, inviteKeys, releaseInvite, shelveInvitePrefix, unshelveInvitePrefix } from './inviteStack.js';
 
 function el(id) {
   return document.getElementById(id);
@@ -22,9 +23,7 @@ let timer = null;
 let partyView = null;
 let partyInviteSeat = 0;
 let friendsOpen = false;
-let inviteKey = '';
-let dismissedInviteKey = '';
-let inviteBusy = false;
+let matchStateGen = 0;
 const inviteCooldown = new Map();
 const matchInvitePending = new Set();
 const INVITE_COOLDOWN_MS = 30000;
@@ -208,8 +207,8 @@ function rewardAmountOf(row) {
   return Number(row.tickets) || 0;
 }
 
-const REWARD_MARKS = { ticket: '券', premium: '氪', general: '主', token: '信', avatar: '像', frame: '框', skin: '肤' };
-const REWARD_KINDS = { ticket: '张', premium: '氪金', general: '名', token: '个', avatar: '个', frame: '个', skin: '个' };
+const REWARD_MARKS = { ticket: '券', disk: '盘', premium: '氪', general: '主', token: '信', avatar: '像', frame: '框', skin: '肤' };
+const REWARD_KINDS = { ticket: '张', disk: '个', premium: '氪金', general: '名', token: '个', avatar: '个', frame: '个', skin: '个' };
 
 function paintRankedHall(data) {
   const tierName = rankTitle(data.tierName || '庶民');
@@ -244,8 +243,14 @@ function paintRankedHall(data) {
   const rowBox = el('rankedRewardRow');
   if (!rowBox) return;
   const rewards = Array.isArray(data.rewards) ? data.rewards : [];
-  const tierIndex = Math.max(0, RANK_NAMES.indexOf(tierName));
-  const cards = rewards.filter((row) => rewardTierOf(row) === tierIndex && rewardAmountOf(row) > 0);
+  const cards = rewards
+    .filter((row) => rewardAmountOf(row) > 0)
+    .sort((a, b) => {
+      const tier = rewardTierOf(a) - rewardTierOf(b);
+      if (tier) return tier;
+      return rewardStarsOf(a) - rewardStarsOf(b);
+    });
+  const scrollLeft = rowBox.scrollLeft;
   rowBox.replaceChildren();
   for (const row of cards) {
     const card = document.createElement('article');
@@ -276,6 +281,7 @@ function paintRankedHall(data) {
     card.append(name, mark, button);
     rowBox.append(card);
   }
+  rowBox.scrollLeft = scrollLeft;
 }
 
 async function loadRanked() {
@@ -412,8 +418,11 @@ function openRankedHall() {
   syncChatZone();
   loadRanked();
   // 只在排位大厅看榜时也登记在线，队伍和房间才能邀请到这里的玩家。
+  const gen = ++matchStateGen;
   readJson(`/api/match/state?${authQuery('&mode=ranked&enter=0')}`).then((data) => {
-    if (data && data.invite) showInviteDialog(data.invite);
+    if (gen !== matchStateGen) return;
+    syncMatchInvites(data);
+    unshelveInvitePrefix('match:');
   }).catch(() => {});
 }
 
@@ -499,9 +508,11 @@ function renderParty(data) {
   if (!slots) return;
   slots.replaceChildren();
   const canKick = !!(data && data.leader);
-  const hideInvites = mode === 'match' && !!(self && self.ready);
-  const canInvite = !!(data && data.leader) && !(data && data.queued) && !hideInvites;
-  const inviteReason = data && data.queued ? '匹配中不能邀请' : '只有队长可以邀请';
+  // 点开始后进入队列，空座上的邀请好友仍显示，但置灰。取消匹配后恢复。匹配模式里自己已准备、还没开始时不显示。
+  const queued = !!(data && data.queued);
+  const hideInvites = !queued && mode === 'match' && !!(self && self.ready);
+  const canInvite = !!(data && data.leader) && !queued && !hideInvites;
+  const inviteReason = queued ? '匹配中不能邀请' : '只有队长可以邀请';
   const candidates = el('matchCandidates');
   if (candidates) candidates.replaceChildren();
   const cap = 4;
@@ -675,45 +686,75 @@ function ensureInviteTick() {
 }
 
 function closeInviteDialog() {
-  inviteKey = '';
-  el('matchInviteModal')?.classList.add('hidden');
+  shelveInvitePrefix('match:');
 }
 
-function showInviteDialog(invite) {
+function matchInviteKey(invite) {
+  return `match:${invite.id || `${invite.fromUid}:${invite.partyId}:${invite.mode}`}`;
+}
+
+function presentMatchInvite(invite, key) {
   const modal = el('matchInviteModal');
-  if (!modal || !invite) {
-    closeInviteDialog();
-    return;
-  }
-  const blocked = incomingInviteBlock();
-  if (blocked) {
-    const key = `busy:${invite.fromUid || ''}:${invite.partyId || ''}:${invite.mode || ''}`;
-    if (dismissedInviteKey !== key) {
-      dismissedInviteKey = key;
-      postMatch('/api/match/answer', { accept: false, busy: blocked });
-    }
-    closeInviteDialog();
-    return;
-  }
-  const key = `${invite.fromUid || ''}:${invite.mode || ''}:${invite.partyId || ''}`;
-  if (dismissedInviteKey && dismissedInviteKey === key) return;
-  if (inviteKey === key && !modal.classList.contains('hidden')) return;
-  inviteKey = key;
+  if (!modal) return;
   if (el('matchInviteMode')) el('matchInviteMode').textContent = invite.mode === 'ranked' ? '排位' : '匹配';
   if (el('matchInviteFrom')) el('matchInviteFrom').textContent = invite.fromName || '玩家';
+  modal.dataset.inviteKey = key;
+  modal.classList.add('invite-front');
   modal.classList.remove('hidden');
 }
 
-async function answerInvite(accept) {
-  if (inviteBusy) return;
-  inviteBusy = true;
-  const nextMode = el('matchInviteMode')?.textContent === '排位' ? 'ranked' : 'match';
-  const result = await postMatch('/api/match/answer', { accept });
-  inviteBusy = false;
-  closeInviteDialog();
-  if (result && result.error) showGameToast(result.error, 'danger');
-  if (accept && result && result.ok) openMatch(nextMode);
-  else refresh();
+function concealMatchInvite(key) {
+  const modal = el('matchInviteModal');
+  if (!modal || modal.dataset.inviteKey !== key) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('invite-front');
+  modal.dataset.inviteKey = '';
+}
+
+const declinedBusy = new Set();
+
+function showInviteDialog(invite) {
+  if (!invite) return;
+  const key = matchInviteKey(invite);
+  const blocked = incomingInviteBlock();
+  if (blocked) {
+    dropInvite(key);
+    if (!declinedBusy.has(key)) {
+      declinedBusy.add(key);
+      postMatch('/api/match/answer', { accept: false, busy: blocked, inviteId: invite.id });
+    }
+    return;
+  }
+  const waitMs = Number(invite.until) ? invite.until - Date.now() : 30000;
+  holdInvite({
+    key,
+    waitMs,
+    present() { presentMatchInvite(invite, key); },
+    conceal() { concealMatchInvite(key); },
+    settle(accept, why) {
+      postMatch('/api/match/answer', { accept, inviteId: invite.id, timeout: why === 'timeout' }).then((result) => {
+        if (result && result.error) showGameToast(result.error, 'danger');
+        if (accept && result && result.ok) openMatch(invite.mode === 'ranked' ? 'ranked' : 'match');
+        else if (why !== 'timeout') refresh();
+      });
+    },
+  });
+}
+
+function syncMatchInvites(data) {
+  const list = Array.isArray(data && data.invites)
+    ? data.invites
+    : (data && data.invite ? [data.invite] : []);
+  const live = new Set(list.map(matchInviteKey));
+  for (const key of inviteKeys()) {
+    if (key.startsWith('match:') && !live.has(key)) dropInvite(key);
+  }
+  for (const invite of list) showInviteDialog(invite);
+}
+
+function answerInvite(accept) {
+  const key = el('matchInviteModal')?.dataset.inviteKey;
+  if (key) releaseInvite(key, !!accept);
 }
 
 async function refresh() {
@@ -726,11 +767,14 @@ async function refresh() {
   const enter = matchOpen ? '1' : '0';
   const previous = new Set(((partyView && partyView.pending) || []).map((row) => Number(row.uid)));
   for (const uid of matchInvitePending) previous.add(uid);
+  const gen = ++matchStateGen;
   const data = await readJson(`/api/match/state?${authQuery(`&mode=${mode}&enter=${enter}`)}`);
+  if (gen !== matchStateGen) return;
   settleMatchInvites(previous, data);
   if (data && data.toast) showGameToast(data.toast);
   if (data && data.mode) mode = data.mode;
-  showInviteDialog(data && data.invite);
+  syncMatchInvites(data);
+  unshelveInvitePrefix('match:');
   if (page === 'match') {
     paintMatchHeading();
     setRankedNav();
@@ -793,11 +837,8 @@ export function initMatchmaking() {
   document.addEventListener('hall-dismiss-popups', () => {
     setFriendPanel(false);
     setRankedTasks(false);
-    const modal = el('matchInviteModal');
-    if (modal && !modal.classList.contains('hidden')) {
-      dismissedInviteKey = inviteKey;
-      closeInviteDialog();
-    }
+    const key = el('matchInviteModal')?.dataset.inviteKey;
+    if (key) dismissInviteKey(key);
   });
   el('hallMatchBtn')?.addEventListener('click', () => openMatch('match'));
   el('hallRankModeBtn')?.addEventListener('click', () => openRankedHall());
@@ -811,6 +852,13 @@ export function initMatchmaking() {
     hideMatchChrome();
     showHallHome();
   });
+  el('rankedRewardRow')?.addEventListener('wheel', (event) => {
+    const row = event.currentTarget;
+    if (row.scrollWidth <= row.clientWidth) return;
+    if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    row.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
   el('rankedBoardBtn')?.addEventListener('click', () => {
     const panel = el('rankedBoard');
     setRankedBoard(!(panel && !panel.hidden && panel.classList.contains('is-open')));

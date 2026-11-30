@@ -122,13 +122,13 @@ test('邀请只占所点的座位，其他空座还能邀请', () => {
   assert.deepEqual(moved.pending.map((row) => row.seat), [3]);
 });
 
-test('没有主公的队员不能开始', () => {
-  const { maker } = harness();
-  maker.state(1, 'match');
-  maker.state(2, 'match');
-  assert.equal(maker.invite(1, 2).ok, true);
-  assert.equal(maker.answer(2, true).ok, true);
-  assert.deepEqual(maker.start(1), { ok: false, error: '张三还没有选择主公，不能开始' });
+test('排位组队还没选主公也能开始，主公进房后再选', () => {
+  const { maker, accounts } = harness();
+  accounts.get(1).name = '234';
+  accounts.get(1).lordId = 0;
+  maker.state(1, 'ranked', true);
+  assert.equal(maker.start(1).ok, true);
+  assert.equal(maker.state(1, 'ranked').queued, true);
 });
 
 test('排位和匹配组队都是 4 个座位，开房人数不改变队伍人数', () => {
@@ -289,4 +289,24 @@ test('匹配中、已准备和对局中的人不能被邀请', () => {
   assert.equal(box.maker.invite(4, 5).ok, true);
   assert.equal(box.maker.answer(5, false, '对方正在加载').ok, true);
   assert.equal(box.maker.state(4, 'match').toast, '对方正在加载');
+});
+
+test('多名玩家可以同时邀请同一个人，超时未选择会结束邀请', () => {
+  const box = harness();
+  box.accounts.set(4, { uid: 4, name: '王五', lordId: 1 });
+  box.maker.state(1, 'match', true);
+  box.maker.state(4, 'match', true);
+  box.maker.state(2, 'match');
+  assert.equal(box.maker.invite(1, 2).ok, true);
+  box.advance(1000);
+  assert.equal(box.maker.invite(4, 2).ok, true);
+  const pending = box.maker.state(2, 'match');
+  assert.deepEqual(pending.invites.map((item) => item.fromUid), [1, 4]);
+  assert.equal(pending.invite.fromUid, 4);
+  assert.equal(box.maker.answer(2, false, '', pending.invites[1].id).ok, true);
+  assert.equal(box.maker.state(4, 'match').toast, '张三拒绝了邀请');
+  assert.deepEqual(box.maker.state(2, 'match').invites.map((item) => item.fromUid), [1]);
+  box.advance(30000);
+  assert.equal(box.maker.state(2, 'match').invites.length, 0);
+  assert.equal(box.maker.state(1, 'match').toast, '张三没有回应邀请');
 });

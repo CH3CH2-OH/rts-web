@@ -184,9 +184,12 @@ function normalizeTraits(raw) {
 
 function assignPlayerTraits(uid) {
   const profile = state.roundProfiles.get(uid);
-  const lordId = profile && profile.lordId
-    ? profile.lordId
-    : (typeof api.lordPickOf === 'function' ? api.lordPickOf(uid) : 0);
+  const live = state.players.get(uid);
+  const room = currentRoom();
+  const matchRoom = room && (room.origin === 'match' || room.origin === 'ranked');
+  const lordId = Number(profile && profile.lordId)
+    || Number(live && live.lordId)
+    || (matchRoom ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(uid) : 0));
   const lord = typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
   const traits = (lord && api.normalizeTraits(lord)) || {
     politics: rollTraitValue(),

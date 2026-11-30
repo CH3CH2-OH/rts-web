@@ -166,6 +166,7 @@ export const httpClaims = mergeHttpClaims([
   achievements.httpClaims,
   cityIcons.httpClaims,
   troopIcons.httpClaims,
+  shop.httpClaims,
   admin.httpClaims,
   [{ method: 'GET', pathname: '/api/health' }],
 ]);
@@ -2637,6 +2638,7 @@ const server = http.createServer((req, res) => {
   if (achievements.handleHttp(req, res, url)) return;
   if (cityIcons.handleHttp(req, res, url)) return;
   if (troopIcons.handleHttp(req, res, url)) return;
+  if (shop.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
 
   if (url.pathname === '/api/health') {

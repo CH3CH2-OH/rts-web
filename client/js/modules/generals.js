@@ -1,7 +1,7 @@
 /** 游戏大厅里的主公、观星和信物背包。 */
 
 import { net } from '../net.js';
-import { lobby, me } from './state.js';
+import { lobby, me, myPremium } from './state.js';
 import { dismissHallPopups, syncChatZone } from './chat.js';
 import { showGameToast } from './modals.js';
 import { mountLordFigure, setLordSceneShader } from './lordShader.js';
@@ -35,6 +35,7 @@ export function setHallHomeStage(on) {
   if (stage) stage.hidden = !on;
   const card = document.querySelector('#lobby .lobby-card');
   if (card) card.classList.toggle('is-hall-home', !!on);
+  el('hallCampaignBtn')?.classList.remove('is-ready');
 }
 
 const PAGES = Object.keys(PAGE_TITLES);
@@ -81,6 +82,8 @@ export function showHallHome() {
   setHallHomeStage(true);
   setLordOwnTabsVisible(false);
   setHallPageTitle('');
+  const premiumNav = el('shopPremiumNav');
+  if (premiumNav) premiumNav.hidden = true;
   setHallProfileHidden(false);
   const hint = el('roomPickerHint');
   if (hint) hint.hidden = false;
@@ -95,6 +98,8 @@ export function openPage(id) {
   const bar = el('hallBar');
   if (bar) bar.hidden = true;
   setHallPageTitle(PAGE_TITLES[id] || '');
+  const premiumNav = el('shopPremiumNav');
+  if (premiumNav) premiumNav.hidden = id !== 'shopPage';
   setLordOwnTabsVisible(id === 'generalPage');
   setHallProfileHidden(HIDE_PROFILE_PAGES.has(id));
   const hint = el('roomPickerHint');
@@ -387,53 +392,23 @@ function renderBag(data) {
 
 let stargazeData = null;
 
-const GAZE_RARITY_ORDER = ['orange', 'purple', 'blue', 'green', 'white'];
+const GAZE_RARITY_ORDER = ['orange', 'purple', 'blue'];
 const GAZE_RARITY_NAME = {
-  orange: '橙色',
-  purple: '紫色',
-  blue: '蓝色',
-  green: '绿色',
-  white: '白色',
+  orange: '五星',
+  purple: '四星',
+  blue: '三星',
 };
-const GAZE_DEFAULT_RATES = { white: 45, green: 30, blue: 15, purple: 8, orange: 2 };
-
-function ratePercentText(tenths) {
-  const whole = Math.floor(tenths / 10);
-  const frac = tenths % 10;
-  return frac ? `${whole}.${frac}` : String(whole);
-}
-
-/** 按 0.1% 摊平，各项相加为 100。 */
-function ratePercents(weights) {
-  const total = GAZE_RARITY_ORDER.reduce((sum, key) => sum + (Number(weights[key]) || 0), 0);
-  if (!total) return Object.fromEntries(GAZE_RARITY_ORDER.map((key) => [key, '0']));
-  const exact = GAZE_RARITY_ORDER.map((key) => ((Number(weights[key]) || 0) * 1000) / total);
-  const floors = exact.map((value) => Math.floor(value));
-  let leftover = 1000 - floors.reduce((sum, value) => sum + value, 0);
-  const order = exact
-    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
-    .sort((a, b) => b.frac - a.frac || a.index - b.index);
-  for (let i = 0; leftover > 0; i += 1) {
-    floors[order[i % order.length].index] += 1;
-    leftover -= 1;
-  }
-  const text = {};
-  GAZE_RARITY_ORDER.forEach((key, index) => {
-    text[key] = ratePercentText(floors[index]);
-  });
-  return text;
-}
+const GAZE_RATE_NOTE = [
+  '20抽必出橙色（5星）主公',
+  '5抽必出紫色（4星）主公',
+  '5星常规概率：8%；4星常规概率：30%，3星常规概率：62%',
+].join('\n');
 
 function gazeRateLines(data) {
-  const weights = { ...GAZE_DEFAULT_RATES, ...((data && data.rates) || {}) };
-  const percents = ratePercents(weights);
-  const pityMax = Math.max(1, Number(data && data.pityMax) || 20);
-  const lines = ['每次观星获得1名主公，重复的主公化为信物'];
-  for (const key of GAZE_RARITY_ORDER) {
-    lines.push(`${percents[key]}%几率获得${GAZE_RARITY_NAME[key]}主公`);
-  }
-  lines.push(`最多连续观星${pityMax}次，必定获得1名橙色主公`);
-  return lines;
+  const note = data && typeof data.rateNote === 'string' && data.rateNote.trim()
+    ? data.rateNote
+    : GAZE_RATE_NOTE;
+  return note.split(/\n/).map((line) => line.trim()).filter(Boolean);
 }
 
 function mountGazeSheet(mask) {
@@ -472,22 +447,31 @@ function openGazePool(data) {
   if (!mask || !body) return;
   body.replaceChildren();
   const pool = Array.isArray(data && data.pool) ? data.pool : [];
+  const byStar = pool.some((row) => row && row.star);
   if (!pool.length) {
     const empty = document.createElement('p');
     empty.className = 'gaze-pool-empty';
     empty.textContent = '卡池是空的';
     body.append(empty);
   } else {
-    for (const key of GAZE_RARITY_ORDER) {
-      const rows = pool.filter((row) => row && row.rarity === key);
-      if (!rows.length) continue;
+    const groups = byStar
+      ? [5, 4, 3].map((star) => ({
+        title: `${{ 5: '五星', 4: '四星', 3: '三星' }[star]}主公`,
+        rows: pool.filter((row) => row && Number(row.star) === star),
+      }))
+      : GAZE_RARITY_ORDER.map((key) => ({
+        title: `${GAZE_RARITY_NAME[key]}主公`,
+        rows: pool.filter((row) => row && row.rarity === key),
+      }));
+    for (const item of groups) {
+      if (!item.rows.length) continue;
       const group = document.createElement('section');
       group.className = 'gaze-pool-group';
       const title = document.createElement('h3');
-      title.textContent = `${GAZE_RARITY_NAME[key]}主公`;
+      title.textContent = item.title;
       const row = document.createElement('div');
       row.className = 'gaze-pool-row';
-      for (const general of rows) {
+      for (const general of item.rows) {
         const card = document.createElement('article');
         card.className = 'gaze-pool-card';
         if (general.portraitUrl) {
@@ -509,18 +493,53 @@ function openGazePool(data) {
   mask.hidden = false;
 }
 
+function drawPriceNumber(value, fallback) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function drawPriceLabel(value, fallback) {
+  const n = drawPriceNumber(value, fallback);
+  return n > 0 ? `${n}氪金` : '免费';
+}
+
+function paintDrawOnePrice(node, disks, costs) {
+  if (!node) return;
+  const icon = node.querySelector('i');
+  const label = node.querySelector('b');
+  const have = Math.max(0, Number(disks) || 0);
+  if (have >= 1) {
+    if (icon) icon.className = 'gaze-disk';
+    if (label) label.textContent = '1星盘';
+    return;
+  }
+  if (icon) icon.className = 'gaze-coin';
+  if (label) label.textContent = drawPriceLabel(costs && costs.single, 80);
+}
+
+function paintShopPremium(value) {
+  const amount = Math.max(0, Number(value) || 0);
+  myPremium.value = amount;
+  const node = el('shopNavPremium');
+  if (node) node.textContent = String(amount);
+  const panel = el('shopPremium');
+  if (panel) panel.textContent = String(amount);
+}
+
 function renderStargaze(data, results) {
   stargazeData = data;
   const premium = el('stargazePremium');
+  const disks = el('stargazeDisks');
   const pity = el('stargazePity');
   if (premium) premium.textContent = String(data.premium ?? 0);
+  if (disks) disks.textContent = String(data.starDisks ?? 0);
+  paintShopPremium(data.premium);
   const pityMax = Math.max(1, Number(data.pityMax) || 20);
   const remain = Math.max(1, pityMax - (Number(data.pity) || 0));
   if (pity) pity.textContent = String(remain);
-  const single = el('drawOneCost');
-  const five = el('drawFiveCost');
-  if (single && data.costs && data.costs.single != null) single.textContent = String(data.costs.single);
-  if (five && data.costs && data.costs.five != null) five.textContent = String(data.costs.five);
+  paintDrawOnePrice(el('drawOnePrice'), data.starDisks, data.costs);
+  const fivePrice = el('drawFivePrice');
+  if (fivePrice) fivePrice.querySelector('b').textContent = drawPriceLabel(data.costs && data.costs.five, 390);
   const list = el('drawResult');
   if (!list || !results) return;
   list.replaceChildren();
@@ -541,6 +560,13 @@ function renderStargaze(data, results) {
   }
 }
 
+const PREMIUM_PACKS = [
+  { amount: 60, name: '60氪金' },
+  { amount: 300, name: '300氪金' },
+  { amount: 680, name: '680氪金' },
+  { amount: 1280, name: '1280氪金' },
+];
+
 const SHOP_KIND = { item: '道具', lord: '主公', skin: '皮肤' };
 const SHOP_GOODS = {
   item: [{ id: 'enhance-card', name: '强化卡', price: 50, link: '' }],
@@ -554,6 +580,27 @@ const SHOP_GOODS = {
 
 let shopCityIcons = null;
 let hallMallGoods = null;
+let shopMainTab = 'item';
+let shopSideId = 'premium';
+let shopRenderGen = 0;
+
+function premiumPackCard(pack) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'shop-hall-card';
+  card.dataset.premiumAmount = String(pack.amount);
+  const mark = document.createElement('span');
+  mark.className = 'shop-hall-mark';
+  mark.textContent = '氪';
+  const name = document.createElement('strong');
+  name.textContent = pack.name;
+  const kind = document.createElement('span');
+  kind.textContent = '氪金';
+  const price = document.createElement('em');
+  price.textContent = '提交后等待审核到账';
+  card.append(mark, name, kind, price);
+  return card;
+}
 
 function mallOnSale(item, now = Date.now()) {
   if (!item || !item.timed) return true;
@@ -570,41 +617,108 @@ function mallLimitLabel(item, now = Date.now()) {
   return `限时 剩余${days}天`;
 }
 
+function shopGoods(tab) {
+  return hallMallGoods
+    ? hallMallGoods.filter((row) => row.category === tab)
+    : (SHOP_GOODS[tab] || []);
+}
+
+function shopSideTabs(tab, goods) {
+  if (tab === 'skin') {
+    return [
+      { id: 'avatar', label: '头像' },
+      { id: 'city', label: '主城' },
+      { id: 'troop', label: '部队' },
+    ];
+  }
+  if (tab === 'item') {
+    return [{ id: 'premium', label: '氪金' }].concat(goods.map((item) => ({
+      id: item.id,
+      label: item.name || '道具',
+    })));
+  }
+  if (!goods.length) return [{ id: 'lord', label: '主公' }];
+  return goods.map((item) => ({ id: item.id, label: item.name || '主公' }));
+}
+
+function paintShopSideTabs(tabs) {
+  const bar = el('shopSideTabs');
+  if (!bar) return;
+  if (!tabs.some((tab) => tab.id === shopSideId)) shopSideId = tabs[0] ? tabs[0].id : '';
+  bar.replaceChildren();
+  for (const tab of tabs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `shop-side-tab${tab.id === shopSideId ? ' is-on' : ''}`;
+    btn.dataset.shopSide = tab.id;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', tab.id === shopSideId ? 'true' : 'false');
+    btn.textContent = tab.label;
+    bar.append(btn);
+  }
+}
+
+function appendMallCard(board, item, tab) {
+  const onSale = mallOnSale(item);
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'shop-hall-card';
+  card.dataset.goods = item.id;
+  if (!onSale) card.disabled = true;
+  const mark = document.createElement('span');
+  mark.className = 'shop-hall-mark';
+  mark.textContent = String(item.name || '商').slice(0, 1);
+  const name = document.createElement('strong');
+  name.textContent = item.name;
+  const kind = document.createElement('span');
+  kind.textContent = SHOP_KIND[tab] || '';
+  const price = document.createElement('em');
+  price.textContent = onSale ? mallPriceLabel(item.price) : '已下架';
+  card.append(mark, name, kind, price);
+  const limit = mallLimitLabel(item);
+  if (limit) {
+    const left = document.createElement('em');
+    left.textContent = limit;
+    card.append(left);
+  }
+  board.append(card);
+}
+
 function renderShopGoods(tab) {
   const board = el('shopHallGoods');
   if (!board) return;
   shopCityIcons = null;
-  const goods = hallMallGoods
-    ? hallMallGoods.filter((row) => row.category === tab)
-    : (SHOP_GOODS[tab] || []);
+  shopRenderGen += 1;
+  const goods = shopGoods(tab);
+  const tabs = shopSideTabs(tab, goods);
+  paintShopSideTabs(tabs);
   board.replaceChildren();
-  for (const item of goods) {
-    const onSale = mallOnSale(item);
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'shop-hall-card';
-    card.dataset.goods = item.id;
-    if (item.link === 'city-icon' && onSale) card.dataset.shopOpen = 'city-icon';
-    if (item.link === 'troop-icon' && onSale) card.dataset.shopOpen = 'troop-icon';
-    if (!onSale) card.disabled = true;
-    const mark = document.createElement('span');
-    mark.className = 'shop-hall-mark';
-    mark.textContent = String(item.name || '商').slice(0, 1);
-    const name = document.createElement('strong');
-    name.textContent = item.name;
-    const kind = document.createElement('span');
-    kind.textContent = SHOP_KIND[tab] || '';
-    const price = document.createElement('em');
-    price.textContent = onSale ? mallPriceLabel(item.price) : '已下架';
-    card.append(mark, name, kind, price);
-    const limit = mallLimitLabel(item);
-    if (limit) {
-      const left = document.createElement('em');
-      left.textContent = limit;
-      card.append(left);
-    }
-    board.append(card);
+  if (tab === 'item' && shopSideId === 'premium') {
+    for (const pack of PREMIUM_PACKS) board.append(premiumPackCard(pack));
+    return;
   }
+  if (tab === 'skin' && (shopSideId === 'city' || shopSideId === 'troop')) {
+    const gen = shopRenderGen;
+    const load = shopSideId === 'city' ? loadCityIcons : loadTroopIcons;
+    const paint = shopSideId === 'city' ? renderCityIconShop : renderTroopIconShop;
+    const fail = shopSideId === 'city' ? '主城图标加载失败' : '部队图标加载失败';
+    load().then((data) => {
+      if (gen !== shopRenderGen) return;
+      paint(data);
+    }).catch((err) => {
+      if (gen !== shopRenderGen || !board) return;
+      board.textContent = err.message || fail;
+    });
+    return;
+  }
+  const shown = tab === 'skin'
+    ? goods.filter((item) => item.link !== 'city-icon' && item.link !== 'troop-icon')
+    : goods.filter((item) => item.id === shopSideId);
+  if (!shown.length) {
+    board.append(emptyLine(tab === 'lord' ? '还没有主公商品' : '这个分类还没有商品'));
+    return;
+  }
+  for (const item of shown) appendMallCard(board, item, tab);
 }
 
 async function loadHallMall() {
@@ -625,17 +739,6 @@ function renderCityIconShop(data) {
   if (!board) return;
   shopCityIcons = data;
   board.replaceChildren();
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'shop-hall-card';
-  back.dataset.shopBack = 'skin';
-  const backMark = document.createElement('span');
-  backMark.className = 'shop-hall-mark';
-  backMark.textContent = '返';
-  const backName = document.createElement('strong');
-  backName.textContent = '返回分类';
-  back.append(backMark, backName);
-  board.append(back);
   for (const item of data.icons || []) {
     const card = document.createElement('article');
     card.className = 'shop-hall-card';
@@ -697,17 +800,6 @@ function renderTroopIconShop(data) {
   const board = el('shopHallGoods');
   if (!board) return;
   board.replaceChildren();
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'shop-hall-card';
-  back.dataset.shopBack = 'skin';
-  const backMark = document.createElement('span');
-  backMark.className = 'shop-hall-mark';
-  backMark.textContent = '返';
-  const backName = document.createElement('strong');
-  backName.textContent = '返回分类';
-  back.append(backMark, backName);
-  board.append(back);
   for (const item of data.icons || []) {
     const card = document.createElement('article');
     card.className = 'shop-hall-card';
@@ -758,21 +850,25 @@ async function buyTroopIcon(code) {
   return data;
 }
 
-function setShopTab(tab) {
+function setShopTab(tab, sideId) {
+  shopMainTab = tab === 'lord' || tab === 'skin' ? tab : 'item';
+  if (sideId) shopSideId = sideId;
   const bar = el('shopHallTabs');
-  if (!bar) return;
-  for (const btn of bar.querySelectorAll('[data-shop-tab]')) {
-    const on = btn.dataset.shopTab === tab;
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  if (bar) {
+    for (const btn of bar.querySelectorAll('[data-shop-tab]')) {
+      const on = btn.dataset.shopTab === shopMainTab;
+      btn.classList.toggle('is-on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
   }
-  renderShopGoods(tab);
+  renderShopGoods(shopMainTab);
 }
 
 function openShop() {
   loadHallMall().finally(() => {
     setShopTab('item');
     openPage('shopPage');
+    loadState().then((data) => paintShopPremium(data.premium)).catch(() => {});
   });
 }
 
@@ -1338,9 +1434,9 @@ function renderRoomLordBoard() {
   const catalog = Array.isArray(data.lords) ? data.lords : [];
   const lords = roomLordsForFilter(catalog);
   const activeId = displayedLordId(data);
-  if (!catalog.some((row) => Number(row.id) === Number(roomLordFocusId))) roomLordFocusId = activeId;
-  if (lords.length && !lords.some((row) => Number(row.id) === Number(roomLordFocusId))) {
-    roomLordFocusId = Number(lords[0].id) || 0;
+  const focusInView = lords.some((row) => Number(row.id) === Number(roomLordFocusId));
+  if (!focusInView) {
+    roomLordFocusId = lords.some((row) => Number(row.id) === Number(activeId)) ? activeId : 0;
   }
   const pages = Math.max(1, Math.ceil(lords.length / GENERAL_PAGE_SIZE));
   if (roomLordPageIndex >= pages) roomLordPageIndex = pages - 1;
@@ -1791,7 +1887,35 @@ export function initGenerals() {
     if (next !== 'item' && next !== 'lord' && next !== 'skin') return;
     setShopTab(next);
   });
+  el('shopPremiumPlus')?.addEventListener('click', () => {
+    setShopTab('item', 'premium');
+  });
+  el('shopSideTabs')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-shop-side]');
+    if (!btn) return;
+    shopSideId = btn.dataset.shopSide;
+    renderShopGoods(shopMainTab);
+  });
   el('shopHallGoods')?.addEventListener('click', async (event) => {
+    const premiumBuy = event.target.closest('[data-premium-amount]');
+    if (premiumBuy) {
+      premiumBuy.disabled = true;
+      try {
+        const res = await fetch('/api/recharge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: net.token, amount: Number(premiumBuy.dataset.premiumAmount) }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '提交失败');
+        showGameToast(`氪金订单已提交：${premiumBuy.dataset.premiumAmount}，等待管理员确认后到账`);
+      } catch (err) {
+        showGameToast(err.message || '提交失败', 'danger');
+      } finally {
+        premiumBuy.disabled = false;
+      }
+      return;
+    }
     const back = event.target.closest('[data-shop-back]');
     if (back) {
       setShopTab('skin');
