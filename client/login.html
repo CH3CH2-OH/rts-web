@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>登录 · 局域网 Web 游戏</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1a1c'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%233fe0c8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/login.css" />
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="dot"></span>
+      <span class="title">局域网 Web 游戏</span>
+    </div>
+    <div class="meta">
+      <a class="ghost-link" href="/admin">管理后台 ↗</a>
+    </div>
+  </header>
+
+  <main class="login-stage">
+    <section class="login-card">
+      <p class="eyebrow">账号登录</p>
+      <h1>用账号进入战场</h1>
+      <p class="sub" id="loginSub">账号名或昵称都能登录，不需要密码。没有账号就先注册：填账号名和昵称，头像可不上传，未上传时会用昵称首字生成默认头像。</p>
+
+      <form id="loginForm" autocomplete="off">
+        <div class="field">
+          <label class="field-label" for="account">账号 / 昵称</label>
+          <input id="account" maxlength="16" placeholder="填账号名或昵称" autocomplete="username" autofocus />
+        </div>
+        <div class="field">
+          <label class="field-label" for="newname">昵称 <span class="note">注册时用；登录可留空</span></label>
+          <input id="newname" maxlength="6" placeholder="2–6 个字符，只能用中文、英文、数字、下划线" autocomplete="off" />
+          <p class="hint">昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线。</p>
+        </div>
+        <div class="field avatar-field">
+          <label class="field-label" for="avatarInput">头像 <span class="note">可选；未上传时自动生成昵称首字头像</span></label>
+          <div class="avatar-pick-row">
+            <img id="avatarPreview" class="avatar-preview" alt="头像预览" hidden />
+            <span id="avatarPlaceholder" class="avatar-placeholder">上传</span>
+            <label class="avatar-pick-btn" for="avatarInput">选择图片</label>
+            <input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+            <span class="avatar-pick-note">会自动裁成方形，支持 PNG / JPG / WebP</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="loginBtn" type="submit">登录</button>
+          <button id="registerBtn" type="button" class="secondary">注册新账号</button>
+        </div>
+        <p class="hint" id="formError"></p>
+      </form>
+
+      <div class="existing" id="existingBox" hidden>
+        <p class="existing-line">
+          本机已有账号 <strong id="existingLabel">—</strong>，正在进入大厅…
+        </p>
+        <a class="link" id="switchLink" href="/login?switch=1">换个账号（清除本机账号）</a>
+      </div>
+
+      <p class="foot-note">一个账号只能同时在一个窗口里玩：在别处登录会把前一个窗口顶下线。登录后可点大厅右上角头像修改头像和昵称。</p>
+    </section>
+  </main>
+
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>

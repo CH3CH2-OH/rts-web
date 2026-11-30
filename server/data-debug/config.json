@@ -1,0 +1,22 @@
+{
+  "applied": {
+    "capacity": 1,
+    "countdownSeconds": 3,
+    "roundSeconds": 180,
+    "startMoney": 100,
+    "startFood": 60,
+    "startTroops": 20,
+    "startHonor": 0,
+    "buildingLimit": 8
+  },
+  "draft": {
+    "capacity": 1,
+    "countdownSeconds": 3,
+    "roundSeconds": 180,
+    "startMoney": 100,
+    "startFood": 60,
+    "startTroops": 20,
+    "startHonor": 0,
+    "buildingLimit": 8
+  }
+}

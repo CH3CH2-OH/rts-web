@@ -1,0 +1,19 @@
+{
+  "name": "rts-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server"
+  ],
+  "scripts": {
+    "start": "node server/index.js",
+    "start:detached": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-detached.ps1",
+    "dev": "node --watch server/index.js",
+    "start:debug": "node server/index.js --port 3001 --data server/data-debug",
+    "dev:debug": "node --watch server/index.js --port 3001 --data server/data-debug"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

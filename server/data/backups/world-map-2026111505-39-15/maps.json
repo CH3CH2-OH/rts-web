@@ -1,0 +1,29 @@
+{
+  "maps": [
+    {
+      "id": "map-1",
+      "name": "默认战场",
+      "width": 24,
+      "height": 16,
+      "grid": [
+        "rrrrrrrrrrrrrrrrrrrrrrrr",
+        "rgggggfgggsfggfggfggggfr",
+        "rfgggggggfgsfsssssssfggr",
+        "rfggfggfgggssggfggsssggr",
+        "rgfggggfggfwssssssssgsgr",
+        "rgfggfggfggssssssssssggr",
+        "rggfggggwwgwwwssssssssfr",
+        "rggfggfswgwwwwsggfggfggr",
+        "rfggfgggwwgwwwggggggfggr",
+        "rgggfggfwgwwwwgfggfggfgr",
+        "rgfggfggwwwwwwggfggggfgr",
+        "rggggfggwwwwwwggfgggggfr",
+        "rggfggfggggsggfggfggggfr",
+        "rfggggfggfggfggggfggfggr",
+        "rfggfggfggggfggfggfggggr",
+        "rrrrrrrrrrrrrrrrrrrrrrrr"
+      ],
+      "updatedAt": 1794290614742
+    }
+  ]
+}

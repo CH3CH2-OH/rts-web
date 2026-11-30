@@ -1,0 +1,607 @@
+import {
+  api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
+  rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
+} from '../runtime.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import {
+  DATA_DIR,
+  DB_FILE,
+  loadAccounts as dbLoadAccounts,
+  saveAccounts as dbSaveAccounts,
+  loadConfig as dbLoadConfig,
+  saveConfig as dbSaveConfig,
+  loadMaps as dbLoadMaps,
+  saveMaps as dbSaveMaps,
+  loadBuildings as dbLoadBuildings,
+  saveBuildings as dbSaveBuildings,
+  loadRechargeOrders,
+  createRechargeOrder,
+  decideRechargeOrder,
+  rechargeOrderStats,
+  loadShop,
+  saveShop,
+  loadRooms as dbLoadRooms,
+  saveRooms as dbSaveRooms,
+  loadRoomDrafts as dbLoadRoomDrafts,
+  saveRoomDrafts as dbSaveRoomDrafts,
+  loadRuleSets as dbLoadRuleSets,
+  saveRuleSets as dbSaveRuleSets,
+  loadRoundSnapshot,
+  saveRoundSnapshot,
+  clearRoundSnapshot,
+  loadNpcs as dbLoadNpcs,
+  saveNpcs as dbSaveNpcs,
+  storageSummary,
+  verifyAdminLogin,
+  createAdmin,
+  changeAdminPassword,
+  deleteAdmin,
+  listAdmins,
+  adminAllowIp,
+  bindAdminAllowIp,
+  createAdminSession,
+  adminFromSession,
+  revokeAdminSession,
+} from '../db/index.js';
+import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
+import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
+import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
+import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
+import {
+  isCommittedAttackerMarch,
+  isDefenderReliefMarch,
+  joinsOngoingAttack,
+  lateArrivalDisposition,
+  shouldRecallOnCityBreak,
+  autoReinforceUids,
+  canRelieveCity,
+  settleBattleTroops,
+  battleLossCounts,
+  multiSideLossCounts,
+  isCaptureReturnMarch,
+  sideTroopsAfterRemoval,
+  reinforceCityGarrison,
+  returnSpeedMode,
+  hopUsesInsideSpeed,
+} from '../battleArrival.js';
+import {
+  COST_KINDS,
+  DEFAULT_BUILDINGS,
+  DEFAULT_CONFIG,
+  DEFAULT_SHOP,
+  PRODUCE_KINDS,
+  RESOURCE_KINDS,
+  SHOP_PAY_KINDS,
+  SHOP_PRODUCT_KINDS,
+  SHOGUNATE_SKILLS,
+  TRADE_KINDS,
+  clampInt,
+  normalizeBuilding as normalizeBuildingParams,
+  normalizeConfig,
+  normalizeSchemeConfig,
+  normalizeShop,
+  DEFENSE_LEVEL_CAP,
+  rebelPriceLevelCost,
+  rebelPriceUpgradeCost,
+} from '../config-defaults.js';
+import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+
+const USERNAME_PATTERN = /^[\u4e00-\u9fa5A-Za-z0-9_-]{2,16}$/;
+
+const TOKEN_PATTERN = /^[a-zA-Z0-9_-]{16,64}$/;
+
+const NICKNAME_PATTERN = /^[\u4e00-\u9fa5A-Za-z0-9_]{2,6}$/;
+const NICKNAME_HINT = '昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线';
+
+function nicknameOf(raw) {
+  const name = String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!NICKNAME_PATTERN.test(name)) return { error: NICKNAME_HINT };
+  return { name };
+}
+
+function nicknameOk(raw) {
+  return !nicknameOf(raw).error;
+}
+
+const MAX_AVATAR_LEN = 64 * 1024;
+
+const AVATAR_DATA_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+const LOGIN_RATE_LIMIT = 120;
+
+const loginWindow = { start: 0, count: 0 };
+
+function usernameKey(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function loadAccounts() {
+  try {
+    return dbLoadAccounts();
+  } catch (err) {
+    console.warn(`[账号] 读库失败：${err.message}`);
+    return { nextUid: 1, users: {}, tokens: {} };
+  }
+}
+
+function saveAccounts() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      dbSaveAccounts(accounts);
+    } catch (err) {
+      console.warn(`[账号] 写库失败：${err.message}`);
+    }
+  }, 300);
+}
+
+function playerId(uid) {
+  return `P-${String(uid).padStart(3, '0')}`;
+}
+
+function premiumOfUser(user) {
+  return Math.max(0, Math.ceil(Number(user && user.premium) || 0));
+}
+
+function findUserByUid(uid) {
+  for (const [key, user] of Object.entries(accounts.users)) {
+    if (Number(user.uid) === Number(uid)) return { key, user };
+  }
+  return null;
+}
+
+function premiumOfUid(uid) {
+  const hit = findUserByUid(uid);
+  return hit ? premiumOfUser(hit.user) : 0;
+}
+
+function defaultName(uid) {
+  return `玩家${String(uid).padStart(2, '0')}`;
+}
+
+function isAccountToken(token) {
+  return TOKEN_PATTERN.test(String(token || ''));
+}
+
+function accountBrief(uid) {
+  const hit = findUserByUid(uid);
+  if (!hit || !hit.user) return null;
+  return {
+    uid: Number(hit.user.uid),
+    name: hit.user.name || '',
+    avatar: hit.user.avatar || '',
+    color: hit.user.color || '',
+    lordId: typeof api.lordPickOf === 'function' ? Number(api.lordPickOf(uid)) || 0 : 0,
+  };
+}
+
+function findAccount(token) {
+  if (!isAccountToken(token)) return null;
+  const key = accounts.tokens[token];
+  return (key && accounts.users[key]) || null;
+}
+
+function findUserByUsername(username) {
+  const key = usernameKey(username);
+  if (!key) return null;
+  const user = accounts.users[key];
+  return user ? { key, user } : null;
+}
+
+function resolveAccount(login) {
+  const raw = String(login || '').trim();
+  if (!raw) return { error: '请填账号名或昵称' };
+
+  const byUsername = findUserByUsername(raw);
+  if (byUsername) return byUsername;
+
+  const wanted = raw.toLowerCase();
+  const hits = Object.entries(accounts.users).filter(
+    ([, user]) => String(user.name || '').trim().toLowerCase() === wanted,
+  );
+  if (hits.length === 1) return { key: hits[0][0], user: hits[0][1] };
+  if (hits.length > 1) {
+    return {
+      error: `有 ${hits.length} 个账号的昵称都叫「${raw}」，请改用账号名登录`,
+      reason: 'ambiguous',
+    };
+  }
+  return { error: '没有这个账号或昵称，请先注册', reason: 'no-user' };
+}
+
+function issueToken(key) {
+  const token = randomBytes(16).toString('hex'); // 32 位 hex，符合 TOKEN_PATTERN
+  accounts.tokens[token] = key;
+  return token;
+}
+
+function revokeTokensOfUser(key, keepToken = '') {
+  let count = 0;
+  for (const [token, k] of Object.entries(accounts.tokens)) {
+    if (k !== key || token === keepToken) continue;
+    delete accounts.tokens[token];
+    count += 1;
+  }
+  return count;
+}
+
+function createUser(username, name, avatar = '', avatarDefault = false) {
+  const key = usernameKey(username);
+  const uid = accounts.nextUid++;
+  const user = {
+    uid,
+    id: playerId(uid),
+    name,
+    username,
+    color: '',
+    createdAt: Date.now(),
+    lastSeen: Date.now(),
+    lastIp: '',
+    premium: 0,
+    avatar: String(avatar || ''),
+    avatarDefault: !!avatarDefault,
+  };
+  accounts.users[key] = user;
+  saveAccounts();
+  console.log(`[账号] 注册新账号 ${user.id}「${username}」（昵称 ${name}）`);
+  return user;
+}
+
+function genderOf(user) {
+  const gender = user && user.gender;
+  return gender === 'male' || gender === 'female' ? gender : '';
+}
+
+function sanitizeText(raw, maxLen) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeAvatar(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value.length > MAX_AVATAR_LEN) throw new Error('avatar-too-large');
+  if (!AVATAR_DATA_RE.test(value)) throw new Error('avatar-format');
+  return value;
+}
+
+function escapeXmlText(value) {
+  return String(value ?? '').replace(/[<>&"']/g, (ch) => {
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    if (ch === '&') return '&amp;';
+    if (ch === '"') return '&quot;';
+    return '&apos;';
+  });
+}
+
+function defaultAvatarForName(name) {
+  const initial = Array.from(String(name || '玩家').trim())[0] || '玩';
+  const palette = ['#3fe0c8', '#59a7ff', '#ff9f43', '#b78cff', '#ff6b9a', '#8ed05b'];
+  let hash = 0;
+  for (const ch of String(name || '')) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  const bg = palette[hash % palette.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect width="100" height="100" fill="${bg}"/>
+  <circle cx="50" cy="42" r="24" fill="api.rgba(8,18,18,.45)"/>
+  <path d="M16 100c4-24 17-37 34-37s30 13 34 37z" fill="api.rgba(8,18,18,.45)"/>
+  <text x="50" y="57" text-anchor="middle" font-family="Microsoft YaHei, sans-serif"
+    font-size="38" font-weight="700" fill="#eaf7f4">${escapeXmlText(initial)}</text>
+</svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+}
+
+function allowLogin() {
+  const now = Date.now();
+  if (now - loginWindow.start > 60 * 1000) {
+    loginWindow.start = now;
+    loginWindow.count = 1;
+    return true;
+  }
+  loginWindow.count += 1;
+  return loginWindow.count <= LOGIN_RATE_LIMIT;
+}
+
+function refreshAccountProfile(user) {
+  if (!user) return;
+  for (const room of rooms.values()) {
+    const hasLive = room.state.players.has(user.uid);
+    const hasProfile = room.state.roundProfiles.has(user.uid);
+    if (!hasLive && !hasProfile) continue;
+    inRoom(room, () => {
+      const live = state.players.get(user.uid);
+      if (live) {
+        live.name = user.name;
+        live.avatar = user.avatar || '';
+      }
+      const profile = state.roundProfiles.get(user.uid);
+      if (profile) {
+        profile.name = user.name;
+        profile.avatar = user.avatar || '';
+      }
+      api.broadcastLobby();
+      if (state.phase === 'playing' || state.phase === 'result') {
+        if (typeof api.applyAccountGender === 'function' && api.applyAccountGender(user.uid, user.gender)) {
+          if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
+        }
+        api.broadcastResources();
+        api.broadcastRelations();
+        if (typeof api.broadcastNpcState === 'function') api.broadcastNpcState();
+      }
+    });
+  }
+}
+
+async function handleLoginApi(req, res, url) {
+  const ip = api.normalizeIp(req);
+
+  if (url.pathname === '/api/account' && req.method === 'GET') {
+    const token = url.searchParams.get('token') || '';
+    const acc = findAccount(token);
+    if (!acc) return sendJson(res, 401, { ok: false, error: '账号无效或不存在' });
+    if (typeof api.ensureStarterGeneral === 'function') api.ensureStarterGeneral(acc.uid);
+    return sendJson(res, 200, {
+      ok: true,
+      uid: acc.uid,
+      id: acc.id,
+      name: acc.name,
+      nameOk: nicknameOk(acc.name),
+      username: acc.username,
+      avatar: acc.avatar || '',
+      gender: genderOf(acc),
+      rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
+    });
+  }
+
+  // 修改账号资料：昵称 / 头像。头像不传就保留原头像。
+  if (url.pathname === '/api/account' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 96 * 1024);
+      const token = String(body.token || url.searchParams.get('token') || '').trim();
+      const acc = findAccount(token);
+      if (!acc) return sendJson(res, 401, { ok: false, error: '账号无效或不存在，请重新登录' });
+      const key = usernameKey(acc.username);
+      const parsed = nicknameOf(body.name);
+      if (parsed.error) return sendJson(res, 400, { ok: false, error: parsed.error });
+      const name = parsed.name;
+      const duplicate = Object.entries(accounts.users).find(
+        ([otherKey, other]) =>
+          otherKey !== key && String(other.name || '').trim().toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) return sendJson(res, 409, { ok: false, error: '这个昵称已经有人用了，换一个' });
+      let avatar = acc.avatar || '';
+      let avatarDefault = !!acc.avatarDefault || avatar.startsWith('data:image/svg+xml');
+      if (Object.prototype.hasOwnProperty.call(body, 'avatar')) {
+        const clean = sanitizeAvatar(body.avatar);
+        if (!clean) return sendJson(res, 400, { ok: false, error: '请先上传一张头像图片' });
+        avatar = clean;
+        avatarDefault = false;
+      } else if (name !== acc.name && (avatarDefault || !avatar)) {
+        // 默认头像跟随昵称首字：只改昵称时重新生成，不影响用户自己上传的头像。
+        avatar = defaultAvatarForName(name);
+        avatarDefault = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'titleId')) {
+        if (typeof api.chooseRankTitle !== 'function') {
+          return sendJson(res, 400, { ok: false, error: '保存失败' });
+        }
+        const nextTitle = api.chooseRankTitle(acc.uid, body.titleId, body.titleText);
+        if (!nextTitle.ok) return sendJson(res, 400, { ok: false, error: nextTitle.error });
+      }
+      acc.name = name;
+      acc.avatar = avatar;
+      acc.avatarDefault = avatarDefault;
+      if (Object.prototype.hasOwnProperty.call(body, 'gender')) {
+        const gender = String(body.gender ?? '').trim();
+        if (gender && gender !== 'male' && gender !== 'female') {
+          return sendJson(res, 400, { ok: false, error: '性别只能选男或女' });
+        }
+        acc.gender = gender === 'male' || gender === 'female' ? gender : '';
+      }
+      acc.lastSeen = Date.now();
+      acc.lastIp = ip;
+      saveAccounts();
+      refreshAccountProfile(acc);
+      console.log(`[账号] ${acc.id}「${acc.username}」更新资料`);
+      return sendJson(res, 200, {
+        ok: true,
+        id: acc.id,
+        username: acc.username,
+        name: acc.name,
+        avatar: acc.avatar || '',
+        gender: genderOf(acc),
+        rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
+      });
+    } catch (err) {
+      if (err.message === 'avatar-too-large') {
+        return sendJson(res, 413, { ok: false, error: '头像图片太大了，请换一张小一点的' });
+      }
+      if (err.message === 'avatar-format') {
+        return sendJson(res, 400, { ok: false, error: '头像格式不支持，请上传 PNG / JPG / WebP' });
+      }
+      const code = err.message === 'too-large' ? 413 : 400;
+      return sendJson(res, code, { ok: false, error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '保存失败' });
+    }
+  }
+
+  // 注册：只需要账号名 + 昵称（不要密码）
+  if (url.pathname === '/api/register' && req.method === 'POST') {
+    if (!allowLogin()) return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
+    try {
+      const body = await readJsonBody(req, 96 * 1024);
+      const username = String(body.username ?? '').trim();
+      const parsed = nicknameOf(body.name);
+      const avatar = sanitizeAvatar(body.avatar);
+      if (!USERNAME_PATTERN.test(username)) {
+        return sendJson(res, 400, { ok: false, error: '账号名需要 2–16 位中文、字母、数字、下划线或短横线' });
+      }
+      if (parsed.error) return sendJson(res, 400, { ok: false, error: parsed.error });
+      const name = parsed.name;
+      if (findUserByUsername(username)) {
+        return sendJson(res, 409, { ok: false, error: '这个账号名已经有人用了，换一个' });
+      }
+      const generatedAvatar = avatar ? '' : defaultAvatarForName(name);
+      const user = createUser(username, name, avatar || generatedAvatar, !avatar);
+      user.lastIp = ip;
+      if (typeof api.ensureStarterGeneral === 'function') api.ensureStarterGeneral(user.uid);
+      const token = issueToken(usernameKey(username));
+      saveAccounts();
+      return sendJson(res, 200, {
+        ok: true,
+        token,
+        uid: user.uid,
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        avatar: user.avatar,
+        gender: genderOf(user),
+      });
+    } catch (err) {
+      if (err.message === 'avatar-too-large') {
+        return sendJson(res, 413, { ok: false, error: '头像图片太大了，请换一张小一点的' });
+      }
+      if (err.message === 'avatar-format') {
+        return sendJson(res, 400, { ok: false, error: '头像格式不支持，请上传 PNG / JPG / WebP' });
+      }
+      const code = err.message === 'too-large' ? 413 : 400;
+      return sendJson(res, code, { ok: false, error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '注册失败' });
+    }
+  }
+
+  // 登录：账号名或昵称都能登录（不需要密码）；成功后作废该账号此前所有凭证，
+  // 并踢掉在线旧会话 —— 一个账号只保留最新一个会话（后登录顶掉前一个）
+  if (url.pathname === '/api/login' && req.method === 'POST') {
+    if (!allowLogin()) return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
+
+    try {
+      const body = await readJsonBody(req, 64 * 1024);
+      const account = String(body.account ?? body.username ?? body.name ?? '').trim();
+      if (!account) return sendJson(res, 400, { ok: false, error: '请填账号名或昵称' });
+
+      const found = resolveAccount(account);
+      if (!found.key) {
+        return sendJson(res, found.reason === 'ambiguous' ? 409 : 404, {
+          ok: false,
+          error: found.error,
+          reason: found.reason || 'no-user',
+        });
+      }
+      const { key, user } = found;
+
+      user.lastSeen = Date.now();
+      user.lastIp = ip;
+
+      // 同一次点击会把登录请求打出两次。第二次若再作废凭证，大厅里那张刚发的凭证会失效，
+      // 点进房间就会被当成未登录退回登录页。短时间内重复登录沿用刚发的凭证。
+      const recent = recentLogins.get(key);
+      if (recent && Date.now() - recent.at < 4000 && findAccount(recent.token)) {
+        return sendJson(res, 200, recent.payload);
+      }
+
+      // 后登录顶掉前一个：先断掉在线旧会话，再把该账号所有旧 token 作废，最后发新凭证
+      const online = state.players.get(user.uid);
+      if (online) {
+        send(online.ws, { t: 'toast', text: '该账号已在其他窗口登录，当前连接被替换' });
+        try {
+          online.ws.close(4001, 'replaced');
+        } catch {
+          /* ignore */
+        }
+        state.players.delete(user.uid);
+      }
+      const revoked = revokeTokensOfUser(key);
+      const token = issueToken(key);
+      saveAccounts();
+      console.log(`[账号] ${user.id}「${user.username}」登录成功${revoked ? `，作废旧凭证 ${revoked} 张` : ''}`);
+
+      const payload = {
+        ok: true,
+        token,
+        uid: user.uid,
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        avatar: user.avatar || '',
+        gender: genderOf(user),
+      };
+      recentLogins.set(key, { token, at: Date.now(), payload });
+      return sendJson(res, 200, payload);
+    } catch (err) {
+      const code = err.message === 'too-large' ? 413 : 400;
+      return sendJson(res, code, { ok: false, error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '登录失败' });
+    }
+  }
+
+  return sendJson(res, 404, { ok: false, error: '未知接口' });
+}
+
+function sendPremiumNow(uid) {
+  const online = state.players.get(uid);
+  if (online) send(online.ws, { t: 'premium', premium: premiumOfUid(uid) });
+}
+
+const accounts = loadAccounts();
+/** 同一账号刚发出的登录结果。重复提交时复用，避免把大厅正在用的凭证作废。 */
+const recentLogins = new Map();
+
+let saveTimer = null;
+
+publishBinding('accounts', () => accounts, () => { throw new Error('accounts is not reassigned'); });
+publishBinding('saveTimer', () => saveTimer, (value) => { saveTimer = value; });
+
+/* BEGIN API */
+Object.assign(api, {
+  usernameKey,
+  loadAccounts,
+  saveAccounts,
+  playerId,
+  premiumOfUser,
+  findUserByUid,
+  premiumOfUid,
+  defaultName,
+  isAccountToken,
+  findAccount,
+  accountBrief,
+  findUserByUsername,
+  resolveAccount,
+  issueToken,
+  revokeTokensOfUser,
+  createUser,
+  sanitizeText,
+  sanitizeAvatar,
+  escapeXmlText,
+  defaultAvatarForName,
+  allowLogin,
+  refreshAccountProfile,
+  handleLoginApi,
+  sendPremiumNow,
+  handleHttp,
+});
+/* END API */
+
+export const wsHandlers = {};
+export const httpClaims = [
+  { method: 'POST', pathname: '/api/login' },
+  { method: 'POST', pathname: '/api/register' },
+  { method: 'GET', pathname: '/api/account' },
+  { method: 'POST', pathname: '/api/account' },
+];
+
+export function handleHttp(req, res, url) {
+  if (url.pathname === '/api/login' || url.pathname === '/api/register' || url.pathname === '/api/account') {
+    handleLoginApi(req, res, url);
+    return true;
+  }
+  return false;
+}

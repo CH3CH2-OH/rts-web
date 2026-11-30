@@ -1,0 +1,97 @@
+/**
+ * 游戏大厅排行榜。结算时胜方按权重分配胜利总分，默认总分 100，盟主 1.5、成员 1。
+ */
+
+import { grantLeaderboardPoints, listLeaderboard } from '../db/index.js';
+import { victoryPointRule } from '../rankTable.js';
+import { api, state, currentRoom, sendJson } from '../runtime.js';
+
+export function formatScore(hundredths) {
+  const text = ((Number(hundredths) || 0) / 100).toFixed(2);
+  return text.replace(/\.?0+$/, '');
+}
+
+/** 按后台的胜利积分规则分配。余数补给盟主，合计正好是胜利总分。 */
+export function splitVictoryPoints(members, leaderUid, rule) {
+  const people = Array.isArray(members) ? members.filter((p) => p && p.uid) : [];
+  if (!people.length) return [];
+  const victory = rule && typeof rule === 'object' ? rule : victoryPointRule();
+  const units = Math.min(99999, Math.max(1, Math.round(Number(victory.totalPoints) || 100))) * 100;
+  const leaderWeight = Math.max(1, Math.round((Number(victory.leaderWeight) || 1.5) * 10));
+  const memberWeight = Math.max(1, Math.round((Number(victory.memberWeight) || 1) * 10));
+  const weights = people.map((p) => (Number(p.uid) === Number(leaderUid) ? leaderWeight : memberWeight));
+  const sum = weights.reduce((total, weight) => total + weight, 0);
+  let used = 0;
+  const awards = people.map((p, index) => {
+    const points = Math.floor((units * weights[index]) / sum);
+    used += points;
+    return {
+      uid: Number(p.uid),
+      name: p.name || '',
+      leader: Number(p.uid) === Number(leaderUid),
+      points,
+    };
+  });
+  const leftover = units - used;
+  const leader = awards.find((row) => row.leader) || awards[0];
+  if (leader && leftover > 0) leader.points += leftover;
+  return awards;
+}
+
+function winningMembers(winnerUid) {
+  const members = [];
+  const seen = new Set();
+  const consider = (p) => {
+    if (!p || p.uid == null || seen.has(Number(p.uid))) return;
+    if (state.roundLeft && state.roundLeft.has(Number(p.uid))) return;
+    const root = Number(api.factionRootUid(p.uid) || p.uid);
+    if (root !== Number(winnerUid) && Number(p.uid) !== Number(winnerUid)) return;
+    seen.add(Number(p.uid));
+    members.push(p);
+  };
+  for (const p of api.roundParticipantList()) consider(p);
+  consider(api.roundProfileOf(winnerUid));
+  return members;
+}
+
+function awardVictoryPoints(winnerUid) {
+  if (!winnerUid) return [];
+  const room = currentRoom();
+  const awardKey = `${room && room.id ? room.id : 'room'}:${state.round}:${winnerUid}`;
+  const awards = splitVictoryPoints(winningMembers(winnerUid), winnerUid);
+  if (!awards.length) return [];
+  const saved = grantLeaderboardPoints(awardKey, awards);
+  if (!saved) return [];
+  return awards;
+}
+
+function listVictoryAwards(winnerUid) {
+  if (!winnerUid) return [];
+  return splitVictoryPoints(winningMembers(winnerUid), winnerUid);
+}
+
+function leaderboardPayload() {
+  if (typeof api.rankBoardRows === 'function') return api.rankBoardRows();
+  return [];
+}
+
+export const wsHandlers = {};
+
+export const httpClaims = [
+  { method: 'GET', pathname: '/api/leaderboard' },
+];
+
+export function handleHttp(req, res, url) {
+  if (req.method !== 'GET' || url.pathname !== '/api/leaderboard') return false;
+  sendJson(res, 200, { ok: true, players: leaderboardPayload() });
+  return true;
+}
+
+/* BEGIN API */
+Object.assign(api, {
+  awardVictoryPoints,
+  formatScore,
+  splitVictoryPoints,
+  listVictoryAwards,
+});
+/* END API */

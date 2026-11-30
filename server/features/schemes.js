@@ -1,0 +1,1078 @@
+import {
+  api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
+  rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
+} from '../runtime.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import {
+  DATA_DIR,
+  DB_FILE,
+  loadAccounts as dbLoadAccounts,
+  saveAccounts as dbSaveAccounts,
+  loadConfig as dbLoadConfig,
+  saveConfig as dbSaveConfig,
+  loadMaps as dbLoadMaps,
+  saveMaps as dbSaveMaps,
+  loadBuildings as dbLoadBuildings,
+  saveBuildings as dbSaveBuildings,
+  loadRechargeOrders,
+  createRechargeOrder,
+  decideRechargeOrder,
+  rechargeOrderStats,
+  loadShop,
+  saveShop,
+  loadRooms as dbLoadRooms,
+  saveRooms as dbSaveRooms,
+  loadRoomDrafts as dbLoadRoomDrafts,
+  saveRoomDrafts as dbSaveRoomDrafts,
+  loadRuleSets as dbLoadRuleSets,
+  saveRuleSets as dbSaveRuleSets,
+  loadRoundSnapshot,
+  saveRoundSnapshot,
+  clearRoundSnapshot,
+  loadNpcs as dbLoadNpcs,
+  saveNpcs as dbSaveNpcs,
+  storageSummary,
+  verifyAdminLogin,
+  createAdmin,
+  changeAdminPassword,
+  deleteAdmin,
+  listAdmins,
+  adminAllowIp,
+  bindAdminAllowIp,
+  createAdminSession,
+  adminFromSession,
+  revokeAdminSession,
+} from '../db/index.js';
+import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
+import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
+import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
+import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
+import {
+  isCommittedAttackerMarch,
+  isDefenderReliefMarch,
+  joinsOngoingAttack,
+  lateArrivalDisposition,
+  shouldRecallOnCityBreak,
+  autoReinforceUids,
+  canRelieveCity,
+  settleBattleTroops,
+  battleLossCounts,
+  multiSideLossCounts,
+  isCaptureReturnMarch,
+  sideTroopsAfterRemoval,
+  reinforceCityGarrison,
+  returnSpeedMode,
+  hopUsesInsideSpeed,
+} from '../battleArrival.js';
+import {
+  COST_KINDS,
+  DEFAULT_BUILDINGS,
+  DEFAULT_CONFIG,
+  DEFAULT_SHOP,
+  PRODUCE_KINDS,
+  RESOURCE_KINDS,
+  SHOP_PAY_KINDS,
+  SHOP_PRODUCT_KINDS,
+  SHOGUNATE_SKILLS,
+  TRADE_KINDS,
+  clampInt,
+  normalizeBuilding as normalizeBuildingParams,
+  normalizeConfig,
+  normalizeSchemeConfig,
+  normalizeShop,
+  DEFENSE_LEVEL_CAP,
+  rebelPriceLevelCost,
+  rebelPriceUpgradeCost,
+} from '../config-defaults.js';
+import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+
+const SCHEME_CONFIG_FILE = path.join(DATA_DIR, 'shogunate-schemes.json');
+
+const SCHEME_LABEL = Object.fromEntries(SHOGUNATE_SKILLS.map((item) => [item.key, item.name]));
+
+const SCHEME_COOLDOWN_KEYS = ['intel', 'steal', 'incite', 'fire', 'publicity'];
+
+function buildSchemeProfile(scheme) {
+  const source = scheme && typeof scheme === 'object' ? scheme : {};
+  const schemes = SHOGUNATE_SKILLS.filter((item) => source[item.key]).map((item) => ({
+    key: item.key,
+    name: item.name,
+    ...source[item.key],
+  }));
+  return {
+    version: 1,
+    source: 'scheme-management',
+    generatedAt: new Date().toISOString(),
+    shogunateSkills: schemes.map((item) => ({ key: item.key, name: item.name })),
+    schemes,
+  };
+}
+
+function writeSchemeProfile(scheme = api.config.draft.scheme) {
+  try {
+    fs.mkdirSync(path.dirname(SCHEME_CONFIG_FILE), { recursive: true });
+    fs.writeFileSync(SCHEME_CONFIG_FILE, `${JSON.stringify(buildSchemeProfile(scheme), null, 2)}\n`, 'utf8');
+    return SCHEME_CONFIG_FILE;
+  } catch (err) {
+    console.error('[计谋] 写入配置文件失败：', err);
+    return '';
+  }
+}
+
+function writeRoomSchemeProfile(room) {
+  try {
+    if (!room || !room.runtime) return '';
+    const dir = path.join(DATA_DIR, 'rooms', String(room.id || '').replace(/[^\w.-]/g, '_'));
+    const file = path.join(dir, 'shogunate-schemes.json');
+    fs.mkdirSync(dir, { recursive: true });
+    const profile = {
+      version: 1,
+      roomId: room.id,
+      roomName: room.name,
+      source: 'room-runtime',
+      generatedAt: new Date().toISOString(),
+      ...buildSchemeProfile(room.runtime.scheme),
+    };
+    fs.writeFileSync(file, `${JSON.stringify(profile, null, 2)}\n`, 'utf8');
+    return file;
+  } catch (err) {
+    console.error('[计谋] 写入房间配置文件失败：', err);
+    return '';
+  }
+}
+
+function lockSchemeCooldowns(scheme, base) {
+  const next = scheme && typeof scheme === 'object' ? scheme : {};
+  const from = base && typeof base === 'object' ? base : {};
+  for (const key of SCHEME_COOLDOWN_KEYS) {
+    if (next[key] && typeof next[key] === 'object' && from[key]) {
+      next[key].cooldownDays = Math.max(0, Math.round(Number(from[key].cooldownDays) || 0));
+    }
+  }
+  return next;
+}
+
+function schemeConfigOf(key) {
+  const runtime = api.runtimeOf();
+  const all = runtime && runtime.scheme && typeof runtime.scheme === 'object' ? runtime.scheme : {};
+  const item = all[key] && typeof all[key] === 'object' ? all[key] : {};
+  return item;
+}
+
+function schemeCostOf(key) {
+  return api.costObjectOf(schemeConfigOf(key).cost);
+}
+
+function schemeSkillLabel(key) {
+  return SCHEME_LABEL[key] || key;
+}
+
+function shogunateDefinition() {
+  return api.roomBuildings().find((b) => b && b.id === 'shogunate') || null;
+}
+
+function hasShogunate(p) {
+  return api.buildingsOf(p).some((entry) => api.buildingIdOf(entry) === 'shogunate');
+}
+
+function schemeSkillConfigured(key) {
+  const def = shogunateDefinition();
+  if (!def || def.enabled === false) return false;
+  return Array.isArray(def.skills) && def.skills.includes(key);
+}
+
+function cityHasShogunate(p, cityId) {
+  const id = String(cityId || '');
+  if (!id || !api.playerCities(p).some((city) => city && city.id === id)) return false;
+  return api.buildingsOfCity(p, id).some((entry) => api.buildingIdOf(entry) === 'shogunate');
+}
+
+function schemeDenySkill(p, key, sourceCityId) {
+  if (!schemeSkillConfigured(key)) {
+    schemeFailToast(
+      p,
+      hasShogunate(p) ? `幕府未启用「${schemeSkillLabel(key)}」技能` : '尚未建造幕府，无法使用计谋',
+    );
+    return true;
+  }
+  if (!cityHasShogunate(p, sourceCityId)) {
+    schemeFailToast(p, '只有建造了幕府的城池才能使用幕府技能');
+    return true;
+  }
+  return false;
+}
+
+function schemeStateOf(uid) {
+  let data = state.schemeState.get(uid);
+  if (!data) {
+    data = {
+      blockActive: false,
+      blockSince: 0,
+      blockPaidDay: 0,
+      cooldowns: {},
+      results: [],
+    };
+    state.schemeState.set(uid, data);
+  }
+  if (!data.cooldowns || typeof data.cooldowns !== 'object') data.cooldowns = {};
+  if (!data.blocks || typeof data.blocks !== 'object') data.blocks = {};
+  if (!data.byBuilding || typeof data.byBuilding !== 'object') data.byBuilding = {};
+  if (!Array.isArray(data.results)) data.results = [];
+  return data;
+}
+
+/** 旧的全局阻断迁到第一座幕府上，之后每座幕府各自开关 */
+function ensureBlockRows(p, data) {
+  if (!data.blocks || typeof data.blocks !== 'object') data.blocks = {};
+  if (data.blockActive) {
+    const first = playerShogunates(p)[0];
+    const already = Object.values(data.blocks).some((row) => row && row.active);
+    if (first && !already) {
+      data.blocks[first.key] = {
+        active: true,
+        since: Number(data.blockSince) || 0,
+        paidDay: Number(data.blockPaidDay) || 0,
+      };
+    }
+    data.blockActive = false;
+    data.blockSince = 0;
+    data.blockPaidDay = 0;
+  }
+  return data.blocks;
+}
+
+function blockRowOf(blocks, buildingKey) {
+  const id = String(buildingKey || '');
+  if (!id) return null;
+  if (!blocks[id] || typeof blocks[id] !== 'object') {
+    blocks[id] = { active: false, since: 0, paidDay: 0 };
+  }
+  return blocks[id];
+}
+
+function anyBlockActive(p) {
+  const data = schemeStateOf(p.uid);
+  const blocks = ensureBlockRows(p, data);
+  return Object.values(blocks).some((row) => row && row.active);
+}
+
+function playerShogunates(p) {
+  const cities = new Map((api.playerCities(p) || []).map((city) => [city && city.id, city && city.name]));
+  const offices = [];
+  for (const entry of api.buildingsOf(p)) {
+    if (!entry || typeof entry !== 'object' || api.buildingIdOf(entry) !== 'shogunate') continue;
+    if (!entry.key) entry.key = `sg${offices.length + 1}`;
+    const cityId = entry.cityId || (api.playerCity(p) && api.playerCity(p).id) || '';
+    offices.push({
+      key: entry.key,
+      cityId,
+      cityName: cities.get(cityId) || '',
+      index: offices.length + 1,
+    });
+  }
+  return offices;
+}
+
+function officeOf(p, buildingKey) {
+  const key = String(buildingKey || '');
+  if (!key) return null;
+  return playerShogunates(p).find((office) => office.key === key) || null;
+}
+
+function cooldownBucket(data, buildingKey) {
+  const id = String(buildingKey || '');
+  if (!data.byBuilding || typeof data.byBuilding !== 'object') data.byBuilding = {};
+  if (!id) return data.cooldowns;
+  if (!data.byBuilding[id] || typeof data.byBuilding[id] !== 'object') data.byBuilding[id] = {};
+  return data.byBuilding[id];
+}
+
+function schemeDayMs() {
+  return Math.max(1000, Number(api.cfg().daySeconds) * 1000);
+}
+
+function cooldownDurationMs(key) {
+  const days = Math.max(0, Math.round(Number(schemeConfigOf(key).cooldownDays) || 0));
+  return days * schemeDayMs();
+}
+
+/** 每座幕府、每种技能一条自己的结束时刻。旧数据只有「冷却到第几天」时，按那天换算一次 */
+function readCooldown(bucket, key) {
+  const raw = bucket ? bucket[key] : null;
+  if (!raw) return null;
+  if (typeof raw === 'object') {
+    const readyAt = Number(raw.readyAt) || 0;
+    const totalMs = Math.max(0, Number(raw.totalMs) || 0);
+    if (readyAt <= Date.now()) return null;
+    return {
+      readyAt,
+      totalMs: totalMs || Math.max(1, readyAt - Date.now()),
+      startedAt: Number(raw.startedAt) || readyAt - totalMs,
+    };
+  }
+  const untilDay = Number(raw) || 0;
+  if (untilDay <= state.day) return null;
+  const left = msUntilDayStart(untilDay);
+  if (left <= 0) return null;
+  const totalMs = cooldownDurationMs(key) || left;
+  return { readyAt: Date.now() + left, totalMs, startedAt: Date.now() + left - totalMs };
+}
+
+function schemeCooldownMsLeft(uid, key, buildingKey) {
+  const data = schemeStateOf(uid);
+  const bucket = buildingKey ? cooldownBucket(data, buildingKey) : data.cooldowns;
+  const record = readCooldown(bucket, key);
+  if (!record) return 0;
+  return Math.max(0, record.readyAt - Date.now());
+}
+
+function schemeCooldownDaysLeft(uid, key, buildingKey) {
+  const left = schemeCooldownMsLeft(uid, key, buildingKey);
+  if (left <= 0) return 0;
+  return Math.max(1, Math.ceil(left / schemeDayMs()));
+}
+
+function schemeCooldownUntilDay(uid, key, buildingKey) {
+  const leftDays = schemeCooldownDaysLeft(uid, key, buildingKey);
+  return leftDays > 0 ? state.day + leftDays : 0;
+}
+
+function msUntilDayStart(targetDay) {
+  const dayMs = schemeDayMs();
+  const base = Number(state.dayStartedAt) || Date.now();
+  return Math.max(0, base + (targetDay - state.day) * dayMs - Date.now());
+}
+
+/** 从这一次释放开始算完整冷却，不和别的幕府共用结束时刻 */
+function startSchemeCooldown(uid, key, buildingKey) {
+  const totalMs = cooldownDurationMs(key);
+  const data = schemeStateOf(uid);
+  const bucket = buildingKey ? cooldownBucket(data, buildingKey) : data.cooldowns;
+  const startedAt = Date.now();
+  if (totalMs <= 0) {
+    bucket[key] = 0;
+    return { readyAt: startedAt, totalMs: 0, startedAt };
+  }
+  const record = { readyAt: startedAt + totalMs, totalMs, startedAt };
+  bucket[key] = record;
+  return record;
+}
+
+function schemeResultPublic(result) {
+  return {
+    id: result.id,
+    kind: result.kind,
+    ok: !!result.ok,
+    title: result.title || '',
+    text: result.text || '',
+    cityName: result.cityName || '',
+    targetName: result.targetName || '',
+    targetCityId: result.targetCityId || '',
+    reward: result.reward ? { ...result.reward } : null,
+    intel: result.intel || null,
+    building: result.building || null,
+    claimable: !!result.claimable,
+    claimed: !!result.claimed,
+    readyAt: Number(result.readyAt) || 0,
+    buildingKey: result.buildingKey || '',
+    officeLabel: result.officeLabel || '',
+    replay: !!result.replay,
+  };
+}
+
+function schemeStatePayload(p) {
+  const data = schemeStateOf(p.uid);
+  const offices = playerShogunates(p);
+  const blocks = ensureBlockRows(p, data);
+  const dayMs = schemeDayMs();
+  const cooldowns = {};
+  const blockMap = {};
+  for (const office of offices) {
+    const bucket = cooldownBucket(data, office.key);
+    cooldowns[office.key] = {};
+    const row = blocks[office.key] || {};
+    blockMap[office.key] = {
+      active: !!row.active,
+      since: Number(row.since) || 0,
+      paidDay: Number(row.paidDay) || 0,
+    };
+    for (const key of SCHEME_COOLDOWN_KEYS) {
+      const record = readCooldown(bucket, key);
+      const cooldownDays = Math.max(0, Math.round(Number(schemeConfigOf(key).cooldownDays) || 0));
+      const remainingMs = record ? Math.max(0, record.readyAt - Date.now()) : 0;
+      cooldowns[office.key][key] = {
+        cooldownDays,
+        remainingDays: remainingMs > 0 ? Math.max(1, Math.ceil(remainingMs / dayMs)) : 0,
+        readyAt: record ? record.readyAt : 0,
+        totalMs: record ? record.totalMs : cooldownDays * dayMs,
+        startedAt: record ? record.startedAt : 0,
+      };
+    }
+  }
+  return {
+    t: 'scheme-state',
+    now: Date.now(),
+    day: state.day,
+    config: api.cfg().scheme,
+    offices,
+    block: {
+      active: Object.values(blockMap).some((row) => row.active),
+      since: 0,
+      paidDay: 0,
+    },
+    blocks: blockMap,
+    cooldowns,
+    pendingClaims: data.results.filter((item) => item.claimable && !item.claimed).length,
+  };
+}
+
+function sendSchemeState(p) {
+  if (p && p.ws) send(p.ws, schemeStatePayload(p));
+}
+
+function schemeFailToast(p, text) {
+  if (!p || !p.ws) return false;
+  send(p.ws, { t: 'scheme-fail', text });
+  send(p.ws, { t: 'toast', text });
+  return false;
+}
+
+function burnRandomBuilding(cityId, options = {}) {
+  const id = String(cityId || '');
+  const city = api.mapCities().find((item) => item && String(item.id) === id) || null;
+  if (!city) return { ok: false, text: '没有这座城' };
+  const ownerUid = state.cityOwners.get(id);
+  const target = ownerUid ? (state.players.get(ownerUid) || api.relationProfile(ownerUid)) : null;
+  const neutral = target ? null : (state.neutralCities.get(id) || null);
+  if (!options.ignoreBlock && target && targetHasBlock(target)) {
+    return { ok: false, text: `${city.name} 已开启阻断` };
+  }
+  const full = target
+    ? api.buildingsOf(target)
+    : (neutral && Array.isArray(neutral.buildings) ? neutral.buildings : []);
+  const list = target ? api.buildingsOfCity(target, id) : full;
+  if (!list.length) return { ok: false, text: `${city.name} 没有可焚毁的建筑` };
+  const chosen = list[Math.floor(Math.random() * list.length)];
+  const fullIndex = full.indexOf(chosen);
+  if (fullIndex < 0) return { ok: false, text: `${city.name} 的建筑已不存在` };
+  const [removed] = full.splice(fullIndex, 1);
+  const def = api.roomBuildings().find((item) => item && item.id === api.buildingIdOf(removed));
+  const name = (removed && removed.name) || (def && def.name) || '建筑';
+  const owner = target ? state.players.get(target.uid) : null;
+  if (owner) owner.dailyOutput = api.dailyProductionOf(owner);
+  if (target) notifySchemeTarget(target, `你的城池 ${city.name} 的「${name}」被焚毁`);
+  api.broadcastResources();
+  return { ok: true, name, cityName: city.name || '城池' };
+}
+
+function schemeTargetByCity(p, cityId) {
+  if (!cityId) return null;
+  const city = api.mapCities().find((item) => item.id === cityId) || null;
+  if (!city) return null;
+  if (api.playerCities(p).some((item) => item.id === cityId)) return { own: true, city: null, target: p, neutral: null };
+  for (const target of api.activeRoundParticipants()) {
+    if (target.uid === p.uid) continue;
+    const owned = api.playerCities(target).find((item) => item.id === cityId);
+    if (owned) return { own: false, city: owned, target, neutral: null };
+  }
+  const neutral = state.neutralCities.get(cityId) || null;
+  return {
+    own: false,
+    city,
+    target: null,
+    neutral: neutral || {
+      cityId,
+      name: city.name,
+      level: api.cityLevelOf(city),
+      troops: 0,
+      buildings: [],
+    },
+  };
+}
+
+function targetHasBlock(target) {
+  return !!target && anyBlockActive(target);
+}
+
+function scheduleSchemeResult(uid, result) {
+  const data = schemeStateOf(uid);
+  const id = `SR-${state.nextSchemeResultId++}`;
+  const fallback = cooldownDurationMs(result.kind);
+  const readyAt = Number(result.readyAt) > 0 ? Number(result.readyAt) : Date.now() + fallback;
+  const delayMs = Math.max(0, readyAt - Date.now());
+  const entry = { ...result, id, readyAt, delivered: false, claimed: false, replay: false };
+  data.results.push(entry);
+  const timer = setTimeout(() => {
+    state.schemeTimers.delete(timer);
+    deliverSchemeResult(uid, id);
+  }, delayMs);
+  state.schemeTimers.add(timer);
+  return entry;
+}
+
+function grantPublicityHonor(uid, result) {
+  if (!result || result.kind !== 'publicity' || !result.ok || result.granted) return;
+  result.granted = true;
+  const amount = Math.max(0, Math.round(Number(result.honor) || 0));
+  if (!amount) return;
+  const p = state.players.get(uid);
+  if (!p) return;
+  const res = api.resourcesOf(p);
+  res.honor = (Number(res.honor) || 0) + amount;
+  state.roundResources.set(p.uid, res);
+  api.broadcastResources();
+  if (typeof api.checkHonorVictory === 'function') api.checkHonorVictory();
+}
+
+function deliverSchemeResult(uid, resultId, replay = false) {
+  const data = schemeStateOf(uid);
+  const result = data.results.find((item) => item.id === resultId);
+  if (!result || result.claimed) return false;
+  grantPublicityHonor(uid, result);
+  const p = state.players.get(uid);
+  if (!p || !p.ws) return false;
+  if (!replay) result.delivered = true;
+  send(p.ws, {
+    t: 'scheme-result',
+    ...schemeResultPublic(result),
+    replay: replay || result.replay,
+  });
+  if (!result.claimable) {
+    const index = data.results.indexOf(result);
+    if (index >= 0) data.results.splice(index, 1);
+  }
+  return true;
+}
+
+function flushSchemeResults(p) {
+  if (!p || !p.ws) return;
+  const data = schemeStateOf(p.uid);
+  for (const result of [...data.results]) {
+    if (!result.delivered) {
+      deliverSchemeResult(p.uid, result.id);
+    } else if (result.claimable && !result.claimed && !result.replay) {
+      // 断线重连后把还没领取的结果再弹一次，避免玩家错过领取
+      result.replay = true;
+      send(p.ws, { t: 'scheme-result', ...schemeResultPublic(result), replay: true });
+    }
+  }
+}
+
+function clearSchemeRuntime() {
+  for (const timer of state.schemeTimers) clearTimeout(timer);
+  state.schemeTimers.clear();
+  state.schemeState.clear();
+}
+
+function notifySchemeTarget(target, text) {
+  if (!target || !target.ws) return;
+  send(target.ws, { t: 'scheme-alert', text });
+  send(target.ws, { t: 'toast', text });
+}
+
+function schemeBlockToggle(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return schemeFailToast(p, '不在本局对局中，不能使用计谋');
+  }
+  const office = officeOf(p, msg && msg.buildingKey);
+  if (!office) return schemeFailToast(p, '这座幕府不存在');
+  if (schemeDenySkill(p, 'block', office.cityId)) return;
+  const data = schemeStateOf(p.uid);
+  const row = blockRowOf(ensureBlockRows(p, data), office.key);
+  if (row.active) {
+    row.active = false;
+    row.since = 0;
+    row.paidDay = 0;
+    sendSchemeState(p);
+    send(p.ws, { t: 'toast', text: '这座幕府的阻断已关闭' });
+    return;
+  }
+  const cost = schemeCostOf('block');
+  if (!api.canAffordCost(p.uid, cost)) {
+    return schemeFailToast(p, `资源不足，开启阻断需要 ${api.costTextOf(cost)}`);
+  }
+  api.payCost(p.uid, cost);
+  row.active = true;
+  row.since = Date.now();
+  row.paidDay = state.day;
+  api.broadcastResources();
+  sendSchemeState(p);
+  send(p.ws, {
+    t: 'toast',
+    text: `这座幕府的阻断已开启（今日已支付 ${api.costTextOf(cost)}，之后每天自动扣除）`,
+  });
+  console.log(`[计谋] ${p.name} 幕府 ${office.key} 开启阻断，第 ${state.day} 天支付 ${api.costTextOf(cost)}`);
+}
+
+function settleSchemeBlockDaily(p) {
+  const data = schemeStateOf(p.uid);
+  const blocks = ensureBlockRows(p, data);
+  const cost = schemeCostOf('block');
+  let closed = false;
+  let paid = false;
+  for (const row of Object.values(blocks)) {
+    if (!row || !row.active) continue;
+    if (Number(row.paidDay) === state.day) continue;
+    if (!api.canAffordCost(p.uid, cost)) {
+      row.active = false;
+      row.since = 0;
+      row.paidDay = 0;
+      closed = true;
+      continue;
+    }
+    api.payCost(p.uid, cost);
+    row.paidDay = state.day;
+    paid = true;
+  }
+  if (closed) return { closed: true, text: `粮草/资源不足，阻断已自动关闭（每日需要 ${api.costTextOf(cost)}）` };
+  return paid ? { closed: false, text: '' } : null;
+}
+
+function intelCityRole(owner, city) {
+  if (!owner || !city) return '中立';
+  const mainId = api.designatedMainCityId(owner);
+  return mainId && city.id === mainId ? '主城' : '副城';
+}
+
+function schemeIntelInfo(target, city, neutral = null) {
+  if (!target) {
+    const npc = neutral || {};
+    return {
+      city: {
+        id: city.id,
+        name: city.name,
+        color: city.color || '',
+        x: city.x,
+        y: city.y,
+        owner: '中立城',
+        ownerId: '',
+        role: intelCityRole(null, city),
+      },
+      resources: {
+        money: 0,
+        food: 0,
+        troops: Math.max(0, Number(npc.troops) || 0),
+        honor: 0,
+      },
+      daily: { money: 0, food: 0, troops: 0 },
+      buildings: (Array.isArray(npc.buildings) ? npc.buildings : []).map((entry) => ({
+        id: api.buildingIdOf(entry) || '',
+        name: entry.name || (api.roomBuildings().find((b) => b && b.id === api.buildingIdOf(entry)) || {}).name || '建筑',
+      })),
+      buildingCount: (Array.isArray(npc.buildings) ? npc.buildings : []).length,
+      blockActive: false,
+    };
+  }
+  const res = api.resourcesOf(target);
+  return {
+    city: {
+      id: city.id,
+      name: city.name,
+      color: city.color || '',
+      x: city.x,
+      y: city.y,
+      owner: target.name,
+      ownerId: target.id,
+      role: intelCityRole(target, city),
+    },
+    resources: {
+      money: Math.max(0, Number(res.money) || 0),
+      food: Math.max(0, Number(res.food) || 0),
+      troops: Math.max(0, Number(res.troops) || 0),
+      honor: Math.max(0, Number(res.honor) || 0),
+    },
+    daily: api.dailyProductionOf(target),
+    buildings: api.buildingsOf(target).map((entry) => ({
+      id: api.buildingIdOf(entry) || '',
+      name: entry.name || (api.roomBuildings().find((b) => b && b.id === api.buildingIdOf(entry)) || {}).name || '建筑',
+    })),
+    buildingCount: api.buildingCountOf(target),
+    blockActive: targetHasBlock(target),
+  };
+}
+
+function rollPercent(rate) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(rate) || 0)));
+  return Math.random() * 100 < pct;
+}
+
+function randomOf(list) {
+  return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+}
+
+function failureResult(kind, target, city, text) {
+  return {
+    kind,
+    ok: false,
+    title: `${schemeSkillLabel(kind)}失败`,
+    text,
+    cityName: city ? city.name : '',
+    targetName: target ? target.name : '中立城',
+    targetCityId: city ? city.id : '',
+    claimable: false,
+  };
+}
+
+function runSchemeAction(p, kind, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return schemeFailToast(p, '不在本局对局中，不能使用计谋');
+  }
+  const requestedKey = String((msg && msg.buildingKey) || '');
+  const office = requestedKey
+    ? officeOf(p, requestedKey)
+    : playerShogunates(p).filter((item) => item.cityId === String((msg && msg.sourceCityId) || '')).length === 1
+      ? playerShogunates(p).find((item) => item.cityId === String((msg && msg.sourceCityId) || ''))
+      : null;
+  if (!office) {
+    return schemeFailToast(p, requestedKey ? '这座幕府不存在' : '请选择一座幕府后再使用技能');
+  }
+  const lordFree = !!(msg && msg.lordFree);
+  if (lordFree) {
+    if (!hasShogunate(p)) return schemeFailToast(p, '需要先建造谋略府');
+  } else if (schemeDenySkill(p, kind, office.cityId)) return false;
+  if (!lordFree) {
+    const leftDays = schemeCooldownDaysLeft(p.uid, kind, office.key);
+    if (leftDays > 0) {
+      return schemeFailToast(p, `${schemeSkillLabel(kind)}冷却中，还需 ${leftDays} 天`);
+    }
+  }
+  const targetRef = schemeTargetByCity(p, String(msg.cityId || msg.targetCityId || ''));
+  if (!targetRef) return schemeFailToast(p, '找不到目标城池，请重新选择');
+  if (targetRef.own) return schemeFailToast(p, '计谋不能对自己的城池使用');
+  const { city, target, neutral } = targetRef;
+  const targetName = target ? target.name : '中立城';
+  // 放火必须指定目标城中的一座建筑；先校验，避免无效请求白扣资源与冷却
+  let fireCityList = null;
+  let fireFullList = null;
+  let fireBuildingIndex = -1;
+  if (kind === 'fire') {
+    fireFullList = target ? api.buildingsOf(target) : Array.isArray(neutral && neutral.buildings) ? neutral.buildings : [];
+    fireCityList = target
+      ? api.buildingsOfCity(target, city.id)
+      : fireFullList;
+    fireBuildingIndex = Math.floor(Number(msg.buildingIndex));
+    if (!fireCityList.length) {
+      return schemeFailToast(p, `${city.name} 没有可焚毁的建筑`);
+    }
+    if (lordFree && msg.lordRandomFire && fireCityList.length) {
+      fireBuildingIndex = Math.floor(Math.random() * fireCityList.length);
+    }
+    if (!Number.isInteger(fireBuildingIndex) || fireBuildingIndex < 0 || fireBuildingIndex >= fireCityList.length) {
+      return schemeFailToast(p, '请选择要焚毁的建筑');
+    }
+  }
+  let cooling;
+  let cost = null;
+  if (lordFree) {
+    const now = Date.now();
+    cooling = { readyAt: now, totalMs: 0, startedAt: now };
+  } else {
+    cost = schemeCostOf(kind);
+    if (!api.canAffordCost(p.uid, cost)) {
+      return schemeFailToast(p, `资源不足，${schemeSkillLabel(kind)}需要 ${api.costTextOf(cost)}`);
+    }
+    api.payCost(p.uid, cost);
+    cooling = startSchemeCooldown(p.uid, kind, office.key);
+  }
+  api.broadcastResources();
+  sendSchemeState(p);
+
+  const blocked = msg && msg.lordIgnoreBlock ? false : targetHasBlock(target);
+  const cityName = city.name;
+  let result;
+
+  if (kind === 'intel') {
+    if (blocked) {
+      result = failureResult(kind, target, city, `${cityName} 已开启阻断，情报侦查失败`);
+    } else {
+      result = {
+        kind,
+        ok: true,
+        title: '情报侦查完成',
+        text: `已侦察 ${cityName}（${targetName}，${intelCityRole(target, city)}）`,
+        cityName,
+        targetName,
+        targetCityId: city.id,
+        intel: schemeIntelInfo(target, city, neutral),
+        claimable: false,
+      };
+    }
+  } else if (kind === 'steal') {
+    const conf = schemeConfigOf('steal');
+    if (!target) {
+      result = failureResult(kind, target, city, `${cityName} 是中立城，没有可偷取的钱粮`);
+    } else {
+      const targetRes = api.ensureRoundResources(target.uid);
+      const kinds = (Array.isArray(conf.kinds) ? conf.kinds : []).filter((key) => key === 'money' || key === 'food');
+      const success = !blocked && rollPercent(conf.successRate) && kinds.length > 0;
+      if (!success) {
+        result = failureResult(
+          kind,
+          target,
+          city,
+          blocked ? `${cityName} 已开启阻断，盗窃失败` : `${cityName} 防守严密，盗窃失败`,
+        );
+      } else {
+        const stealKind = randomOf(kinds);
+        const available = Math.max(0, Number(targetRes[stealKind]) || 0);
+        const percent = Math.max(0, Math.min(100, Math.round(Number(conf.percent) || 0)));
+        const amount = Math.min(available, Math.floor((available * percent) / 100));
+        if (amount <= 0) {
+          result = failureResult(kind, target, city, `${cityName} 没有可偷取的${stealKind === 'money' ? '钱' : '粮'}`);
+        } else {
+          targetRes[stealKind] = available - amount;
+          api.broadcastResources();
+          result = {
+            kind,
+            ok: true,
+            title: '盗窃得手',
+            text: `从 ${cityName} 偷到 ${stealKind === 'money' ? '钱' : '粮'} ${amount}（目标的 ${percent}%），冷却结束后可领取`,
+            cityName,
+            targetName,
+            targetCityId: city.id,
+            reward: { [stealKind]: amount },
+            claimable: true,
+          };
+          notifySchemeTarget(target, `你的城池 ${cityName} 被盗窃，损失 ${stealKind === 'money' ? '钱' : '粮'} ${amount}（${percent}%）`);
+        }
+      }
+    }
+  } else if (kind === 'incite') {
+    const conf = schemeConfigOf('incite');
+    const success = !blocked && rollPercent(conf.successRate);
+    if (!success) {
+      result = failureResult(
+        kind,
+        target,
+        city,
+        blocked ? `${cityName} 已开启阻断，策反失败` : `${cityName} 军心稳固，策反失败`,
+      );
+    } else {
+      // 策反针对的是这座城的守军，口径与 cityTroopsOfPlayer 一致：只取城池库存兵，
+      // 不含目标野外行军 / 驻军；扣减也只动城池库存，避免把野外兵折进库存导致兵力虚增。
+      const available = target ? api.cityTroopsOfPlayer(target.uid) : Math.max(0, Number(neutral.troops) || 0);
+      const want = Math.max(0, Math.round(Number(conf.amount) || 0));
+      const amount = Math.min(available, want);
+      if (amount <= 0) {
+        result = failureResult(kind, target, city, `${cityName} 没有可策反的兵`);
+      } else {
+        if (target) api.applyCityStockDelta(target.uid, 'troops', -amount);
+        else neutral.troops = available - amount;
+        api.broadcastResources();
+        result = {
+          kind,
+          ok: true,
+          title: '策反成功',
+          text: `从 ${cityName} 策反 ${amount} 名兵，冷却结束后可领取`,
+          cityName,
+          targetName,
+          targetCityId: city.id,
+          reward: { troops: amount },
+          claimable: true,
+        };
+        notifySchemeTarget(target, `你的城池 ${cityName} 被策反，损失 ${amount} 名兵`);
+      }
+    }
+  } else if (kind === 'fire') {
+    const conf = schemeConfigOf('fire');
+    const list = fireCityList || [];
+    const success = !blocked && rollPercent(conf.successRate) && list.length > 0;
+    if (!success) {
+      result = failureResult(
+        kind,
+        target,
+        city,
+        blocked
+          ? `${cityName} 已开启阻断，放火失败`
+          : list.length === 0
+            ? `${cityName} 没有可焚毁的建筑`
+            : `${cityName} 火势被扑灭，放火失败`,
+      );
+    } else {
+      // 只焚毁玩家指定的那一座建筑；从完整列表按对象引用移除，保证多城玩家只影响目标城
+      const chosen = list[fireBuildingIndex];
+      const fullIndex = Array.isArray(fireFullList) ? fireFullList.indexOf(chosen) : -1;
+      if (fullIndex < 0) {
+        result = failureResult(kind, target, city, `${cityName} 的目标建筑已不存在，放火失败`);
+      } else {
+        const [removed] = fireFullList.splice(fullIndex, 1);
+        const def = api.roomBuildings().find((b) => b && b.id === api.buildingIdOf(removed));
+        const buildingName = removed.name || (def && def.name) || '建筑';
+        const owner = target ? state.players.get(target.uid) : null;
+        if (owner) owner.dailyOutput = api.dailyProductionOf(owner);
+        api.broadcastResources();
+        result = {
+          kind,
+          ok: true,
+          title: '放火得手',
+          text: `已焚毁 ${cityName} 的「${buildingName}」`,
+          cityName,
+          targetName,
+          targetCityId: city.id,
+          building: { id: api.buildingIdOf(removed) || '', name: buildingName },
+          claimable: false,
+        };
+        notifySchemeTarget(target, `你的城池 ${cityName} 的「${buildingName}」被焚毁`);
+        if (typeof api.onLordFireSuccess === 'function') api.onLordFireSuccess(p, { city, target, neutral });
+      }
+    }
+  } else {
+    return schemeFailToast(p, `未知计谋：${kind}`);
+  }
+
+  result.buildingKey = office.key;
+  result.officeLabel = `幕府 ${office.index}`;
+  result.readyAt = cooling.readyAt;
+  scheduleSchemeResult(p.uid, result);
+  sendSchemeState(p);
+  console.log(
+    `[计谋] ${p.name} 对 ${targetName} 的 ${cityName} 使用 ${schemeSkillLabel(kind)}：${
+      result.ok ? '成功' : '失败'
+    }（${cost ? api.costTextOf(cost) : '主公技能'}）`,
+  );
+  return true;
+}
+
+function claimSchemeResult(p, msg) {
+  const resultId = String(msg.resultId || msg.id || '');
+  const data = schemeStateOf(p.uid);
+  const result = data.results.find((item) => item.id === resultId && item.claimable && !item.claimed);
+  if (!result) return schemeFailToast(p, '这条计谋结果已经领取或不存在');
+  result.claimed = true;
+  const res = api.ensureRoundResources(p.uid);
+  const reward = result.reward || {};
+  for (const kind of RESOURCE_KINDS) {
+    const add = Math.max(0, Math.round(Number(reward[kind.key]) || 0));
+    if (add <= 0) continue;
+    // 兵力奖励直接入城池库存：资源视图的 troops getter 含野外部队，
+    // 用「getter + add = getter」的写法会把领取者自己的野外兵重复塞进城池。
+    if (kind.key === 'troops') api.addTroopsToPlayer(p.uid, add);
+    else res[kind.key] = (Number(res[kind.key]) || 0) + add;
+  }
+  const index = data.results.indexOf(result);
+  if (index >= 0) data.results.splice(index, 1);
+  api.broadcastResources();
+  sendSchemeState(p);
+  send(p.ws, {
+    t: 'scheme-claimed',
+    resultId,
+    reward,
+    text: result.rewardText || `已领取计谋所得`,
+  });
+  send(p.ws, { t: 'toast', text: `已领取${api.costTextOf(reward)}` });
+  console.log(`[计谋] ${p.name} 领取 ${result.kind} 结果：${api.costTextOf(reward)}`);
+}
+
+/* BEGIN API */
+Object.assign(api, {
+  buildSchemeProfile,
+  writeSchemeProfile,
+  writeRoomSchemeProfile,
+  lockSchemeCooldowns,
+  schemeConfigOf,
+  schemeCostOf,
+  schemeSkillLabel,
+  shogunateDefinition,
+  hasShogunate,
+  schemeSkillConfigured,
+  cityHasShogunate,
+  schemeDenySkill,
+  schemeStateOf,
+  schemeCooldownUntilDay,
+  schemeCooldownDaysLeft,
+  msUntilDayStart,
+  startSchemeCooldown,
+  schemeResultPublic,
+  schemeStatePayload,
+  sendSchemeState,
+  schemeFailToast,
+  schemeTargetByCity,
+  targetHasBlock,
+  scheduleSchemeResult,
+  deliverSchemeResult,
+  flushSchemeResults,
+  clearSchemeRuntime,
+  notifySchemeTarget,
+  schemeBlockToggle,
+  settleSchemeBlockDaily,
+  intelCityRole,
+  schemeIntelInfo,
+  rollPercent,
+  randomOf,
+  failureResult,
+  runSchemeAction,
+  burnRandomBuilding,
+  claimSchemeResult,
+  onSchemeBlock,
+  onSchemeAction,
+  onSchemeClaim,
+  handleHttp,
+});
+/* END API */
+
+function onSchemeBlock(p, msg) {
+  return schemeBlockToggle(p, msg);
+}
+
+function runPublicity(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return schemeFailToast(p, '不在本局对局中，不能使用计谋');
+  }
+  const office = officeOf(p, msg && msg.buildingKey);
+  if (!office) return schemeFailToast(p, '这座幕府不存在');
+  const leftDays = schemeCooldownDaysLeft(p.uid, 'publicity', office.key);
+  if (leftDays > 0) return schemeFailToast(p, `宣传冷却中，还需 ${leftDays} 天`);
+  const cost = schemeCostOf('publicity');
+  if (!api.canAffordCost(p.uid, cost)) {
+    return schemeFailToast(p, `资源不足，宣传需要 ${api.costTextOf(cost)}`);
+  }
+  api.payCost(p.uid, cost);
+  const cooling = startSchemeCooldown(p.uid, 'publicity', office.key);
+  const honor = Math.max(0, Math.round(Number(schemeConfigOf('publicity').honor) || 0));
+  scheduleSchemeResult(p.uid, {
+    kind: 'publicity',
+    ok: true,
+    title: '宣传完成',
+    text: honor > 0 ? `宣传结束，获得荣誉 ${honor}` : '宣传结束',
+    honor,
+    claimable: false,
+    buildingKey: office.key,
+    officeLabel: `幕府 ${office.index}`,
+    readyAt: cooling.readyAt,
+  });
+  api.broadcastResources();
+  sendSchemeState(p);
+  send(p.ws, { t: 'toast', text: honor > 0 ? `宣传已开始，冷却结束后获得荣誉 ${honor}` : '宣传已开始' });
+}
+
+function onSchemeAction(p, msg) {
+  const kind = String(msg.t || '').slice('scheme-'.length);
+  if (kind === 'publicity') return runPublicity(p, msg);
+  return runSchemeAction(p, kind, msg);
+}
+
+function onSchemeClaim(p, msg) {
+  return claimSchemeResult(p, msg);
+}
+
+export const wsHandlers = {
+  'scheme-block': onSchemeBlock,
+  'scheme-intel': onSchemeAction,
+  'scheme-steal': onSchemeAction,
+  'scheme-incite': onSchemeAction,
+  'scheme-fire': onSchemeAction,
+  'scheme-publicity': onSchemeAction,
+  'scheme-claim': onSchemeClaim,
+};
+export const httpClaims = [];
+export function handleHttp(_req, _res, _url) {
+  return false;
+}

@@ -1,0 +1,2966 @@
+/**
+ * 「城池」面板 —— 单城操作台
+ * 覆盖在地图右侧，宽度与聊天区一致；再次点击「城池」收回。
+ *
+ * 面板结构：
+ * - 先显示「我的城池」卡片，一行两张，列表高度固定两行，超出翻页
+ * - 城池详情一节始终显示，默认主城；点卡片切换当前城。标签是管理、建造、计谋、官员
+ * - 子视图渲染由 buildPanel / schemePanel 通过 registerCityView 注册，避免模块循环依赖
+ */
+
+import { net } from '../net.js';
+import { mountMapModal } from './modals.js';
+import { closeBuildModal, openBuildModal } from './buildPanel.js';
+import {
+  hasEnteredGame,
+  lobby,
+  marchView,
+  onExitGame,
+  me,
+  myBuildingCount,
+  myBuildings,
+  myCities,
+  myPremium,
+  myResources,
+  refs,
+  relations,
+  roundClock,
+  roundRoster,
+  occupationShieldOf,
+  shop,
+} from './state.js';
+import { notifyPanelOpen, onPanelOpen } from './panelBus.js';
+import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
+import { avatarOf } from './avatar.js';
+import { showGameToast } from './modals.js';
+import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
+import { pulseCity } from './view.js';
+
+let selectedCityId = '';
+let cityDetailOpen = false;
+let cityDetailShown = false;
+/** 城池卡片一行两张，列表固定两行 */
+const CITY_COLUMNS = 2;
+const CITY_ROWS = 2;
+let cityPageSize = CITY_COLUMNS * CITY_ROWS;
+let cityResizeBound = false;
+let cityPage = 0;
+let builtPage = 0;
+let builtPageCityId = '';
+/** 上次渲染时选中的城池：只有换了城才自动翻到它所在的一页，手动翻页不会被拽回去 */
+let cityPageAnchorId = '';
+let transportSourceId = '';
+let recruitBusy = false;
+let recruitNotice = '';
+/** 招兵冷却：cityId -> 冷却结束的游戏内天数（服务端在结果 / 拒绝里下发，跨日自动递减） */
+const recruitCooldownUntilByCity = new Map();
+/** 上一次渲染时招兵剩余天数：归零那一下还要再渲染一次 */
+let recruitCooldownShownLeft = 0;
+let recruitTicker = 0;
+
+/** 城池面板内的子视图：管理 / 建造 / 计谋 / 任务 */
+const CITY_VIEWS = ['detail', 'build', 'scheme', 'npc'];
+let activeView = 'detail';
+
+/** 子视图渲染函数注册表：避免城池面板与建造 / 计谋模块互相 import 形成环 */
+const cityViewRenderers = new Map();
+
+export function registerCityView(view, render) {
+  if (!CITY_VIEWS.includes(view) || typeof render !== 'function') return;
+  cityViewRenderers.set(view, render);
+}
+
+/** 当前选中的己方城池。选中附庸城时返回空，避免建造 / 计谋打到别人的城上 */
+export function selectedCity() {
+  const cities = cityList();
+  const found = cities.find((city) => city.id === selectedCityId);
+  if (found) return found;
+  if (selectedCityId && vassalCities().some((city) => city.id === selectedCityId)) return null;
+  return cities[0] || null;
+}
+
+/** 切到某个子视图；面板没打开就先打开 */
+export function showCityView(view) {
+  if (!CITY_VIEWS.includes(view)) return;
+  if (view !== 'detail') closeManageModals();
+  activeView = view;
+  cityDetailOpen = true;
+  if (!refs.playerPanel) return;
+  if (refs.playerPanel.classList.contains('hidden')) setPanelOpen(true);
+  else renderPlayerPanel();
+}
+
+/** 城池列表固定两行，一行两张 */
+function fitCityPageSize() {
+  return CITY_COLUMNS * CITY_ROWS;
+}
+
+export function selectedCityForBuild() {
+  if (selectedCityId && vassalCities().some((city) => city.id === selectedCityId)) return '';
+  return selectedCityId || (myCities.list[0] && myCities.list[0].id) || '';
+}
+
+const CHINESE_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+
+/** 1 起的中文序号：一、二、十、十一 */
+function chineseOrdinal(value) {
+  const n = Math.max(1, Math.round(Number(value) || 1));
+  if (n <= 10) return ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][n];
+  if (n < 20) return `十${n === 10 ? '' : CHINESE_DIGITS[n - 10]}`;
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return `${CHINESE_DIGITS[tens]}十${ones ? CHINESE_DIGITS[ones] : ''}`;
+}
+
+/** 这座城里同名建筑按建造顺序编号：田地一、田地二 */
+export function buildingInstanceName(cityId, entry) {
+  const base = (entry && entry.name) || '建筑';
+  const wanted = String(cityId || (entry && entry.cityId) || '');
+  const completed = (Array.isArray(myBuildings.completed) ? myBuildings.completed : []).filter(
+    (item) => item && buildingCityId(item) === wanted,
+  );
+  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).filter(
+    (item) => item && String(item.cityId || '') === wanted,
+  );
+  let count = 0;
+  for (const item of [...completed, ...pending]) {
+    if (((item && item.name) || '建筑') !== base) continue;
+    count += 1;
+    const sameKey = entry && entry.key && item.key === entry.key;
+    const sameRef = item === entry;
+    if (sameKey || sameRef) return `${base}${chineseOrdinal(count)}`;
+  }
+  return `${base}${chineseOrdinal(Math.max(1, count))}`;
+}
+
+/** 建筑归属城：旧数据没有 cityId 时按主城处理，与服务端口径一致 */
+function buildingCityId(entry) {
+  if (entry && typeof entry === 'object' && entry.cityId) return String(entry.cityId);
+  return String((myCities.list[0] && myCities.list[0].id) || '');
+}
+
+/** 某城的已完成 / 在建建筑数量 */
+function cityBuildingCounts(city) {
+  if (!city) return { completed: 0, pending: 0 };
+  const completed = (Array.isArray(myBuildings.completed) ? myBuildings.completed : []).filter(
+    (entry) => entry && buildingCityId(entry) === city.id,
+  ).length;
+  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).filter(
+    (entry) => entry && String(entry.cityId || '') === city.id,
+  ).length;
+  return { completed, pending };
+}
+
+function numberOrZero(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 城池详情展示的每日钱粮：每座城的底数一直在，建筑产出加在上面。 */
+export function shownCityOutput(city) {
+  const daily = (city && city.daily) || {};
+  const money = numberOrZero(daily.money);
+  const food = numberOrZero(daily.food);
+  // 服务端新数据已经含底数。旧数据只有建筑产出，田地只产粮时钱会变成 0。
+  if (daily.systemFloor === true) {
+    return { money, food, foodUpkeep: numberOrZero(daily.foodUpkeep) };
+  }
+  const floor = (lobby.config && lobby.config.minDailyOutput) || {};
+  return {
+    money: money + numberOrZero(floor.money),
+    food: food + numberOrZero(floor.food),
+    foodUpkeep: numberOrZero(daily.foodUpkeep),
+  };
+}
+
+function cityList() {
+  if (Array.isArray(myCities.list) && myCities.list.length) return myCities.list;
+  const row = roundRoster.players.find((p) => p && p.id === me.id);
+  if (!row) return [];
+  if (Array.isArray(row.cities) && row.cities.length) return row.cities;
+  return row.city ? [row.city] : [];
+}
+
+/** 名下直接附庸当前拥有的城池；已划到自己名下的不重复列出 */
+function vassalCities() {
+  const seen = new Set(cityList().map((city) => city && city.id).filter(Boolean));
+  const rows = [];
+  for (const rel of relations.list || []) {
+    if (!rel || rel.lordId !== me.id || !rel.vassalId) continue;
+    const player = roundRoster.players.find((item) => item && item.id === rel.vassalId);
+    const owned = player && Array.isArray(player.cities) && player.cities.length
+      ? player.cities
+      : player && player.city
+        ? [player.city]
+        : [];
+    const ownerName = (player && player.name) || rel.vassalName || rel.vassalId;
+    for (const city of owned) {
+      if (!city || !city.id || seen.has(city.id)) continue;
+      seen.add(city.id);
+      rows.push({
+        ...city,
+        isVassal: true,
+        ownerIsMain: city.isMain === true,
+        isMain: false,
+        ownerId: rel.vassalId,
+        ownerName,
+      });
+    }
+  }
+  return rows;
+}
+
+function clearCityViewAnim() {
+  cancelSlit(refs.ppCityDetailView);
+  const detail = refs.ppCityDetailView;
+  if (detail) {
+    detail.classList.remove('is-city-enter', 'is-city-leave');
+    detail.style.position = '';
+    detail.style.left = '';
+    detail.style.right = '';
+    detail.style.top = '';
+    detail.style.zIndex = '';
+  }
+}
+
+/** 城池详情是城池面板里始终可见的一节，列表也留着。 */
+function syncCityViews() {
+  const list = refs.ppCityListView;
+  const detail = refs.ppCityDetailView;
+  if (!list || !detail) return;
+  cityDetailShown = true;
+  clearCityViewAnim();
+  list.classList.remove('hidden');
+  detail.classList.remove('hidden');
+}
+
+/** 没选城，或选中的城已经不在列表里时，回到主城。 */
+function defaultCityId(cities) {
+  const main = cities.find((city) => city && city.isMain === true && city.isVassal !== true);
+  const fallback = main || cities.find((city) => city && city.isVassal !== true) || cities[0];
+  return fallback && fallback.id ? fallback.id : '';
+}
+function panelCities() {
+  return cityList();
+}
+
+function openCityDetail(city) {
+  if (!city || !city.id) return;
+  selectedCityId = city.id;
+  cityDetailOpen = true;
+  pulseCity(city);
+  renderPlayerPanel();
+}
+
+/** 附庸城上的建筑只读展示，数据来自资源快照里该玩家的建筑清单 */
+function vassalBuildingEntries(city) {
+  const player = roundRoster.players.find((item) => item && item.id === city.ownerId);
+  const pack = player && player.buildings ? player.buildings : {};
+  const completed = Array.isArray(pack.completed) ? pack.completed : [];
+  const pending = Array.isArray(pack.pending) ? pack.pending : [];
+  return [
+    ...completed
+      .filter((item) => item && String(item.cityId || '') === city.id)
+      .map((item) => ({
+        id: item.id || '',
+        name: item.name || '建筑',
+        cityId: city.id,
+        detail: '已建成',
+        built: true,
+        readOnly: true,
+      })),
+    ...pending
+      .filter((item) => item && String(item.cityId || '') === city.id)
+      .map((item) => ({
+        id: item.id || '',
+        name: item.name || '建造中',
+        cityId: city.id,
+        detail: '建造中',
+        built: false,
+        readOnly: true,
+      })),
+  ];
+}
+
+/** 面板展示用的玩家侧数据 */
+const profile = {
+  buildingCount: 0,
+  buildings: [],
+};
+
+/** 基础数字：选中城池时用该城数据；没有城池或未选中时回退到全局 */
+function syncBaseProfile(selected, cities = []) {
+  const allCompleted = Array.isArray(myBuildings.completed) ? myBuildings.completed : [];
+  const allPending = Array.isArray(myBuildings.pending) ? myBuildings.pending : [];
+  const completed = selected
+    ? allCompleted.filter((item) => item && buildingCityId(item) === selected.id)
+    : allCompleted;
+  const pending = selected
+    ? allPending.filter((item) => item && String(item.cityId || '') === selected.id)
+    : allPending;
+
+  profile.buildingCount = selected
+    ? completed.length + pending.length
+    : hasEnteredGame()
+      ? numberOrZero(myBuildingCount.value)
+      : 0;
+  const scopeCity = selected ? selected.id : '';
+  profile.buildings = [
+    ...completed.map((item) => ({
+      id: item.id || '',
+      name: buildingInstanceName(scopeCity || buildingCityId(item), item),
+      cityId: item.cityId || '',
+      detail: '已建成',
+      built: true,
+    })),
+    ...pending.map((item) => ({
+      id: item.id || '',
+      key: item.key || '',
+      name: buildingInstanceName(scopeCity || item.cityId || '', item),
+      cityId: item.cityId || '',
+      detail: '建造中',
+      built: false,
+    })),
+  ];
+}
+
+function signedPercent(value) {
+  const n = Math.round(Number(value) || 0);
+  return `${n > 0 ? '+' : ''}${n}%`;
+}
+
+function factorText(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '×1';
+  return `×${n.toFixed(2).replace(/\.?0+$/, '')}`;
+}
+
+function percentFactorText(percent) {
+  const n = 1 + (Number(percent) || 0) / 100;
+  return n.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function decayFactorText(decayPercent) {
+  const n = Math.max(0, 1 - (Number(decayPercent) || 0) / 100);
+  return n.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function npcRoundText(factor) {
+  const n = Number(factor);
+  if (!Number.isFinite(n) || n === 1) return '';
+  return n > 1 ? `，再按 NPC ${factorText(n)} 向上取整` : `，再按 NPC ${factorText(n)} 向下取整`;
+}
+
+function ownCityDailyTotals() {
+  const cities = Array.isArray(myCities.list) ? myCities.list : [];
+  let money = 0;
+  let food = 0;
+  for (const city of cities) {
+    const daily = city && city.daily;
+    money += numberOrZero(daily && daily.money);
+    food += numberOrZero(daily && daily.food);
+  }
+  return { money, food };
+}
+
+function taxRateOf(row, key) {
+  if (!row) return 0;
+  if (key === 'money') return numberOrZero(row.taxMoneyRate !== undefined ? row.taxMoneyRate : row.taxRate);
+  return numberOrZero(row.taxFoodRate !== undefined ? row.taxFoodRate : row.taxRate);
+}
+
+/** 税收按自己全部城池的每日产出合计计算，再从库存里扣，不按当前这一座城单独乘。 */
+function appendTaxFormula(write) {
+  const rows = Array.isArray(relations.list) ? relations.list : [];
+  const mine = rows.find((row) => row && String(row.vassalId) === String(me.id));
+  const vassals = rows.filter((row) => row && String(row.lordId) === String(me.id));
+  if (!mine && !vassals.length) return;
+  const own = ownCityDailyTotals();
+  const baseMoney = mine ? numberOrZero(mine.dailyMoney) : own.money;
+  const baseFood = mine ? numberOrZero(mine.dailyFood) : own.food;
+  let payMoney = 0;
+  let payFood = 0;
+  if (mine) {
+    payMoney = mine.cabinet ? 0 : numberOrZero(mine.taxMoney);
+    payFood = mine.cabinet ? 0 : numberOrZero(mine.taxFood);
+    if (mine.cabinet) {
+      write('上缴钱 = 0（内阁成员不上缴）');
+      write('上缴粮 = 0（内阁成员不上缴）');
+    } else {
+      write(`上缴钱 = 向下取整(自己全部城池每日钱 ${baseMoney} × ${taxRateOf(mine, 'money')}%) = ${payMoney}`);
+      write(`上缴粮 = 向下取整(自己全部城池每日粮 ${baseFood} × ${taxRateOf(mine, 'food')}%) = ${payFood}`);
+    }
+  }
+  let incomeMoney = 0;
+  let incomeFood = 0;
+  if (vassals.length) {
+    const moneyParts = [];
+    const foodParts = [];
+    for (const row of vassals) {
+      const taxMoney = numberOrZero(row.taxMoney);
+      const taxFood = numberOrZero(row.taxFood);
+      incomeMoney += taxMoney;
+      incomeFood += taxFood;
+      const name = row.vassalName || '附庸';
+      moneyParts.push(`向下取整(${name}每日钱 ${numberOrZero(row.dailyMoney)} × ${taxRateOf(row, 'money')}%)`);
+      foodParts.push(`向下取整(${name}每日粮 ${numberOrZero(row.dailyFood)} × ${taxRateOf(row, 'food')}%)`);
+    }
+    write(`税收钱 = ${moneyParts.join(' + ')} = ${incomeMoney}`);
+    write(`税收粮 = ${foodParts.join(' + ')} = ${incomeFood}`);
+  }
+  const finalMoney = baseMoney - payMoney + incomeMoney;
+  const finalFood = baseFood - payFood + incomeFood;
+  const moneyTail = `${payMoney ? ` - 上缴 ${payMoney}` : ''}${incomeMoney ? ` + 税收 ${incomeMoney}` : ''}`;
+  const foodTail = `${payFood ? ` - 上缴 ${payFood}` : ''}${incomeFood ? ` + 税收 ${incomeFood}` : ''}`;
+  write(`最终钱 = 自己全部城池每日钱 ${baseMoney}${moneyTail} = ${finalMoney}`);
+  write(`最终粮 = 自己全部城池每日粮 ${baseFood}${foodTail} = ${finalFood}`);
+}
+
+/** 这座城产出：主公加成只乘主城建筑，每日最低加在后面，副城系数打在合计上，NPC 最后取整。税收在全部城池合计之后再算。 */
+function appendCityFormula(tip, daily, detail) {
+  const name = document.createElement('b');
+  name.textContent = '计算公式';
+  tip.append(name);
+  const write = (text) => {
+    const line = document.createElement('span');
+    line.textContent = text;
+    tip.append(line);
+  };
+  if (!detail) {
+    write('钱 = 向下取整((建筑钱 × 主公加成 + 每日最低) × 副城系数)，再按 NPC 系数取整');
+    write('粮与钱相同。兵和计谋 = 向下取整(建筑产出 × 副城系数)');
+    write('上缴 = 向下取整(自己全部城池每日产出 × 税率)。税收收入按每个附庸同样计算后相加');
+    return;
+  }
+  const floor = detail.floor || {};
+  const building = detail.building || {};
+  const traits = detail.traits || {};
+  const decay = decayFactorText(detail.decayPercent);
+  const moneyTrait = percentFactorText(traits.active === false ? 0 : traits.moneyPercent);
+  const foodTrait = percentFactorText(traits.active === false ? 0 : traits.foodPercent);
+  write(`本城钱 = 向下取整((建筑 ${numberOrZero(building.money)} × ${moneyTrait} + 最低 ${numberOrZero(floor.money)}) × ${decay})${npcRoundText(detail.npcMoneyFactor)} = ${numberOrZero(daily.money)}`);
+  write(`本城粮 = 向下取整((建筑 ${numberOrZero(building.food)} × ${foodTrait} + 最低 ${numberOrZero(floor.food)}) × ${decay})${npcRoundText(detail.npcFoodFactor)} = ${numberOrZero(daily.food)}`);
+  write(`兵 = 向下取整(建筑 ${numberOrZero(building.troops)} × ${decay}) = ${numberOrZero(daily.troops)}`);
+  write(`计谋 = 向下取整(建筑 ${numberOrZero(building.stratagem)} × ${decay}) = ${numberOrZero(daily.stratagem)}`);
+  appendTaxFormula(write);
+}
+
+/** 附庸上缴用红色，领主收到的税收用绿色。两边都有时两条都列出。 */
+function appendTaxTip(tip) {
+  const rows = Array.isArray(relations.list) ? relations.list : [];
+  const mine = rows.find((row) => row && String(row.vassalId) === String(me.id));
+  const vassals = rows.filter((row) => row && String(row.lordId) === String(me.id));
+  const addColored = (title, text, kind) => {
+    const name = document.createElement('b');
+    name.className = kind;
+    name.textContent = title;
+    const line = document.createElement('span');
+    line.className = kind;
+    line.textContent = text;
+    tip.append(name, line);
+  };
+  if (mine) {
+    const rateMoney = numberOrZero(mine.taxMoneyRate !== undefined ? mine.taxMoneyRate : mine.taxRate);
+    const rateFood = numberOrZero(mine.taxFoodRate !== undefined ? mine.taxFoodRate : mine.taxRate);
+    addColored(
+      '税收支持',
+      mine.cabinet
+        ? `上缴 ${mine.lordName || '领主'}：内阁成员，税收为 0`
+        : `上缴 ${mine.lordName || '领主'}：钱 ${numberOrZero(mine.taxMoney)} · 粮 ${numberOrZero(mine.taxFood)}（钱 ${rateMoney}% / 粮 ${rateFood}%）`,
+      'is-tax-pay',
+    );
+  }
+  if (vassals.length) {
+    let money = 0;
+    let food = 0;
+    const parts = vassals.map((row) => {
+      const taxMoney = numberOrZero(row.taxMoney);
+      const taxFood = numberOrZero(row.taxFood);
+      money += taxMoney;
+      food += taxFood;
+      return `${row.vassalName || '附庸'} 钱 ${taxMoney} · 粮 ${taxFood}`;
+    });
+    addColored(
+      '税收收入',
+      `合计钱 ${money} · 粮 ${food}。${parts.join('；')}`,
+      'is-tax-income',
+    );
+  }
+  if (!mine && !vassals.length) {
+    const name = document.createElement('b');
+    name.textContent = '税收';
+    const line = document.createElement('span');
+    line.textContent = '没有上缴，也没有附庸税收';
+    tip.append(name, line);
+  }
+}
+
+/** 悬停问号时展示的产出明细。数字来自服务端随城池下发的 daily.detail。 */
+function fillCityOutputTip(selected) {
+  const tip = document.getElementById('ppCtxDetailTip');
+  if (!tip) return;
+  tip.replaceChildren();
+  const daily = (selected && selected.daily) || {};
+  const detail = daily.detail && typeof daily.detail === 'object' ? daily.detail : null;
+  const add = (title, text) => {
+    const name = document.createElement('b');
+    name.textContent = title;
+    const line = document.createElement('span');
+    line.textContent = text;
+    tip.append(name, line);
+  };
+  if (!detail) {
+    add('每日产出', `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`);
+    appendCityFormula(tip, daily, null);
+    appendTaxTip(tip);
+    return;
+  }
+  const floor = detail.floor || {};
+  add('每日最低', `钱 ${numberOrZero(floor.money)} · 粮 ${numberOrZero(floor.food)}`);
+  const buildings = Array.isArray(detail.buildings) ? detail.buildings : [];
+  const building = detail.building || {};
+  add(
+    '建筑产出',
+    buildings.length
+      ? `${buildings.map((item) => `${item.name || '建筑'} ${item.text || ''}`).join('、')}。合计钱 ${numberOrZero(building.money)} · 粮 ${numberOrZero(building.food)} · 兵 ${numberOrZero(building.troops)} · 计谋 ${numberOrZero(building.stratagem)}`
+      : '这座城还没有有产出的建筑',
+  );
+  const traits = detail.traits || {};
+  add(
+    '主公加成',
+    traits.active === false
+      ? '无'
+      : `商业 ${numberOrZero(traits.commerce)}（钱 ${signedPercent(traits.moneyPercent)}）· 政治 ${numberOrZero(traits.politics)}（粮 ${signedPercent(traits.foodPercent)}）。只作用在主城的建筑产出上`,
+  );
+  add(
+    '副城衰减',
+    numberOrZero(detail.decayPercent) > 0
+      ? `衰减 ${numberOrZero(detail.decayPercent)}%，打在每日最低和建筑产出之和上`
+      : '主城不衰减',
+  );
+  const after = detail.afterDecay || {};
+  add('衰减后', `钱 ${numberOrZero(after.money)} · 粮 ${numberOrZero(after.food)} · 兵 ${numberOrZero(after.troops)} · 计谋 ${numberOrZero(after.stratagem)}`);
+  const npcs = Array.isArray(detail.npcs) ? detail.npcs : [];
+  add(
+    '官员加成',
+    npcs.length
+      ? `${npcs.map((npc) => {
+        const parts = [`${npc.officeName || '官员'} ${npc.name || 'NPC'}`];
+        if (npc.politicsOn !== false) parts.push(`政 ${numberOrZero(npc.politics)}（粮 ${signedPercent(npc.foodPercent)}）`);
+        if (npc.commerceOn !== false) parts.push(`商 ${numberOrZero(npc.commerce)}（钱 ${signedPercent(npc.moneyPercent)}）`);
+        if (npc.militaryOn !== false) parts.push(`军 ${numberOrZero(npc.military)}（粮耗 ${signedPercent(-numberOrZero(npc.militaryPercent))}）`);
+        return parts.join(' ');
+      }).join('；')}。钱 ${factorText(detail.npcMoneyFactor)}，粮 ${factorText(detail.npcFoodFactor)}`
+      : '这座城没有任职的官员',
+  );
+  add(
+    '每日产出',
+    `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`,
+  );
+  appendCityFormula(tip, daily, detail);
+  appendTaxTip(tip);
+  add('粮耗', `每日 ${numberOrZero(daily.foodUpkeep)}。主公军事加成只计入主城的粮耗和招兵时间`);
+}
+
+/** 常驻的当前城池信息条：城名 / 主副城 / 产出详情 + 本城库存与每日产出 */
+function renderCityContext(selected, cities) {
+  if (!refs.ppCityContext) return;
+  refs.ppCityContext.classList.toggle('hidden', !selected);
+  if (!selected) return;
+
+  const isVassal = selected.isVassal === true;
+  const isMain = !isVassal && selected.isMain === true;
+  if (refs.ppCtxSwatch) refs.ppCtxSwatch.style.background = selected.color || me.color || '#888';
+  if (refs.ppCtxName) refs.ppCtxName.textContent = selected.name || '城池';
+  if (refs.ppCtxRole) {
+    refs.ppCtxRole.textContent = isVassal ? `附庸 · ${selected.ownerName || ''}` : isMain ? '主城' : '副城';
+    refs.ppCtxRole.classList.toggle('is-main', isMain);
+    refs.ppCtxRole.classList.toggle('is-vassal', isVassal);
+  }
+  fillCityOutputTip(selected);
+  const daily = selected.daily || {};
+  const defense = selected.defense && typeof selected.defense === 'object' ? selected.defense : {};
+  const defenseLevel = Math.max(0, Math.round(Number(defense.level) || 0));
+  const defenseHp = Math.max(0, Math.round(Number(defense.hp) || 0));
+  const defenseMax = Math.max(0, Math.round(Number(defense.max) || 0));
+  const defenseIntegrity = defenseMax > 0
+    ? Math.max(0, Math.min(100, Math.round((defenseHp / defenseMax) * 100)))
+    : 0;
+  if (refs.ppCtxUpkeep) refs.ppCtxUpkeep.textContent = `粮耗 ${numberOrZero(daily.foodUpkeep)}/天`;
+  if (refs.ppCtxDefenseIntegrity) {
+    refs.ppCtxDefenseIntegrity.classList.toggle('hidden', defenseHp <= 0);
+    refs.ppCtxDefenseIntegrity.textContent = `城防完整度 ${defenseIntegrity}%`;
+  }
+  if (refs.ppCtxDefenseLevel) refs.ppCtxDefenseLevel.textContent = `城防等级 ${defenseLevel}`;
+  const secondary = isVassal ? selected.ownerIsMain !== true : !isMain;
+  if (refs.ppCtxDecay) {
+    refs.ppCtxDecay.classList.toggle('hidden', !secondary);
+    if (secondary) {
+      const multiplier = Number(selected.incomeMultiplier);
+      const decay = Number.isFinite(multiplier)
+        ? Math.max(0, Math.min(100, Math.round((1 - multiplier) * 100)))
+        : 0;
+      refs.ppCtxDecay.textContent = `副城衰减 ${decay}%`;
+      refs.ppCtxDecay.classList.toggle('is-none', decay <= 0);
+    }
+  }
+}
+
+/** 切换子视图：同步标签选中态，以及管理 / 建造 / 计谋 / 官员 的显隐 */
+function syncCityView(selected) {
+  const tabs = refs.ppViewTabs ? Array.from(refs.ppViewTabs.querySelectorAll('.pp-view-tab')) : [];
+  const hasCity = Boolean(selected);
+  const vassalCity = !!(selected && selected.isVassal);
+  const locked = !hasCity || me.deprived === true || vassalCity;
+
+  if (refs.ppViewTabs) refs.ppViewTabs.classList.toggle('hidden', !hasCity);
+  if (hasCity && (activeView === 'build' || activeView === 'scheme') && locked) activeView = 'detail';
+  if (!hasCity) activeView = 'detail';
+
+  for (const tab of tabs) {
+    const view = tab.dataset.view || '';
+    const on = view === activeView;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    if (view === 'build' || view === 'scheme') {
+      tab.disabled = locked;
+      tab.title = me.deprived
+        ? '你已被剥夺附庸身份，本局无法操作'
+        : vassalCity
+          ? '附庸城池由附庸自己管理'
+          : '';
+    }
+  }
+
+  if (refs.ppCityDetail) refs.ppCityDetail.classList.toggle('hidden', !hasCity || activeView !== 'detail');
+  if (refs.buildPanel) refs.buildPanel.classList.toggle('hidden', !hasCity || activeView !== 'build');
+  if (refs.schemePanel) refs.schemePanel.classList.toggle('hidden', !hasCity || activeView !== 'scheme');
+  if (refs.ppViewNpc) refs.ppViewNpc.classList.toggle('hidden', !hasCity || activeView !== 'npc');
+  if (activeView !== 'npc') closeOfficeModal();
+  if (activeView !== 'detail') closeManageModals();
+
+  const render = cityViewRenderers.get(activeView);
+  if (hasCity && render) render();
+}
+
+/** 管理页按钮打开的弹窗。离开管理页或关掉城池面板时收起。换城时改开这座城的同一类弹窗。 */
+let manageModalCityId = '';
+let manageModalKind = '';
+let retainManageKind = false;
+const MANAGE_MODAL_IDS = ['abandonCityMask', 'transportTaskMask', 'cityDefenseMask', 'recruitModalMask', 'buildModalMask'];
+
+/**
+ * 管理页弹窗栈。运输、招兵、建造、城防、弃城都从这里打开。
+ * 只有栈顶显示；新弹窗压上来时，下面的先藏起来。关掉栈顶后，再露出下一层。
+ */
+const manageModalStack = [];
+
+function hideManageModal(mask) {
+  mask.hidden = true;
+  mask.style.display = 'none';
+  mask.setAttribute('aria-hidden', 'true');
+}
+
+function revealManageModal(mask) {
+  mask.hidden = false;
+  mask.style.display = '';
+  mask.setAttribute('aria-hidden', 'false');
+  if (!mask.isConnected) mountMapModal(mask);
+}
+
+/** 关掉当前层之后，把还留在栈里的上一层重新显示出来。 */
+function revealManageTop() {
+  const top = manageModalStack[manageModalStack.length - 1];
+  if (top) revealManageModal(top);
+}
+
+function closeManageModals() {
+  const masks = [...manageModalStack];
+  manageModalStack.length = 0;
+  const keep = retainManageKind;
+  retainManageKind = true;
+  for (const mask of masks) mask.remove();
+  for (const id of MANAGE_MODAL_IDS) document.getElementById(id)?.remove();
+  closeRecruitModal();
+  closeBuildModal();
+  retainManageKind = keep;
+  if (!keep) manageModalKind = '';
+}
+
+/** 把管理页弹窗压入栈。已有弹窗留在栈里但不显示，画面上始终只有一个。 */
+export function presentManageModal(mask, kind) {
+  if (!mask || manageModalStack.includes(mask)) return;
+  if (kind) {
+    mask.dataset.manageKind = kind;
+    manageModalKind = kind;
+  }
+  const current = manageModalStack[manageModalStack.length - 1];
+  if (current) hideManageModal(current);
+  const nativeRemove = mask.remove.bind(mask);
+  mask.remove = () => {
+    const index = manageModalStack.indexOf(mask);
+    if (index < 0) {
+      nativeRemove();
+      return;
+    }
+    const wasTop = index === manageModalStack.length - 1;
+    manageModalStack.splice(index, 1);
+    nativeRemove();
+    if (wasTop) revealManageTop();
+    if (!manageModalStack.length && !retainManageKind) manageModalKind = '';
+    else if (wasTop && !retainManageKind) {
+      const top = manageModalStack[manageModalStack.length - 1];
+      manageModalKind = (top && top.dataset.manageKind) || '';
+    }
+  };
+  manageModalStack.push(mask);
+  mountMapModal(mask);
+}
+
+function retargetManageModal(kind) {
+  retainManageKind = true;
+  closeManageModals();
+  retainManageKind = false;
+  manageModalKind = kind;
+  const city = cityList().find((item) => item && item.id === selectedCityId) || null;
+  if (kind === 'build') openBuildModal({ retarget: true });
+  else if (kind === 'recruit') openRecruitModal();
+  else if (kind === 'transport') openTransportTaskModal();
+  else if (kind === 'defense') openDefenseModal(city);
+  else if (kind === 'abandon') confirmAbandonCity();
+  if (!manageModalStack.length) manageModalKind = '';
+}
+
+/** 点击 tab / 外部请求切视图 */
+function setActiveView(view) {
+  if (!CITY_VIEWS.includes(view)) return;
+  if (view !== 'detail') closeManageModals();
+  if (view !== 'npc') closeOfficeModal();
+  activeView = view;
+  renderPlayerPanel();
+}
+
+function renderList(el, items, emptyText, renderItem) {
+  if (!el) return;
+  el.replaceChildren();
+  if (!Array.isArray(items) || items.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'pp-empty';
+    li.textContent = emptyText;
+    el.append(li);
+    return;
+  }
+  for (const item of items) {
+    const li = document.createElement('li');
+    renderItem(li, item);
+    el.append(li);
+  }
+}
+
+function renderCityCards() {
+  const cities = panelCities();
+  const own = cityList();
+  if (refs.ppCityCount) refs.ppCityCount.textContent = String(cities.length);
+  if (!refs.ppCityCards) return [];
+
+  if (!cities.length) {
+    refs.ppCityCards.replaceChildren();
+    const empty = document.createElement('div');
+    empty.className = 'pp-empty';
+    empty.textContent = '暂无城池';
+    refs.ppCityCards.append(empty);
+    return [];
+  }
+
+  if (!selectedCityId || !cities.some((city) => city.id === selectedCityId)) {
+    selectedCityId = defaultCityId(cities);
+  }
+
+  const pageSize = fitCityPageSize();
+  cityPageSize = pageSize;
+  const pages = Math.max(1, Math.ceil(cities.length / pageSize));
+  // 选中城池变化时翻到它所在的一页；单纯点翻页按钮不会因为重绘被拉回去
+  if (selectedCityId !== cityPageAnchorId) {
+    const index = cities.findIndex((city) => city.id === selectedCityId);
+    cityPage = index >= 0 ? Math.floor(index / pageSize) : 0;
+    cityPageAnchorId = selectedCityId;
+  }
+  cityPage = Math.min(Math.max(cityPage, 0), pages - 1);
+  const pageCities = cities.slice(cityPage * pageSize, cityPage * pageSize + pageSize);
+
+  if (refs.ppCityPager) {
+    refs.ppCityPager.classList.toggle('hidden', pages <= 1);
+    if (refs.ppCityPage) refs.ppCityPage.textContent = `${cityPage + 1}/${pages}`;
+    if (refs.ppCityPrev) {
+      refs.ppCityPrev.disabled = cityPage <= 0;
+      refs.ppCityPrev.onclick = () => {
+        if (cityPage <= 0) return;
+        cityPage -= 1;
+        renderPlayerPanel();
+      };
+    }
+    if (refs.ppCityNext) {
+      refs.ppCityNext.disabled = cityPage >= pages - 1;
+      refs.ppCityNext.onclick = () => {
+        if (cityPage >= pages - 1) return;
+        cityPage += 1;
+        renderPlayerPanel();
+      };
+    }
+  }
+
+  const existingCards = [...refs.ppCityCards.querySelectorAll('.pp-city-card')];
+  const sameCities = existingCards.length === pageCities.length
+    && existingCards.every((card, index) => card.dataset.id === (pageCities[index].id || ''));
+  if (sameCities) {
+    existingCards.forEach((card, index) => {
+      const city = pageCities[index];
+      const isVassal = city.isVassal === true;
+      const isMain = !isVassal && city.isMain === true;
+      card.classList.toggle('active', city.id === selectedCityId);
+      card.classList.toggle('is-main', isMain);
+      card.classList.toggle('is-vassal', isVassal);
+      const resources = city.resources || {};
+      const daily = shownCityOutput(city);
+      const troops = city.cardTroops !== undefined && city.cardTroops !== null ? city.cardTroops : resources.troops;
+      const values = [resources.money, resources.food, troops];
+      const deltas = [daily.money, daily.food];
+      const nums = card.querySelectorAll('.pp-city-card-stock b');
+      nums.forEach((num, slot) => {
+        const text = num.childNodes[0];
+        if (text && text.nodeType === Node.TEXT_NODE) text.nodeValue = String(numberOrZero(values[slot]));
+        if (slot < deltas.length) {
+          const plus = num.querySelector('i');
+          if (plus) plus.textContent = ` +${numberOrZero(deltas[slot])}/天`;
+        }
+      });
+    });
+    return cities;
+  }
+
+  refs.ppCityCards.replaceChildren();
+  for (const city of pageCities) {
+    const isVassal = city.isVassal === true;
+    const isMain = !isVassal && city.isMain === true;
+    const roleLabel = isVassal ? '附庸' : isMain ? '主城' : '副城';
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `pp-city-card${isMain ? ' is-main' : ''}${isVassal ? ' is-vassal' : ''}${city.id === selectedCityId ? ' active' : ''}`;
+    card.dataset.id = city.id || '';
+    card.title = isVassal
+      ? `附庸 ${city.ownerName || ''} 的城池 · 查看 ${city.name || '城池'}`
+      : `${roleLabel} · 查看 ${city.name || '城池'} 的城池信息`;
+
+    const name = document.createElement('strong');
+    name.className = 'pp-city-card-name';
+    name.textContent = city.name || '城池';
+    const role = document.createElement('span');
+    role.className = 'pp-city-card-role';
+    role.textContent = roleLabel;
+
+    const top = document.createElement('div');
+    top.className = 'pp-city-card-top';
+    const swatch = document.createElement('span');
+    swatch.className = 'pp-city-swatch';
+    swatch.style.background = city.color || me.color || '#888';
+    swatch.title = '与地图城池格子同色';
+    top.append(swatch, name, role);
+
+    const stock = document.createElement('div');
+    stock.className = 'pp-city-card-stock';
+    const resources = city.resources || {};
+    const daily = shownCityOutput(city);
+    const stockRow = (label, amount, delta) => {
+      const row = document.createElement('span');
+      const title = document.createElement('em');
+      title.textContent = label;
+      const num = document.createElement('b');
+      num.append(document.createTextNode(String(numberOrZero(amount))));
+      if (delta !== undefined) {
+        const plus = document.createElement('i');
+        plus.className = 'pp-city-card-delta';
+        plus.textContent = ` +${numberOrZero(delta)}/天`;
+        num.append(plus);
+      }
+      row.append(title, num);
+      return row;
+    };
+    stock.append(
+      stockRow('钱', resources.money, daily.money),
+      stockRow('粮', resources.food, daily.food),
+      stockRow('兵', city.cardTroops !== undefined && city.cardTroops !== null ? city.cardTroops : resources.troops),
+    );
+
+    card.append(top, stock);
+    card.addEventListener('click', () => {
+      selectedCityId = city.id;
+      cityDetailOpen = true;
+      pulseCity(city);
+      renderPlayerPanel();
+    });
+    refs.ppCityCards.append(card);
+  }
+  return cities;
+}
+
+/** 当前玩家所属势力根 uid（resources 玩家行里下发） */
+function myFactionRootId() {
+  const row = roundRoster.players.find((p) => p && p.id === me.id);
+  return row && row.factionRootId !== undefined ? String(row.factionRootId) : '';
+}
+
+/**
+ * 运输目的地：自己其他城池 + 所有同一势力（自己 / 宗主链 / 附庸树）玩家的城池。
+ * 目的地下拉按“玩家 · 城池”展示，排除当前查看的源城。
+ */
+function transportTargets(selected) {
+  if (!selected) return [];
+  const rows = [];
+  const seen = new Set();
+  const push = (city, ownerName, mine) => {
+    if (!city || !city.id || city.id === selected.id || seen.has(city.id)) return;
+    seen.add(city.id);
+    rows.push({
+      id: city.id,
+      name: city.name || '城池',
+      ownerName: ownerName || me.name || '己方',
+      mine: !!mine,
+    });
+  };
+  for (const city of cityList()) push(city, me.name || '我', true);
+  const root = myFactionRootId();
+  if (root) {
+    for (const row of roundRoster.players) {
+      if (!row || row.id === me.id || !Array.isArray(row.cities)) continue;
+      if (row.factionRootId === undefined || String(row.factionRootId) !== root) continue;
+      for (const city of row.cities) push(city, row.name || row.id || '己方', false);
+    }
+  }
+  return rows;
+}
+
+/** 运输冷却毫秒来自游戏规则。旧房间只有游戏天数时，按这一天多少秒换算。0 = 不冷却 */
+function transportCooldownMs() {
+  const cfg = lobby.config || {};
+  if (cfg.transportCooldownMs !== undefined && cfg.transportCooldownMs !== null && cfg.transportCooldownMs !== '') {
+    return Math.max(0, Math.round(numberOrZero(cfg.transportCooldownMs)));
+  }
+  const dayMs = Math.max(1, numberOrZero(cfg.daySeconds) || 10) * 1000;
+  if (cfg.transportCooldownDays !== undefined && cfg.transportCooldownDays !== null && cfg.transportCooldownDays !== '') {
+    return Math.max(0, Math.round(numberOrZero(cfg.transportCooldownDays) * dayMs));
+  }
+  return 0;
+}
+
+const TRANSPORT_KIND_LABELS = { money: '钱', food: '粮', troops: '兵' };
+let transportTasks = [];
+let taskCityFilter = '';
+let taskKindFilter = 'transport';
+
+const TASK_TABS = [
+  { id: 'transport', empty: '暂无运输' },
+  { id: 'build', empty: '暂无建造' },
+  { id: 'recruit', empty: '暂无招兵' },
+  { id: 'capital', empty: '暂无迁都' },
+];
+
+function cityBuildCapped(city) {
+  const limit = Number(lobby.config && lobby.config.buildingLimit);
+  if (!city || !Number.isFinite(limit) || limit <= 0) return false;
+  const counts = cityBuildingCounts(city);
+  return counts.completed + counts.pending >= limit;
+}
+
+function ownMainCity() {
+  return cityList().find((city) => city && city.isMain === true && city.isVassal !== true) || null;
+}
+
+function ownMainInBattle() {
+  const main = ownMainCity();
+  if (!main) return false;
+  return (marchView.battles || []).some(
+    (battle) => battle && !battle.field && String(battle.cityId || '') === String(main.id),
+  );
+}
+
+function abandonShieldText(city) {
+  if (!city || !occupationShieldOf(city.id)) return '';
+  return `「${city.name || '这座城'}」处于占领保护，保护期内不能弃城`;
+}
+
+function renderManageActions(selected) {
+  const locked = !selected || selected.isVassal === true || me.deprived === true;
+  if (refs.ppOpenTransportBtn) refs.ppOpenTransportBtn.disabled = locked;
+  const buildCapped = !locked && cityBuildCapped(selected);
+  if (refs.ppOpenBuildBtn) refs.ppOpenBuildBtn.disabled = locked || buildCapped;
+  if (refs.ppOpenDefenseBtn) refs.ppOpenDefenseBtn.disabled = locked;
+  const buildTip = document.getElementById('ppOpenBuildTip');
+  if (buildTip) buildTip.title = buildCapped ? '以达到最大建造量' : '';
+  if (refs.ppOpenRecruitBtn) refs.ppOpenRecruitBtn.disabled = !selected || selected.isVassal === true;
+  const mainCity = !!(selected && selected.isMain === true && selected.isVassal !== true);
+  const shieldText = abandonShieldText(selected);
+  if (refs.ppAbandonCityBtn) {
+    refs.ppAbandonCityBtn.disabled = locked || mainCity || !!shieldText;
+    refs.ppAbandonCityBtn.title = mainCity ? '主城不能弃城' : shieldText;
+  }
+  const moving = !!(me.capitalMove && me.capitalMove.cityId);
+  const mainBattle = ownMainInBattle();
+  const mainName = (ownMainCity() && ownMainCity().name) || '主城';
+  if (refs.ppMoveCapitalBtn) {
+    const onTarget = moving && selected && selected.id === me.capitalMove.cityId;
+    refs.ppMoveCapitalBtn.disabled = locked || !selected || selected.isMain === true || moving || mainBattle;
+    if (onTarget) {
+      const remain = Math.max(0, Number(me.capitalMove.finishAt) - serverNowMs());
+      refs.ppMoveCapitalBtn.textContent = `迁都 ${Math.max(1, Math.ceil(remain / 1000))}秒`;
+    } else {
+      refs.ppMoveCapitalBtn.textContent = '迁都';
+    }
+    refs.ppMoveCapitalBtn.title = mainBattle
+      ? `「${mainName}」正在交战，不能迁都`
+      : (moving ? '迁都尚未完成，完成前不能再次迁都' : '');
+  }
+}
+
+function confirmAbandonCity() {
+  const current = cityList().find((city) => city.id === selectedCityId) || null;
+  if (!current || current.isVassal === true || current.isMain === true || me.deprived === true) return;
+  if (abandonShieldText(current)) return;
+  document.getElementById('abandonCityMask')?.remove();
+  const mask = document.createElement('div');
+  mask.id = 'abandonCityMask';
+  mask.className = 'modal-mask';
+  mask.setAttribute('role', 'dialog');
+  const card = document.createElement('div');
+  card.className = 'modal-card';
+  const title = document.createElement('h2');
+  title.textContent = '弃城';
+  const text = document.createElement('p');
+  text.textContent = `确定放弃「${current.name || '这座城'}」？放弃后这座城变为无主城市，城里的钱、粮、兵和已建成建筑留在城中。`;
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'ghost';
+  cancel.textContent = '取消';
+  cancel.addEventListener('click', () => mask.remove());
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = '确定';
+  ok.addEventListener('click', () => {
+    ok.disabled = true;
+    net.send({ t: 'abandon-city', cityId: current.id });
+    mask.remove();
+  });
+  actions.append(cancel, ok);
+  card.append(title, text, actions);
+  mask.append(card);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) mask.remove();
+  });
+  presentManageModal(mask, 'abandon');
+}
+
+function fillTransportCitySelect(select, cities, selectedId) {
+  select.replaceChildren();
+  for (const city of cities) {
+    const option = document.createElement('option');
+    option.value = city.id;
+    option.textContent = city.ownerName ? `${city.ownerName} · ${city.name}` : (city.name || '城池');
+    select.append(option);
+  }
+  if (cities.some((city) => city.id === selectedId)) select.value = selectedId;
+  else if (cities[0]) select.value = cities[0].id;
+}
+
+function transportHelpTip(cycleMs) {
+  const tip = document.createElement('span');
+  tip.className = 'pp-help-tip';
+  tip.setAttribute('role', 'tooltip');
+  const lines = [
+    ['出发地', '出发地固定为当前正在查看的城池。'],
+    ['资源', '钱、粮、兵各填数量，默认 0。填 0 表示不运这种资源，至少有一种大于 0。从出发地库存扣出，运入目的地。被征召的兵不能运出。'],
+    ['目的地', '只能选择己方其他城池，或同一势力玩家的城池。'],
+    ['一次运输', cycleMs > 0
+      ? `确定后只运输一次。这一轮等待运输冷却 ${cycleMs} 毫秒，完成后任务从列表移除。`
+      : '运输冷却为 0 时，出发地资源足够就立即运出一次，任务随即从列表移除。'],
+    ['库存不足', '出发地库存不够这一轮运输时，倒计时不开始。凑够后自动恢复倒计时。'],
+    ['路线不通', '目的地不再属于己方势力时，一次任务会取消；周期任务会停止。'],
+  ];
+  for (const [name, text] of lines) {
+    const title = document.createElement('b');
+    title.textContent = name;
+    const body = document.createElement('span');
+    body.textContent = text;
+    tip.append(title, body);
+  }
+  return tip;
+}
+
+function openTransportTaskModal() {
+  document.getElementById('transportTaskMask')?.remove();
+  const current = cityList().find((city) => city.id === selectedCityId) || null;
+  if (!current || current.isVassal) return;
+  const mask = document.createElement('div');
+  mask.id = 'transportTaskMask';
+  mask.className = 'modal-mask';
+  mask.setAttribute('role', 'dialog');
+  const card = document.createElement('div');
+  card.className = 'modal-card transport-task-card';
+  const head = document.createElement('div');
+  head.className = 'transport-task-head';
+  const title = document.createElement('h2');
+  title.textContent = '创建运输任务';
+  const help = document.createElement('span');
+  help.className = 'pp-help';
+  const helpBtn = document.createElement('button');
+  helpBtn.type = 'button';
+  helpBtn.className = 'pp-help-btn';
+  helpBtn.setAttribute('aria-label', '运输任务说明');
+  helpBtn.textContent = '?';
+  help.append(helpBtn, transportHelpTip(transportCooldownMs()));
+  head.append(title, help);
+  const form = document.createElement('div');
+  form.className = 'transport-task-form';
+
+  const route = document.createElement('div');
+  route.className = 'transport-task-route';
+  const originCard = document.createElement('div');
+  originCard.className = 'transport-task-place';
+  const originLabel = document.createElement('span');
+  originLabel.textContent = '出发地';
+  const originName = document.createElement('strong');
+  originName.textContent = current.name || '当前城池';
+  originCard.append(originLabel, originName);
+  const targetCard = document.createElement('div');
+  targetCard.className = 'transport-task-place';
+  const targetLabel = document.createElement('span');
+  targetLabel.textContent = '目的地';
+  const targetSelect = document.createElement('select');
+  targetCard.append(targetLabel, targetSelect);
+  const targets = transportTargets(current).map((city) => ({
+    id: city.id,
+    name: city.name,
+    ownerName: city.mine ? '' : city.ownerName,
+  }));
+  fillTransportCitySelect(targetSelect, targets, '');
+  const repeatCard = document.createElement('div');
+  repeatCard.className = 'transport-task-place';
+  const repeatLabel = document.createElement('span');
+  repeatLabel.textContent = '是否持续';
+  const repeatSelect = document.createElement('select');
+  repeatSelect.setAttribute('aria-label', '是否持续');
+  for (const [value, label] of [['no', '否'], ['yes', '是']]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    repeatSelect.append(option);
+  }
+  repeatCard.append(repeatLabel, repeatSelect);
+  route.append(originCard, targetCard, repeatCard);
+
+  const kindBox = document.createElement('div');
+  kindBox.className = 'transport-task-resources';
+  const amounts = [];
+  for (const kind of ['money', 'food', 'troops']) {
+    const row = document.createElement('label');
+    row.className = 'transport-task-resource';
+    const name = document.createElement('span');
+    name.textContent = TRANSPORT_KIND_LABELS[kind];
+    const amount = document.createElement('input');
+    amount.type = 'number';
+    amount.min = '0';
+    amount.max = '999999';
+    amount.step = '1';
+    amount.value = '0';
+    amount.dataset.kind = kind;
+    amount.setAttribute('aria-label', `${TRANSPORT_KIND_LABELS[kind]}数量`);
+    row.append(name, amount);
+    amounts.push(amount);
+    kindBox.append(row);
+  }
+
+  const error = document.createElement('p');
+  error.className = 'transport-task-error';
+
+  form.append(route, kindBox, error);
+
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '关闭';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = '确定';
+  actions.append(cancel, ok);
+  card.append(head, form, actions);
+  mask.append(card);
+  const close = () => mask.remove();
+  cancel.addEventListener('click', close);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) close();
+  });
+  ok.addEventListener('click', () => {
+    const loads = [];
+    for (const amountEl of amounts) {
+      const amount = Math.floor(Number(amountEl.value));
+      const label = TRANSPORT_KIND_LABELS[amountEl.dataset.kind] || '资源';
+      if (!Number.isFinite(amount) || amount < 0) {
+        error.textContent = `${label}的数量不能小于 0。`;
+        return;
+      }
+      if (amount > 999999) {
+        error.textContent = `${label}的数量不能超过 999999。`;
+        return;
+      }
+      if (amount === 0) continue;
+      loads.push({ kind: amountEl.dataset.kind, amount });
+    }
+    if (!loads.length) {
+      error.textContent = '请至少填写一种大于 0 的资源。';
+      return;
+    }
+    if (!targetSelect.value) {
+      error.textContent = targets.length ? '请选择目的地。' : '没有可运到的目的地。';
+      return;
+    }
+    error.textContent = '';
+    ok.disabled = true;
+    net.send({
+      t: 'transport-task-create',
+      sourceCityId: current.id,
+      targetCityId: targetSelect.value,
+      loads,
+      periodic: repeatSelect.value === 'yes',
+    });
+  });
+  presentManageModal(mask, 'transport');
+}
+
+let recruitModalMask = null;
+
+function closeRecruitModal() {
+  if (recruitModalMask) recruitModalMask.remove();
+  recruitModalMask = null;
+}
+
+function openRecruitModal() {
+  const current = cityList().find((city) => city.id === selectedCityId) || null;
+  if (!current || current.isVassal) return;
+  const recruitJob = activeRecruitJob(current);
+  const periodic = !!(recruitJob && recruitJob.continuous === true);
+  if (recruitJob && !periodic) {
+    setTaskPanelOpen(true);
+    return;
+  }
+  const product = recruitRule();
+  closeRecruitModal();
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.id = 'recruitModalMask';
+  const card = document.createElement('form');
+  card.className = 'modal-card transport-task-form';
+  card.addEventListener('submit', (event) => event.preventDefault());
+  const title = document.createElement('h3');
+  title.textContent = `在「${current.name || '城池'}」招兵`;
+  const modeBox = document.createElement('div');
+  modeBox.className = 'transport-task-kinds';
+  const continuousLabel = document.createElement('label');
+  continuousLabel.className = 'recruit-mode';
+  const continuous = document.createElement('input');
+  continuous.type = 'radio';
+  continuous.name = 'recruitMode';
+  continuous.value = 'continuous';
+  continuous.checked = !periodic;
+  continuousLabel.append(continuous, document.createTextNode('持续招兵'));
+  const onceLabel = document.createElement('label');
+  onceLabel.className = 'recruit-mode';
+  const once = document.createElement('input');
+  once.type = 'radio';
+  once.name = 'recruitMode';
+  once.value = 'once';
+  once.checked = periodic;
+  onceLabel.append(once, document.createTextNode('单次招兵'));
+  if (periodic) modeBox.append(onceLabel);
+  else modeBox.append(continuousLabel, onceLabel);
+  const amountLabel = document.createElement('label');
+  amountLabel.append(document.createTextNode('招兵数量'));
+  const amount = document.createElement('input');
+  amount.type = 'number';
+  amount.min = '1';
+  amount.step = '1';
+  amount.value = '1';
+  amount.disabled = !periodic;
+  amountLabel.append(amount);
+  const syncMode = () => {
+    amount.disabled = continuous.checked;
+  };
+  continuous.addEventListener('change', syncMode);
+  once.addEventListener('change', syncMode);
+  const rate = document.createElement('p');
+  rate.className = 'pp-task-note';
+  if (!product || product.enabled === false) {
+    rate.textContent = '本局招兵暂未开放。';
+  } else {
+    const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '货币';
+    const perTroop = Math.round((product.price / product.amount) * 1000) / 1000;
+    rate.textContent = periodic
+      ? `这座城正在持续招兵。可以取消持续招兵，或改为单次招兵。单次招兵每次招 1 兵，招满设定数量后停止。1 兵 / ${perTroop} ${payLabel}。`
+      : `持续招兵不设数量，完成 1 兵后继续下一个。单次招兵每次招 1 兵，招满设定数量后停止。1 兵 / ${perTroop} ${payLabel}。费用不够时暂停。`;
+  }
+  const error = document.createElement('p');
+  error.className = 'transport-task-error';
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = periodic ? '取消持续招兵' : '关闭';
+  cancel.addEventListener('click', () => {
+    if (!periodic) {
+      closeRecruitModal();
+      return;
+    }
+    cancel.disabled = true;
+    net.send({ t: 'cancel-recruit', cityId: current.id });
+    closeRecruitModal();
+  });
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.dataset.recruitOk = '1';
+  ok.textContent = periodic ? '单次招兵' : '确定';
+  ok.disabled = !product || product.enabled === false;
+  ok.addEventListener('click', () => {
+    const oneShot = once.checked;
+    const qty = Math.floor(Number(amount.value));
+    if (oneShot && (!Number.isFinite(qty) || qty < 1)) {
+      error.textContent = '招兵数量至少为 1。';
+      return;
+    }
+    error.textContent = '';
+    ok.disabled = true;
+    net.send({
+      t: 'recruit-troops',
+      cityId: current.id,
+      continuous: !oneShot,
+      qty: oneShot ? qty : 0,
+    });
+  });
+  actions.append(cancel, ok);
+  card.append(title, modeBox, amountLabel, rate, error, actions);
+  mask.append(card);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) closeRecruitModal();
+  });
+  presentManageModal(mask, 'recruit');
+  recruitModalMask = mask;
+}
+
+function transportTaskRatio(task) {
+  if (!task || task.status === 'done') return 1;
+  const cycle = Math.max(0, Number(task.cycleMs) || 0);
+  if (cycle <= 0) return task.status === 'running' ? 1 : 0;
+  if (task.status === 'paused' || task.status === 'waiting') {
+    const remain = Math.max(0, Number(task.pausedRemainingMs) || 0);
+    return Math.min(1, Math.max(0, (cycle - remain) / cycle));
+  }
+  const start = Number(task.startedAt) || 0;
+  const end = Number(task.finishAt) || start;
+  const span = end - start;
+  if (span <= 0) return 1;
+  return Math.min(1, Math.max(0, (serverNowMs() - start) / span));
+}
+
+function transportTaskLoadsText(task) {
+  return (Array.isArray(task.loads) ? task.loads : [])
+    .map((load) => `${TRANSPORT_KIND_LABELS[load.kind] || load.kind} ${load.amount}`)
+    .join('、');
+}
+
+function transportTaskSignature(tasks) {
+  return tasks.map((task) => [
+    task.id,
+    task.status,
+    task.periodic ? '1' : '0',
+    task.sourceCityName || '',
+    task.targetCityName || '',
+    transportTaskLoadsText(task),
+    task.note || '',
+  ].join('\u0001')).join('\u0002');
+}
+
+/** 只在按下的瞬间跳过整表重建，避免按钮被换掉、这次点击丢失。松手后按钮仍会保持焦点，不能据此一直挡住刷新。 */
+function taskActionPressed() {
+  return !!document.querySelector('.pp-task-actions button:active');
+}
+
+function taskCityName(cityId) {
+  const city = cityList().find((item) => item && item.id === cityId);
+  return (city && city.name) || '';
+}
+
+function taskCityMatch(cityIds) {
+  if (!taskCityFilter) return true;
+  return cityIds.some((id) => id && id === taskCityFilter);
+}
+
+function taskKindMatch(kind) {
+  return taskKindFilter === kind;
+}
+
+function paintTaskTabs() {
+  const root = refs.taskPanel;
+  if (!root) return;
+  for (const button of root.querySelectorAll('[data-task-tab]')) {
+    const on = button.dataset.taskTab === taskKindFilter;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+}
+
+function taskEmptyText(kind, hasKind) {
+  if (hasKind) return '没有符合条件的任务';
+  const tab = TASK_TABS.find((item) => item.id === kind);
+  return tab ? tab.empty : '暂无任务';
+}
+
+function buildTaskList() {
+  return (Array.isArray(myBuildings.pending) ? myBuildings.pending : [])
+    .filter((item) => item && (item.key || item.id))
+    .map((item) => ({
+      id: String(item.key || item.id),
+      key: item.key || item.id,
+      name: item.name || '建筑',
+      cityId: String(item.cityId || buildingCityId(item)),
+      cityName: taskCityName(item.cityId || buildingCityId(item)),
+      startedAt: Number(item.startedAt) || 0,
+      finishAt: Number(item.finishAt) || 0,
+    }));
+}
+
+function capitalTaskList() {
+  const move = me.capitalMove;
+  if (!move || !move.cityId) return [];
+  return [{
+    id: String(move.cityId),
+    cityId: String(move.cityId),
+    cityName: move.cityName || taskCityName(move.cityId),
+    startedAt: Number(move.startedAt) || 0,
+    finishAt: Number(move.finishAt) || 0,
+  }];
+}
+
+function timedTaskRatio(startedAt, finishAt) {
+  const start = Number(startedAt) || 0;
+  const end = Number(finishAt) || start;
+  const span = end - start;
+  if (span <= 0) return 1;
+  return Math.min(1, Math.max(0, (serverNowMs() - start) / span));
+}
+
+function syncTaskFilters() {
+  const citySelect = refs.ppTaskCity;
+  if (citySelect) {
+    const cities = cityList().filter((city) => city && city.id);
+    const signature = cities.map((city) => `${city.id}\u0001${city.name || ''}`).join('\u0002');
+    if (citySelect.dataset.cities !== signature) {
+      const current = taskCityFilter;
+      citySelect.replaceChildren();
+      const all = document.createElement('option');
+      all.value = '';
+      all.textContent = '全部';
+      citySelect.append(all);
+      for (const city of cities) {
+        const option = document.createElement('option');
+        option.value = city.id;
+        option.textContent = city.name || '城池';
+        citySelect.append(option);
+      }
+      citySelect.dataset.cities = signature;
+      citySelect.value = cities.some((city) => city.id === current) ? current : '';
+      taskCityFilter = citySelect.value;
+    }
+  }
+  paintTaskTabs();
+}
+
+function taskListSignature() {
+  const recruit = recruitTaskList().map((job) => [
+    job.cityId,
+    job.continuous ? '1' : '0',
+    job.total,
+    job.done,
+    job.waitingPay ? '1' : '0',
+    job.cityName || '',
+  ].join('\u0001')).join('\u0002');
+  const builds = buildTaskList().map((item) => [
+    item.id,
+    item.cityId,
+    item.cityName,
+    item.name,
+  ].join('\u0001')).join('\u0002');
+  const capital = capitalTaskList().map((item) => [
+    item.id,
+    item.cityName,
+    item.finishAt,
+  ].join('\u0001')).join('\u0002');
+  return [
+    taskCityFilter,
+    taskKindFilter,
+    transportTaskSignature(transportTasks),
+    recruit,
+    builds,
+    capital,
+  ].join('\u0003');
+}
+
+function paintTaskProgress(list) {
+  for (const card of list.querySelectorAll('.pp-task-card')) {
+    const fill = card.querySelector('.pp-task-progress > span');
+    const meta = card.querySelector('.pp-task-meta');
+    if (card.dataset.kind === 'recruit') {
+      const job = recruitTaskList().find((item) => item.cityId === card.dataset.id);
+      if (!job) continue;
+      const ratio = recruitSoldierRatio(job);
+      if (fill) fill.style.width = `${Math.round(ratio * 100)}%`;
+      if (!meta) continue;
+      const mode = job.continuous ? '持续' : `单次 ${job.done}/${job.total}`;
+      const status = job.waitingPay ? '费用不足' : '招兵中';
+      const count = job.continuous ? `已招 ${job.done}` : '';
+      meta.textContent = [mode, count, status, `${Math.round(ratio * 100)}%`].filter(Boolean).join(' · ');
+      continue;
+    }
+    if (card.dataset.kind === 'build') {
+      const item = buildTaskList().find((row) => row.id === card.dataset.id);
+      if (!item) continue;
+      const ratio = timedTaskRatio(item.startedAt, item.finishAt);
+      if (fill) fill.style.width = `${Math.round(ratio * 100)}%`;
+      if (meta) meta.textContent = `建造中 · ${Math.round(ratio * 100)}%`;
+      continue;
+    }
+    if (card.dataset.kind === 'capital') {
+      const item = capitalTaskList().find((row) => row.id === card.dataset.id);
+      if (!item) continue;
+      const ratio = timedTaskRatio(item.startedAt, item.finishAt);
+      if (fill) fill.style.width = `${Math.round(ratio * 100)}%`;
+      if (meta) meta.textContent = `迁都中 · ${Math.round(ratio * 100)}%`;
+      continue;
+    }
+    const task = transportTasks.find((item) => item.id === card.dataset.id);
+    if (!task) continue;
+    const ratio = transportTaskRatio(task);
+    if (fill) fill.style.width = `${Math.round(ratio * 100)}%`;
+    if (!meta) continue;
+    const status = task.status === 'paused'
+      ? '已暂停'
+      : task.status === 'waiting'
+        ? '资源不足'
+        : task.status === 'done'
+          ? '已完成'
+          : '运输中';
+    const period = task.periodic ? '周期' : '一次';
+    meta.textContent = `${transportTaskLoadsText(task)} · ${period} · ${status} · ${Math.round(ratio * 100)}%`;
+  }
+}
+
+/** 这一局里已经弹过红提醒的任务。恢复或取消后从这里去掉，再次卡住会再提醒。 */
+const announcedStallIds = new Set();
+
+/** 资源不够、倒计时停住的运输，以及费用不够、招兵停住的任务。 */
+function stalledTaskAlerts() {
+  const rows = [];
+  for (const task of transportTasks) {
+    if (!task || task.status !== 'waiting') continue;
+    const route = `${task.sourceCityName || '出发地'}到${task.targetCityName || '目的地'}`;
+    rows.push({
+      id: `transport:${task.id}`,
+      text: task.note || `${route}的运输任务无法继续`,
+    });
+  }
+  for (const job of recruitTaskList()) {
+    if (!job || !job.waitingPay) continue;
+    const payLabel = RECRUIT_PAY_LABELS[job.payKind] || '钱';
+    rows.push({
+      id: `recruit:${job.cityId}`,
+      tone: 'warn',
+      text: `「${job.cityName || '本城'}」${payLabel}费用不足招兵`,
+    });
+  }
+  return rows;
+}
+
+function syncTaskAlertBadge(announce = true) {
+  const taskBtn = refs.gameOps && refs.gameOps.querySelector('[data-action="tasks"]');
+  const stalled = stalledTaskAlerts();
+  const live = new Set(stalled.map((row) => row.id));
+  for (const id of announcedStallIds) {
+    if (!live.has(id)) announcedStallIds.delete(id);
+  }
+  if (announce && hasEnteredGame()) {
+    const fresh = stalled.filter((row) => !announcedStallIds.has(row.id));
+    for (const row of fresh) announcedStallIds.add(row.id);
+    const recruitFresh = fresh.filter((row) => row.tone === 'warn');
+    const otherFresh = fresh.filter((row) => row.tone !== 'warn');
+    for (const row of recruitFresh) showGameToast(row.text, 'warn', 'warn');
+    if (otherFresh.length) showGameToast(otherFresh.map((row) => row.text).join('；'), 'danger', 'warn');
+  }
+  if (!taskBtn) return;
+  let badge = taskBtn.querySelector('.ops-task-badge');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'ops-task-badge';
+    badge.hidden = true;
+    taskBtn.append(badge);
+  }
+  const count = stalled.length;
+  badge.hidden = count <= 0;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  if (count > 0) taskBtn.setAttribute('aria-description', `${count} 个任务无法继续`);
+  else taskBtn.removeAttribute('aria-description');
+}
+
+function renderTransportTasks(announce = true) {
+  const list = refs.ppTaskList;
+  syncTaskAlertBadge(announce);
+  if (!list) return;
+  syncTaskFilters();
+  const recruits = recruitTaskList().filter((job) => taskKindMatch('recruit') && taskCityMatch([job.cityId]));
+  const transports = transportTasks.filter((task) => taskKindMatch('transport') && taskCityMatch([task.sourceCityId, task.targetCityId]));
+  const builds = buildTaskList().filter((item) => taskKindMatch('build') && taskCityMatch([item.cityId]));
+  const capitals = capitalTaskList().filter((item) => taskKindMatch('capital') && taskCityMatch([item.cityId]));
+  const kindCount = {
+    transport: transportTasks.length,
+    recruit: recruitTaskList().length,
+    build: buildTaskList().length,
+    capital: capitalTaskList().length,
+  };
+  const signature = taskListSignature();
+  if (list.dataset.tasks === signature || taskActionPressed()) {
+    paintTaskProgress(list);
+    return;
+  }
+  list.dataset.tasks = signature;
+  list.replaceChildren();
+  if (!transports.length && !recruits.length && !builds.length && !capitals.length) {
+    const empty = document.createElement('li');
+    empty.className = 'pp-empty';
+    empty.textContent = taskEmptyText(taskKindFilter, kindCount[taskKindFilter] > 0);
+    list.append(empty);
+    return;
+  }
+  for (const task of transports) {
+    const card = document.createElement('li');
+    card.className = 'pp-task-card';
+    card.dataset.kind = 'transport';
+    card.dataset.id = task.id;
+    const title = document.createElement('strong');
+    title.textContent = `${task.sourceCityName || '出发地'} → ${task.targetCityName || '目的地'}`;
+    const meta = document.createElement('div');
+    meta.className = 'pp-task-meta';
+    const bar = document.createElement('div');
+    bar.className = 'pp-task-progress';
+    const fill = document.createElement('span');
+    bar.append(fill);
+    card.append(title, meta, bar);
+    if (task.note) {
+      const note = document.createElement('div');
+      note.className = 'pp-task-note';
+      note.textContent = task.note;
+      card.append(note);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'pp-task-actions';
+    const pause = document.createElement('button');
+    pause.type = 'button';
+    pause.textContent = task.status === 'paused' ? '继续' : '暂停';
+    pause.disabled = task.status === 'done' || task.status === 'waiting';
+    pause.addEventListener('click', () => {
+      const current = transportTasks.find((item) => item.id === task.id) || task;
+      net.send({
+        t: current.status === 'paused' ? 'transport-task-resume' : 'transport-task-pause',
+        id: task.id,
+      });
+    });
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', () => {
+      net.send({ t: 'transport-task-cancel', id: task.id });
+    });
+    actions.append(pause, cancel);
+    card.append(actions);
+    list.append(card);
+  }
+  for (const job of recruits) {
+    const card = document.createElement('li');
+    card.className = 'pp-task-card';
+    card.dataset.kind = 'recruit';
+    card.dataset.id = job.cityId;
+    const title = document.createElement('strong');
+    title.textContent = `${job.cityName || '城池'} 招兵`;
+    const meta = document.createElement('div');
+    meta.className = 'pp-task-meta';
+    const bar = document.createElement('div');
+    bar.className = 'pp-task-progress';
+    const fill = document.createElement('span');
+    bar.append(fill);
+    const actions = document.createElement('div');
+    actions.className = 'pp-task-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', () => {
+      net.send({ t: 'cancel-recruit', cityId: job.cityId });
+    });
+    actions.append(cancel);
+    card.append(title, meta, bar, actions);
+    list.append(card);
+  }
+  for (const item of builds) {
+    const card = document.createElement('li');
+    card.className = 'pp-task-card';
+    card.dataset.kind = 'build';
+    card.dataset.id = item.id;
+    const title = document.createElement('strong');
+    title.textContent = `${item.cityName || '城池'} 建造 ${item.name}`;
+    const meta = document.createElement('div');
+    meta.className = 'pp-task-meta';
+    const bar = document.createElement('div');
+    bar.className = 'pp-task-progress';
+    const fill = document.createElement('span');
+    bar.append(fill);
+    const actions = document.createElement('div');
+    actions.className = 'pp-task-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', () => {
+      net.send({ t: 'cancel-build', key: item.key });
+    });
+    actions.append(cancel);
+    card.append(title, meta, bar, actions);
+    list.append(card);
+  }
+  for (const item of capitals) {
+    const card = document.createElement('li');
+    card.className = 'pp-task-card';
+    card.dataset.kind = 'capital';
+    card.dataset.id = item.id;
+    const title = document.createElement('strong');
+    title.textContent = `迁都到 ${item.cityName || '城池'}`;
+    const meta = document.createElement('div');
+    meta.className = 'pp-task-meta';
+    const bar = document.createElement('div');
+    bar.className = 'pp-task-progress';
+    const fill = document.createElement('span');
+    bar.append(fill);
+    card.append(title, meta, bar);
+    list.append(card);
+  }
+  paintTaskProgress(list);
+}
+
+/** 招兵支付类型的显示名 */
+const RECRUIT_PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '氪金', honor: '荣誉' };
+
+/** 招兵配置：来自游戏规则（后台「游戏规则」的「招兵配置」），不再是商店商品 */
+function recruitRule() {
+  const cfg = lobby.config;
+  if (!cfg) return null;
+  return {
+    enabled: cfg.recruitEnabled !== false,
+    payKind: cfg.recruitPayKind || 'money',
+    price: Math.max(1, Math.round(numberOrZero(cfg.recruitPrice) || 1)),
+    amount: Math.max(1, Math.round(numberOrZero(cfg.recruitAmount) || 10)),
+  };
+}
+
+/** 招兵间隔天数：主公军事只作用在主城。副城用规则天数。 */
+function recruitCooldownDays() {
+  const base = Math.max(0, Math.round(numberOrZero(lobby.config && lobby.config.recruitCooldownDays)));
+  if (base <= 0) return 0;
+  const city = selectedCity();
+  if (!city || city.isMain !== true) return base;
+  const row = roundRoster.players.find((item) => item && item.id === me.id);
+  const military = Math.round(Number(row && row.lord && row.lord.military));
+  if (!Number.isFinite(military)) return base;
+  const rawPercent = lobby.config && lobby.config.traitMilitaryPercent;
+  const perPoint = rawPercent === undefined || rawPercent === null || rawPercent === ''
+    ? 1
+    : Math.max(0, Math.min(100, Math.round(Number(rawPercent)) || 0));
+  const factor = Math.max(0, 1 - (military - 10) * perPoint / 100);
+  return base * factor;
+}
+
+/** 当前游戏内天数（随对局时钟 / 资源同步更新） */
+function gameDayValue() {
+  return Math.max(0, Number(roundClock.day) || 0);
+}
+
+function serverNowMs() {
+  return Date.now() + (Number(roundClock.serverOffsetMs) || 0);
+}
+
+/** 当前这一个兵的倒计时进度，0 到 1。费用不够时停在服务端记下的位置。 */
+function recruitSoldierRatio(job) {
+  if (!job) return 0;
+  const start = Number(job.startedAt) || 0;
+  const end = Number(job.finishAt) || 0;
+  const span = end - start;
+  if (job.waitingPay) {
+    const remain = Math.max(0, Number(job.pausedRemainingMs) || 0);
+    if (span <= 0) return remain <= 0 ? 1 : 0;
+    return Math.min(1, Math.max(0, (span - remain) / span));
+  }
+  if (span <= 0) return 1;
+  return Math.min(1, Math.max(0, (serverNowMs() - start) / span));
+}
+
+function activeRecruitJob(selected) {
+  const job = selected && selected.recruit;
+  if (!job) return null;
+  if (job.continuous === true) return job;
+  if (!(Number(job.total) > Number(job.done))) return null;
+  return job;
+}
+
+function recruitTaskList() {
+  return cityList()
+    .map((city) => {
+      const job = activeRecruitJob(city);
+      if (!job) return null;
+      return {
+        ...job,
+        cityId: job.cityId || city.id,
+        cityName: job.cityName || city.name || '城池',
+      };
+    })
+    .filter(Boolean);
+}
+
+let recruitFanRaf = 0;
+
+/** 这一帧扇形该转到的角度：按当前这个兵已经走过的时间线性插值 */
+function recruitFanDeg(job) {
+  return Math.max(2, Math.min(360, recruitSoldierRatio(job) * 360));
+}
+
+function stopRecruitFan() {
+  if (!recruitFanRaf) return;
+  cancelAnimationFrame(recruitFanRaf);
+  recruitFanRaf = 0;
+}
+
+/** 招兵进行中每帧重算扇形，避免 200 毫秒才跳一大块 */
+function stepRecruitFan() {
+  recruitFanRaf = 0;
+  if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+  const city = cityList().find((item) => item.id === selectedCityId) || null;
+  const job = activeRecruitJob(city);
+  const fan = refs.ppRecruitCd;
+  if (!job || !fan || fan.hidden) return;
+  fan.style.setProperty('--pp-cd-deg', `${recruitFanDeg(job).toFixed(1)}deg`);
+  recruitFanRaf = requestAnimationFrame(stepRecruitFan);
+}
+
+function kickRecruitFan() {
+  if (recruitFanRaf) return;
+  if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+  recruitFanRaf = requestAnimationFrame(stepRecruitFan);
+}
+
+/** 招兵按钮上的扇形：只表示当前这一个兵走了多少 */
+function renderRecruitFan(job) {
+  const fan = refs.ppRecruitCd;
+  const btn = refs.ppRecruitBtn;
+  if (!fan) return;
+  if (!job) {
+    stopRecruitFan();
+    fan.hidden = true;
+    if (btn) btn.classList.remove('is-recruiting');
+    return;
+  }
+  fan.hidden = false;
+  fan.style.setProperty('--pp-cd-deg', `${recruitFanDeg(job).toFixed(1)}deg`);
+  const label = job.waitingPay
+    ? `招兵进度 ${job.done}/${job.total}，费用不足已暂停`
+    : `招兵进度 ${job.done}/${job.total}`;
+  fan.title = label;
+  fan.setAttribute('aria-label', label);
+  if (btn) btn.classList.add('is-recruiting');
+  if (job.waitingPay) stopRecruitFan();
+  else kickRecruitFan();
+}
+
+/** 当前城池的招兵冷却剩余天数（0 = 可以招兵）；冷却结束天数由服务端下发 */
+function recruitCooldownLeft(selected) {
+  if (!selected) return 0;
+  const until = Math.max(
+    numberOrZero(selected.recruitCooldownUntilDay),
+    numberOrZero(recruitCooldownUntilByCity.get(selected.id)),
+  );
+  if (!until) return 0;
+  return Math.max(0, until - gameDayValue());
+}
+
+/**
+ * 招兵：只作用于当前选中的城池。开放 / 结算货币 / 单位价格 / 单位数量来自「游戏规则」，
+ * 招到的兵由服务端直接写进这座城自己的库存账本。
+ */
+function renderRecruit(selected) {
+  const rateEl = refs.ppRecruitRate;
+  const amountEl = refs.ppRecruitAmount;
+  const btn = refs.ppRecruitBtn;
+  const hint = refs.ppRecruitHint;
+  const product = recruitRule();
+
+  const setLabel = (text) => {
+    if (refs.ppRecruitLabel) refs.ppRecruitLabel.textContent = text;
+    else if (btn) btn.textContent = text;
+  };
+  if (!product) {
+    recruitCooldownShownLeft = 0;
+    renderRecruitFan(null);
+    if (rateEl) rateEl.textContent = '—';
+    setLabel('招兵');
+    if (btn) btn.disabled = true;
+    if (amountEl) amountEl.disabled = false;
+    if (hint) hint.textContent = '还没收到本局招兵配置（后台「游戏规则」的「招兵配置」里设置）。';
+    return;
+  }
+
+  const price = Math.max(1, Math.round(numberOrZero(product.price) || 1));
+  const amountCount = Math.max(1, Math.round(numberOrZero(product.amount) || 1));
+  const payKind = product.payKind || 'premium';
+  const payLabel = RECRUIT_PAY_LABELS[payKind] || '氪金';
+  // 后台按「一份 = 单价 / 一份 = 若干兵」配置，面板兑换率统一按「1 兵 / 多少货币」展示
+  const perTroop = Math.round((price / amountCount) * 1000) / 1000;
+  if (rateEl) rateEl.textContent = `1 兵 / ${perTroop} ${payLabel}`;
+  if (selected && selected.isVassal) {
+    recruitCooldownShownLeft = 0;
+    renderRecruitFan(null);
+    setLabel('招兵');
+    if (btn) btn.disabled = true;
+    if (amountEl) amountEl.disabled = false;
+    if (hint) hint.textContent = `「${selected.name || '该城'}」是 ${selected.ownerName || '附庸'} 的城池，由附庸自己招兵。`;
+    return;
+  }
+
+  const want = Math.floor(numberOrZero(amountEl ? amountEl.value : 0));
+  const balance = payKind === 'premium'
+    ? numberOrZero(myPremium.value)
+    : numberOrZero(selected && selected.resources ? selected.resources[payKind] : 0);
+  const open = product.enabled !== false;
+  const job = activeRecruitJob(selected);
+  const milli = Math.round((price * 1000) / amountCount);
+  const oneCost = Math.floor(milli / 1000);
+  renderRecruitFan(job);
+
+  if (amountEl) amountEl.disabled = !!job;
+  if (btn) {
+    if (job) {
+      const remain = Math.max(0, Number(job.total) - Number(job.done));
+      setLabel(`${remain} / ${job.total}`);
+    } else if (recruitBusy) setLabel('招兵中…');
+    else setLabel(open ? '招兵' : '未开放');
+    btn.disabled = recruitBusy || !selected || (!job && (!open || want < 1));
+  }
+  if (!hint) return;
+  if (!selected) {
+    hint.textContent = '先在上方选择一座城池，招兵只作用于当前城池。';
+    return;
+  }
+  if (!open) {
+    hint.textContent = '本局招兵暂未开放（后台「游戏规则」的「招兵配置」里勾选「开放」）。';
+    return;
+  }
+  if (job) {
+    hint.textContent = job.waitingPay
+      ? `招兵进度 ${job.done}/${job.total} 已暂停，${payLabel}不够支付下一个兵。凑够后先扣费再继续。再点按钮取消一个未招的兵。`
+      : `招兵进度 ${job.done}/${job.total}。这个兵的费用已扣，倒计时结束 +1 兵。再点按钮取消一个未招的兵。`;
+    return;
+  }
+  if (recruitNotice) {
+    hint.textContent = recruitNotice;
+    return;
+  }
+  if (want < 1) {
+    hint.textContent = '招兵数量至少为 1。';
+    return;
+  }
+  const short = oneCost > 0 && balance < oneCost
+    ? `当前 ${payLabel}不够支付 1 兵，开始后会停住，凑够后先扣费再继续。`
+    : '';
+  hint.textContent = `招 ${want} 兵：先扣 1 个兵的费用，再走这个兵的倒计时，结束 +1 兵（1 兵 / ${perTroop} ${payLabel}）。不够扣下一个时暂停。${short}`;
+}
+
+function sendRecruit(selected) {
+  const product = recruitRule();
+  const amountEl = refs.ppRecruitAmount;
+  const btn = refs.ppRecruitBtn;
+  if (!selected || recruitBusy || !product || product.enabled === false) return;
+  if (activeRecruitJob(selected)) {
+    const job = activeRecruitJob(selected);
+    const remain = Math.max(0, Number(job.total) - Number(job.done));
+    recruitBusy = true;
+    recruitNotice = '';
+    if (btn) btn.disabled = true;
+    if (refs.ppRecruitLabel) refs.ppRecruitLabel.textContent = `${remain} / ${job.total}`;
+    net.send({ t: 'cancel-recruit', cityId: selected.id });
+    setTimeout(() => {
+      if (!recruitBusy) return;
+      recruitBusy = false;
+      const city = cityList().find((item) => item.id === selectedCityId) || null;
+      renderRecruit(city);
+    }, 5000);
+    return;
+  }
+  const count = Math.floor(Number(amountEl ? amountEl.value : 0));
+  if (!Number.isFinite(count) || count < 1) {
+    recruitNotice = '请填写有效的招兵数量。';
+    renderRecruit(selected);
+    return;
+  }
+  recruitBusy = true;
+  recruitNotice = '';
+  if (btn) btn.disabled = true;
+  if (refs.ppRecruitLabel) refs.ppRecruitLabel.textContent = '招兵中…';
+  if (refs.ppRecruitHint) refs.ppRecruitHint.textContent = '正在开始逐个招兵…';
+  net.send({ t: 'recruit-troops', cityId: selected.id, qty: count });
+  // 服务端因限流/校验只回 toast 时兜底恢复按钮
+  setTimeout(() => {
+    if (!recruitBusy) return;
+    recruitBusy = false;
+    const city = cityList().find((item) => item.id === selectedCityId) || null;
+    renderRecruit(city);
+  }, 5000);
+}
+
+/** 资源推送后只刷新已经打开的城池面板和任务面板。任务红圈跟资源一起更新。 */
+export function paintOpenCityPanels() {
+  if (refs.playerPanel && !refs.playerPanel.classList.contains('hidden')) renderPlayerPanel();
+  if (refs.taskPanel && !refs.taskPanel.classList.contains('hidden')) renderTransportTasks();
+  else syncTaskAlertBadge();
+}
+
+export function renderPlayerPanel() {
+  if (!refs.playerPanel) return;
+  const preview = panelCities();
+  if (!selectedCityId || !preview.some((city) => city.id === selectedCityId)) {
+    selectedCityId = defaultCityId(preview);
+  }
+  cityDetailOpen = preview.length > 0;
+  syncCityViews();
+
+  if (refs.opsAvatar) refs.opsAvatar.src = avatarOf(me);
+  if (refs.opsName) refs.opsName.textContent = me.name || me.id || '—';
+
+  const cities = renderCityCards();
+  const selected = cities.find((city) => city.id === selectedCityId) || null;
+  if (!cities.length) {
+    selectedCityId = '';
+    cityDetailOpen = false;
+  } else if (!selectedCityId || !cities.some((city) => city.id === selectedCityId)) {
+    selectedCityId = defaultCityId(cities);
+    cityDetailOpen = true;
+  }
+  if (manageModalCityId !== selectedCityId) {
+    const kind = manageModalKind;
+    const from = manageModalCityId;
+    manageModalCityId = selectedCityId;
+    const canRetarget = from && kind && activeView === 'detail' && selected && selected.isVassal !== true && me.deprived !== true;
+    if (canRetarget) retargetManageModal(kind);
+    else if (kind) closeManageModals();
+  }
+  syncBaseProfile(selected, cities);
+  if (selected && selected.isVassal) {
+    profile.buildings = vassalBuildingEntries(selected);
+    profile.buildingCount = profile.buildings.length || numberOrZero(selected.buildingCount);
+  }
+  if (transportSourceId !== (selected ? selected.id : '')) {
+    transportSourceId = selected ? selected.id : '';
+    recruitNotice = '';
+  }
+  renderManageActions(selected);
+  refreshDefenseModal(selected);
+  renderTransportTasks();
+  renderRecruit(selected);
+  renderCityContext(selected, cities);
+
+  const built = (Array.isArray(profile.buildings) ? profile.buildings : []).filter((item) => item && item.built);
+  if (builtPageCityId !== selectedCityId) {
+    builtPageCityId = selectedCityId;
+    builtPage = 0;
+  }
+  const builtPageSize = 4;
+  const builtPages = Math.max(1, Math.ceil(built.length / builtPageSize));
+  builtPage = Math.min(Math.max(0, builtPage), builtPages - 1);
+  if (refs.builtPager) refs.builtPager.classList.toggle('hidden', built.length <= builtPageSize);
+  if (refs.builtPrev) {
+    refs.builtPrev.disabled = builtPage <= 0;
+    refs.builtPrev.onclick = () => {
+      if (builtPage <= 0) return;
+      builtPage -= 1;
+      renderPlayerPanel();
+    };
+  }
+  if (refs.builtNext) {
+    refs.builtNext.disabled = builtPage >= builtPages - 1;
+    refs.builtNext.onclick = () => {
+      if (builtPage >= builtPages - 1) return;
+      builtPage += 1;
+      renderPlayerPanel();
+    };
+  }
+  const builtEmpty = selected && selected.isVassal ? '这座附庸城池还没有已建造的建筑' : '本城还没有已建造的建筑';
+  const pageBuilt = built.slice(builtPage * builtPageSize, builtPage * builtPageSize + builtPageSize);
+  const builtCards = refs.ppBuildings ? [...refs.ppBuildings.querySelectorAll('.build-card')] : [];
+  const sameBuilt = pageBuilt.length > 0
+    && builtCards.length === pageBuilt.length
+    && builtCards.every((card, index) => card.dataset.buildId === `${pageBuilt[index].name || ''}:${pageBuilt[index].id || ''}:${pageBuilt[index].cityId || ''}`);
+  if (!sameBuilt) renderList(
+    refs.ppBuildings,
+    pageBuilt,
+    builtEmpty,
+    (li, item) => {
+    li.className = 'build-card';
+    li.dataset.buildId = `${item.name || ''}:${item.id || ''}:${item.cityId || ''}`;
+    const name = document.createElement('strong');
+    name.className = 'build-card-name';
+    name.textContent = item.name || '建筑';
+    li.append(name);
+    if (!item.readOnly) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ghost small';
+      remove.textContent = '拆除';
+      remove.title = '按建造中途取消的折损退款';
+      remove.addEventListener('click', () => {
+        if (!item.id || remove.disabled) return;
+        remove.disabled = true;
+        remove.textContent = '拆除中…';
+        net.send({ t: 'demolish-building', id: item.id, cityId: item.cityId || selectedCityId || '' });
+        setTimeout(() => {
+          if (refs.playerPanel && !refs.playerPanel.classList.contains('hidden')) renderPlayerPanel();
+        }, 2000);
+      });
+      li.append(remove);
+    }
+  });
+
+  syncCityView(selected);
+}
+
+function setPanelOpen(open) {
+  if (!refs.playerPanel) return;
+  if (!open) {
+    closeManageModals();
+    closeOfficeModal();
+    manageModalCityId = '';
+    cityDetailShown = false;
+    clearCityViewAnim();
+    if (refs.ppCityListView) refs.ppCityListView.classList.remove('hidden');
+    if (refs.ppCityDetailView) refs.ppCityDetailView.classList.remove('hidden');
+  }
+  if (open) notifyPanelOpen('player');
+  syncSlit(refs.playerPanel, open);
+  const meBtns = refs.gameOps ? refs.gameOps.querySelectorAll('[data-action="me"]') : [];
+  for (const meBtn of meBtns) meBtn.classList.toggle('active', open);
+  if (open) renderPlayerPanel();
+}
+
+/** 点击「城池」：打开；已打开则收回 */
+export function togglePlayerPanel() {
+  if (!refs.playerPanel) return;
+  if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
+  setPanelOpen(!isSlitOpen(refs.playerPanel));
+}
+
+/** 离开对局时强制收回面板 */
+export function closePlayerPanel() {
+  setPanelOpen(false);
+}
+
+/** 刷新招兵进度和运输任务进度 */
+function tickPanelCooldowns() {
+  const cityOpen = refs.playerPanel && !refs.playerPanel.classList.contains('hidden');
+  const taskOpen = refs.taskPanel && !refs.taskPanel.classList.contains('hidden');
+  if (!cityOpen && !taskOpen) return;
+  if (cityOpen) {
+    const city = cityList().find((item) => item.id === selectedCityId) || null;
+    renderManageActions(city);
+  }
+  if (taskOpen) renderTransportTasks();
+}
+
+export function setTaskPanelOpen(open) {
+  if (!refs.taskPanel) return;
+  if (open) notifyPanelOpen('tasks');
+  syncSlit(refs.taskPanel, open);
+  const taskBtn = refs.gameOps && refs.gameOps.querySelector('[data-action="tasks"]');
+  if (taskBtn) taskBtn.classList.toggle('active', open);
+  if (open) renderTransportTasks();
+}
+
+/** 点击「任务」：打开；已打开则收回 */
+export function toggleTaskPanel() {
+  if (!refs.taskPanel) return;
+  if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
+  setTaskPanelOpen(!isSlitOpen(refs.taskPanel));
+}
+
+/** 离开对局时强制收回任务面板 */
+export function closeTaskPanel() {
+  setTaskPanelOpen(false);
+}
+
+/** 上一局的运输任务只活在这份客户端缓存里，离开对局或进入下一局时丢掉 */
+export function clearRoundTasks() {
+  transportTasks = [];
+  announcedStallIds.clear();
+  if (refs.ppTaskList) delete refs.ppTaskList.dataset.tasks;
+  renderTransportTasks(false);
+}
+
+/** 进入对局后按当前卡住的任务补一次红提醒。 */
+export function refreshTaskAlerts() {
+  syncTaskAlertBadge(true);
+}
+
+onExitGame(clearRoundTasks);
+
+const CITY_OFFICES = [
+  { id: 'taishou', name: '太守', stats: ['politics', 'commerce', 'military'] },
+  { id: 'sinong', name: '司农', stats: ['politics'] },
+  { id: 'sishang', name: '司商', stats: ['commerce'] },
+  { id: 'xiaowei', name: '校尉', stats: ['military'] },
+];
+
+const OFFICE_STATS = [
+  { key: 'politics', label: '政', effect: '粮', configKey: 'traitPoliticsPercent', upkeep: false },
+  { key: 'commerce', label: '商', effect: '钱', configKey: 'traitCommercePercent', upkeep: false },
+  { key: 'military', label: '军', effect: '粮耗', configKey: 'traitMilitaryPercent', upkeep: true },
+];
+
+function npcGenderLabel(gender) {
+  if (gender === 'male') return '男';
+  if (gender === 'female') return '女';
+  return '';
+}
+
+function traitBonusPercent(stat, configKey) {
+  const raw = lobby.config && lobby.config[configKey];
+  const pct = Math.max(0, Math.min(100, Math.round(Number(raw === undefined || raw === null || raw === '' ? 1 : raw) || 0)));
+  const n = Math.max(0, Math.min(20, Math.round(Number(stat) || 0)));
+  return Math.round((n - 10) * pct);
+}
+
+function signedStatPercent(value) {
+  const n = Math.round(Number(value) || 0);
+  return n > 0 ? `+${n}%` : `${n}%`;
+}
+
+function officeEffectTip(stat, holder, active) {
+  if (!holder) return '暂无加成';
+  const bonus = traitBonusPercent(holder[stat.key], stat.configKey);
+  const text = stat.key === 'military'
+    ? `粮耗 ${signedStatPercent(-bonus)}，招兵时间 ${signedStatPercent(-bonus)}`
+    : `${stat.key === 'politics' ? '粮产出' : '钱产出'} ${signedStatPercent(bonus)}`;
+  return active ? text : `${text}，当前官职不生效`;
+}
+
+function entryOffice(entry) {
+  if (entry && entry.post && entry.post.office) {
+    return { cityId: String(entry.post.cityId || ''), office: entry.post.office };
+  }
+  if (entry && entry.office) return { cityId: String(entry.cityId || ''), office: entry.office };
+  return null;
+}
+
+function officePlaceName(entry, held) {
+  const cityId = held ? String(held.cityId || '') : '';
+  const post = entry && entry.post;
+  if (post && post.cityName && (!cityId || String(post.cityId || '') === cityId)) return post.cityName;
+  if (entry && entry.cityName && (!cityId || String(entry.cityId || '') === cityId)) return entry.cityName;
+  if (!cityId) return '';
+  const lists = [cityList(), vassalCities()];
+  for (const player of roundRoster.players || []) {
+    if (player && Array.isArray(player.cities)) lists.push(player.cities);
+    if (player && player.city) lists.push([player.city]);
+  }
+  for (const list of lists) {
+    const found = (list || []).find((item) => item && String(item.id || '') === cityId);
+    if (found && found.name) return found.name;
+  }
+  return '';
+}
+
+function officeHolder(cityId, office) {
+  return officeCandidates().find((entry) => {
+    const held = entryOffice(entry);
+    return held && held.cityId === cityId && held.office === office;
+  }) || null;
+}
+
+function renderNpcView() {
+  const city = selectedCity();
+  if (refs.ppNpcCityName) refs.ppNpcCityName.textContent = (city && city.name) || '城池';
+  const list = refs.ppNpcList;
+  if (!list) return;
+  const cityId = city && city.id ? city.id : '';
+  list.replaceChildren();
+  for (const office of CITY_OFFICES) {
+    const holder = cityId ? officeHolder(cityId, office.id) : null;
+    const card = document.createElement('article');
+    card.className = holder ? 'pp-office-card' : 'pp-office-card is-empty';
+    const portrait = document.createElement('div');
+    portrait.className = 'pp-office-portrait';
+    const avatar = document.createElement(holder && String(holder.portrait || '').startsWith('/img/npc/') ? 'img' : 'span');
+    avatar.className = 'pp-office-avatar';
+    if (avatar.tagName === 'IMG') {
+      avatar.alt = '';
+      avatar.src = holder.portrait;
+    } else if (holder) {
+      avatar.textContent = String(holder.name || 'NPC').slice(0, 1);
+    }
+    portrait.append(avatar);
+    if (holder) {
+      const quality = document.createElement('b');
+      quality.className = 'npc-quality pp-office-quality';
+      quality.textContent = holder.quality || 'N';
+      portrait.classList.add(`npc-quality-${holder.quality || 'N'}`);
+      portrait.append(quality);
+    }
+    const who = document.createElement('div');
+    who.className = 'pp-office-npc';
+    who.textContent = holder ? (holder.name || 'NPC') : '空缺';
+    const title = document.createElement('div');
+    title.className = 'pp-office-name';
+    title.textContent = office.name;
+    const head = document.createElement('div');
+    head.className = 'pp-office-head';
+    const meta = document.createElement('div');
+    meta.className = 'pp-office-meta';
+    meta.append(who, title);
+    head.append(portrait, meta);
+    const stats = document.createElement('div');
+    stats.className = 'pp-office-stats';
+    for (const stat of OFFICE_STATS) {
+      const row = document.createElement('span');
+      const active = office.stats.includes(stat.key);
+      row.className = active ? 'pp-office-stat' : 'pp-office-stat is-off';
+      const label = document.createElement('b');
+      label.textContent = stat.label;
+      const value = document.createElement('i');
+      value.textContent = holder ? String(Math.max(0, Math.round(Number(holder[stat.key]) || 0))) : '—';
+      const tip = document.createElement('span');
+      tip.className = 'pp-office-tip';
+      tip.textContent = officeEffectTip(stat, holder, active);
+      row.append(label, value, tip);
+      stats.append(row);
+    }
+    const appoint = document.createElement('button');
+    appoint.type = 'button';
+    appoint.className = 'pp-office-appoint';
+    appoint.textContent = '任免';
+    appoint.disabled = !cityId;
+    appoint.addEventListener('click', () => openOfficeAppoint(office, city, holder));
+    card.append(head, stats, appoint);
+    list.append(card);
+  }
+  refreshOfficeModal();
+}
+
+const OFFICE_MODAL_PAGE = 12;
+let officeModalOfficeId = '';
+let officeModalCityId = '';
+let officeModalMask = null;
+let officeModalSign = '';
+let officeModalPage = 0;
+let officeModalPickId = '';
+
+function closeOfficeModal() {
+  officeModalOfficeId = '';
+  officeModalCityId = '';
+  officeModalSign = '';
+  officeModalPage = 0;
+  officeModalPickId = '';
+  if (officeModalMask) officeModalMask.remove();
+  officeModalMask = null;
+}
+
+function officeModalSignature(city, office) {
+  const holder = officeHolder(city.id, office.id);
+  const rows = officeCandidates().map((entry) => {
+    const held = entryOffice(entry);
+    return `${entry.id}:${held ? held.cityId : ''}:${held ? held.office : ''}:${entry.name || ''}`;
+  }).join('|');
+  return `${city.id}|${city.name || ''}|${office.id}|${holder ? holder.id : ''}|${rows}`;
+}
+
+function paintOfficeModal(office, city) {
+  if (officeModalCityId !== city.id || (officeModalOfficeId && officeModalOfficeId !== office.id)) {
+    officeModalPage = 0;
+    officeModalPickId = '';
+  }
+  const rows = officeCandidates();
+  const pages = Math.max(1, Math.ceil(rows.length / OFFICE_MODAL_PAGE));
+  officeModalPage = Math.min(Math.max(0, officeModalPage), pages - 1);
+  const sign = `${officeModalSignature(city, office)}#${officeModalPage}`;
+  if (officeModalMask && officeModalSign === sign && officeModalOfficeId === office.id) {
+    mountMapModal(officeModalMask);
+    return;
+  }
+  const holder = officeHolder(city.id, office.id);
+  if (!officeModalMask) {
+    officeModalMask = document.createElement('div');
+    officeModalMask.id = 'cityOfficeMask';
+    officeModalMask.className = 'modal-mask map-modal-mask';
+    officeModalMask.setAttribute('role', 'dialog');
+    officeModalMask.addEventListener('click', (event) => {
+      if (event.target === officeModalMask) closeOfficeModal();
+    });
+  }
+  officeModalOfficeId = office.id;
+  officeModalCityId = city.id;
+  officeModalSign = sign;
+  const card = document.createElement('form');
+  card.className = 'modal-card transport-task-form build-modal office-modal';
+  card.addEventListener('submit', (event) => event.preventDefault());
+  const head = document.createElement('div');
+  head.className = 'build-modal-head';
+  const title = document.createElement('h3');
+  title.textContent = `任免「${city.name || '城池'}」${office.name}`;
+  const pager = document.createElement('div');
+  pager.className = 'pp-city-pager';
+  pager.classList.toggle('hidden', rows.length <= OFFICE_MODAL_PAGE);
+  const prev = document.createElement('button');
+  prev.type = 'button';
+  prev.className = 'pp-city-page-btn';
+  prev.textContent = '上一页';
+  prev.disabled = officeModalPage <= 0;
+  prev.addEventListener('click', () => {
+    officeModalPage -= 1;
+    officeModalSign = '';
+    paintOfficeModal(office, city);
+  });
+  const label = document.createElement('span');
+  label.className = 'pp-city-page-label';
+  label.textContent = `${officeModalPage + 1}/${pages}`;
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'pp-city-page-btn';
+  next.textContent = '下一页';
+  next.disabled = officeModalPage >= pages - 1;
+  next.addEventListener('click', () => {
+    officeModalPage += 1;
+    officeModalSign = '';
+    paintOfficeModal(office, city);
+  });
+  pager.append(prev, label, next);
+  head.append(title, pager);
+  const body = document.createElement('div');
+  body.className = 'office-modal-body';
+  const choices = document.createElement('div');
+  choices.className = 'office-modal-picks';
+  const info = document.createElement('aside');
+  info.className = 'office-modal-info';
+  const slice = rows.slice(officeModalPage * OFFICE_MODAL_PAGE, officeModalPage * OFFICE_MODAL_PAGE + OFFICE_MODAL_PAGE);
+  if (!slice.some((entry) => entry.id === officeModalPickId)) {
+    officeModalPickId = (holder && slice.some((entry) => entry.id === holder.id) ? holder.id : (slice[0] && slice[0].id)) || '';
+  }
+  const appoint = document.createElement('button');
+  appoint.type = 'button';
+  appoint.className = 'office-modal-appoint';
+  appoint.textContent = '任职';
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.textContent = '免职';
+  const syncAppoint = (entry) => {
+    const held = entry && entryOffice(entry);
+    const appointed = !!(held && held.office);
+    const captive = npcIsCaptive(entry);
+    appoint.disabled = !entry || captive || appointed;
+    dismiss.disabled = !entry || captive || !appointed;
+    appoint.onclick = () => {
+      if (!entry || captive || appointed) return;
+      net.send({ t: 'npc-office-set', id: entry.id, cityId: city.id, office: office.id });
+    };
+    dismiss.onclick = () => {
+      if (!entry || captive || !held || !held.office) return;
+      net.send({ t: 'npc-office-set', id: '', cityId: held.cityId || city.id, office: held.office });
+    };
+  };
+  const showPick = (entry) => {
+    for (const button of choices.querySelectorAll('.pp-office-pick')) {
+      button.classList.toggle('is-picked', button.dataset.npcId === String(entry && entry.id || ''));
+    }
+    fillOfficeInfo(info, entry, office);
+    syncAppoint(entry);
+  };
+  for (let index = 0; index < OFFICE_MODAL_PAGE; index += 1) {
+    const entry = slice[index];
+    if (!entry) {
+      const blank = document.createElement('div');
+      blank.className = 'pp-office-slot';
+      choices.append(blank);
+      continue;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `pp-office-slot pp-office-pick npc-quality-${entry.quality || 'N'}`;
+    button.dataset.npcId = String(entry.id || '');
+    const held = entryOffice(entry);
+    const here = held && held.cityId === city.id && held.office === office.id;
+    if (here) button.classList.add('is-current');
+    if (entry.id === officeModalPickId) button.classList.add('is-picked');
+    if (npcIsCaptive(entry)) button.classList.add('is-captive');
+    const portrait = String(entry.portrait || '');
+    if (portrait.startsWith('/img/npc/')) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = portrait;
+      button.append(img);
+    } else {
+      const mark = document.createElement('span');
+      mark.className = 'pp-office-mark';
+      mark.textContent = String(entry.name || 'NPC').slice(0, 1);
+      button.append(mark);
+    }
+    const quality = document.createElement('b');
+    quality.className = 'npc-quality';
+    quality.textContent = entry.quality || 'N';
+    const name = document.createElement('span');
+    name.className = 'pp-office-slot-name';
+    name.textContent = entry.name || 'NPC';
+    button.append(quality, name);
+    button.addEventListener('click', () => {
+      officeModalPickId = entry.id;
+      showPick(entry);
+    });
+    choices.append(button);
+  }
+  showPick(slice.find((entry) => entry.id === officeModalPickId) || null);
+  body.append(choices, info);
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'ghost';
+  cancel.textContent = '关闭';
+  cancel.addEventListener('click', closeOfficeModal);
+  actions.append(cancel, dismiss, appoint);
+  card.append(head, body, actions);
+  officeModalMask.replaceChildren(card);
+  mountMapModal(officeModalMask);
+}
+
+function npcIsCaptive(entry) {
+  if (!entry) return false;
+  if (entry.post && entry.post.tone === 'captive') return true;
+  return heldCaptives().some((row) => row && String(row.id) === String(entry.id));
+}
+
+function npcRelationLabel(entry) {
+  if (!entry) return '-';
+  if (entry.kind === 'child' || entry.relation === '儿子' || entry.relation === '女儿') return '子女';
+  if (entry.alliance === 'linked' || entry.married) return '夫妻';
+  return '-';
+}
+
+function officeEffectItems(stat, entry, active) {
+  const bonus = traitBonusPercent(entry[stat.key], stat.configKey);
+  if (stat.key === 'military') {
+    const shown = -bonus;
+    return [
+      { text: `粮耗 ${signedStatPercent(shown)}`, value: shown, active },
+      { text: `招兵 ${signedStatPercent(shown)}`, value: shown, active },
+    ];
+  }
+  const label = stat.key === 'politics' ? '粮产出' : '钱产出';
+  return [{ text: `${label} ${signedStatPercent(bonus)}`, value: bonus, active }];
+}
+
+function fillOfficeInfo(panel, entry, office) {
+  panel.replaceChildren();
+  if (!entry) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = '选择左侧 NPC';
+    panel.append(empty);
+    return;
+  }
+  const id = document.createElement('div');
+  id.className = `office-modal-id npc-quality-${entry.quality || 'N'}`;
+  const captive = npcIsCaptive(entry);
+  const portrait = document.createElement('span');
+  portrait.className = captive ? 'office-modal-portrait is-captive' : 'office-modal-portrait';
+  const picture = String(entry.portrait || '');
+  if (picture.startsWith('/img/npc/')) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = picture;
+    portrait.append(img);
+  } else {
+    portrait.textContent = String(entry.name || 'NPC').slice(0, 1);
+  }
+  const copy = document.createElement('div');
+  copy.className = 'office-modal-id-copy';
+  const name = document.createElement('strong');
+  name.textContent = entry.name || 'NPC';
+  const meta = document.createElement('p');
+  const quality = document.createElement('b');
+  quality.className = 'npc-quality';
+  quality.textContent = entry.quality || 'N';
+  meta.append(quality);
+  const gender = npcGenderLabel(entry.gender);
+  if (gender) meta.append(document.createTextNode(` · ${gender}`));
+  if (captive) meta.append(document.createTextNode(' · 俘虏'));
+  copy.append(name, meta);
+  id.append(portrait, copy);
+  const stats = document.createElement('div');
+  stats.className = 'office-modal-stats';
+  for (const stat of OFFICE_STATS) {
+    const active = office.stats.includes(stat.key);
+    const chip = document.createElement('div');
+    chip.className = active ? 'office-modal-stat' : 'office-modal-stat is-off';
+    const label = document.createElement('b');
+    label.textContent = stat.label;
+    const value = document.createElement('i');
+    value.textContent = String(Math.max(0, Math.round(Number(entry[stat.key]) || 0)));
+    chip.append(label, value);
+    stats.append(chip);
+  }
+  const effect = document.createElement('div');
+  effect.className = 'office-modal-effect';
+  const effectTitle = document.createElement('b');
+  effectTitle.textContent = '功效';
+  const lines = document.createElement('div');
+  lines.className = 'office-modal-effect-lines';
+  for (const stat of OFFICE_STATS) {
+    const active = office.stats.includes(stat.key);
+    for (const item of officeEffectItems(stat, entry, active)) {
+      const line = document.createElement('span');
+      line.className = item.value > 0 ? 'is-up' : item.value < 0 ? 'is-down' : '';
+      if (!item.active) line.classList.add('is-off');
+      line.textContent = item.active ? item.text : `${item.text} 不生效`;
+      lines.append(line);
+    }
+  }
+  effect.append(effectTitle, lines);
+  const held = entryOffice(entry);
+  const officeName = held
+    ? ((CITY_OFFICES.find((item) => item.id === held.office) || {}).name || (entry.post && entry.post.officeName) || entry.officeName || '')
+    : '';
+  const facts = document.createElement('div');
+  facts.className = 'office-modal-facts';
+  facts.append(
+    officeFact('位置', held && officeName ? (officePlaceName(entry, held) || '城池') : '-'),
+    officeFact('官职', held && officeName ? officeName : '-'),
+    officeFact('关系', npcRelationLabel(entry)),
+  );
+  panel.append(id, stats, effect, facts);
+}
+
+function officeFact(label, value) {
+  const card = document.createElement('div');
+  card.className = 'office-modal-fact';
+  const name = document.createElement('b');
+  name.textContent = label;
+  const text = document.createElement('span');
+  text.textContent = value;
+  card.append(name, text);
+  return card;
+}
+
+function openOfficeAppoint(office, city) {
+  if (!office || !city || !city.id) return;
+  officeModalSign = '';
+  paintOfficeModal(office, city);
+}
+
+function refreshOfficeModal() {
+  if (!officeModalOfficeId) return;
+  if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden') || activeView !== 'npc') {
+    closeOfficeModal();
+    return;
+  }
+  const city = selectedCity();
+  const office = CITY_OFFICES.find((item) => item.id === officeModalOfficeId);
+  if (!city || !office) return;
+  paintOfficeModal(office, city);
+}
+
+function defenseCostText(cost) {
+  if (!cost || typeof cost !== 'object') return '不消耗';
+  const parts = [
+    ['money', '钱'],
+    ['food', '粮'],
+    ['troops', '兵'],
+    ['honor', '荣誉'],
+    ['premium', '氪金'],
+  ].filter(([key]) => Math.round(Number(cost[key]) || 0) > 0)
+    .map(([key, label]) => `${label} ${Math.round(Number(cost[key]) || 0)}`);
+  return parts.length ? parts.join(' · ') : '不消耗';
+}
+
+function defenseAffordable(cost) {
+  const need = cost && typeof cost === 'object' ? cost : {};
+  const have = {
+    money: Number(myResources.money) || 0,
+    food: Number(myResources.food) || 0,
+    troops: Number(myResources.troops) || 0,
+    honor: Number(myResources.honor) || 0,
+    premium: Number(myPremium) || 0,
+  };
+  return ['money', 'food', 'troops', 'honor', 'premium'].every((key) => {
+    const amount = Math.round(Number(need[key]) || 0);
+    return amount <= 0 || have[key] >= amount;
+  });
+}
+
+function openDefenseModal(city) {
+  document.getElementById('cityDefenseMask')?.remove();
+  if (!city || city.isVassal === true) return;
+  const mask = document.createElement('div');
+  mask.id = 'cityDefenseMask';
+  mask.className = 'modal-mask';
+  mask.dataset.cityId = city.id || '';
+  const card = document.createElement('div');
+  card.className = 'modal-card';
+  card.append(
+    Object.assign(document.createElement('h2'), { textContent: '城防' }),
+    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCurrent' }),
+    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseNext' }),
+    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCost' }),
+    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseRepair' }),
+  );
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'ghost';
+  closeBtn.textContent = '关闭';
+  const repairBtn = document.createElement('button');
+  repairBtn.type = 'button';
+  repairBtn.id = 'cityDefenseRepairBtn';
+  repairBtn.textContent = '修复';
+  const upgradeBtn = document.createElement('button');
+  upgradeBtn.type = 'button';
+  upgradeBtn.id = 'cityDefenseUpgradeBtn';
+  upgradeBtn.textContent = '升级';
+  const close = () => mask.remove();
+  closeBtn.addEventListener('click', close);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) close();
+  });
+  repairBtn.addEventListener('click', () => {
+    repairBtn.disabled = true;
+    net.send({ t: 'city-defense-repair', cityId: city.id });
+  });
+  upgradeBtn.addEventListener('click', () => {
+    upgradeBtn.disabled = true;
+    net.send({ t: 'city-defense-upgrade', cityId: city.id });
+  });
+  actions.append(closeBtn, repairBtn, upgradeBtn);
+  card.append(actions);
+  mask.append(card);
+  presentManageModal(mask, 'defense');
+  refreshDefenseModal(city);
+}
+
+function refreshDefenseModal(city) {
+  const mask = document.getElementById('cityDefenseMask');
+  if (!mask) return;
+  const current = city && city.id === mask.dataset.cityId
+    ? city
+    : (selectedCity() && selectedCity().id === mask.dataset.cityId ? selectedCity() : null);
+  if (!current) return;
+  const defense = current.defense && typeof current.defense === 'object'
+    ? current.defense
+    : { level: 0, hp: 0, max: 0, next: null, repairCost: null, inBattle: false };
+  const currentLine = document.getElementById('cityDefenseCurrent');
+  const nextLine = document.getElementById('cityDefenseNext');
+  const costLine = document.getElementById('cityDefenseCost');
+  const repairLine = document.getElementById('cityDefenseRepair');
+  const upgradeBtn = document.getElementById('cityDefenseUpgradeBtn');
+  const repairBtn = document.getElementById('cityDefenseRepairBtn');
+  if (currentLine) {
+    currentLine.textContent = `当前 ${defense.level || 0} 级，城防 ${defense.hp || 0}/${defense.max || 0}，可抵消攻方 ${defense.hp || 0} 兵力`;
+  }
+  const next = defense.next;
+  if (nextLine) {
+    nextLine.textContent = next
+      ? `下一级 ${next.level} 级，城防属性 ${next.absorb || 0}，可抵消攻方 ${next.absorb || 0} 兵力`
+      : '已经是 3 级，不能再升级';
+  }
+  if (costLine) costLine.textContent = next ? `升级消耗 ${defenseCostText(next.cost)}` : '升级消耗 —';
+  const damaged = (defense.level || 0) > 0 && (defense.hp || 0) < (defense.max || 0);
+  if (repairLine) {
+    repairLine.textContent = damaged
+      ? `修复消耗 ${defenseCostText(defense.repairCost)}，按损失 ${Math.max(0, (defense.max || 0) - (defense.hp || 0))}/${defense.max || 0} 计算。交战中不能修复`
+      : '城防完好时不用修复';
+  }
+  if (upgradeBtn) {
+    const blocked = !next || defense.inBattle === true || !defenseAffordable(next && next.cost);
+    upgradeBtn.disabled = blocked;
+    upgradeBtn.textContent = defense.inBattle ? '交战中' : '升级';
+  }
+  if (repairBtn) {
+    repairBtn.disabled = !damaged || defense.inBattle === true || !defenseAffordable(defense.repairCost);
+  }
+}
+
+export function initPlayerPanel() {
+  if (!recruitTicker) recruitTicker = setInterval(tickPanelCooldowns, 200);
+  window.addEventListener('rts:shields', () => {
+    if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+    const selected = cityList().find((city) => city && city.id === selectedCityId) || null;
+    renderManageActions(selected);
+  });
+  registerCityView('npc', renderNpcView);
+  onNpcState(() => {
+    if (activeView === 'npc') renderNpcView();
+  });
+  if (!cityResizeBound) {
+    cityResizeBound = true;
+    window.addEventListener('resize', () => {
+      if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+      const next = fitCityPageSize();
+      if (next !== cityPageSize) {
+        cityPageSize = next;
+        renderPlayerPanel();
+      }
+    });
+  }
+  onPanelOpen((source) => {
+    if (source !== 'player') setPanelOpen(false);
+    if (source !== 'tasks') setTaskPanelOpen(false);
+  });
+  const taskBtn = refs.gameOps && refs.gameOps.querySelector('[data-action="tasks"]');
+  if (taskBtn && taskBtn.dataset.bound !== '1') {
+    taskBtn.dataset.bound = '1';
+    taskBtn.addEventListener('click', toggleTaskPanel);
+  }
+  if (refs.ppTaskCity && refs.ppTaskCity.dataset.bound !== '1') {
+    refs.ppTaskCity.dataset.bound = '1';
+    refs.ppTaskCity.addEventListener('change', () => {
+      taskCityFilter = refs.ppTaskCity.value;
+      renderTransportTasks();
+    });
+  }
+  if (refs.taskPanel && refs.taskPanel.dataset.tabsBound !== '1') {
+    refs.taskPanel.dataset.tabsBound = '1';
+    refs.taskPanel.addEventListener('click', (event) => {
+      const tab = event.target instanceof Element ? event.target.closest('[data-task-tab]') : null;
+      if (!tab || !TASK_TABS.some((item) => item.id === tab.dataset.taskTab)) return;
+      taskKindFilter = tab.dataset.taskTab;
+      renderTransportTasks();
+    });
+  }
+  if (refs.ppViewTabs && refs.ppViewTabs.dataset.bound !== '1') {
+    refs.ppViewTabs.dataset.bound = '1';
+    refs.ppViewTabs.addEventListener('click', (event) => {
+      const tab = event.target instanceof Element ? event.target.closest('.pp-view-tab') : null;
+      if (!tab || tab.disabled || !refs.ppViewTabs.contains(tab)) return;
+      setActiveView(tab.dataset.view || 'detail');
+    });
+  }
+  if (refs.ppOpenTransportBtn && refs.ppOpenTransportBtn.dataset.bound !== '1') {
+    refs.ppOpenTransportBtn.dataset.bound = '1';
+    refs.ppOpenTransportBtn.addEventListener('click', () => openTransportTaskModal());
+  }
+  if (refs.ppOpenRecruitBtn && refs.ppOpenRecruitBtn.dataset.bound !== '1') {
+    refs.ppOpenRecruitBtn.dataset.bound = '1';
+    refs.ppOpenRecruitBtn.addEventListener('click', () => openRecruitModal());
+  }
+  if (refs.ppOpenBuildBtn && refs.ppOpenBuildBtn.dataset.bound !== '1') {
+    refs.ppOpenBuildBtn.dataset.bound = '1';
+    refs.ppOpenBuildBtn.addEventListener('click', () => openBuildModal());
+  }
+  if (refs.ppOpenDefenseBtn && refs.ppOpenDefenseBtn.dataset.bound !== '1') {
+    refs.ppOpenDefenseBtn.dataset.bound = '1';
+    refs.ppOpenDefenseBtn.addEventListener('click', () => openDefenseModal(selectedCity()));
+  }
+  if (refs.ppAbandonCityBtn && refs.ppAbandonCityBtn.dataset.bound !== '1') {
+    refs.ppAbandonCityBtn.dataset.bound = '1';
+    refs.ppAbandonCityBtn.addEventListener('click', confirmAbandonCity);
+  }
+  if (refs.ppMoveCapitalBtn && refs.ppMoveCapitalBtn.dataset.bound !== '1') {
+    refs.ppMoveCapitalBtn.dataset.bound = '1';
+    refs.ppMoveCapitalBtn.addEventListener('click', () => {
+      const current = cityList().find((city) => city.id === selectedCityId) || null;
+      if (!current || current.isVassal === true || current.isMain === true || me.deprived === true) return;
+      if (ownMainInBattle()) return;
+      if (me.capitalMove && me.capitalMove.cityId) return;
+      net.send({ t: 'move-capital', cityId: current.id });
+    });
+  }
+  if (refs.ppRecruitAmount) {
+    refs.ppRecruitAmount.addEventListener('input', () => {
+      recruitNotice = '';
+      const selected = cityList().find((city) => city.id === selectedCityId) || null;
+      renderRecruit(selected);
+    });
+  }
+  if (refs.ppRecruitBtn) {
+    refs.ppRecruitBtn.addEventListener('click', () => {
+      const selected = cityList().find((city) => city.id === selectedCityId) || null;
+      sendRecruit(selected);
+    });
+  }
+  net.on('recruit-result', (msg) => {
+    recruitBusy = false;
+    if (msg && msg.ok && msg.cityId) {
+      const city = myCities.list.find((item) => item && item.id === msg.cityId);
+      if (city) {
+        const alive = msg.cancelled !== true && (msg.continuous === true || Number(msg.total) > Number(msg.done));
+        city.recruit = alive
+          ? {
+            continuous: msg.continuous === true,
+            total: Number(msg.total) || 0,
+            done: Number(msg.done) || 0,
+            startedAt: Number(msg.startedAt) || 0,
+            finishAt: Number(msg.finishAt) || 0,
+            waitingPay: msg.waitingPay === true,
+            pausedRemainingMs: Number(msg.pausedRemainingMs) || 0,
+            cityId: msg.cityId,
+            cityName: msg.cityName || city.name || '',
+          }
+          : null;
+      }
+      if (msg.cancelled !== true) {
+        const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
+        if (ok) ok.disabled = false;
+      }
+      renderTransportTasks();
+      return;
+    }
+    const error = recruitModalMask && recruitModalMask.querySelector('.transport-task-error');
+    if (error) error.textContent = msg && msg.text ? String(msg.text) : '招兵未开始';
+    const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
+    if (ok) ok.disabled = false;
+  });
+  net.on('transport-tasks', (msg) => {
+    const rows = Array.isArray(msg && msg.tasks) ? msg.tasks : [];
+    transportTasks = rows.filter((task) => task && !(task.status === 'done' && task.periodic !== true));
+    renderTransportTasks();
+  });
+  net.on('transport-task-result', (msg) => {
+    const mask = document.getElementById('transportTaskMask');
+    const error = mask && mask.querySelector('.transport-task-error');
+    const ok = mask && mask.querySelector('.modal-actions button:last-child');
+    if (msg && msg.ok === false) {
+      if (error) error.textContent = String(msg.text || '运输任务没有创建');
+      if (ok) ok.disabled = false;
+      return;
+    }
+    if (ok) ok.disabled = false;
+    showGameToast((msg && msg.text) || '已创建运输任务');
+  });
+  const meBtns = refs.gameOps ? refs.gameOps.querySelectorAll('[data-action="me"]') : [];
+  for (const meBtn of meBtns) {
+    if (meBtn.dataset.playerPanelBound === '1') continue;
+    meBtn.dataset.playerPanelBound = '1';
+    meBtn.addEventListener('click', togglePlayerPanel);
+  }
+}

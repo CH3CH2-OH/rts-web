@@ -1,0 +1,1574 @@
+import {
+  api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
+  rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
+} from '../runtime.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import {
+  DATA_DIR,
+  DB_FILE,
+  loadAccounts as dbLoadAccounts,
+  saveAccounts as dbSaveAccounts,
+  loadConfig as dbLoadConfig,
+  saveConfig as dbSaveConfig,
+  loadMaps as dbLoadMaps,
+  saveMaps as dbSaveMaps,
+  loadBuildings as dbLoadBuildings,
+  saveBuildings as dbSaveBuildings,
+  loadRechargeOrders,
+  createRechargeOrder,
+  decideRechargeOrder,
+  rechargeOrderStats,
+  loadShop,
+  saveShop,
+  loadRooms as dbLoadRooms,
+  saveRooms as dbSaveRooms,
+  loadRoomDrafts as dbLoadRoomDrafts,
+  saveRoomDrafts as dbSaveRoomDrafts,
+  loadRuleSets as dbLoadRuleSets,
+  saveRuleSets as dbSaveRuleSets,
+  loadRoundSnapshot,
+  saveRoundSnapshot,
+  clearRoundSnapshot,
+  loadNpcs as dbLoadNpcs,
+  saveNpcs as dbSaveNpcs,
+  storageSummary,
+  verifyAdminLogin,
+  createAdmin,
+  changeAdminPassword,
+  deleteAdmin,
+  listAdmins,
+  adminAllowIp,
+  bindAdminAllowIp,
+  createAdminSession,
+  adminFromSession,
+  revokeAdminSession,
+} from '../db/index.js';
+import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
+import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
+import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
+import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
+import {
+  isCommittedAttackerMarch,
+  isDefenderReliefMarch,
+  joinsOngoingAttack,
+  lateArrivalDisposition,
+  shouldRecallOnCityBreak,
+  autoReinforceUids,
+  canRelieveCity,
+  settleBattleTroops,
+  battleLossCounts,
+  multiSideLossCounts,
+  isCaptureReturnMarch,
+  sideTroopsAfterRemoval,
+  reinforceCityGarrison,
+  returnSpeedMode,
+  hopUsesInsideSpeed,
+} from '../battleArrival.js';
+import {
+  COST_KINDS,
+  DEFAULT_BUILDINGS,
+  DEFAULT_CONFIG,
+  DEFAULT_SHOP,
+  PRODUCE_KINDS,
+  RESOURCE_KINDS,
+  SHOP_PAY_KINDS,
+  SHOP_PRODUCT_KINDS,
+  SHOGUNATE_SKILLS,
+  TRADE_KINDS,
+  clampInt,
+  normalizeBuilding as normalizeBuildingParams,
+  normalizeConfig,
+  normalizeSchemeConfig,
+  normalizeShop,
+  DEFENSE_LEVEL_CAP,
+  rebelPriceLevelCost,
+  rebelPriceUpgradeCost,
+} from '../config-defaults.js';
+import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+
+function mapCities() {
+  const map = api.roomMap();
+  return map && Array.isArray(map.cities) ? map.cities.filter((c) => c && c.id) : [];
+}
+
+function assignableCities() {
+  return mapCities().filter((city) => cityLevelOf(city) === 1);
+}
+
+function cityLevelOf(city) {
+  if (!city || !city.id) return 1;
+  const runtime = state.runtimeCityLevels.get(city.id);
+  if (runtime) return clampInt(runtime, 1, 10, 1);
+  return clampInt(city.level, 1, 10, 1);
+}
+
+function publicCityRow(city) {
+  if (!city) return city;
+  return { ...city, level: cityLevelOf(city) };
+}
+
+function pushMapToRooms(map) {
+  let changed = false;
+  for (const target of rooms.values()) {
+    const fixed = target.fixedMap;
+    if (!fixed || fixed.id !== map.id) continue;
+    if (fixed.width !== map.width || fixed.height !== map.height) continue;
+    fixed.levelMarkers = ensureLevelMarkers(map.levelMarkers, map.cities);
+    fixed.levels = createdLevelNumbers(fixed.levelMarkers).map((level) => ({ level }));
+    fixed.wildTerrain = api.normalizeWildTerrain(map.wildTerrain);
+    if (fixed.width === map.width && fixed.height === map.height) {
+      fixed.terrain = map.terrain.map((row) => row);
+      fixed.decor = map.decor.map((row) => row);
+    }
+    changed = true;
+    inRoom(target, () => broadcast({ t: 'map', map: publicMapPayload(fixed) }));
+  }
+  if (changed) api.saveRoomsConfig();
+}
+
+function publicMapPayload(map) {
+  if (!map) return null;
+  return {
+    id: map.id,
+    name: map.name,
+    width: map.width,
+    height: map.height,
+    grid: map.grid,
+    terrain: api.normalizeTerrainGrid(map.terrain, map.width, map.height),
+    wildTerrain: api.normalizeWildTerrain(map.wildTerrain),
+    decor: normalizeDecorGrid(map.decor, map.width, map.height),
+    levelMarkers: ensureLevelMarkers(map.levelMarkers, map.cities),
+    cities: map.cities.map(publicCityRow),
+    levels: map.levels || [],
+    neutralCities: neutralCitiesPayload(),
+  };
+}
+
+function cityLevelProfile(level) {
+  const room = currentRoom();
+  const map = api.roomMap();
+  const fixedMapLevels = api.cityLevelRowsFromCities(mapCities());
+  const allowed = fixedMapLevels.length ? fixedMapLevels : api.normalizeCityLevels(map && map.levels);
+  const ruleRows = room && Array.isArray(room.cityLevels) && room.cityLevels.length
+    ? room.cityLevels
+    : (map && map.levels);
+  const rows = api.normalizeCityLevelDefaults(ruleRows, allowed, api.cfg().startTroops);
+  return rows.find((item) => item.level === level) || { level, troops: 0, buildings: [] };
+}
+
+function neutralCityProfile() {
+  const neutral = api.cfg().neutralCity || {};
+  return {
+    level: 1,
+    troops: Math.max(0, Math.floor(Number(neutral.troops) || 0)),
+    buildings: Array.isArray(neutral.buildings) ? neutral.buildings : [],
+  };
+}
+
+function expandLevelBuildings(profile) {
+  const defs = api.roomBuildings();
+  const out = [];
+  for (const entry of Array.isArray(profile && profile.buildings) ? profile.buildings : []) {
+    const def = defs.find((b) => b && b.id === entry.id) || DEFAULT_BUILDINGS.find((b) => b.id === entry.id);
+    if (!def) continue;
+    for (let i = 0; i < entry.count; i += 1) {
+      out.push({ id: def.id, name: def.name, fromCityLevel: true });
+    }
+  }
+  return out;
+}
+
+function initializeCityLevels() {
+  state.neutralCities.clear();
+  const map = api.roomMap();
+  for (const city of mapCities()) {
+    if (state.cityOwners.has(city.id)) continue;
+    const level = cityLevelOf(city);
+    const profile = level === 1 ? neutralCityProfile() : cityLevelProfile(level);
+    state.neutralCities.set(city.id, {
+      cityId: city.id,
+      name: city.name,
+      level,
+      troops: Math.max(0, Number(profile.troops) || 0),
+      money: 0,
+      food: 0,
+      buildings: expandLevelBuildings(profile),
+    });
+  }
+  if (state.neutralCities.size) {
+    const rows = [...state.neutralCities.values()].map(
+      (item) => `${item.name}(${item.level}级 兵${item.troops} 建筑${item.buildings.length})`,
+    );
+    console.log(`[城池等级] 中立城初始化：${rows.join('，')}`);
+  }
+  return state.neutralCities;
+}
+
+function neutralCitiesPayload() {
+  return [...state.neutralCities.values()].map((item) => ({
+    cityId: item.cityId,
+    name: item.name,
+    level: item.level,
+    troops: item.troops,
+    money: Math.max(0, Number(item.money) || 0),
+    food: Math.max(0, Number(item.food) || 0),
+    buildings: (Array.isArray(item.buildings) ? item.buildings : []).map((b, index) => ({
+      index,
+      id: b.id,
+      name: b.name,
+    })),
+  }));
+}
+
+function neutralCityTroops(cityId) {
+  const neutral = state.neutralCities.get(String(cityId || ''));
+  return neutral ? Math.max(0, Math.floor(Number(neutral.troops) || 0)) : 0;
+}
+
+function captureNeutralCity(cityId, attackerUid, options = {}) {
+  const city = mapCities().find((item) => item.id === cityId);
+  const p = state.players.get(attackerUid) || api.roundProfileOf(attackerUid);
+  const online = state.players.get(attackerUid);
+  if (!city || !p || state.cityOwners.has(city.id)) return null;
+  const neutral = state.neutralCities.get(cityId) || null;
+  const seized = { money: 0, food: 0 };
+  // 空城里的钱粮随城被占领，留在该城自己的库存里；守军已在交战/抵达时被消耗
+  const capturedStock = { money: 0, food: 0, troops: 0 };
+  if (neutral) {
+    for (const key of ['money', 'food']) {
+      capturedStock[key] = Math.max(0, Math.floor(Number(neutral[key]) || 0));
+      seized[key] = capturedStock[key];
+    }
+    capturedStock.troops = Math.max(0, Math.floor(Number(neutral.troops) || 0));
+  }
+  const garrison = Math.max(0, Math.round(Number(options.garrison) || 0));
+  capturedStock.troops += garrison;
+  if (neutral && Array.isArray(neutral.buildings)) {
+    const list = state.roundBuildings.get(attackerUid) || [];
+    for (const entry of neutral.buildings) {
+      if (!entry || !entry.id) continue;
+      list.push({ id: entry.id, name: entry.name || entry.id, cityId: city.id, fromNeutral: true });
+    }
+    state.roundBuildings.set(attackerUid, list);
+  }
+  state.neutralCities.delete(cityId);
+  bindCityToPlayer(p, city.id);
+  if (typeof api.noteCityCaptured === 'function') api.noteCityCaptured(p.uid);
+  api.settleNpcPostsOnCityTaken(city.id, attackerUid, 0);
+  state.cityResources.set(city.id, capturedStock);
+  api.syncPlayerResources(p.uid);
+  if (online) online.dailyOutput = api.dailyProductionOf(online);
+  const order = api.playerCities(p).findIndex((item) => item.id === city.id);
+  const multiplier = api.cityMultiplierFor(p, city);
+  const decayText = Math.round((1 - multiplier) * 100);
+  const payload = {
+    cityId: city.id,
+    name: city.name,
+    color: city.color,
+    x: city.x,
+    y: city.y,
+    level: cityLevelOf(city),
+    order,
+    incomeMultiplier: multiplier,
+  };
+  const lootText =
+    [
+      seized.money ? `钱 ${seized.money}` : '',
+      seized.food ? `粮 ${seized.food}` : '',
+    ]
+      .filter(Boolean)
+      .join('、') || '没有留下钱粮';
+  const stayText = garrison > 0 ? `，留守 ${garrison} 兵转入该城` : '';
+  api.sendTo(api.roundPlayerList(), {
+    t: 'city-captured',
+    by: { id: p.id, name: p.name },
+    city: payload,
+    text: `${p.name} 占领「${city.name}」，这是其第 ${order + 1} 座城（第 ${order} 座副城），本城收益系数 ${Math.round(multiplier * 100)}%（所有副城统一衰减 ${decayText}%，每多一座副城衰减再加 ${api.cityDecayPercent()}%），城里留下 ${lootText}${stayText}`,
+  });
+  api.saveRoundSnapshotNow();
+  api.checkHegemonyVictory();
+  return payload;
+}
+
+function syncRoundProfileCities(uid, cityIds) {
+  const ids = Array.isArray(cityIds) ? cityIds.slice() : ownedCityIdsOf(uid);
+  const apply = (person) => {
+    if (!person) return;
+    person.cityIds = ids.slice();
+    if (person.homeCityId && !ids.includes(person.homeCityId)) person.homeCityId = '';
+    if (!person.homeCityId && person.cityId && ids.includes(person.cityId)) person.homeCityId = person.cityId;
+    if (!person.cityId || !ids.includes(person.cityId)) person.cityId = person.homeCityId || '';
+  };
+  apply(state.roundProfiles.get(uid));
+  const online = state.players.get(uid);
+  apply(online);
+  if (online) online.dailyOutput = api.dailyProductionOf(online);
+}
+
+function highestLevelCities() {
+  const cities = mapCities();
+  if (!cities.length) return { level: 0, cities: [] };
+  const level = Math.max(...cities.map((city) => cityLevelOf(city)));
+  return { level, cities: cities.filter((city) => cityLevelOf(city) === level) };
+}
+
+function distributePlayerLedgerToCities(uid, cityIds) {
+  const shares = new Map();
+  const ids = Array.isArray(cityIds) ? cityIds : [];
+  if (!ids.length) return shares;
+  const res = api.resourcesOf(api.relationProfile(uid) || { uid });
+  const totals = {};
+  for (const key of ['money', 'food', 'troops']) {
+    totals[key] = Math.max(0, Math.floor(Number(res[key]) || 0));
+    res[key] = 0;
+  }
+  state.roundResources.set(uid, res);
+  const base = {};
+  for (const key of ['money', 'food', 'troops']) base[key] = Math.floor(totals[key] / ids.length);
+  const remainder = {};
+  for (const key of ['money', 'food', 'troops']) remainder[key] = totals[key] - base[key] * ids.length;
+  ids.forEach((cityId, index) => {
+    const extra = index === 0 ? 1 : 0;
+    shares.set(cityId, {
+      money: base.money + remainder.money * extra,
+      food: base.food + remainder.food * extra,
+      troops: base.troops + remainder.troops * extra,
+    });
+  });
+  return shares;
+}
+
+function abandonPlayerCitiesToNeutral(uid) {
+  const p = api.relationProfile(uid);
+  if (!p) return { count: 0, names: [] };
+  const cities = api.playerCities(p);
+  if (!cities.length) {
+    syncRoundProfileCities(uid, []);
+    return { count: 0, names: [] };
+  }
+  const ids = cities.map((city) => city.id);
+  const primary = p.cityId || ids[0];
+  const allBuildings = state.roundBuildings.get(uid) || [];
+  const keptBuildings = [];
+  const movedByCity = new Map(ids.map((cityId) => [cityId, []]));
+  for (const entry of allBuildings) {
+    if (!entry || !entry.id) continue;
+    const cityId = entry.cityId || primary;
+    if (movedByCity.has(cityId)) movedByCity.get(cityId).push({ id: entry.id, name: entry.name || entry.id });
+    else keptBuildings.push(entry);
+  }
+  state.roundBuildings.set(uid, keptBuildings);
+
+  // 在建工程无法随无主城保留；取消该城的施工计时，避免退出后继续完成
+  const queue = state.roundBuildQueue.get(uid) || [];
+  const keptQueue = [];
+  for (const pending of queue) {
+    const cityId = pending.cityId || primary;
+    if (movedByCity.has(cityId)) {
+      const timer = pending.key ? state.buildTimerByKey.get(pending.key) : null;
+      if (timer) {
+        clearTimeout(timer);
+        state.buildTimers.delete(timer);
+        state.buildTimerByKey.delete(pending.key);
+      }
+      continue;
+    }
+    keptQueue.push(pending);
+  }
+  state.roundBuildQueue.set(uid, keptQueue);
+
+  for (const city of cities) {
+    const stock = api.cityStockOf(city.id);
+    unbindCityFromPlayer(city.id);
+    state.neutralCities.set(city.id, {
+      cityId: city.id,
+      name: city.name,
+      level: cityLevelOf(city),
+      troops: stock.troops,
+      money: stock.money,
+      food: stock.food,
+      buildings: movedByCity.get(city.id) || [],
+    });
+  }
+  state.roundResources.delete(uid);
+  syncRoundProfileCities(uid, []);
+  return { count: cities.length, names: cities.map((city) => city.name) };
+}
+
+function clearCityAssignments() {  state.cityAssignments.clear();
+  state.cityOwners.clear();
+  state.occupationShields.clear();
+  for (const p of api.allPlayers()) {
+    p.cityId = '';
+    p.cityIds = [];
+    p.homeCityId = '';
+  }
+}
+
+function shuffleList(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+function bindCityToPlayer(p, cityId) {
+  if (!p || !cityId) return;
+  if (!Array.isArray(p.cityIds)) p.cityIds = [];
+  if (p.cityId && !p.cityIds.includes(p.cityId)) p.cityIds.unshift(p.cityId);
+  state.cityOwners.set(cityId, p.uid);
+  if (!state.cityResources.has(cityId)) {
+    state.cityResources.set(cityId, { money: 0, food: 0, troops: 0 });
+  }
+  if (!p.cityIds.includes(cityId)) p.cityIds.push(cityId);
+  if (!p.cityId) p.cityId = cityId;
+  // 还没有主城时，第一座城就是主城。占领来的城不改主城；剥夺后由分封另行指定。
+  if (!p.homeCityId) p.homeCityId = cityId;
+  if (!state.cityAssignments.has(p.uid)) state.cityAssignments.set(p.uid, p.homeCityId || p.cityId);
+  if (typeof api.evaluateAchievements === 'function') api.evaluateAchievements(p.uid);
+}
+
+function unbindCityFromPlayer(cityId) {
+  const oldUid = state.cityOwners.get(cityId);
+  if (!oldUid) return null;
+  state.cityOwners.delete(cityId);
+  state.occupationShields.delete(String(cityId));
+  const p = state.players.get(oldUid) || state.roundProfiles.get(oldUid);
+  const clearMain = (person) => {
+    if (!person) return;
+    if (Array.isArray(person.cityIds)) person.cityIds = person.cityIds.filter((id) => id !== cityId);
+    if (person.homeCityId === cityId) person.homeCityId = '';
+    if (person.cityId === cityId) person.cityId = person.homeCityId || '';
+  };
+  clearMain(p);
+  const profile = state.roundProfiles.get(oldUid);
+  if (profile && profile !== p) clearMain(profile);
+  if (state.cityAssignments.get(oldUid) === cityId) {
+    const remaining = (p && p.homeCityId) || (profile && profile.homeCityId) || '';
+    if (remaining) state.cityAssignments.set(oldUid, remaining);
+    else state.cityAssignments.delete(oldUid);
+  }
+  return p || { uid: oldUid };
+}
+
+function abandonOwnedCity(uid, cityId) {
+  const p = api.relationProfile(uid);
+  if (!p) return { error: '找不到玩家' };
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return { error: '这座城不是你的' };
+  if (city.id === designatedMainCityId(p)) return { error: '主城不能弃城' };
+  if (api.defenderCityBattle(city.id)) return { error: '这座城正在交战，不能弃城' };
+  if (occupationShieldUntil(city.id)) {
+    return { error: `「${city.name || '这座城'}」处于占领保护，保护期内不能弃城` };
+  }
+
+  const job = state.recruitJobs.get(city.id);
+  if (job && job.uid === uid) {
+    if (job.funded) refundFundedSoldier(job);
+    refundRecruitEscrow(job);
+    state.recruitJobs.delete(city.id);
+  }
+
+  const primary = designatedMainCityId(p) || p.cityId || '';
+  const allBuildings = state.roundBuildings.get(uid) || [];
+  const moved = [];
+  const kept = [];
+  for (const entry of allBuildings) {
+    if (!entry || !entry.id) continue;
+    const ownerCity = entry.cityId || primary;
+    if (ownerCity === city.id) moved.push({ id: entry.id, name: entry.name || entry.id });
+    else kept.push(entry);
+  }
+  state.roundBuildings.set(uid, kept);
+
+  const queue = state.roundBuildQueue.get(uid) || [];
+  const keptQueue = [];
+  for (const pending of queue) {
+    const ownerCity = pending && (pending.cityId || primary);
+    if (ownerCity === city.id) {
+      const timer = pending.key ? state.buildTimerByKey.get(pending.key) : null;
+      if (timer) {
+        clearTimeout(timer);
+        state.buildTimers.delete(timer);
+        state.buildTimerByKey.delete(pending.key);
+      }
+      continue;
+    }
+    keptQueue.push(pending);
+  }
+  state.roundBuildQueue.set(uid, keptQueue);
+
+  const taskOwners = new Set();
+  for (const [id, task] of [...state.transportTasks]) {
+    if (!task || (task.sourceCityId !== city.id && task.targetCityId !== city.id)) continue;
+    taskOwners.add(task.uid);
+    state.transportTasks.delete(id);
+  }
+
+  const npcUids = new Set([uid]);
+  if (state.npcPosts) {
+    const elsewhere = api.playerCities(p).filter((item) => item && item.id !== city.id);
+    const holdId = elsewhere[0] ? elsewhere[0].id : '';
+    for (const [cardId, posted] of [...state.npcPosts]) {
+      if (posted !== city.id) continue;
+      const captive = state.npcCaptives && state.npcCaptives.get(cardId);
+      if (captive) {
+        npcUids.add(Number(captive.holderUid));
+        npcUids.add(Number(captive.ownerUid));
+        if (holdId && Number(captive.holderUid) === Number(uid)) state.npcPosts.set(cardId, holdId);
+        else state.npcPosts.delete(cardId);
+        continue;
+      }
+      const ownerUid = Number(api.familyOwnerOf(cardId));
+      if (ownerUid) npcUids.add(ownerUid);
+      if (ownerUid === Number(uid)) state.npcPosts.delete(cardId);
+    }
+  }
+
+  const stock = api.cityStockOf(city.id);
+  unbindCityFromPlayer(city.id);
+  state.neutralCities.set(city.id, {
+    cityId: city.id,
+    name: city.name,
+    level: cityLevelOf(city),
+    troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
+    money: Math.max(0, Math.floor(Number(stock.money) || 0)),
+    food: Math.max(0, Math.floor(Number(stock.food) || 0)),
+    buildings: moved,
+  });
+  syncRoundProfileCities(uid, ownedCityIdsOf(uid));
+  const moving = state.capitalMoves.get(uid);
+  if (moving && moving.cityId === city.id) state.capitalMoves.delete(uid);
+  let detached = 0;
+  for (const march of state.marches.values()) {
+    if (!march || Number(march.uid) !== Number(uid) || march.abandoned) continue;
+    const fromCity = String(march.originCityId || '');
+    const home = march.home;
+    const fromHome = !!(home && Number(home.x) === Number(city.x) && Number(home.y) === Number(city.y));
+    if (fromCity !== String(city.id) && !fromHome) continue;
+    march.abandoned = true;
+    detached += 1;
+  }
+  return { city, taskOwners: [...taskOwners], npcUids: [...npcUids], detached };
+}
+
+function finishCapitalMove(p, cityId) {
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return { error: '这座城已经不是你的' };
+  const mainId = designatedMainCityId(p);
+  if (!mainId) return { error: '还没有主城，不能迁都' };
+  if (city.id === mainId) return { error: '这座城已经是主城' };
+
+  for (const entry of state.roundBuildings.get(p.uid) || []) {
+    if (entry && !entry.cityId) entry.cityId = mainId;
+  }
+  for (const pending of state.roundBuildQueue.get(p.uid) || []) {
+    if (pending && !pending.cityId) pending.cityId = mainId;
+  }
+
+  const applyCapital = (person) => {
+    if (!person) return;
+    person.homeCityId = city.id;
+    person.cityId = city.id;
+  };
+  applyCapital(p);
+  applyCapital(state.roundProfiles.get(p.uid));
+  const online = state.players.get(p.uid);
+  if (online && online !== p) applyCapital(online);
+  state.cityAssignments.set(p.uid, city.id);
+  const owner = online || p;
+  owner.dailyOutput = api.dailyProductionOf(owner);
+  const previous = mapCities().find((item) => item && item.id === mainId);
+  return { city, previous };
+}
+
+function cityBattleAt(cityId) {
+  const id = String(cityId || '');
+  if (!id) return null;
+  return [...state.battles.values()].find((battle) => battle && !battle.field && String(battle.cityId || '') === id) || null;
+}
+
+/** 这座城是某位玩家的主城，并且他正在把主城迁走时，取消这次迁都。 */
+function cancelCapitalMoveOnCityAttack(cityId) {
+  const id = String(cityId || '');
+  if (!id) return false;
+  let ownerUid = state.cityOwners.get(id);
+  if (ownerUid === undefined) ownerUid = state.cityOwners.get(cityId);
+  if (!ownerUid) return false;
+  const owner = state.players.get(ownerUid) || state.roundProfiles.get(ownerUid);
+  if (!owner || String(designatedMainCityId(owner)) !== id) return false;
+  const move = state.capitalMoves.get(ownerUid);
+  if (!move) return false;
+  state.capitalMoves.delete(ownerUid);
+  const main = mapCities().find((item) => item && String(item.id) === id);
+  const mainName = (main && main.name) || '主城';
+  const destName = move.cityName || '目标城';
+  const who = state.players.get(ownerUid) || owner;
+  const toast = `「${mainName}」被攻打，迁往「${destName}」已取消`;
+  if (who.ws) send(who.ws, { t: 'toast', text: toast });
+  api.sendTo(api.roundPlayerList(), {
+    t: 'sys',
+    text: `${who.name || '玩家'} 的主城「${mainName}」被攻打，迁往「${destName}」已取消`,
+  });
+  api.broadcastResources();
+  api.saveRoundSnapshotNow();
+  return true;
+}
+
+function capitalMovePublic(uid) {
+  const move = state.capitalMoves.get(uid);
+  if (!move) return null;
+  const city = mapCities().find((item) => item && item.id === move.cityId);
+  return {
+    cityId: move.cityId,
+    cityName: (city && city.name) || move.cityName || '',
+    startedAt: Number(move.startedAt) || 0,
+    finishAt: Number(move.finishAt) || 0,
+  };
+}
+
+function settleCapitalMoves() {
+  if (state.phase !== 'playing') return;
+  const now = Date.now();
+  let dirty = false;
+  for (const [uid, move] of [...state.capitalMoves]) {
+    const p = state.players.get(uid) || state.roundProfiles.get(uid);
+    const city = p && api.playerCities(p).find((item) => item && item.id === move.cityId);
+    if (!p || !city) {
+      state.capitalMoves.delete(uid);
+      dirty = true;
+      continue;
+    }
+    if (cityBattleAt(designatedMainCityId(p))) {
+      cancelCapitalMoveOnCityAttack(designatedMainCityId(p));
+      continue;
+    }
+    if (now < Number(move.finishAt)) continue;
+    const done = finishCapitalMove(p, move.cityId);
+    state.capitalMoves.delete(uid);
+    dirty = true;
+    if (done.error) continue;
+    const who = state.players.get(uid) || p;
+    const text = `${who.name} 把主城从「${done.previous ? done.previous.name : '原主城'}」迁到「${done.city.name}」`;
+    if (who.ws) send(who.ws, { t: 'toast', text: `已迁都到「${done.city.name}」` });
+    api.sendTo(api.roundPlayerList(), { t: 'sys', text });
+  }
+  if (dirty) {
+    api.broadcastResources();
+    api.saveRoundSnapshotNow();
+  }
+}
+
+function moveCapitalOrder(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '当前不在对局中' });
+  }
+  if (state.roundDeprived.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '你已被剥夺附庸身份，本局无法迁都' });
+  }
+  if (state.capitalMoves.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '迁都还没完成，完成前不能再次迁都' });
+  }
+  const cityId = String(msg && msg.cityId || '');
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return send(p.ws, { t: 'toast', text: '这座城不是你的' });
+  const mainId = designatedMainCityId(p);
+  if (!mainId) return send(p.ws, { t: 'toast', text: '还没有主城，不能迁都' });
+  if (city.id === mainId) return send(p.ws, { t: 'toast', text: '这座城已经是主城' });
+  const mainCity = mapCities().find((item) => item && item.id === mainId);
+  if (cityBattleAt(mainId)) {
+    return send(p.ws, { t: 'toast', text: `「${mainCity && mainCity.name || '主城'}」正在交战，不能迁都` });
+  }
+
+  const wait = capitalMoveBaseMs();
+  if (wait <= 0) {
+    const done = finishCapitalMove(p, city.id);
+    if (done.error) return send(p.ws, { t: 'toast', text: done.error });
+    api.broadcastResources();
+    api.saveRoundSnapshotNow();
+    const text = `${p.name} 把主城从「${done.previous ? done.previous.name : '原主城'}」迁到「${done.city.name}」`;
+    send(p.ws, { t: 'toast', text: `已迁都到「${done.city.name}」` });
+    api.sendTo(api.roundPlayerList(), { t: 'sys', text });
+    return;
+  }
+  const now = Date.now();
+  state.capitalMoves.set(p.uid, {
+    cityId: city.id,
+    cityName: city.name || '',
+    startedAt: now,
+    finishAt: now + wait,
+  });
+  api.broadcastResources();
+  api.saveRoundSnapshotNow();
+  send(p.ws, { t: 'toast', text: `开始迁都到「${city.name}」，完成前不能再次迁都` });
+}
+
+function abandonCityOrder(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '当前不在对局中' });
+  }
+  if (state.roundDeprived.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '你已被剥夺附庸身份，本局无法弃城' });
+  }
+  const result = abandonOwnedCity(p.uid, String(msg && msg.cityId || ''));
+  if (result.error) return send(p.ws, { t: 'toast', text: result.error });
+  api.refreshNpcEconomy(result.npcUids);
+  for (const ownerUid of result.taskOwners) api.sendTransportTasks(ownerUid);
+  const text = result.detached > 0
+    ? `${p.name} 放弃了「${result.city.name}」，这座城变为无主城市，从这里派出的 ${result.detached} 支部队不再视为己方`
+    : `${p.name} 放弃了「${result.city.name}」，这座城变为无主城市`;
+  send(p.ws, { t: 'toast', text: `已放弃「${result.city.name}」，这座城现在无主` });
+  api.sendTo(api.roundPlayerList(), { t: 'sys', text });
+  api.broadcastMarchState();
+  api.broadcastResources();
+}
+
+function assignCities() {
+  const participants = api.readyPlayers();
+  const cities = assignableCities();
+  clearCityAssignments();
+
+  const pool = shuffleList(cities.slice());
+  const pairs = [];
+  for (const p of participants) {
+    const city = pool.pop() || null;
+    if (city) {
+      bindCityToPlayer(p, city.id);
+      pairs.push(`${p.name}→${city.name}`);
+    }
+  }
+  if (participants.length > cities.length) {
+    console.warn(
+      `[房间] 1级城池不够分：${participants.length} 名玩家 / ${cities.length} 座1级城，多出的玩家没有城池（高等级城为中立城，不参与分配）`,
+    );
+  }
+  console.log(`[房间] 城池分配（随机）：${pairs.join('，') || '无可分配城池'}`);
+  return { assigned: state.cityAssignments.size, cities: cities.length };
+}
+
+function ensureCityAssignments() {
+  const cities = assignableCities();
+  const taken = new Set(state.cityOwners.keys());
+  for (const p of api.readyPlayers()) {
+    if (api.playerCities(p).length) continue;
+    const city = cities.find((c) => !taken.has(c.id)) || null;
+    if (city) {
+      bindCityToPlayer(p, city.id);
+      taken.add(city.id);
+    }
+  }
+}
+
+function playerCity(p) {
+  return api.playerCities(p)[0] || null;
+}
+
+function designatedMainCityId(p) {
+  if (!p || p.uid === undefined || p.uid === null || p.uid === '') return '';
+  if (p.homeCityId && state.cityOwners.get(p.homeCityId) === p.uid) return p.homeCityId;
+  if (p.cityId && state.cityOwners.get(p.cityId) === p.uid) return p.cityId;
+  return '';
+}
+
+function ownedCityIdsOf(uid) {
+  if (uid === undefined || uid === null || uid === '') return [];
+  const ids = [];
+  for (const [cityId, ownerUid] of state.cityOwners) {
+    if (ownerUid === uid) ids.push(cityId);
+  }
+  return ids;
+}
+
+function capitalMoveBaseMs() {
+  const n = Math.round(Number(api.cfg().capitalMoveCooldownMs));
+  if (Number.isFinite(n)) return Math.max(0, n);
+  return DEFAULT_CONFIG.capitalMoveCooldownMs;
+}
+
+function recruitBaseMs() {
+  const rules = api.cfg();
+  if (rules.recruitCooldownMs !== undefined && rules.recruitCooldownMs !== null && rules.recruitCooldownMs !== '') {
+    const n = Math.round(Number(rules.recruitCooldownMs));
+    if (Number.isFinite(n)) return Math.max(0, n);
+  }
+  const days = Math.max(0, Math.round(Number(rules.recruitCooldownDays ?? DEFAULT_CONFIG.recruitCooldownDays) || 0));
+  const dayMs = Math.max(1000, Number(rules.daySeconds || DEFAULT_CONFIG.daySeconds) * 1000);
+  return days * dayMs;
+}
+
+function recruitDurationMs(p, cityId) {
+  const base = recruitBaseMs();
+  if (base <= 0 || !p) return 0;
+  const bonus = api.barracksEffectPercent(p.uid, 'recruitTimeBonus');
+  const scaled = bonus > 0 ? base / (1 + bonus / 100) : base;
+  const lord = typeof api.mainCityLordBonus === 'function' ? api.mainCityLordBonus(p, cityId) : null;
+  const militaryFactor = lord && typeof api.lordAttributeDelta === 'function'
+    ? Math.max(0, 1 - api.lordAttributeDelta(lord.military, api.traitPointPercent('traitMilitaryPercent')))
+    : 1;
+  let ms = scaled * militaryFactor;
+  if (typeof api.lordRecruitTimeScale === 'function') ms *= api.lordRecruitTimeScale(p.uid);
+  for (const card of api.postedCardsAt(cityId)) {
+    if (typeof api.npcStatActive === 'function' && !api.npcStatActive(card.id, cityId, 'military')) continue;
+    ms *= api.militaryTimeFactor(card.military);
+  }
+  return Math.max(0, ms);
+}
+
+function soldierIntervalMs(uid, cityId) {
+  const player = state.players.get(uid) || api.participantObject(uid);
+  return player ? recruitDurationMs(player, cityId) : 0;
+}
+
+function soldierCostMilli(price, amount) {
+  const unit = Math.max(1, Math.round(Number(amount) || 1));
+  return Math.max(0, Math.round((Number(price) * 1000) / unit));
+}
+
+function recruitPayBalance(uid, cityId, payKind) {
+  if (payKind === 'premium') {
+    const hit = api.findUserByUid(uid);
+    return hit && hit.user ? api.premiumOfUser(hit.user) : 0;
+  }
+  const stock = api.cityStockOf(cityId);
+  return Math.max(0, Math.floor(Number(stock[payKind]) || 0));
+}
+
+function takeRecruitCurrency(uid, cityId, payKind, amount) {
+  const qty = Math.max(0, Math.round(Number(amount) || 0));
+  if (!qty) return true;
+  if (payKind === 'premium') {
+    const hit = api.findUserByUid(uid);
+    if (!hit || !hit.user || api.premiumOfUser(hit.user) < qty) return false;
+    hit.user.premium = api.premiumOfUser(hit.user) - qty;
+    return 'premium';
+  }
+  if (recruitPayBalance(uid, cityId, payKind) < qty) return false;
+  api.addCityStock(cityId, payKind, -qty);
+  api.syncPlayerResources(uid);
+  return true;
+}
+
+function giveRecruitCurrency(uid, cityId, payKind, amount) {
+  const qty = Math.max(0, Math.round(Number(amount) || 0));
+  if (!qty) return false;
+  if (payKind === 'premium') {
+    const hit = api.findUserByUid(uid);
+    if (!hit || !hit.user) return false;
+    hit.user.premium = api.premiumOfUser(hit.user) + qty;
+    return true;
+  }
+  api.addCityStock(cityId, payKind, qty);
+  api.syncPlayerResources(uid);
+  return false;
+}
+
+function addRecruitCredit(cityId, payKind, uid, milli) {
+  const add = Math.max(0, Math.round(Number(milli) || 0));
+  if (!add) return { give: 0, premium: false };
+  let credit = (state.recruitAccrual.get(cityId) || 0) + add;
+  const give = Math.floor(credit / 1000);
+  credit -= give * 1000;
+  if (credit > 0) state.recruitAccrual.set(cityId, credit);
+  else state.recruitAccrual.delete(cityId);
+  const premium = give > 0 ? giveRecruitCurrency(uid, cityId, payKind, give) === true : false;
+  if (!premium) api.syncPlayerResources(uid);
+  return { give, premium };
+}
+
+function soldierPayQuote(job) {
+  const milli = soldierCostMilli(job.price, job.amount);
+  const credit = state.recruitAccrual.get(job.cityId) || 0;
+  const charge = Math.floor((credit + milli) / 1000);
+  return { milli, credit, charge };
+}
+
+function canPaySoldier(job) {
+  const quote = soldierPayQuote(job);
+  return recruitPayBalance(job.uid, job.cityId, job.payKind) >= quote.charge;
+}
+
+function paySoldier(job) {
+  const quote = soldierPayQuote(job);
+  const taken = takeRecruitCurrency(job.uid, job.cityId, job.payKind, quote.charge);
+  if (taken === false) return false;
+  const left = quote.credit + quote.milli - quote.charge * 1000;
+  if (left > 0) state.recruitAccrual.set(job.cityId, left);
+  else state.recruitAccrual.delete(job.cityId);
+  job.paidCharge = quote.charge;
+  job.paidMilli = quote.milli;
+  if (taken === 'premium') job.premiumChanged = true;
+  return true;
+}
+
+function refundFundedSoldier(job) {
+  if (!job.funded) return { give: 0, premium: false };
+  const milli = Number.isFinite(Number(job.paidMilli))
+    ? Number(job.paidMilli)
+    : soldierCostMilli(job.price, job.amount);
+  const charge = Math.max(0, Math.round(Number(job.paidCharge) || 0));
+  const left = state.recruitAccrual.get(job.cityId) || 0;
+  const restored = left - milli + charge * 1000;
+  if (restored > 0) state.recruitAccrual.set(job.cityId, restored);
+  else state.recruitAccrual.delete(job.cityId);
+  job.funded = false;
+  job.paidCharge = 0;
+  job.paidMilli = 0;
+  const premium = giveRecruitCurrency(job.uid, job.cityId, job.payKind, charge);
+  return { give: charge, premium: premium === true };
+}
+
+function recruitJobActive(job) {
+  if (!job) return false;
+  if (job.continuous === true) return true;
+  return Number(job.done) < Number(job.total);
+}
+
+function recruitJobPublic(cityId) {
+  const job = state.recruitJobs && state.recruitJobs.get(String(cityId || ''));
+  if (!recruitJobActive(job)) return null;
+  return {
+    continuous: job.continuous === true,
+    total: Math.max(0, Number(job.total) || 0),
+    done: Math.max(0, Number(job.done) || 0),
+    startedAt: job.startedAt,
+    finishAt: job.finishAt,
+    waitingPay: job.waitingPay === true || job.paused === true,
+    pausedRemainingMs: job.paused ? Math.max(0, Number(job.pausedRemainingMs) || 0) : 0,
+    cityId: job.cityId,
+    cityName: job.cityName || '',
+    payKind: job.payKind || 'money',
+  };
+}
+
+function grantSoldier(job) {
+  const owner = api.cityOwnerOf(job.cityId);
+  if (!owner || owner.uid !== job.uid) return 'lost';
+  if (!job.funded) return 'broke';
+  const battle = api.defenderCityBattle(job.cityId);
+  if (battle && Number(battle.defender.uid) === Number(job.uid)) {
+    const joined = api.reinforceDefenderGarrison(battle, 1, Date.now());
+    // 守军已经归零时不再把新兵补进交战，否则攻方会在城破前继续减员。
+    if (!joined) return 'wait';
+    api.setCityTroops(job.cityId, api.defenderAliveSplit(battle, battle.defenderTroops).own);
+    api.sendTo(api.roundPlayerList(), {
+      t: 'sys',
+      text: `「${job.cityName || battle.cityName || '本城'}」招到 1 兵，加入守军，守军 ${battle.defenderTroops} 兵继续交战`,
+    });
+  } else {
+    api.addCityStock(job.cityId, 'troops', 1);
+  }
+  api.syncPlayerResources(job.uid);
+  const boughtMap = state.shopPurchases.get(job.uid) || {};
+  boughtMap.troops = (Number(boughtMap.troops) || 0) + 1;
+  state.shopPurchases.set(job.uid, boughtMap);
+  job.funded = false;
+  job.paidCharge = 0;
+  job.paidMilli = 0;
+  return 'ok';
+}
+
+function armSoldierTimer(job, now) {
+  const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId));
+  job.funded = true;
+  job.paused = false;
+  job.waitingPay = false;
+  job.payNotified = false;
+  job.pausedRemainingMs = 0;
+  job.startedAt = now;
+  job.finishAt = now + interval;
+}
+
+function holdSoldierForPay(job, now) {
+  if (job.waitingPay && job.paused && !job.funded) return false;
+  const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId));
+  job.funded = false;
+  job.paused = true;
+  job.waitingPay = true;
+  job.startedAt = now;
+  job.finishAt = now + interval;
+  job.pausedRemainingMs = interval;
+  return true;
+}
+
+function refundRecruitEscrow(job) {
+  const milli = Math.max(0, job.escrowMilli || 0);
+  job.escrowMilli = 0;
+  job.unpaidMilli = 0;
+  if (!milli) return { give: 0, premium: false };
+  return addRecruitCredit(job.cityId, job.payKind, job.uid, milli);
+}
+
+function stopRecruitTicker() {
+  if (state.recruitTimer) clearInterval(state.recruitTimer);
+  state.recruitTimer = null;
+}
+
+function startRecruitTicker() {
+  stopRecruitTicker();
+  state.recruitTimer = setInterval(() => {
+    settleRecruitJobs();
+    api.settleTransportTasks();
+    settleCapitalMoves();
+  }, 250);
+}
+
+function settleRecruitJobs() {
+  if (state.phase !== 'playing' || state.recruitSettling) return;
+  state.recruitSettling = true;
+  let changed = false;
+  let premiumDirty = false;
+  const notices = [];
+  const dirtyCities = new Set();
+  try {
+    const now = Date.now();
+    for (const [cityId, job] of [...state.recruitJobs]) {
+      const touchCity = () => {
+        changed = true;
+        dirtyCities.add(String(cityId));
+      };
+      const owner = api.cityOwnerOf(cityId);
+      if (!owner || owner.uid !== job.uid || !state.roundPlayers.has(job.uid)) {
+        const refund = refundRecruitEscrow(job);
+        if (refund.premium) premiumDirty = true;
+        state.recruitJobs.delete(cityId);
+        touchCity();
+        continue;
+      }
+      if ((job.escrowMilli || 0) > 0 || (job.unpaidMilli || 0) > 0) {
+        const refund = refundRecruitEscrow(job);
+        if (refund.premium) premiumDirty = true;
+        touchCity();
+      }
+      const payName = () => {
+        const kind = SHOP_PAY_KINDS.find((item) => item.id === job.payKind);
+        return kind ? kind.name : '货币';
+      };
+      const noteBroke = () => {
+        if (job.payNotified) return;
+        job.payNotified = true;
+        const progressText = job.continuous ? `已招 ${job.done}` : `${job.done}/${job.total}`;
+        notices.push({
+          uid: job.uid,
+          text: `「${job.cityName || '本城'}」招兵 ${progressText}，${payName()}不足，凑够一个兵的费用后继续`,
+        });
+      };
+      const fundSoldier = () => {
+        if (job.funded) return true;
+        job.premiumChanged = false;
+        if (!canPaySoldier(job) || !paySoldier(job)) {
+          if (holdSoldierForPay(job, now)) touchCity();
+          noteBroke();
+          return false;
+        }
+        if (job.premiumChanged) premiumDirty = true;
+        armSoldierTimer(job, now);
+        touchCity();
+        return true;
+      };
+      let guard = 0;
+      while (recruitJobActive(job) && guard < 100000) {
+        guard += 1;
+        if (!fundSoldier()) break;
+        if (job.finishAt > now) break;
+        const result = grantSoldier(job);
+        if (result === 'lost') {
+          const refund = refundFundedSoldier(job);
+          if (refund.premium) premiumDirty = true;
+          const rest = refundRecruitEscrow(job);
+          if (rest.premium) premiumDirty = true;
+          state.recruitJobs.delete(cityId);
+          touchCity();
+          break;
+        }
+        if (result === 'wait') break;
+        if (result !== 'ok') {
+          if (holdSoldierForPay(job, now)) touchCity();
+          noteBroke();
+          break;
+        }
+        job.done += 1;
+        touchCity();
+        if (!job.continuous && job.done >= job.total) {
+          notices.push({
+            uid: job.uid,
+            text: `「${job.cityName || '本城'}」招兵完成 ${job.total}/${job.total}`,
+          });
+          state.recruitJobs.delete(cityId);
+          break;
+        }
+        if (job.continuous && soldierIntervalMs(job.uid, job.cityId) <= 0) break;
+      }
+    }
+  } finally {
+    state.recruitSettling = false;
+  }
+  if (premiumDirty) api.saveAccounts();
+  if (changed) {
+    for (const id of dirtyCities) api.noteDirtyCityId(id);
+    api.queueResourceFlush();
+    api.saveRoundSnapshotNow();
+    api.checkHonorVictory();
+  }
+  for (const notice of notices) {
+    const player = state.players.get(notice.uid);
+    if (!player || !player.ws) continue;
+    send(player.ws, { t: 'toast', text: notice.text });
+  }
+}
+
+function recruitResultPayload(job, extra) {
+  return {
+    t: 'recruit-result',
+    ok: true,
+    cityId: job ? job.cityId : extra.cityId,
+    cityName: job ? job.cityName || '' : extra.cityName || '',
+    total: job ? job.total : extra.done || 0,
+    done: job ? job.done : extra.done || 0,
+    startedAt: job ? job.startedAt : 0,
+    finishAt: job ? job.finishAt : 0,
+    ...(extra || {}),
+  };
+}
+
+function recruitTroopsOrder(p, msg) {
+  const cityId = String(msg.cityId || '');
+  const fail = (text, extra = null) => {
+    send(p.ws, { t: 'toast', text });
+    send(p.ws, { t: 'recruit-result', ok: false, cityId, text, ...(extra || {}) });
+  };
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return fail('只能在对局中招兵');
+  }
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return fail('只能在本方城池招兵');
+
+  // 招兵配置在「游戏规则」里（不是商店商品）：开放、结算货币、单位价格、单位数量
+  const rules = api.cfg();
+  if (rules.recruitEnabled === false) return fail('本局招兵暂未开放');
+
+  const continuous = msg.continuous === true;
+  const count = continuous ? 0 : Math.round(Number(msg.qty));
+  if (!continuous && (!Number.isFinite(count) || count < 1)) return fail('请填写有效的招兵数量');
+
+  const active = state.recruitJobs.get(city.id);
+  if (recruitJobActive(active)) {
+    const replacingPeriodic = active.continuous === true && !continuous;
+    if (!replacingPeriodic) return fail(`「${city.name || '本城'}」正在招兵`);
+    const dropped = refundAndDropRecruit(active);
+    if (dropped.premiumDirty) api.saveAccounts();
+  }
+
+  const price = Math.max(1, Math.round(Number(rules.recruitPrice ?? DEFAULT_CONFIG.recruitPrice) || 1));
+  const amount = Math.max(1, Math.round(Number(rules.recruitAmount ?? DEFAULT_CONFIG.recruitAmount) || 1));
+  const payKindId = rules.recruitPayKind || DEFAULT_CONFIG.recruitPayKind;
+  const payKind = SHOP_PAY_KINDS.find((k) => k.id === payKindId) || SHOP_PAY_KINDS.find((k) => k.id === 'premium');
+  if (payKind.id === 'premium' && !(api.findUserByUid(p.uid) || {}).user) return fail('账号状态异常，无法招兵');
+
+  const now = Date.now();
+  const interval = soldierIntervalMs(p.uid, city.id);
+  const job = {
+    uid: p.uid,
+    cityId: city.id,
+    cityName: city.name || '',
+    continuous,
+    total: count,
+    done: 0,
+    startedAt: now,
+    finishAt: now + interval,
+    payKind: payKind.id,
+    price,
+    amount,
+    escrowMilli: 0,
+    unpaidMilli: 0,
+    funded: false,
+    paidCharge: 0,
+    paidMilli: 0,
+    waitingPay: true,
+    paused: true,
+    pausedRemainingMs: interval,
+    payNotified: true,
+  };
+  state.recruitJobs.set(city.id, job);
+  settleRecruitJobs();
+  const live = state.recruitJobs.get(city.id) || job;
+  const perTroop = Math.round((price / amount) * 1000) / 1000;
+  const text = live.waitingPay
+    ? `「${city.name || '本城'}」${continuous ? '持续招兵' : `招 ${count} 兵`}已记下，${payKind.name}不够支付第 1 个兵，凑够后先扣费再开始`
+    : continuous
+      ? `「${city.name || '本城'}」开始持续招兵：每完成 1 兵就继续下一个，费用不够时暂停（1 兵 / ${perTroop} ${payKind.name}）`
+      : `「${city.name || '本城'}」开始招 ${count} 兵：每次完成 1 兵，招满 ${count} 兵后停止（1 兵 / ${perTroop} ${payKind.name}）`;
+  send(p.ws, {
+    t: 'recruit-result',
+    ok: true,
+    cityId: city.id,
+    cityName: city.name || '',
+    continuous,
+    qty: count,
+    total: live.total,
+    done: live.done,
+    startedAt: live.startedAt,
+    finishAt: live.finishAt,
+    waitingPay: live.waitingPay === true,
+    pausedRemainingMs: live.paused ? Math.max(0, Number(live.pausedRemainingMs) || 0) : 0,
+    price,
+    amount,
+    payKind: payKind.id,
+    text,
+  });
+  send(p.ws, { t: 'toast', text });
+  console.log(`[招兵] ${p.name} 在「${city.name}」${continuous ? '开始持续招兵' : `开始逐个招 ${count} 兵`}`);
+  if (state.recruitJobs.has(city.id)) {
+    api.broadcastResources();
+    api.saveRoundSnapshotNow();
+  }
+}
+
+function refundAndDropRecruit(job) {
+  state.recruitSettling = true;
+  let premiumDirty = false;
+  let give = 0;
+  try {
+    if (job.funded) {
+      const back = refundFundedSoldier(job);
+      give += back.give;
+      if (back.premium) premiumDirty = true;
+    }
+    const rest = refundRecruitEscrow(job);
+    give += rest.give;
+    if (rest.premium) premiumDirty = true;
+    state.recruitJobs.delete(job.cityId);
+  } finally {
+    state.recruitSettling = false;
+  }
+  return { give, premiumDirty };
+}
+
+function cancelRecruitOrder(p, msg) {
+  const cityId = String(msg.cityId || '');
+  const fail = (text) => {
+    send(p.ws, { t: 'toast', text });
+    send(p.ws, { t: 'recruit-result', ok: false, cityId, text });
+  };
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) return fail('只能在对局中取消招兵');
+  if (state.recruitSettling) return fail('招兵结算中，请再点一次取消');
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return fail('只能取消本方城池的招兵');
+  const job = state.recruitJobs.get(city.id);
+  if (!job || job.uid !== p.uid || !recruitJobActive(job)) return fail('这座城没有正在招的兵');
+
+  const dropped = refundAndDropRecruit(job);
+  const premiumDirty = dropped.premiumDirty;
+  const give = dropped.give;
+  if (premiumDirty) api.saveAccounts();
+  const kind = SHOP_PAY_KINDS.find((item) => item.id === (job.payKind || ''));
+  const kindName = kind ? kind.name : '货币';
+  const refundText = give > 0 ? `，退还 ${give} ${kindName}` : '';
+  const text = `「${city.name || '本城'}」招兵已取消${refundText}`;
+  send(p.ws, {
+    ...recruitResultPayload(null, { cityId: city.id, cityName: city.name || '', done: job.done }),
+    text,
+    cancelled: true,
+  });
+  send(p.ws, { t: 'toast', text });
+  api.broadcastResources();
+  api.saveRoundSnapshotNow();
+}
+
+function defenseRules() {
+  const raw = api.cfg().cityDefense;
+  if (raw && Array.isArray(raw.levels) && raw.levels.length) return raw;
+  return DEFAULT_CONFIG.cityDefense;
+}
+
+function defenseLevelLimit() {
+  const levels = defenseRules().levels || [];
+  let highest = 0;
+  for (const row of levels) {
+    const level = Math.round(Number(row && row.level) || 0);
+    if (level > highest) highest = level;
+  }
+  return Math.max(0, Math.min(DEFENSE_LEVEL_CAP, highest));
+}
+
+function cityDefenseState(cityId) {
+  const id = String(cityId || '');
+  const saved = id ? state.cityDefense.get(id) : null;
+  const level = Math.max(0, Math.min(defenseLevelLimit(), Math.round(Number(saved && saved.level) || 0)));
+  const spec = (defenseRules().levels || []).find((row) => Number(row.level) === level);
+  const max = level > 0 && spec ? Math.max(0, Math.round(Number(spec.absorb) || 0)) : 0;
+  const stored = saved && saved.hp !== undefined && saved.hp !== null ? Math.round(Number(saved.hp) || 0) : max;
+  return { level, hp: Math.max(0, Math.min(max, stored)), max };
+}
+
+function writeCityDefense(cityId, level, hp) {
+  const id = String(cityId || '');
+  if (!id) return;
+  const nextLevel = Math.max(0, Math.min(defenseLevelLimit(), Math.round(Number(level) || 0)));
+  state.cityDefense.set(id, { level: nextLevel, hp: Math.max(0, Math.round(Number(hp) || 0)) });
+}
+
+function defenseRepairCost(cur) {
+  const full = api.costObjectOf(defenseRules().repairCost);
+  const max = Math.max(0, Math.round(Number(cur && cur.max) || 0));
+  const hp = Math.max(0, Math.min(max, Math.round(Number(cur && cur.hp) || 0)));
+  const missing = Math.max(0, max - hp);
+  const scaled = {};
+  for (const kind of COST_KINDS) {
+    const amount = Math.round(Number(full[kind.key]) || 0);
+    scaled[kind.key] = max <= 0 || missing <= 0 || amount <= 0
+      ? 0
+      : Math.ceil(amount * missing / max);
+  }
+  return scaled;
+}
+
+function publicCityDefense(cityId) {
+  const cur = cityDefenseState(cityId);
+  const rules = defenseRules();
+  const next = (rules.levels || []).find((row) => Number(row.level) === cur.level + 1) || null;
+  return {
+    level: cur.level,
+    hp: cur.hp,
+    max: cur.max,
+    inBattle: cityInCombat(cityId),
+    next: next
+      ? { level: Number(next.level), absorb: Math.max(0, Math.round(Number(next.absorb) || 0)), cost: api.costObjectOf(next.cost) }
+      : null,
+    repairCost: defenseRepairCost(cur),
+  };
+}
+
+function cityInCombat(cityId) {
+  const id = String(cityId || '');
+  if (!id) return false;
+  for (const battle of state.battles.values()) {
+    if (!battle || battle.field) continue;
+    if (String(battle.cityId) === id) return true;
+  }
+  return false;
+}
+
+function upgradeCityDefense(p, msg) {
+  if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
+  const cityId = String(msg.cityId || '');
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return send(p.ws, { t: 'toast', text: '这不是你的城池' });
+  if (cityInCombat(cityId)) return send(p.ws, { t: 'toast', text: '这座城正在交战，不能升级城防' });
+  const cur = cityDefenseState(cityId);
+  const next = (defenseRules().levels || []).find((row) => Number(row.level) === cur.level + 1);
+  if (!next) return send(p.ws, { t: 'toast', text: '城防已经满级' });
+  const cost = api.costObjectOf(next.cost);
+  if (!api.canAffordCost(p.uid, cost)) return send(p.ws, { t: 'toast', text: '资源不足，不能升级城防' });
+  api.payCost(p.uid, cost);
+  const absorb = Math.max(0, Math.round(Number(next.absorb) || 0));
+  writeCityDefense(cityId, next.level, absorb);
+  send(p.ws, { t: 'toast', text: `「${city.name || '城池'}」城防升到 ${next.level} 级，可抵消 ${absorb} 兵力` });
+  api.broadcastResources();
+  api.saveRoundSnapshotNow();
+}
+
+function repairCityDefense(p, msg) {
+  if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
+  const cityId = String(msg.cityId || '');
+  const city = api.playerCities(p).find((item) => item && item.id === cityId);
+  if (!city) return send(p.ws, { t: 'toast', text: '这不是你的城池' });
+  if (cityInCombat(cityId)) return send(p.ws, { t: 'toast', text: '交战中不能修复城防' });
+  const cur = cityDefenseState(cityId);
+  if (cur.level <= 0 || cur.max <= 0) return send(p.ws, { t: 'toast', text: '这座城还没有城防' });
+  if (cur.hp >= cur.max) return send(p.ws, { t: 'toast', text: '城防是完好的，不用修复' });
+  const cost = defenseRepairCost(cur);
+  if (!api.canAffordCost(p.uid, cost)) return send(p.ws, { t: 'toast', text: '资源不足，不能修复城防' });
+  api.payCost(p.uid, cost);
+  writeCityDefense(cityId, cur.level, cur.max);
+  send(p.ws, { t: 'toast', text: `「${city.name || '城池'}」城防已修复，可抵消 ${cur.max} 兵力` });
+  api.broadcastResources();
+  api.saveRoundSnapshotNow();
+}
+
+function occupationShieldDays() {
+  const n = Math.round(Number(api.cfg().occupationShieldDays));
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(0, Math.min(30, n));
+}
+
+function occupationShieldDayMs() {
+  return Math.max(1000, Number(api.cfg().daySeconds) * 1000);
+}
+
+/** 城破提示弹出时开启占领保护。已经在保护中则不重新计时。返回结束时间戳，0 表示这次没有保护。 */
+function armOccupationShield(cityId) {
+  const id = String(cityId || '');
+  if (!id) return 0;
+  const days = occupationShieldDays();
+  if (days <= 0) {
+    state.occupationShields.delete(id);
+    return 0;
+  }
+  const existing = occupationShieldUntil(id);
+  if (existing) return existing;
+  const until = Date.now() + days * occupationShieldDayMs();
+  state.occupationShields.set(id, until);
+  api.saveRoundSnapshotNow();
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  return until;
+}
+
+function occupationShieldUntil(cityId) {
+  const id = String(cityId || '');
+  const until = Number(state.occupationShields.get(id) || 0);
+  if (until <= Date.now()) {
+    if (until) state.occupationShields.delete(id);
+    return 0;
+  }
+  return until;
+}
+
+function occupationShieldBlock(cityId) {
+  const until = occupationShieldUntil(cityId);
+  if (!until) return '';
+  const leftDays = Math.max(1, Math.ceil((until - Date.now()) / occupationShieldDayMs()));
+  const city = mapCities().find((item) => item && String(item.id) === String(cityId));
+  return `「${(city && city.name) || '城池'}」处于占领保护，还需 ${leftDays} 天才能攻打`;
+}
+
+function cityShieldPayload() {
+  const now = Date.now();
+  const rows = [];
+  for (const [cityId, until] of state.occupationShields) {
+    if (Number(until) <= now) {
+      state.occupationShields.delete(cityId);
+      continue;
+    }
+    rows.push({ cityId: String(cityId), until: Number(until) });
+  }
+  return rows;
+}
+
+/* BEGIN API */
+Object.assign(api, {
+  mapCities,
+  assignableCities,
+  cityLevelOf,
+  publicCityRow,
+  pushMapToRooms,
+  publicMapPayload,
+  cityLevelProfile,
+  neutralCityProfile,
+  expandLevelBuildings,
+  initializeCityLevels,
+  neutralCitiesPayload,
+  neutralCityTroops,
+  captureNeutralCity,
+  syncRoundProfileCities,
+  highestLevelCities,
+  distributePlayerLedgerToCities,
+  abandonPlayerCitiesToNeutral,
+  clearCityAssignments,
+  occupationShieldDays,
+  armOccupationShield,
+  occupationShieldUntil,
+  occupationShieldBlock,
+  cityShieldPayload,
+  shuffleList,
+  bindCityToPlayer,
+  unbindCityFromPlayer,
+  abandonOwnedCity,
+  finishCapitalMove,
+  capitalMovePublic,
+  cancelCapitalMoveOnCityAttack,
+  settleCapitalMoves,
+  moveCapitalOrder,
+  abandonCityOrder,
+  assignCities,
+  ensureCityAssignments,
+  playerCity,
+  designatedMainCityId,
+  ownedCityIdsOf,
+  capitalMoveBaseMs,
+  recruitBaseMs,
+  recruitDurationMs,
+  soldierIntervalMs,
+  soldierCostMilli,
+  recruitPayBalance,
+  takeRecruitCurrency,
+  giveRecruitCurrency,
+  addRecruitCredit,
+  soldierPayQuote,
+  canPaySoldier,
+  paySoldier,
+  refundFundedSoldier,
+  recruitJobActive,
+  recruitJobPublic,
+  grantSoldier,
+  armSoldierTimer,
+  holdSoldierForPay,
+  refundRecruitEscrow,
+  stopRecruitTicker,
+  startRecruitTicker,
+  settleRecruitJobs,
+  recruitResultPayload,
+  recruitTroopsOrder,
+  cancelRecruitOrder,
+  defenseRules,
+  defenseLevelLimit,
+  cityDefenseState,
+  writeCityDefense,
+  publicCityDefense,
+  cityInCombat,
+  upgradeCityDefense,
+  repairCityDefense,
+  onAbandonCity,
+  onCityDefenseUpgrade,
+  onCityDefenseRepair,
+  onMoveCapital,
+  onRecruitTroops,
+  onCancelRecruit,
+  handleHttp,
+});
+/* END API */
+
+function onAbandonCity(p, msg) {
+      return abandonCityOrder(p, msg);
+}
+
+function onCityDefenseUpgrade(p, msg) {
+      return upgradeCityDefense(p, msg);
+}
+
+function onCityDefenseRepair(p, msg) {
+      return repairCityDefense(p, msg);
+}
+
+function onMoveCapital(p, msg) {
+      return moveCapitalOrder(p, msg);
+}
+
+function onRecruitTroops(p, msg) {
+      return recruitTroopsOrder(p, msg);
+}
+
+function onCancelRecruit(p, msg) {
+      return cancelRecruitOrder(p, msg);
+}
+
+export const wsHandlers = {
+  'abandon-city': onAbandonCity,
+  'city-defense-upgrade': onCityDefenseUpgrade,
+  'city-defense-repair': onCityDefenseRepair,
+  'move-capital': onMoveCapital,
+  'recruit-troops': onRecruitTroops,
+  'cancel-recruit': onCancelRecruit,
+};
+export const httpClaims = [];
+export function handleHttp(_req, _res, _url) {
+  return false;
+}

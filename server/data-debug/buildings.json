@@ -1,0 +1,60 @@
+{
+  "buildings": [
+    {
+      "id": "field",
+      "name": "田地",
+      "costMoney": 30,
+      "costFood": 0,
+      "costTroops": 0,
+      "costHonor": 0,
+      "buildSeconds": 8,
+      "produce": "food",
+      "output": 5,
+      "maxCount": 4,
+      "enabled": true,
+      "note": "产粮：每回合产出粮食，兵营与其它建筑的粮草来源。"
+    },
+    {
+      "id": "market",
+      "name": "坊市",
+      "costMoney": 50,
+      "costFood": 10,
+      "costTroops": 0,
+      "costHonor": 0,
+      "buildSeconds": 12,
+      "produce": "money",
+      "output": 8,
+      "maxCount": 2,
+      "enabled": true,
+      "note": "产钱：每回合产出钱，建造与扩军的主要货币来源。"
+    },
+    {
+      "id": "barracks",
+      "name": "兵营",
+      "costMoney": 60,
+      "costFood": 20,
+      "costTroops": 0,
+      "costHonor": 0,
+      "buildSeconds": 15,
+      "produce": "troops",
+      "output": 3,
+      "maxCount": 3,
+      "enabled": true,
+      "note": "产兵：每回合产出兵力，用于出征与驻防。"
+    },
+    {
+      "id": "shogunate",
+      "name": "幕府",
+      "costMoney": 80,
+      "costFood": 20,
+      "costTroops": 0,
+      "costHonor": 0,
+      "buildSeconds": 18,
+      "produce": "stratagem",
+      "output": 1,
+      "maxCount": 2,
+      "enabled": true,
+      "note": "出计谋：每回合产出一张可用计谋，计谋在使用时消耗。"
+    }
+  ]
+}

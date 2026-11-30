@@ -1,0 +1,571 @@
+import {
+  api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
+  rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
+} from '../runtime.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import {
+  DATA_DIR,
+  DB_FILE,
+  loadAccounts as dbLoadAccounts,
+  saveAccounts as dbSaveAccounts,
+  loadConfig as dbLoadConfig,
+  saveConfig as dbSaveConfig,
+  loadMaps as dbLoadMaps,
+  saveMaps as dbSaveMaps,
+  loadBuildings as dbLoadBuildings,
+  saveBuildings as dbSaveBuildings,
+  loadRechargeOrders,
+  createRechargeOrder,
+  decideRechargeOrder,
+  rechargeOrderStats,
+  loadShop,
+  saveShop,
+  loadRooms as dbLoadRooms,
+  saveRooms as dbSaveRooms,
+  loadRoomDrafts as dbLoadRoomDrafts,
+  saveRoomDrafts as dbSaveRoomDrafts,
+  loadRuleSets as dbLoadRuleSets,
+  saveRuleSets as dbSaveRuleSets,
+  loadRoundSnapshot,
+  saveRoundSnapshot,
+  clearRoundSnapshot,
+  loadNpcs as dbLoadNpcs,
+  saveNpcs as dbSaveNpcs,
+  storageSummary,
+  verifyAdminLogin,
+  createAdmin,
+  changeAdminPassword,
+  deleteAdmin,
+  listAdmins,
+  adminAllowIp,
+  bindAdminAllowIp,
+  createAdminSession,
+  adminFromSession,
+  revokeAdminSession,
+} from '../db/index.js';
+import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
+import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
+import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
+import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
+import {
+  isCommittedAttackerMarch,
+  isDefenderReliefMarch,
+  joinsOngoingAttack,
+  lateArrivalDisposition,
+  shouldRecallOnCityBreak,
+  autoReinforceUids,
+  canRelieveCity,
+  settleBattleTroops,
+  battleLossCounts,
+  multiSideLossCounts,
+  isCaptureReturnMarch,
+  sideTroopsAfterRemoval,
+  reinforceCityGarrison,
+  returnSpeedMode,
+  hopUsesInsideSpeed,
+} from '../battleArrival.js';
+import {
+  COST_KINDS,
+  DEFAULT_BUILDINGS,
+  DEFAULT_CONFIG,
+  DEFAULT_SHOP,
+  PRODUCE_KINDS,
+  RESOURCE_KINDS,
+  SHOP_PAY_KINDS,
+  SHOP_PRODUCT_KINDS,
+  SHOGUNATE_SKILLS,
+  TRADE_KINDS,
+  clampInt,
+  normalizeBuilding as normalizeBuildingParams,
+  normalizeConfig,
+  normalizeSchemeConfig,
+  normalizeShop,
+  DEFENSE_LEVEL_CAP,
+  rebelPriceLevelCost,
+  rebelPriceUpgradeCost,
+} from '../config-defaults.js';
+import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+
+function transportBaseMs() {
+  const rules = api.cfg();
+  if (rules.transportCooldownMs !== undefined && rules.transportCooldownMs !== null && rules.transportCooldownMs !== '') {
+    const n = Math.round(Number(rules.transportCooldownMs));
+    if (Number.isFinite(n)) return Math.max(0, n);
+  }
+  if (rules.transportCooldownDays !== undefined && rules.transportCooldownDays !== null && rules.transportCooldownDays !== '') {
+    const days = Math.max(0, Math.round(Number(rules.transportCooldownDays) || 0));
+    const dayMs = Math.max(1000, Number(rules.daySeconds || DEFAULT_CONFIG.daySeconds) * 1000);
+    return days * dayMs;
+  }
+  if (rules.transportCooldownSeconds !== undefined && rules.transportCooldownSeconds !== null && rules.transportCooldownSeconds !== '') {
+    return Math.max(0, Math.round(Number(rules.transportCooldownSeconds) * 1000));
+  }
+  return DEFAULT_CONFIG.transportCooldownMs;
+}
+
+const TRANSPORT_KINDS = {
+  money: '钱',
+  food: '粮',
+  troops: '兵',
+};
+publishBinding('TRANSPORT_KINDS', () => TRANSPORT_KINDS, () => { throw new Error('TRANSPORT_KINDS is not reassigned'); });
+
+function sendResourceNotice(fromName, targetUid, sourceName, targetName, loads) {
+  const target = state.players.get(targetUid);
+  if (!target || !target.ws || targetUid === undefined) return;
+  const moved = (Array.isArray(loads) ? loads : [])
+    .filter((load) => load && TRANSPORT_KINDS[load.kind] && Number(load.amount) > 0)
+    .map((load) => `${TRANSPORT_KINDS[load.kind]} ${Math.floor(Number(load.amount))}`)
+    .join('、');
+  if (!moved) return;
+  const text = `「${targetName || '城池'}」接收 ${fromName || '玩家'}的${moved}`;
+  send(target.ws, { t: 'toast', tone: 'good', category: 'resource', text });
+  send(target.ws, {
+    t: 'player-notice',
+    kind: 'transport',
+    at: Date.now(),
+    text: `${fromName || '玩家'} 从「${sourceName || '城池'}」向「${targetName || '你的城池'}」运来${moved}`,
+  });
+}
+
+function transportResourceOrder(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '当前不在对局中' });
+  }
+  const kind = String(msg.kind || msg.resource || '');
+  if (!TRANSPORT_KINDS[kind]) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '只能运输钱、粮、兵' });
+  }
+  const sourceCityId = String(msg.sourceCityId || msg.fromCityId || '');
+  const targetCityId = String(msg.targetCityId || msg.toCityId || '');
+  if (!sourceCityId || !targetCityId) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '请选择源城和目的地' });
+  }
+  if (sourceCityId === targetCityId) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '目的地不能是当前查看的城池' });
+  }
+  const sourceCity = api.playerCities(p).find((city) => city.id === sourceCityId);
+  if (!sourceCity) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '源城不是你的城池' });
+  }
+  // 运输冷却按源城、按真实毫秒：同一座城两次运输之间至少间隔 transportCooldownMs
+  const cooldownMs = transportBaseMs();
+  const coolingUntilMs = api.transportCooldownUntilMsOf(sourceCity.id);
+  if (cooldownMs > 0 && coolingUntilMs > 0) {
+    const remain = Math.max(1, coolingUntilMs - Date.now());
+    return send(p.ws, {
+      t: 'transport-result',
+      ok: false,
+      kind,
+      sourceCityId: sourceCity.id,
+      cooldownUntilMs: coolingUntilMs,
+      cooldownMs,
+      text: `「${sourceCity.name || '源城'}」运输冷却中，还需 ${remain} 毫秒`,
+    });
+  }
+  const targetCity = api.mapCities().find((city) => city && city.id === targetCityId);
+  if (!targetCity) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '目的地城池不存在' });
+  }
+  const targetOwner = api.cityOwnerOf(targetCity.id);
+  if (!targetOwner) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '目的地不是己方势力城池' });
+  }
+  if (api.factionRootUid(targetOwner.uid) !== api.factionRootUid(p.uid)) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '只能运输到己方势力的城池' });
+  }
+  const amount = Math.floor(Number(msg.amount));
+  if (!Number.isFinite(amount) || amount < 1) {
+    return send(p.ws, { t: 'transport-result', ok: false, text: '运输数量至少为 1' });
+  }
+  const sourceStock = api.cityStockOf(sourceCity.id);
+  const reservedTroops = kind === 'troops' ? api.conscriptReservedTroops(p.uid, sourceCity.id) : 0;
+  const available = kind === 'troops'
+    ? api.freeTroopsOfCity(p.uid, sourceCity.id)
+    : Math.max(0, Math.floor(Number(sourceStock[kind]) || 0));
+  if (available < amount) {
+    const reservedText = reservedTroops > 0 ? `，其中 ${reservedTroops} 兵已被征召` : '';
+    return send(p.ws, {
+      t: 'transport-result',
+      ok: false,
+      text: `${sourceCity.name || '源城'}的${TRANSPORT_KINDS[kind]}不足：还可动用 ${available}${reservedText}`,
+    });
+  }
+  api.addCityStock(sourceCity.id, kind, -amount);
+  api.addCityStock(targetCity.id, kind, amount);
+  if (targetOwner.uid !== p.uid && typeof api.noteVassalFactionGift === 'function') {
+    api.noteVassalFactionGift(p.uid, kind, amount);
+  }
+  // 成功运输后记下源城的运输冷却（真实毫秒时间戳）
+  const cooldownUntilMs = cooldownMs > 0 ? Date.now() + cooldownMs : 0;
+  if (cooldownUntilMs > 0) state.transportCooldowns.set(sourceCity.id, cooldownUntilMs);
+  else state.transportCooldowns.delete(sourceCity.id);
+  api.syncPlayerResources(p.uid);
+  api.syncPlayerResources(targetOwner.uid);
+  api.broadcastResources();
+  const text = `已从「${sourceCity.name || '源城'}」运输${TRANSPORT_KINDS[kind]} ${amount} 到「${targetCity.name || '目的地'}」`;
+  send(p.ws, {
+    t: 'transport-result',
+    ok: true,
+    kind,
+    amount,
+    sourceCityId: sourceCity.id,
+    sourceCityName: sourceCity.name || '',
+    targetCityId: targetCity.id,
+    targetCityName: targetCity.name || '',
+    cooldownMs,
+    cooldownUntilMs,
+    text,
+  });
+  const targetOnline = state.players.get(targetOwner.uid);
+  if (targetOnline && targetOwner.uid !== p.uid) {
+    sendResourceNotice(p.name, targetOwner.uid, sourceCity.name, targetCity.name, [{ kind, amount }]);
+  }
+}
+
+function transportTaskCycleMs(periodic) {
+  const base = transportBaseMs();
+  if (base > 0) return base;
+  return periodic ? 1000 : 0;
+}
+
+function transportTaskPublic(task) {
+  const source = api.mapCities().find((city) => city && city.id === task.sourceCityId);
+  const target = api.mapCities().find((city) => city && city.id === task.targetCityId);
+  return {
+    id: task.id,
+    sourceCityId: task.sourceCityId,
+    sourceCityName: (source && source.name) || task.sourceCityName || '',
+    targetCityId: task.targetCityId,
+    targetCityName: (target && target.name) || task.targetCityName || '',
+    loads: task.loads,
+    periodic: task.periodic === true,
+    status: task.status,
+    cycleMs: Math.max(0, Number(task.cycleMs) || 0),
+    startedAt: Number(task.startedAt) || 0,
+    finishAt: Number(task.finishAt) || 0,
+    pausedRemainingMs: Math.max(0, Number(task.pausedRemainingMs) || 0),
+    note: task.note || '',
+  };
+}
+
+function sendTransportTasks(uid) {
+  const player = state.players.get(uid);
+  if (!player) return;
+  for (const [id, task] of state.transportTasks) {
+    if (task && task.uid === uid && task.status === 'done' && task.periodic !== true) {
+      state.transportTasks.delete(id);
+    }
+  }
+  const tasks = [...state.transportTasks.values()]
+    .filter((task) => task && task.uid === uid && !(task.status === 'done' && task.periodic !== true))
+    .map(transportTaskPublic);
+  send(player.ws, { t: 'transport-tasks', tasks });
+}
+
+function broadcastTransportTasks() {
+  for (const player of api.allPlayers()) {
+    if (player && player.ws) sendTransportTasks(player.uid);
+  }
+}
+
+function beginTransportTaskCycle(task, now) {
+  task.cycleMs = transportTaskCycleMs(task.periodic === true);
+  task.startedAt = now;
+  task.pausedRemainingMs = 0;
+  task.finishAt = now + task.cycleMs;
+  task.status = 'running';
+}
+
+function parseTransportLoads(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set();
+  const loads = [];
+  for (const item of list) {
+    const kind = String(item && item.kind || '');
+    if (!TRANSPORT_KINDS[kind] || seen.has(kind)) continue;
+    const amount = Math.floor(Number(item && item.amount));
+    if (!Number.isFinite(amount) || amount < 1 || amount > 999999) {
+      return { error: `${TRANSPORT_KINDS[kind]}的数量至少为 1` };
+    }
+    seen.add(kind);
+    loads.push({ kind, amount });
+  }
+  if (!loads.length) return { error: '请至少选择一种资源' };
+  return { loads };
+}
+
+function transportTaskRoute(p, sourceCityId, targetCityId) {
+  const sourceCity = api.playerCities(p).find((city) => city.id === sourceCityId);
+  if (!sourceCity) return { error: '出发地不是你的城池' };
+  const targetCity = api.mapCities().find((city) => city && city.id === targetCityId);
+  if (!targetCity) return { error: '目的地城池不存在' };
+  if (sourceCity.id === targetCity.id) return { error: '目的地不能是出发地' };
+  const targetOwner = api.cityOwnerOf(targetCity.id);
+  if (!targetOwner) return { error: '目的地不是己方势力城池' };
+  if (api.factionRootUid(targetOwner.uid) !== api.factionRootUid(p.uid)) return { error: '只能运输到己方势力的城池' };
+  return { sourceCity, targetCity, targetOwner };
+}
+
+function shipTransportTask(task) {
+  const ready = transportAvailability(task);
+  if (!ready.ok) return ready;
+  const route = ready.route;
+  for (const load of task.loads) {
+    api.addCityStock(route.sourceCity.id, load.kind, -load.amount);
+    api.addCityStock(route.targetCity.id, load.kind, load.amount);
+    if (route.targetOwner.uid !== task.uid && typeof api.noteVassalFactionGift === 'function') {
+      api.noteVassalFactionGift(task.uid, load.kind, load.amount);
+    }
+  }
+  api.syncPlayerResources(task.uid);
+  api.syncPlayerResources(route.targetOwner.uid);
+  if (route.targetOwner.uid !== task.uid) {
+    const from = api.participantObject(task.uid);
+    sendResourceNotice(from && from.name, route.targetOwner.uid, route.sourceCity.name, route.targetCity.name, task.loads);
+  }
+  api.queueResourceFlush();
+  const moved = task.loads.map((load) => `${TRANSPORT_KINDS[load.kind]} ${load.amount}`).join('、');
+  return { ok: true, text: `已运出 ${moved}` };
+}
+
+function transportAvailability(task) {
+  const owner = api.participantObject(task.uid);
+  if (!owner) return { ok: false, stop: true, text: '任务所有者已不在本局' };
+  const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
+  if (route.error) return { ok: false, stop: true, text: route.error };
+  for (const load of task.loads) {
+    const available = load.kind === 'troops'
+      ? api.freeTroopsOfCity(task.uid, route.sourceCity.id)
+      : Math.max(0, Math.floor(Number(api.cityStockOf(route.sourceCity.id)[load.kind]) || 0));
+    if (available < load.amount) {
+      return {
+        ok: false,
+        text: `${route.sourceCity.name || '出发地'}的${TRANSPORT_KINDS[load.kind]}不足，倒计时未开始`,
+      };
+    }
+  }
+  return { ok: true, route };
+}
+
+function holdTransportCountdown(task, now, text) {
+  const cycle = Math.max(0, Number(task.cycleMs) || transportTaskCycleMs(task.periodic === true));
+  task.cycleMs = cycle;
+  let remain = Math.max(0, Number(task.pausedRemainingMs) || 0);
+  if (task.status === 'running') remain = Math.max(0, Number(task.finishAt) - now);
+  else if (task.status !== 'waiting') remain = cycle;
+  const changed = task.status !== 'waiting' || task.note !== text || task.pausedRemainingMs !== remain;
+  task.status = 'waiting';
+  task.pausedRemainingMs = remain;
+  task.startedAt = 0;
+  task.finishAt = 0;
+  task.note = text;
+  return changed;
+}
+
+function resumeTransportCountdown(task, now) {
+  const cycle = transportTaskCycleMs(task.periodic === true);
+  const remain = Math.max(0, Number(task.pausedRemainingMs) || 0);
+  task.cycleMs = cycle;
+  task.pausedRemainingMs = 0;
+  task.note = '';
+  task.status = 'running';
+  task.startedAt = now - Math.max(0, cycle - remain);
+  task.finishAt = now + remain;
+}
+
+function finishTransportTaskCycle(task, now) {
+  const shipped = shipTransportTask(task);
+  if (!shipped.ok) {
+    if (shipped.stop) {
+      task.note = shipped.text;
+      if (task.periodic) task.status = 'done';
+      else state.transportTasks.delete(task.id);
+      return;
+    }
+    holdTransportCountdown(task, now, shipped.text);
+    task.pausedRemainingMs = 0;
+    return;
+  }
+  task.note = shipped.text;
+  if (task.periodic) beginTransportTaskCycle(task, now);
+  else state.transportTasks.delete(task.id);
+}
+
+function settleTransportTasks() {
+  if (state.phase !== 'playing') return;
+  const now = Date.now();
+  const dirty = new Set();
+  for (const task of [...state.transportTasks.values()]) {
+    if (!task || task.status === 'paused' || task.status === 'done') continue;
+    const ready = transportAvailability(task);
+    if (!ready.ok) {
+      if (ready.stop) {
+        task.note = ready.text;
+        if (task.periodic) task.status = 'done';
+        else state.transportTasks.delete(task.id);
+      } else if (holdTransportCountdown(task, now, ready.text)) {
+        dirty.add(task.uid);
+      }
+      if (ready.stop) dirty.add(task.uid);
+      continue;
+    }
+    if (task.status === 'waiting') {
+      resumeTransportCountdown(task, now);
+      dirty.add(task.uid);
+    }
+    if (task.status !== 'running' || now < Number(task.finishAt)) continue;
+    finishTransportTaskCycle(task, now);
+    dirty.add(task.uid);
+  }
+  for (const uid of dirty) sendTransportTasks(uid);
+}
+
+function createTransportTask(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return send(p.ws, { t: 'transport-task-result', ok: false, text: '当前不在对局中' });
+  }
+  const parsed = parseTransportLoads(msg && msg.loads);
+  if (parsed.error) return send(p.ws, { t: 'transport-task-result', ok: false, text: parsed.error });
+  const sourceCityId = String(msg.sourceCityId || '');
+  const targetCityId = String(msg.targetCityId || '');
+  const route = transportTaskRoute(p, sourceCityId, targetCityId);
+  if (route.error) return send(p.ws, { t: 'transport-task-result', ok: false, text: route.error });
+  const now = Date.now();
+  const cycleMs = transportTaskCycleMs(msg.periodic === true);
+  const task = {
+    id: `T-${state.nextTransportTaskId++}`,
+    uid: p.uid,
+    sourceCityId: route.sourceCity.id,
+    sourceCityName: route.sourceCity.name || '',
+    targetCityId: route.targetCity.id,
+    targetCityName: route.targetCity.name || '',
+    loads: parsed.loads,
+    periodic: msg.periodic === true,
+    status: 'held',
+    cycleMs,
+    startedAt: now,
+    finishAt: now,
+    pausedRemainingMs: cycleMs,
+    note: '',
+  };
+  const ready = transportAvailability(task);
+  if (!ready.ok && ready.stop) {
+    return send(p.ws, { t: 'transport-task-result', ok: false, text: ready.text });
+  }
+  state.transportTasks.set(task.id, task);
+  if (!ready.ok) holdTransportCountdown(task, now, ready.text);
+  else {
+    beginTransportTaskCycle(task, now);
+    if (task.cycleMs <= 0) finishTransportTaskCycle(task, now);
+  }
+  sendTransportTasks(p.uid);
+  send(p.ws, { t: 'transport-task-result', ok: true, text: '已创建运输任务' });
+}
+
+function pauseTransportTask(p, msg) {
+  const task = state.transportTasks.get(String(msg && msg.id || ''));
+  if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
+  if (task.status !== 'running') return sendTransportTasks(p.uid);
+  task.pausedRemainingMs = Math.max(0, Number(task.finishAt) - Date.now());
+  task.status = 'paused';
+  sendTransportTasks(p.uid);
+}
+
+function resumeTransportTask(p, msg) {
+  const task = state.transportTasks.get(String(msg && msg.id || ''));
+  if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
+  if (task.status !== 'paused') return sendTransportTasks(p.uid);
+  const now = Date.now();
+  const ready = transportAvailability(task);
+  if (!ready.ok) {
+    if (ready.stop) {
+      task.note = ready.text;
+      if (task.periodic) task.status = 'done';
+      else state.transportTasks.delete(task.id);
+    } else holdTransportCountdown(task, now, ready.text);
+    sendTransportTasks(p.uid);
+    return;
+  }
+  const remain = Math.max(0, Number(task.pausedRemainingMs) || 0);
+  task.startedAt = now - Math.max(0, Number(task.cycleMs) - remain);
+  task.finishAt = now + remain;
+  task.status = 'running';
+  sendTransportTasks(p.uid);
+  if (remain <= 0) finishTransportTaskCycle(task, now);
+  sendTransportTasks(p.uid);
+}
+
+function cancelTransportTask(p, msg) {
+  const id = String(msg && msg.id || '');
+  const task = state.transportTasks.get(id);
+  if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
+  state.transportTasks.delete(id);
+  sendTransportTasks(p.uid);
+}
+
+/* BEGIN API */
+Object.assign(api, {
+  transportBaseMs,
+  transportResourceOrder,
+  transportTaskCycleMs,
+  transportTaskPublic,
+  sendTransportTasks,
+  broadcastTransportTasks,
+  beginTransportTaskCycle,
+  parseTransportLoads,
+  transportTaskRoute,
+  shipTransportTask,
+  transportAvailability,
+  holdTransportCountdown,
+  resumeTransportCountdown,
+  finishTransportTaskCycle,
+  settleTransportTasks,
+  createTransportTask,
+  pauseTransportTask,
+  resumeTransportTask,
+  cancelTransportTask,
+  onTransportResource,
+  onTransportTaskCreate,
+  onTransportTaskPause,
+  onTransportTaskResume,
+  onTransportTaskCancel,
+  handleHttp,
+});
+/* END API */
+
+function onTransportResource(p, msg) {
+  return transportResourceOrder(p, msg);
+}
+function onTransportTaskCreate(p, msg) {
+  return createTransportTask(p, msg);
+}
+function onTransportTaskPause(p, msg) {
+  return pauseTransportTask(p, msg);
+}
+function onTransportTaskResume(p, msg) {
+  return resumeTransportTask(p, msg);
+}
+function onTransportTaskCancel(p, msg) {
+  return cancelTransportTask(p, msg);
+}
+
+export const wsHandlers = {
+  'transport-resource': onTransportResource,
+  'transport-task-create': onTransportTaskCreate,
+  'transport-task-pause': onTransportTaskPause,
+  'transport-task-resume': onTransportTaskResume,
+  'transport-task-cancel': onTransportTaskCancel,
+};
+export const httpClaims = [];
+export function handleHttp(_req, _res, _url) {
+  return false;
+}

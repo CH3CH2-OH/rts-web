@@ -1,0 +1,4888 @@
+/**
+ * 管理后台前端
+ *   - 房间数据：轮询 /api/admin/state
+ *   - 游戏规则：草稿保存 → 手动应用
+ *   - 地图创建：六边形格子编辑器，涂抹地形后保存
+ *
+ * 与游戏前端完全分离：后台只访问 /api/admin/*，不连接游戏 WebSocket。
+ */
+
+import { hexMetrics, hexPath } from '../js/hex.js';
+
+// 地图格子只分两种：某座城的领地格 / 空地。格子字符 0-9a-z 对应 cities 下标，"." 为空地
+// 每座城的颜色由后台调色板自选（不限数量、不预设 12 色），每城只能有一个核心点（画实心五角星）
+const CITY_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz';
+const EMPTY_TILE = '.';
+const MAX_CITIES = CITY_CHARS.length;
+
+// 新增城池时的默认配色轮换，之后可用取色器任意改
+const CITY_DEFAULT_COLORS = [
+  '#3fe0c8', '#e8b45a', '#e0564f', '#4aa3e0', '#9d7ce8', '#6fbf5f',
+  '#ef8a3a', '#d9609f', '#a7b3b1', '#5b7ce0', '#d3c04a', '#e8f2f0',
+];
+
+function cityChar(index) {
+  return CITY_CHARS[index] || '';
+}
+
+function cityIndexOf(ch) {
+  return ch ? CITY_CHARS.indexOf(ch) : -1;
+}
+const el = (id) => document.getElementById(id);
+
+/** 只读字段的轻量标记：黄色圆圈感叹号，悬停才显示锁定原因 */
+function fixedMark(tip = '创建房间时固定') {
+  const mark = document.createElement('span');
+  mark.className = 'fixed-mark';
+  mark.dataset.tip = tip;
+  mark.title = tip;
+  mark.setAttribute('aria-label', tip);
+  mark.setAttribute('role', 'img');
+  mark.textContent = '!';
+  return mark;
+}
+
+/** 给带 data-fixed-tip 的字段追加标记；字段本身仍可正常渲染、禁用 */
+function decorateFixedMarks(root = document) {
+  for (const node of root.querySelectorAll('[data-fixed-tip]')) {
+    if (node.tagName === 'LABEL') {
+      if (!node.querySelector(':scope > .fixed-mark')) {
+        node.append(fixedMark(node.dataset.fixedTip || '创建房间时固定'));
+      }
+      continue;
+    }
+    const next = node.nextElementSibling;
+    if (!next || !next.classList.contains('fixed-mark')) {
+      node.after(fixedMark(node.dataset.fixedTip || '创建房间时固定'));
+    }
+  }
+}
+
+/** 字段说明：收起正文，右上角绿色问号，悬停显示说明 */
+let helpTipEl = null;
+
+function getHelpTipEl() {
+  if (helpTipEl) return helpTipEl;
+  helpTipEl = document.createElement('div');
+  helpTipEl.id = 'adminHelpTip';
+  helpTipEl.className = 'admin-help-tip';
+  helpTipEl.setAttribute('role', 'tooltip');
+  helpTipEl.hidden = true;
+  document.body.appendChild(helpTipEl);
+  return helpTipEl;
+}
+
+function showHelpTip(anchor, text) {
+  const tip = getHelpTipEl();
+  tip.textContent = text;
+  tip.hidden = false;
+
+  const rect = anchor.getBoundingClientRect();
+  const gap = 8;
+  const tipRect = tip.getBoundingClientRect();
+  let left = rect.right - tipRect.width;
+  if (left < gap) left = gap;
+  if (left + tipRect.width > window.innerWidth - gap) {
+    left = window.innerWidth - gap - tipRect.width;
+  }
+  let top = rect.bottom + gap;
+  if (top + tipRect.height > window.innerHeight - gap) {
+    top = rect.top - tipRect.height - gap;
+  }
+  tip.style.left = `${Math.max(gap, left)}px`;
+  tip.style.top = `${Math.max(gap, top)}px`;
+}
+
+function hideHelpTip() {
+  if (helpTipEl) helpTipEl.hidden = true;
+}
+
+function helpMark(text, inline = false) {
+  const mark = document.createElement('span');
+  mark.className = inline ? 'help-mark inline' : 'help-mark';
+  mark.tabIndex = 0;
+  mark.textContent = '?';
+  mark.setAttribute('role', 'img');
+  mark.setAttribute('aria-label', text);
+  mark.addEventListener('mouseenter', () => showHelpTip(mark, text));
+  mark.addEventListener('mouseleave', hideHelpTip);
+  mark.addEventListener('focus', () => showHelpTip(mark, text));
+  mark.addEventListener('blur', hideHelpTip);
+  return mark;
+}
+
+function decorateFieldTips(root = document) {
+  for (const tip of root.querySelectorAll('.field-tip')) {
+    if (tip.dataset.helpMarked === '1') continue;
+    const text = tip.textContent.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    const field = tip.closest('.field');
+    if (field) {
+      if (field.querySelector(':scope > .help-mark')) continue;
+      tip.dataset.helpMarked = '1';
+      field.append(helpMark(text));
+      continue;
+    }
+
+    const card = tip.closest('.scheme-admin-card');
+    if (card) {
+      if (card.querySelector('.scheme-admin-head .help-mark')) continue;
+      tip.dataset.helpMarked = '1';
+      const head = card.querySelector('.scheme-admin-head');
+      (head || card).append(helpMark(text, true));
+    }
+  }
+}
+
+const refs = {
+  liveDot: el('liveDot'),
+  liveText: el('liveText'),
+  configRoomPicker: el('configRoomPicker'),
+  configRoomSelect: el('configRoomSelect'),
+  dirtyPill: el('dirtyPill'),
+  roomStats: el('roomStats'),
+  roomSeats: el('roomSeats'),
+  roomConfig: el('roomConfig'),
+  roomRuleSource: el('roomRuleSource'),
+  roomMapConfig: el('roomMapConfig'),
+  roomMapCities: el('roomMapCities'),
+  roomStatus: el('roomStatus'),
+  analyticsStats: el('analyticsStats'),
+  analyticsPlayers: el('analyticsPlayers'),
+  analyticsResources: el('analyticsResources'),
+  analyticsBuildings: el('analyticsBuildings'),
+  analyticsTrend: el('analyticsTrend'),
+  analyticsStatus: el('analyticsStatus'),
+  rulesForm: el('rulesForm'),
+  fCountdown: el('fCountdown'),
+  fMoney: el('fMoney'),
+  fFood: el('fFood'),
+  fTroops: el('fTroops'),
+  fHonor: el('fHonor'),
+  fDay: el('fDay'),
+  fMinMoney: el('fMinMoney'),
+  fMinFood: el('fMinFood'),
+  fTroopFood: el('fTroopFood'),
+  fRecruitEnabled: el('fRecruitEnabled'),
+  fRecruitPayKind: el('fRecruitPayKind'),
+  fRecruitPrice: el('fRecruitPrice'),
+  fRecruitAmount: el('fRecruitAmount'),
+  fRecruitCooldown: el('fRecruitCooldown'),
+  fTransportCooldown: el('fTransportCooldown'),
+  fBuildingLimit: el('fBuildingLimit'),
+  fMaxBuilds: el('fMaxBuilds'),
+  fMarchSeconds: el('fMarchSeconds'),
+  fBattleSeconds: el('fBattleSeconds'),
+  fCooldownIntel: el('fCooldownIntel'),
+  fCooldownSteal: el('fCooldownSteal'),
+  fCooldownIncite: el('fCooldownIncite'),
+  fCooldownFire: el('fCooldownFire'),
+  fDepriveCost: {
+    money: el('fDepriveCostMoney'),
+    food: el('fDepriveCostFood'),
+    troops: el('fDepriveCostTroops'),
+    premium: el('fDepriveCostPremium'),
+    honor: el('fDepriveCostHonor'),
+  },
+  fDefyCost: {
+    money: el('fDefyCostMoney'),
+    food: el('fDefyCostFood'),
+    troops: el('fDefyCostTroops'),
+    premium: el('fDefyCostPremium'),
+    honor: el('fDefyCostHonor'),
+  },
+  fRebelCost: {
+    money: el('fRebelCostMoney'),
+    food: el('fRebelCostFood'),
+    troops: el('fRebelCostTroops'),
+    premium: el('fRebelCostPremium'),
+    honor: el('fRebelCostHonor'),
+  },
+  fTradeMoney: el('fTradeMoney'),
+  fTradeFood: el('fTradeFood'),
+  fTradeTroops: el('fTradeTroops'),
+  fTradeHonor: el('fTradeHonor'),
+  fTradePremium: el('fTradePremium'),
+  fVassalTaxMoneyMin: el('fVassalTaxMoneyMin'),
+  fVassalTaxMoneyMax: el('fVassalTaxMoneyMax'),
+  fVassalTaxFoodMin: el('fVassalTaxFoodMin'),
+  fVassalTaxFoodMax: el('fVassalTaxFoodMax'),
+  rulesStatus: el('rulesStatus'),
+  ruleSchemeFields: el('ruleSchemeFields'),
+  ruleBuildingGrid: el('ruleBuildingGrid'),
+  mapList: el('mapList'),
+  mapName: el('mapName'),
+  mapIdLabel: el('mapIdLabel'),
+  cityList: el('cityList'),
+  cityPager: el('cityPager'),
+  copyCityLayoutBtn: el('copyCityLayoutBtn'),
+  cityLevelList: el('cityLevelList'),
+  addCityLevelBtn: el('addCityLevelBtn'),
+  brushErase: el('brushErase'),
+  addCityBtn: el('addCityBtn'),
+  mapCanvas: el('mapCanvas'),
+  mapW: el('mapW'),
+  mapH: el('mapH'),
+  zoomInBtn: el('zoomInBtn'),
+  zoomOutBtn: el('zoomOutBtn'),
+  zoomLabel: el('zoomLabel'),
+  mapStatus: el('mapStatus'),
+  railOrders: el('railOrders'),
+  orderFilter: el('orderFilter'),
+  orderStats: el('orderStats'),
+  orderTable: el('orderTable'),
+  orderPager: el('orderPager'),
+  orderPrevBtn: el('orderPrevBtn'),
+  orderNextBtn: el('orderNextBtn'),
+  orderPageLabel: el('orderPageLabel'),
+  orderStatus: el('orderStatus'),
+  saveShopBtn: el('saveShopBtn'),
+  shopOpen: el('shopOpen'),
+  shopAuto: el('shopAuto'),
+  shopOpenAt: el('shopOpenAt'),
+  shopCloseAt: el('shopCloseAt'),
+  shopAdminGrid: el('shopAdminGrid'),
+  shopStatus: el('shopStatus'),
+  roomsStats: el('roomsStats'),
+  roomsPlayers: el('roomsPlayers'),
+  roomsStatus: el('roomsStatus'),
+  roomStatus: el('roomStatus'),
+  roomsGrid: el('roomsGrid'),
+  roomDraftsList: el('roomDraftsList'),
+  ruleSetsList: el('ruleSetsList'),
+  ruleSetNameInput: el('ruleSetNameInput'),
+  saveRuleSetBtn: el('saveRuleSetBtn'),
+  cancelRuleSetBtn: el('cancelRuleSetBtn'),
+  createRuleSetBtn: el('createRuleSetBtn'),
+  ruleBackBtn: el('ruleBackBtn'),
+  rulesForm: el('rulesForm'),
+  ruleViewPanel: el('ruleViewPanel'),
+  ruleViewBody: el('ruleViewBody'),
+  ruleEditTitle: el('ruleEditTitle'),
+  ruleEditHint: el('ruleEditHint'),
+  ruleEditHelp: el('ruleEditHelp'),
+  roomDetailId: el('roomDetailId'),
+  roomRuleSelect: el('roomRuleSelect'),
+  roomRuleUpdateBtn: el('roomRuleUpdateBtn'),
+  roomRulePending: el('roomRulePending'),
+  roomDetailName: el('roomDetailName'),
+  roomBackBtn: el('roomBackBtn'),
+  createRoomBtn: el('createRoomBtn'),
+  createRoomBackBtn: el('createRoomBackBtn'),
+  createRoomNameInput: el('createRoomNameInput'),
+  createRoomRuleSelect: el('createRoomRuleSelect'),
+  createRoomCapacityInput: el('createRoomCapacityInput'),
+  createRoomModeSelect: el('createRoomModeSelect'),
+  createRoomPreview: el('createRoomPreview'),
+  ruleMapSelect: el('ruleMapSelect'),
+  ruleCityLevels: el('ruleCityLevels'),
+  ruleNeutralCity: el('ruleNeutralCity'),
+  addRuleCityLevelBtn: el('addRuleCityLevelBtn'),
+  ruleCityLevelsStatus: el('ruleCityLevelsStatus'),
+  ruleIncomeDecayStatus: el('ruleIncomeDecayStatus'),
+  fCityDecay: el('fCityDecay'),
+  createRoomStatus: el('createRoomStatus'),
+  saveRoomDraftBtn: el('saveRoomDraftBtn'),
+  applyRoomConfigBtn: el('applyRoomConfigBtn'),
+  deleteRoomBtn: el('deleteRoomBtn'),
+  toast: el('toast'),
+};
+
+let snapshot = null;
+let activeView = 'rooms';
+let roomSettingsInited = false;
+let detailRoom = null;
+let formInited = false;
+let configRoomId = '';
+// 正在编辑的已保存规则 id；null 表示表单处于「新建规则」状态
+let editingRuleId = null;
+// 游戏规则页视图：list 规则卡片列表 / edit 规则编辑表单
+let rulesViewMode = 'list';
+// 规则表单模式：create 新建 / edit 编辑 / view 只读查看
+let ruleFormMode = 'create';
+const RUNTIME_VIEWS = new Set(['shop']);
+const analyticsSamples = [];
+const MAX_ANALYTICS_SAMPLES = 40;
+// 趋势采样只属于「当前正在查看的房间数据页」；换房间就清空，避免两局的采样混在一起
+let analyticsRoomId = '';
+
+const PHASE_LABEL = { lobby: '大厅', countdown: '倒计时', playing: '对局中', result: '结算中' };
+
+/* ------------------------------------------------------------------ */
+/* 工具                                                                */
+/* ------------------------------------------------------------------ */
+
+function toast(text, kind = 'ok') {
+  refs.toast.textContent = text;
+  refs.toast.className = `toast${kind === 'ok' ? '' : ` ${kind}`}`;
+  refs.toast.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => {
+    refs.toast.hidden = true;
+  }, 2800);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(`/api/admin${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
+  return data;
+}
+
+function setLive(ok, text) {
+  refs.liveDot.className = `dot ${ok ? 'ok' : 'down'}`;
+  refs.liveText.textContent = text;
+}
+
+/* ------------------------------------------------------------------ */
+/* 房间数据                                                            */
+/* ------------------------------------------------------------------ */
+
+function renderRoom(state) {
+  const r = state.room;
+  if (refs.roomDetailId) refs.roomDetailId.textContent = r.id || '—';
+  const roomCfg = state.roomConfig || {};
+  const fixed = roomCfg.fixed || state.config.applied;
+  const applied = fixed;
+  const sourceRule = roomCfg.sourceRule || {};
+  const roomMap = roomCfg.map || null;
+
+  refs.roomStats.innerHTML = '';
+  const stats = [
+    ['在线人数', r.online, '人'],
+    ['座位占用', `${r.players.length}/${r.capacity || applied.capacity}`, '席'],
+    ['房间阶段', PHASE_LABEL[r.phase] || r.phase, ''],
+    ['当前局', r.round || '—', ''],
+    ['账号总数', r.accounts, '个'],
+    ['运行时长', `${Math.floor(r.uptime / 60)}m${r.uptime % 60}s`, ''],
+  ];
+  for (const [label, value, unit] of stats) {
+    const box = document.createElement('div');
+    box.className = 'stat';
+    const l = document.createElement('div');
+    l.className = 'label';
+    l.textContent = label;
+    const v = document.createElement('div');
+    v.className = 'value';
+    v.textContent = String(value);
+    if (unit) {
+      const small = document.createElement('small');
+      small.textContent = unit;
+      v.append(small);
+    }
+    box.append(l, v);
+    refs.roomStats.append(box);
+  }
+
+  if (refs.roomSeats) {
+    refs.roomSeats.innerHTML = '';
+    const seated = new Map(r.players.map((p) => [p.seat, p]));
+    for (let seat = 1; seat <= applied.capacity; seat++) {
+      const p = seated.get(seat);
+      const item = document.createElement('div');
+      item.className = `seat${p ? '' : ' free'}`;
+      const no = document.createElement('span');
+      no.className = 'no';
+      no.textContent = `#${seat}`;
+      item.append(no);
+
+      const nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = p ? `${p.name} · ${p.id}` : '空位';
+      item.append(nm);
+
+      if (p) {
+        const tag = document.createElement('span');
+        tag.className = `tag${p.ready ? ' ready' : ''}`;
+        tag.textContent = p.ready ? '已准备' : '未准备';
+        item.append(tag);
+      }
+      refs.roomSeats.append(item);
+    }
+  }
+
+  const kv = [
+    ['房间模式', r.modeName || (r.mode === 'hegemony' ? '争霸模式' : '无尽模式')],
+    ['座位上限', `${applied.capacity} 人`],
+    ['开局倒计时', `${applied.countdownSeconds} 秒`],
+    ['单局时长', applied.roundSeconds > 0 ? `${applied.roundSeconds} 秒` : '不限时'],
+    ['产出周期', `${applied.daySeconds} 秒 / 天`],
+    ['每日最低系统产出', `钱 ${applied.minMoneyOutput ?? 0} / 粮 ${applied.minFoodOutput ?? 0}`],
+    ['每兵每日粮耗', applied.troopFoodPerDay > 0 ? `${applied.troopFoodPerDay} 粮 / 兵 / 天` : '不消耗'],
+    ['初始资源', `钱 ${applied.startMoney} / 粮 ${applied.startFood} / 兵 ${applied.startTroops} / 荣誉 ${applied.startHonor}`],
+    ['建筑上限', applied.buildingLimit > 0 ? `${applied.buildingLimit} 座/人` : '不限'],
+    ['最大施工量', `${applied.maxConcurrentBuilds} 座/人`],
+    ['行军速度', `${applied.marchSecondsPerTile ?? 0} 秒 / 格`],
+    ['交战时长', `${applied.battleSeconds ?? 0} 秒`],
+    ['计谋冷却', `情报 ${applied.scheme?.intel?.cooldownDays ?? 0} / 盗窃 ${applied.scheme?.steal?.cooldownDays ?? 0} / 策反 ${applied.scheme?.incite?.cooldownDays ?? 0} / 放火 ${applied.scheme?.fire?.cooldownDays ?? 0} 天`],
+    ['剥夺附庸消耗', costSummary(applied.depriveCost)],
+    ['抗命消耗', costSummary(applied.defyCost)],
+    ['叛乱消耗', costSummary(applied.rebelCost)],
+    ['交易类型', Object.entries(applied.tradeKinds || {}).filter(([, on]) => on).map(([key]) => ({ money: '钱', food: '粮', troops: '兵', honor: '荣誉', premium: '氪金' }[key] || key)).join(' / ') || '全部关闭'],
+    ['胜利条件', victoryText(applied)],
+    ['规则来源', sourceRule.name || r.ruleLabel || '未记录'],
+    ['说明', '当前对局使用创建房间时的快照；如需更换规则，在右上「选择规则 → 更新规则」排程，下一局开局生效'],
+  ];
+  refs.roomRuleSource.textContent = `引用规则：${sourceRule.name || r.ruleLabel || '未记录'}${sourceRule.id ? `（${sourceRule.id}）` : ''} · 当前对局保持该快照，可在右上「更新规则」排程下一局规则`;
+  renderRoomRulePicker(state, r, sourceRule);
+  refs.roomConfig.innerHTML = '';
+  for (const [k, v] of kv) {
+    const row = document.createElement('div');
+    const a = document.createElement('span');
+    a.textContent = k;
+    const b = document.createElement('span');
+    b.textContent = v;
+    row.append(a, b);
+    refs.roomConfig.append(row);
+  }
+
+  if (refs.roomMapConfig) {
+    const mapKv = roomMap
+      ? [
+          ['地图名称', roomMap.name || '—'],
+          ['地图 ID', roomMap.id || '—'],
+          ['地图尺寸', `${roomMap.width || 0} × ${roomMap.height || 0}`],
+          ['城池数量', `${Array.isArray(roomMap.cities) ? roomMap.cities.length : 0} 座`],
+          ['地图格数', `${Array.isArray(roomMap.grid) ? roomMap.grid.length : 0} 行 × ${Array.isArray(roomMap.grid) && roomMap.grid[0] ? roomMap.grid[0].length : 0} 列`],
+          ['说明', '地图为创建房间时的快照，之后修改地图模板不会影响本房间'],
+        ]
+      : [['地图', '未记录（旧房间）']];
+    refs.roomMapConfig.innerHTML = '';
+    for (const [k, v] of mapKv) {
+      const row = document.createElement('div');
+      const a = document.createElement('span');
+      a.textContent = k;
+      const b = document.createElement('span');
+      b.textContent = v;
+      row.append(a, b);
+      refs.roomMapConfig.append(row);
+    }
+  }
+  if (refs.roomMapCities) {
+    const cities = roomMap && Array.isArray(roomMap.cities) ? roomMap.cities : [];
+    refs.roomMapCities.textContent = cities.length
+      ? `城池：${cities.map((c) => `${c.name || c.id || '未命名'}（核心 ${c.x},${c.y}，${c.color || '无颜色'}）`).join('、')}`
+      : '该房间没有记录地图城池数据。';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 房间：更新规则（下一局生效）                                          */
+/* ------------------------------------------------------------------ */
+
+function renderRoomRulePicker(state, r, sourceRule) {
+  const select = refs.roomRuleSelect;
+  if (!select) return;
+  const rules = Array.isArray(state.ruleSets) ? state.ruleSets : [];
+  const prev = select.value || '';
+  select.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = '请选择规则';
+  select.append(placeholder);
+  for (const rule of rules) {
+    const opt = document.createElement('option');
+    opt.value = rule.id;
+    opt.textContent = rule.mapId ? `${rule.name} · ${rule.mapLabel}` : rule.name;
+    select.append(opt);
+  }
+  const busy = r.phase === 'playing' || r.phase === 'countdown' || r.phase === 'result';
+  select.disabled = busy;
+  if (refs.roomRuleUpdateBtn) refs.roomRuleUpdateBtn.disabled = busy;
+
+  const pending = r.pendingRule || null;
+  const current = sourceRule.name || r.ruleLabel || '未记录';
+  if (pending && rules.some((x) => x.id === pending.id)) {
+    select.value = pending.id;
+  } else if (prev && rules.some((x) => x.id === prev)) {
+    select.value = prev;
+  } else {
+    select.value = '';
+  }
+
+  if (refs.roomRulePending) {
+    if (busy) {
+      refs.roomRulePending.className = 'status-line warn';
+      const busyText = r.phase === 'countdown'
+        ? '开局倒计时中：需等待回到空闲大厅后才能更新规则。'
+        : r.phase === 'result'
+          ? '对局结算中：需等待本局结算完成、房间回到空闲大厅后才能更新规则。'
+          : '对局进行中：需等待本局结束、房间回到空闲大厅后才能更新规则。';
+      refs.roomRulePending.textContent = busyText;
+    } else if (pending) {
+      refs.roomRulePending.className = 'status-line warn';
+      refs.roomRulePending.textContent = `已排程：下一局将使用 ${pending.name}${pending.mapLabel ? `（${pending.mapLabel}）` : ''}；当前房间仍为 ${current}。`;
+    } else {
+      refs.roomRulePending.className = 'status-line';
+      refs.roomRulePending.textContent = `当前规则：${current}。提交更新后排程，下一局开局生效，不影响当前对局。`;
+    }
+  }
+}
+
+async function updateRoomRule() {
+  if (!detailRoom) return;
+  const ruleId = refs.roomRuleSelect?.value || '';
+  if (!ruleId) return toast('请先选择要更新的游戏规则', 'error');
+  const rule = (snapshot && snapshot.ruleSets || []).find((x) => x.id === ruleId);
+  const ok = window.confirm(
+    `把房间「${detailRoom.name}」的规则更新为「${rule ? rule.name : ruleId}」？\n\n新规则将在下一局开局时套用，当前对局不受影响；房间需处于空闲大厅。`,
+  );
+  if (!ok) return;
+  try {
+    const data = await api(`/rooms/${encodeURIComponent(detailRoom.id)}/rule`, {
+      method: 'POST',
+      body: JSON.stringify({ ruleId }),
+    });
+    applySnapshot(data);
+    const updated = (data.rooms || []).find((x) => x.id === detailRoom.id);
+    if (updated) detailRoom = updated;
+    if (refs.roomStatus) {
+      refs.roomStatus.className = 'status-line ok';
+      refs.roomStatus.textContent = '规则已排程，下一局开局生效。';
+    }
+    toast('规则已排程，下一局生效');
+  } catch (err) {
+    if (refs.roomStatus) {
+      refs.roomStatus.className = 'status-line warn';
+      refs.roomStatus.textContent = err.message;
+    }
+    toast(err.message, 'error');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 统计分析                                                            */
+/* ------------------------------------------------------------------ */
+
+function anNum(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatClock(ms) {
+  return new Date(ms).toLocaleTimeString('zh-CN', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function pushAnalyticsSample(state) {
+  const analytics = state.analytics;
+  if (!analytics) return;
+  const roomId = (state.room && state.room.id) || '';
+  if (roomId !== analyticsRoomId) {
+    analyticsSamples.length = 0;
+    analyticsRoomId = roomId;
+  }
+  const point = {
+    at: Date.now(),
+    online: anNum(state.room.online),
+    inGame: anNum(analytics.players && analytics.players.length),
+  };
+  const last = analyticsSamples[analyticsSamples.length - 1];
+  if (last && point.at - last.at < 800) {
+    analyticsSamples[analyticsSamples.length - 1] = point;
+  } else {
+    analyticsSamples.push(point);
+  }
+  while (analyticsSamples.length > MAX_ANALYTICS_SAMPLES) analyticsSamples.shift();
+}
+
+function renderAnalyticsTrend() {
+  const box = refs.analyticsTrend;
+  if (!box) return;
+  box.innerHTML = '';
+  if (analyticsSamples.length < 2) {
+    const empty = document.createElement('p');
+    empty.className = 'an-empty';
+    empty.textContent = '等待下一次刷新后绘制趋势（至少需要 2 个采样点）。';
+    box.append(empty);
+    return;
+  }
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const width = 900;
+  const height = 180;
+  const pad = { left: 34, right: 14, top: 14, bottom: 24 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const maxValue = Math.max(1, ...analyticsSamples.flatMap((s) => [s.online, s.inGame]));
+  const xAt = (i) => pad.left + (i / (analyticsSamples.length - 1)) * plotW;
+  const yAt = (value) => pad.top + (1 - value / maxValue) * plotH;
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + (i / 4) * plotH;
+    const line = document.createElementNS(svgNs, 'line');
+    line.setAttribute('x1', String(pad.left));
+    line.setAttribute('x2', String(width - pad.right));
+    line.setAttribute('y1', String(y));
+    line.setAttribute('y2', String(y));
+    line.setAttribute('stroke', 'rgba(111, 143, 140, 0.16)');
+    line.setAttribute('stroke-width', '1');
+    svg.append(line);
+  }
+
+  for (const [value, y] of [
+    [maxValue, pad.top],
+    [0, pad.top + plotH],
+  ]) {
+    const label = document.createElementNS(svgNs, 'text');
+    label.setAttribute('x', '4');
+    label.setAttribute('y', String(y + 4));
+    label.setAttribute('fill', 'rgba(111, 143, 140, 0.8)');
+    label.setAttribute('font-size', '10');
+    label.textContent = String(Math.round(value));
+    svg.append(label);
+  }
+
+  const timeStart = document.createElementNS(svgNs, 'text');
+  timeStart.setAttribute('x', String(pad.left));
+  timeStart.setAttribute('y', String(height - 5));
+  timeStart.setAttribute('fill', 'rgba(111, 143, 140, 0.8)');
+  timeStart.setAttribute('font-size', '10');
+  timeStart.textContent = formatClock(analyticsSamples[0].at);
+  svg.append(timeStart);
+
+  const timeEnd = document.createElementNS(svgNs, 'text');
+  timeEnd.setAttribute('x', String(width - pad.right));
+  timeEnd.setAttribute('y', String(height - 5));
+  timeEnd.setAttribute('text-anchor', 'end');
+  timeEnd.setAttribute('fill', 'rgba(111, 143, 140, 0.8)');
+  timeEnd.setAttribute('font-size', '10');
+  timeEnd.textContent = formatClock(analyticsSamples[analyticsSamples.length - 1].at);
+  svg.append(timeEnd);
+
+  let onlinePoly = null;
+
+  const lineFor = (key, color) => {
+    const points = analyticsSamples.map((s, i) => `${xAt(i)},${yAt(s[key])}`).join(' ');
+    const poly = document.createElementNS(svgNs, 'polyline');
+    poly.setAttribute('points', points);
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', color);
+    poly.setAttribute('stroke-width', '2');
+    poly.setAttribute('stroke-linejoin', 'round');
+    svg.append(poly);
+    if (key === 'online') onlinePoly = poly;
+
+    const lastSample = analyticsSamples[analyticsSamples.length - 1];
+    const dot = document.createElementNS(svgNs, 'circle');
+    dot.setAttribute('cx', String(xAt(analyticsSamples.length - 1)));
+    dot.setAttribute('cy', String(yAt(lastSample[key])));
+    dot.setAttribute('r', '3');
+    dot.setAttribute('fill', color);
+    svg.append(dot);
+  };
+
+  lineFor('inGame', '#e8b45a');
+  lineFor('online', '#3fe0c8');
+  if (onlinePoly) onlinePoly.setAttribute('stroke-dasharray', '6 4');
+  box.append(svg);
+}
+
+function renderAnalyticsResources(state, analytics) {
+  const box = refs.analyticsResources;
+  if (!box) return;
+  box.innerHTML = '';
+  const kinds = Array.isArray(state.resources)
+    ? state.resources
+    : [
+        { key: 'money', name: '钱' },
+        { key: 'food', name: '粮' },
+        { key: 'troops', name: '兵' },
+        { key: 'honor', name: '荣誉' },
+      ];
+  const totals = analytics.resourceTotals || {};
+  const maxValue = Math.max(1, ...kinds.map((kind) => anNum(totals[kind.key])));
+
+  for (const kind of kinds) {
+    const value = anNum(totals[kind.key]);
+    const row = document.createElement('div');
+    row.className = 'an-bar-row';
+    const head = document.createElement('div');
+    head.className = 'an-bar-head';
+    const label = document.createElement('span');
+    label.textContent = kind.name;
+    const amount = document.createElement('strong');
+    amount.textContent = String(value);
+    head.append(label, amount);
+    const track = document.createElement('div');
+    track.className = 'an-bar-track';
+    const fill = document.createElement('div');
+    fill.className = `an-bar-fill res-${kind.key}`;
+    fill.style.width = `${Math.max(0, (value / maxValue) * 100)}%`;
+    track.append(fill);
+    row.append(head, track);
+    box.append(row);
+  }
+
+  const daily = analytics.dailyTotals || {};
+  const tip = document.createElement('p');
+  tip.className = 'hint';
+  tip.textContent = `本房间每日产出合计：钱 ${anNum(daily.money)} · 粮 ${anNum(daily.food)} · 兵 ${anNum(daily.troops)} · 计谋 ${anNum(daily.stratagem)}`;
+  box.append(tip);
+}
+
+function renderAnalyticsBuildings(analytics) {
+  const box = refs.analyticsBuildings;
+  if (!box) return;
+  box.innerHTML = '';
+  const list = Array.isArray(analytics.buildings) ? analytics.buildings : [];
+  if (list.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'an-empty';
+    empty.textContent = '暂无建筑配置。';
+    box.append(empty);
+    return;
+  }
+  const maxValue = Math.max(1, ...list.map((b) => anNum(b.completed) + anNum(b.pending)));
+
+  for (const building of list) {
+    const completed = anNum(building.completed);
+    const pending = anNum(building.pending);
+    const row = document.createElement('div');
+    row.className = 'an-bar-row';
+    const head = document.createElement('div');
+    head.className = 'an-bar-head';
+    const label = document.createElement('span');
+    label.textContent = building.enabled === false ? `${building.name}（未开放）` : building.name;
+    const amount = document.createElement('strong');
+    amount.textContent = `完成 ${completed} · 在建 ${pending}`;
+    head.append(label, amount);
+    const track = document.createElement('div');
+    track.className = 'an-bar-track';
+    const doneFill = document.createElement('div');
+    doneFill.className = 'an-bar-fill completed';
+    doneFill.style.width = `${Math.max(0, (completed / maxValue) * 100)}%`;
+    const pendingFill = document.createElement('div');
+    pendingFill.className = 'an-bar-fill pending';
+    pendingFill.style.width = `${Math.max(0, (pending / maxValue) * 100)}%`;
+    track.append(doneFill, pendingFill);
+    row.append(head, track);
+    box.append(row);
+  }
+}
+
+function renderAnalytics(state) {
+  if (!state || !state.analytics) return;
+  const analytics = state.analytics;
+  const room = state.room;
+  const applied = state.config.applied;
+  const pendingOrders = Number(state.orders && state.orders.stats && state.orders.stats.pending) || 0;
+
+  const nameHint = el('analyticsRoomName');
+  if (nameHint) {
+    nameHint.textContent = `当前房间：${room.name || '未命名房间'} · 只统计本房间：从本房间的对局账本实时汇总，每 2 秒随后台快照刷新；趋势图只记录本次后台会话对该房间的采样，刷新页面后重新开始。`;
+  }
+
+  if (refs.analyticsStats) {
+    refs.analyticsStats.innerHTML = '';
+    const stats = [
+      ['在线人数', anNum(room.online), '人'],
+      ['座位占用', `${anNum(room.players && room.players.length)}/${anNum(applied.capacity)}`, '席'],
+      ['局内玩家', anNum(analytics.roundPlayers), '人'],
+      ['当前进度', anNum(room.round), `局 · 第 ${anNum(room.day)} 天`],
+      ['已完成建筑', anNum(analytics.totalCompleted), '座'],
+      ['在建建筑', anNum(analytics.totalPending), '座'],
+      ['账号总数', anNum(room.accounts), '个'],
+      ['待审订单', pendingOrders, '单'],
+    ];
+    for (const [label, value, unit] of stats) {
+      const box = document.createElement('div');
+      box.className = 'stat';
+      const l = document.createElement('div');
+      l.className = 'label';
+      l.textContent = label;
+      const v = document.createElement('div');
+      v.className = 'value';
+      v.textContent = String(value);
+      if (unit) {
+        const small = document.createElement('small');
+        small.textContent = unit;
+        v.append(small);
+      }
+      box.append(l, v);
+      refs.analyticsStats.append(box);
+    }
+  }
+
+  if (refs.analyticsPlayers) {
+    refs.analyticsPlayers.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'an-row an-head';
+    for (const text of ['玩家', '城池', '钱', '粮', '兵', '荣誉', '每日产出', '完成 / 在建', '建筑数']) {
+      const cell = document.createElement('span');
+      cell.textContent = text;
+      head.append(cell);
+    }
+    refs.analyticsPlayers.append(head);
+
+    const players = Array.isArray(analytics.players) ? analytics.players : [];
+    if (players.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'an-empty';
+      empty.textContent = '当前没有对局玩家；开局后这里会显示每位玩家的资源、产出与建筑。';
+      refs.analyticsPlayers.append(empty);
+    } else {
+      for (const player of players) {
+        const row = document.createElement('div');
+        row.className = 'an-row';
+
+        const nameCell = document.createElement('div');
+        nameCell.className = 'an-name';
+        const dot = document.createElement('span');
+        dot.className = 'an-dot';
+        if (player.color) dot.style.backgroundColor = player.color;
+        const name = document.createElement('strong');
+        name.textContent = player.name || '—';
+        const seat = document.createElement('small');
+        seat.textContent = `#${anNum(player.seat)}`;
+        nameCell.append(dot, name, seat);
+
+        const cityCell = document.createElement('span');
+        cityCell.className = 'an-city';
+        if (player.city) {
+          const cityDot = document.createElement('span');
+          cityDot.className = 'an-dot';
+          if (player.city.color) cityDot.style.backgroundColor = player.city.color;
+          cityCell.append(cityDot, document.createTextNode(player.city.name || '—'));
+        } else {
+          cityCell.textContent = '—';
+        }
+
+        const resourceCells = ['money', 'food', 'troops', 'honor'].map((key) => {
+          const cell = document.createElement('span');
+          cell.className = 'an-num';
+          cell.textContent = String(anNum(player.resources && player.resources[key]));
+          return cell;
+        });
+
+        const dailyCell = document.createElement('span');
+        dailyCell.className = 'an-daily';
+        const daily = player.daily || {};
+        dailyCell.textContent = `钱 ${anNum(daily.money)} · 粮 ${anNum(daily.food)} · 兵 ${anNum(daily.troops)} · 计 ${anNum(daily.stratagem)}`;
+
+        const buildCell = document.createElement('span');
+        buildCell.className = 'an-build';
+        buildCell.textContent = `${anNum(player.completed)} / ${anNum(player.pending)}`;
+
+        const countCell = document.createElement('span');
+        countCell.className = 'an-num';
+        countCell.textContent = String(anNum(player.buildingCount));
+
+        row.append(nameCell, cityCell, ...resourceCells, dailyCell, buildCell, countCell);
+        refs.analyticsPlayers.append(row);
+      }
+    }
+  }
+
+  renderAnalyticsResources(state, analytics);
+  renderAnalyticsBuildings(analytics);
+  renderAnalyticsTrend();
+
+  if (refs.analyticsStatus) {
+    const latest = analyticsSamples[analyticsSamples.length - 1];
+    refs.analyticsStatus.className = 'status-line';
+    refs.analyticsStatus.textContent = latest
+      ? `已采样 ${analyticsSamples.length} 次 · 最新 ${formatClock(latest.at)} · 阶段 ${PHASE_LABEL[room.phase] || room.phase} · 局内玩家 ${anNum(analytics.roundPlayers)} 人`
+      : '等待采样…';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 房间：重置                                                          */
+/* ------------------------------------------------------------------ */
+
+async function resetRoom() {
+  const ok = window.confirm(
+    '重置当前房间？\n\n会立即结束本局与倒计时，房间回到空闲大厅并清空本局运行时数据（城池归属、资源账本、部队、交战、建造、计谋、交易、附庸等），对局中的玩家会被送回房间大厅并取消准备。\n\n房间本身、座位和账号不会丢失；本局快照会被清除，无法再恢复。',
+  );
+  if (!ok) return;
+
+  if (!detailRoom) return;
+  const state = await api(`/rooms/${encodeURIComponent(detailRoom.id)}/reset`, { method: 'POST', body: '{}' });
+  applySnapshot(state);
+  refs.roomStatus.className = 'status-line ok';
+  refs.roomStatus.textContent = `已重置房间：本局已结束，${state.room.online} 名在线玩家回到房间大厅，运行时数据已清空。`;
+  if (refs.roomsStatus) {
+    refs.roomsStatus.className = 'status-line ok';
+    refs.roomsStatus.textContent = `已重置房间：本局已结束，${state.room.online} 名在线玩家回到房间大厅，运行时数据已清空。`;
+  }
+  toast('房间已重置');
+}
+
+/* ------------------------------------------------------------------ */
+/* 房间管理                                                            */
+/* ------------------------------------------------------------------ */
+
+function renderRooms(state) {
+  const applied = state.config.applied || {};
+  const rooms = Array.isArray(state.rooms) && state.rooms.length
+    ? state.rooms
+    : [{ id: 'room-1', name: state.room.name || '默认房间', ...state.room, capacity: applied.capacity }];
+
+  if (!refs.roomsGrid) return;
+  refs.roomsGrid.innerHTML = '';
+  for (const room of rooms) {
+    const card = document.createElement('div');
+    card.className = 'room-card';
+    card.dataset.roomId = room.id;
+
+    const head = document.createElement('div');
+    head.className = 'room-card-head';
+    const name = document.createElement('strong');
+    name.textContent = room.name || '未命名房间';
+    const phase = document.createElement('span');
+    const phaseKey = room.phase || 'lobby';
+    phase.className = `room-card-phase${phaseKey === 'lobby' ? ' lobby' : phaseKey === 'playing' ? ' playing' : ''}`;
+    phase.textContent = PHASE_LABEL[phaseKey] || phaseKey;
+    head.append(name, phase);
+
+    const meta = document.createElement('div');
+    meta.className = 'room-card-meta';
+    const pieces = [
+      room.modeName || (room.mode === 'hegemony' ? '争霸模式' : '无尽模式'),
+      `局面 ${room.round || '—'}`,
+      `座位 ${room.players ? room.players.length : 0}/${room.capacity || applied.capacity || '—'}`,
+      `在线 ${room.online || 0}`,
+      room.listed === false ? '已下架' : '大厅可见',
+    ];
+    for (const text of pieces) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      meta.append(span);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'room-card-foot';
+    foot.textContent = room.uptime ? `运行 ${Math.floor(room.uptime / 60)}m${room.uptime % 60}s · 点击查看房间数据 →` : '点击查看房间数据 →';
+
+    card.append(head, meta, foot);
+    card.addEventListener('click', () => openRoomDetail(room));
+    refs.roomsGrid.append(card);
+  }
+}
+
+function configBriefText(brief) {
+  if (!brief) return '配置信息不可用';
+  const bits = [
+    `座位 ${brief.capacity || '—'}`,
+    `一天 ${brief.daySeconds || '—'} 秒`,
+    `地图 ${brief.mapName || '—'}`,
+    `初始 钱${brief.startMoney} / 粮${brief.startFood} / 兵${brief.startTroops}`,
+    `计谋 ${brief.skills && brief.skills.length ? brief.skills.join('、') : '全部关闭'}`,
+    `商店 ${brief.shopOpen ? '营业' : '关闭'}`,
+    `建筑 ${brief.buildingCount || 0} 种`,
+  ];
+  return bits.join(' · ');
+}
+
+function ruleBriefFromFixed(fixed) {
+  const d = fixed || {};
+  return {
+    daySeconds: d.daySeconds,
+    startMoney: d.startMoney,
+    startFood: d.startFood,
+    startTroops: d.startTroops,
+    startHonor: d.startHonor,
+    victoryMode: d.victoryMode,
+    victoryHonor: d.victoryHonor,
+    buildingLimit: d.buildingLimit,
+  };
+}
+
+function ruleBriefText(brief) {
+  if (!brief) return '规则信息不可用';
+  const victory = brief.victoryMode === 'honor'
+    ? `荣誉达标 ${brief.victoryHonor}`
+    : brief.victoryMode === 'survival'
+      ? '一方独存'
+      : brief.victoryMode === 'timeout'
+        ? '时间结算'
+        : '血战到底';
+  const cooldowns = brief.cooldowns && typeof brief.cooldowns === 'object'
+    ? `冷却 情报${brief.cooldowns.intel}天 / 盗窃${brief.cooldowns.steal}天 / 策反${brief.cooldowns.incite}天 / 放火${brief.cooldowns.fire}天`
+    : '';
+  return [
+    `一天 ${brief.daySeconds || '—'} 秒`,
+    `初始 钱${brief.startMoney} / 粮${brief.startFood} / 兵${brief.startTroops} / 荣誉${brief.startHonor}`,
+    `建筑上限 ${brief.buildingLimit || '不限'}`,
+    `胜利 ${victory}`,
+    cooldowns,
+  ].filter(Boolean).join(' · ');
+}
+
+function mapBriefText(map) {
+  if (!map) return '地图信息不可用';
+  return `${map.name}（${map.width}×${map.height}）`;
+}
+
+function ruleEntries(state) {
+  const saved = Array.isArray(state.ruleSets) ? state.ruleSets : [];
+  return [
+    {
+      id: 'template',
+      name: '当前规则模板',
+      brief: ruleBriefFromFixed(state.config?.draft || state.config?.applied),
+      saved: false,
+    },
+    ...saved.map((item) => ({ ...item, saved: true })),
+  ];
+}
+
+function stateMapEntries(state) {
+  return Array.isArray(state.maps) ? state.maps : [];
+}
+
+function renderRoomDrafts(state) {
+  if (!refs.roomDraftsList) return;
+  refs.roomDraftsList.innerHTML = '';
+  const drafts = Array.isArray(state.roomDrafts) ? state.roomDrafts : [];
+  if (!drafts.length) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '还没有保存的新房间。点右上角「创建房间」选择规则和地图后保存。';
+    refs.roomDraftsList.append(empty);
+    return;
+  }
+  for (const draft of drafts) {
+    const row = document.createElement('div');
+    row.className = 'order-row';
+
+    const main = document.createElement('div');
+    main.className = 'order-main';
+    const name = document.createElement('strong');
+    name.textContent = draft.name;
+    const id = document.createElement('span');
+    id.className = 'order-amount';
+    const publishState = draft.published
+      ? (draft.listed ? '已发布 · 客户端可见' : '已下架 · 客户端不可见')
+      : '未发布';
+    id.textContent = `${draft.modeName || (draft.mode === 'hegemony' ? '争霸模式' : '无尽模式')} · ${draft.sourceLabel || '已保存规则 + 地图'} · ${publishState}`;
+    main.append(name, id);
+
+    const meta = document.createElement('div');
+    meta.className = 'order-meta';
+    meta.textContent = configBriefText(draft.brief);
+
+    const actions = document.createElement('div');
+    actions.className = 'order-actions';
+    const edit = document.createElement('button');
+    edit.className = 'btn small';
+    edit.type = 'button';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => openCreateRoom({ draftId: draft.id, editing: true }));
+    const publish = document.createElement('button');
+    publish.className = draft.published && draft.listed ? 'btn ghost small' : 'btn small';
+    publish.type = 'button';
+    publish.textContent = draft.published && draft.listed ? '下架' : '发布';
+    publish.addEventListener('click', () => {
+      const task = draft.published && draft.listed ? unpublishRoomDraft(draft) : publishRoomDraft(draft);
+      task.catch((e) => toast(e.message, 'error'));
+    });
+    const del = document.createElement('button');
+    del.className = 'btn danger small';
+    del.type = 'button';
+    del.textContent = '删除';
+    del.addEventListener('click', () => deleteRoomDraft(draft));
+    actions.append(edit, publish, del);
+
+    row.append(main, meta, actions);
+    refs.roomDraftsList.append(row);
+  }
+}
+
+function syncCreateRoomCapacity(rule) {
+  const input = refs.createRoomCapacityInput;
+  if (!input) return;
+  const max = Math.max(0, Math.min(12, Number(rule && rule.maxPlayers) || 0));
+  input.max = max > 0 ? String(max) : '1';
+  input.disabled = max < 1;
+  const current = Math.round(Number(input.value) || 0);
+  if (max < 1) {
+    input.value = '';
+  } else if (current < 1 || current > max) {
+    input.value = String(max);
+  }
+}
+
+function renderCreateRoomSources(state, selectedRule = '') {
+  if (!refs.createRoomRuleSelect) return { ruleId: '' };
+  const rules = (Array.isArray(state.ruleSets) ? state.ruleSets : [])
+    .filter((item) => item.mapId)
+    .map((item) => ({ ...item, saved: true }));
+  const previousRule = selectedRule || refs.createRoomRuleSelect.value || '';
+  refs.createRoomRuleSelect.innerHTML = '';
+  if (!rules.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = '还没有保存的游戏规则';
+    refs.createRoomRuleSelect.append(option);
+  }
+  for (const rule of rules) {
+    const option = document.createElement('option');
+    option.value = rule.id;
+    const max = Number(rule.maxPlayers) || 0;
+    const maxText = max > 0 ? `最多 ${max} 人` : '没有 1 级城';
+    option.textContent = rule.mapId ? `${rule.name} · ${rule.mapLabel} · ${maxText}` : `${rule.name}（未选择地图）`;
+    refs.createRoomRuleSelect.append(option);
+  }
+  refs.createRoomRuleSelect.value = rules.some((rule) => rule.id === previousRule) ? previousRule : (rules[0] ? rules[0].id : '');
+  syncCreateRoomCapacity(rules.find((rule) => rule.id === refs.createRoomRuleSelect.value));
+  return { ruleId: refs.createRoomRuleSelect.value };
+}
+
+function renderCreateRoomPreview(state) {
+  if (!refs.createRoomPreview) return;
+  const rules = (Array.isArray(state.ruleSets) ? state.ruleSets : []).filter((item) => item.mapId);
+  const rule = rules.find((item) => item.id === refs.createRoomRuleSelect?.value);
+  refs.createRoomPreview.innerHTML = '';
+  if (!rule) {
+    refs.createRoomPreview.textContent = '先到「游戏规则」页保存一套规则，规则里会带上地图与城池等级配置。';
+    return;
+  }
+  const title = document.createElement('strong');
+  title.textContent = `规则「${rule.name}」`;
+  const detail = document.createElement('span');
+  const mode = refs.createRoomModeSelect?.value === 'hegemony' ? '争霸模式' : '无尽模式';
+  const modeText = mode === '争霸模式'
+    ? '占领全部最高等级城池即获胜；退出时按附庸 / 宗主 / 独立势力结算城池与钱粮兵。'
+    : '持续游戏，暂不设置胜负与退出结算规则。';
+  const briefText = mode === '争霸模式'
+    ? ruleBriefText(rule.brief).replace(/ · 胜利 [^·]+/g, '')
+    : ruleBriefText(rule.brief);
+  const max = Number(rule.maxPlayers) || 0;
+  const seatText = max > 0
+    ? `地图 ${rule.cityLimit} 座 1 级城，房间座位最多 ${max} 人`
+    : '地图没有 1 级城，不能创建房间';
+  detail.textContent = rule.mapId
+    ? `${rule.mapLabel} · ${seatText} · ${mode}：${modeText} · ${briefText}`
+    : '这套规则还没有选择地图，创建房间前请到游戏规则页选择并重新保存。';
+  refs.createRoomPreview.append(title, detail);
+}
+
+let createRoomDraftId = '';
+
+function openCreateRoom(options = {}) {
+  if (!snapshot) return;
+  const opts = typeof options === 'string' ? {} : options;
+  const rules = (Array.isArray(snapshot.ruleSets) ? snapshot.ruleSets : []).filter((item) => item.mapId);
+  const selectedRule = opts.ruleId || (rules[0] && rules[0].id) || '';
+  const presetName = opts.name || '';
+  const presetMode = opts.mode === 'hegemony' ? 'hegemony' : 'endless';
+  createRoomDraftId = '';
+  switchView('createRoom');
+  if (refs.createRoomNameInput) refs.createRoomNameInput.value = presetName;
+  if (refs.createRoomCapacityInput) refs.createRoomCapacityInput.value = '6';
+  if (refs.createRoomModeSelect) refs.createRoomModeSelect.value = presetMode;
+  renderCreateRoomSources(snapshot, selectedRule);
+  renderCreateRoomPreview(snapshot);
+  if (refs.createRoomStatus) {
+    refs.createRoomStatus.className = 'status-line';
+    refs.createRoomStatus.textContent = '创建的是空房间，立即在玩家大厅可见；必须坐满且所有在座玩家准备后才会自动开始倒计时。';
+  }
+}
+
+async function publishRoomDraft(draft) {
+  const data = await api(`/room-drafts/${encodeURIComponent(draft.id)}/publish`, { method: 'POST' });
+  snapshot = data;
+  renderRooms(data);
+  renderRoomDrafts(data);
+  toast(`已发布新房间：${draft.name}`);
+  if (refs.roomsStatus) {
+    refs.roomsStatus.className = 'status-line ok';
+    refs.roomsStatus.textContent = `已发布「${draft.name}」，客户端大厅现在可以看到它。`;
+  }
+}
+
+async function unpublishRoomDraft(draft) {
+  const data = await api(`/room-drafts/${encodeURIComponent(draft.id)}/unpublish`, { method: 'POST' });
+  snapshot = data;
+  renderRooms(data);
+  renderRoomDrafts(data);
+  toast(`已下架房间：${draft.name}`);
+  if (refs.roomsStatus) {
+    refs.roomsStatus.className = 'status-line ok';
+    refs.roomsStatus.textContent = `已下架「${draft.name}」，客户端大厅不再显示该房间。`;
+  }
+}
+
+async function saveRoomDraft() {
+  const name = String(refs.createRoomNameInput?.value || '').trim();
+  if (!name) {
+    refs.createRoomNameInput?.focus();
+    return toast('请先填写房间名称', 'error');
+  }
+  const rule = refs.createRoomRuleSelect?.value || '';
+  if (!rule) {
+    refs.createRoomRuleSelect?.focus();
+    return toast('请先在「游戏规则」页保存一套规则', 'error');
+  }
+  const editingId = createRoomDraftId;
+  const mode = refs.createRoomModeSelect?.value === 'hegemony' ? 'hegemony' : 'endless';
+  const data = await api(editingId ? `/room-drafts/${encodeURIComponent(editingId)}` : '/room-drafts', {
+    method: editingId ? 'PUT' : 'POST',
+    body: JSON.stringify({ name, rule, mode }),
+  });
+  snapshot = data;
+  renderRooms(data);
+  renderRoomDrafts(data);
+  renderCreateRoomSources(data, rule);
+  renderCreateRoomPreview(data);
+  if (refs.createRoomStatus) {
+    refs.createRoomStatus.className = 'status-line ok';
+    refs.createRoomStatus.textContent = editingId
+      ? `已保存「${name}」的修改；已发布房间需要下架后重新发布，配置才会更新到该房间。`
+      : `已保存新房间「${name}」；客户端不可见，还没有创建房间。可在房间管理页的「已保存的新房间」中查看。`;
+  }
+  toast(editingId ? `已保存修改：${name}` : `已保存新房间：${name}`);
+}
+
+async function applyRoomConfig() {
+  const name = String(refs.createRoomNameInput?.value || '').trim();
+  if (!name) {
+    refs.createRoomNameInput?.focus();
+    return toast('请先填写房间名称', 'error');
+  }
+  const rule = refs.createRoomRuleSelect?.value || '';
+  if (!rule) {
+    refs.createRoomRuleSelect?.focus();
+    return toast('请先在「游戏规则」页保存一套规则', 'error');
+  }
+  const mode = refs.createRoomModeSelect?.value === 'hegemony' ? 'hegemony' : 'endless';
+  const capacity = Math.round(Number(refs.createRoomCapacityInput?.value));
+  if (!Number.isFinite(capacity) || capacity < 1 || capacity > 12) {
+    refs.createRoomCapacityInput?.focus();
+    return toast('房间座位需要填写 1–12 人', 'error');
+  }
+  const data = await api('/rooms', {
+    method: 'POST',
+    body: JSON.stringify({ name, rule, mode, capacity }),
+  });
+  snapshot = data;
+  createRoomDraftId = '';
+  renderRooms(data);
+  switchView('rooms');
+  if (refs.roomsStatus) {
+    refs.roomsStatus.className = 'status-line ok';
+    refs.roomsStatus.textContent = `已创建空房间「${name}」，共 ${capacity} 个座位；坐满且所有在座玩家准备后自动开始倒计时。`;
+  }
+  toast(`已创建空房间：${name}`);
+}
+
+async function deleteRoomDraft(draft) {
+  const detail = draft.published
+    ? `\n\n该新房间已经发布为房间「${draft.publishedRoomName || draft.name}」，删除会同时删除那个房间；房间内有在线玩家时不能删除。`
+    : '\n\n只删除后台保存记录，还没有创建房间。';
+  const ok = window.confirm(`删除已保存的新房间「${draft.name}」？${detail}`);
+  if (!ok) return;
+  const data = await api(`/room-drafts/${encodeURIComponent(draft.id)}`, { method: 'DELETE' });
+  snapshot = data;
+  renderRooms(data);
+  renderRoomDrafts(data);
+  renderCreateRoomSources(data, refs.createRoomRuleSelect?.value || '');
+  renderCreateRoomPreview(data);
+  toast(`已删除新房间：${draft.name}`);
+}
+
+function openRoomDetail(room) {
+  detailRoom = room;
+  configRoomId = room.id;
+  if (refs.roomDetailName) refs.roomDetailName.textContent = '房间数据';
+  if (refs.roomDetailId) refs.roomDetailId.textContent = room.id || '—';
+  switchView('roomDetail');
+  refresh(true);
+}
+
+function renderRoomPlayers(state) {
+  if (!refs.roomsPlayers) return;
+  const r = state.room;
+  refs.roomsPlayers.innerHTML = '';
+  const players = [...r.players].sort((a, b) => (a.seat || 0) - (b.seat || 0));
+  if (!players.length) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '当前房间里没有在线玩家。';
+    refs.roomsPlayers.append(empty);
+    return;
+  }
+
+  const rows = players.map((p) => ({ ...p, roleLabel: p.seat ? `${p.seat} 号座` : '无座' }));
+
+  for (const p of rows) {
+    const row = document.createElement('div');
+    row.className = 'order-row';
+
+    const main = document.createElement('div');
+    main.className = 'order-main';
+    const name = document.createElement('strong');
+    name.textContent = p.name;
+    const id = document.createElement('span');
+    id.className = 'order-amount';
+    id.textContent = p.id;
+    main.append(name, id);
+
+    const meta = document.createElement('div');
+    meta.className = 'order-meta';
+    meta.textContent = [
+      p.roleLabel,
+      p.ready ? '已准备' : '未准备',
+      p.inGame ? '本局参与者' : '在大厅等下一局',
+      p.color ? `色 ${p.color}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const actions = document.createElement('div');
+    actions.className = 'order-actions';
+    const kick = document.createElement('button');
+    kick.className = 'btn danger small';
+    kick.type = 'button';
+    kick.textContent = '踢出';
+    kick.addEventListener('click', () => kickPlayer(p));
+    actions.append(kick);
+
+    row.append(main, meta, actions);
+    refs.roomsPlayers.append(row);
+  }
+}
+
+async function deleteRoom() {
+  if (!detailRoom) return;
+  const ok = window.confirm(`解散房间「${detailRoom.name}」？\n\n房间内所有玩家（无论已准备还是未准备）都会收到「房间已解散」提示并返回大厅；正在进行的对局也会立即中断。`);
+  if (!ok) return;
+  const data = await api(`/rooms/${encodeURIComponent(detailRoom.id)}`, { method: 'DELETE', body: '{}' });
+  detailRoom = null;
+  applySnapshot(data);
+  switchView('rooms');
+  toast('房间已解散');
+}
+
+async function kickPlayer(p) {
+  if (!detailRoom) return;
+  const ok = window.confirm(`把「${p.name}」踢出房间？\n\n会断开他的连接并让出座位；他需要刷新页面才能重新进入。`);
+  if (!ok) return;
+  try {
+    const data = await api(`/rooms/${encodeURIComponent(detailRoom.id)}/kick`, {
+      method: 'POST',
+      body: JSON.stringify({ uid: p.id }),
+    });
+    if (data.state) applySnapshot(data.state);
+    if (refs.roomStatus) {
+      refs.roomStatus.className = 'status-line ok';
+      refs.roomStatus.textContent = `已踢出「${p.name}」，座位已释放。`;
+    }
+    toast(`已踢出 ${p.name}`);
+  } catch (err) {
+    if (refs.roomStatus) {
+      refs.roomStatus.className = 'status-line warn';
+      refs.roomStatus.textContent = err.message;
+    }
+    toast(err.message, 'error');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 游戏规则                                                            */
+/* ------------------------------------------------------------------ */
+
+/* 五项消耗（钱 / 粮 / 兵 / 氪金 / 荣誉）：填写与读取都按对象处理，0 = 不消耗 */
+const COST_KEYS = [
+  ['money', '钱'],
+  ['food', '粮'],
+  ['troops', '兵'],
+  ['premium', '氪金'],
+  ['honor', '荣誉'],
+];
+
+function fillCost(box, value, legacyMoney) {
+  if (!box) return;
+  const src = value && typeof value === 'object' ? value : { money: legacyMoney };
+  for (const [key] of COST_KEYS) {
+    if (box[key]) box[key].value = Number(src[key]) || 0;
+  }
+}
+
+function readCost(box) {
+  const out = {};
+  for (const [key] of COST_KEYS) out[key] = Number(box?.[key]?.value) || 0;
+  return out;
+}
+
+function costSummary(cost) {
+  if (!cost || typeof cost !== 'object') return '免费';
+  const parts = COST_KEYS.filter(([key]) => Number(cost[key]) > 0).map(([key, name]) => `${name} ${Number(cost[key])}`);
+  return parts.length ? parts.join(' / ') : '免费';
+}
+
+/* 幕府计谋：后台五技能参数卡片（阻断 / 情报 / 盗窃 / 策反 / 放火） */
+const SCHEME_ADMIN_SPEC = [
+  {
+    key: 'block',
+    name: '阻断',
+    badge: '每日消耗',
+    note: '开启时支付一次，之后每进入新的一天再支付一次；资源不足自动关闭。同一天反复开启，每次开启都会重新支付。',
+  },
+  {
+    key: 'intel',
+    name: '情报',
+    badge: '侦查情报',
+    note: '侦查目标城池；目标开启阻断则失败。执行后进入冷却，冷却结束弹出侦查结果。',
+  },
+  {
+    key: 'steal',
+    name: '盗窃',
+    badge: '按比例偷取',
+    note: '按配置比例偷取目标城池当前钱或粮的一种；目标开启阻断则失败。成功后在结果弹窗中领取。',
+    rate: true,
+    percent: true,
+    kinds: true,
+  },
+  {
+    key: 'incite',
+    name: '策反',
+    badge: '按配置数量',
+    note: '成功后从目标城池转移兵力到自己；目标开启阻断则失败。成功或失败都会在冷却结束弹出结果。',
+    rate: true,
+    amount: true,
+  },
+  {
+    key: 'fire',
+    name: '放火',
+    badge: '指定焚毁',
+    note: '按玩家指定焚毁目标城池的一座已建成建筑；目标开启阻断则失败。冷却结束弹出报告。',
+    rate: true,
+  },
+];
+
+function ruleSchemeBox() {
+  return refs.ruleSchemeFields || null;
+}
+
+function initSchemeConfigForm() {
+  const box = ruleSchemeBox();
+  if (!box || box.dataset.ready === '1') return;
+  box.innerHTML = SCHEME_ADMIN_SPEC.map((item) => {
+    const costCells = COST_KEYS.map(
+      ([key, label]) =>
+        `<span class="cost-cell"><em>${label}</em><input type="number" min="0" max="9999" step="1" data-scheme="${item.key}" data-field="cost" data-cost="${key}" /></span>`,
+    ).join('');
+    const stats = [];
+    if (item.rate) {
+      stats.push(
+        `<label class="scheme-admin-stat">成功率 <input type="number" min="0" max="100" step="1" data-scheme="${item.key}" data-field="successRate" /> %</label>`,
+      );
+    }
+    if (item.amount) {
+      stats.push(
+        `<label class="scheme-admin-stat">${item.key === 'incite' ? '策反兵数' : '偷取数量'} <input type="number" min="0" max="9999" step="1" data-scheme="${item.key}" data-field="amount" /></label>`,
+      );
+    }
+    if (item.percent) {
+      stats.push(
+        `<label class="scheme-admin-stat">偷取比例 <input type="number" min="0" max="100" step="1" data-scheme="${item.key}" data-field="percent" /> %</label>`,
+      );
+    }
+    const kinds = item.kinds
+      ? `<div class="scheme-admin-kinds"><span>可偷种类</span><label><input type="checkbox" data-scheme="${item.key}" data-field="kinds" data-kind="money" /> 钱</label><label><input type="checkbox" data-scheme="${item.key}" data-field="kinds" data-kind="food" /> 粮</label></div>`
+      : '';
+    return `<div class="scheme-admin-card" data-scheme-card="${item.key}">
+      <div class="scheme-admin-head"><strong>${item.name}</strong><span>${item.badge || ''}</span></div>
+      <div class="cost-grid">${costCells}</div>
+      ${stats.length ? `<div class="scheme-admin-stats">${stats.join('')}</div>` : ''}
+      ${kinds}
+      <p class="field-tip">${item.note}</p>
+    </div>`;
+  }).join('');
+  box.dataset.ready = '1';
+}
+
+function fillSchemeConfig(scheme) {
+  const src = scheme && typeof scheme === 'object' ? scheme : {};
+  // 旧规则可能只存了冷却：成本 / 成功率等缺失项用规则模板的默认值兜底
+  const fallback = (snapshot && snapshot.config && snapshot.config.draft && snapshot.config.draft.scheme) || {};
+  const box = ruleSchemeBox();
+  if (!box) return;
+  for (const item of SCHEME_ADMIN_SPEC) {
+    const card = box.querySelector(`[data-scheme-card="${item.key}"]`);
+    if (!card) continue;
+    const base = fallback[item.key] && typeof fallback[item.key] === 'object' ? fallback[item.key] : {};
+    const conf = { ...base, ...(src[item.key] && typeof src[item.key] === 'object' ? src[item.key] : {}) };
+    const baseCost = base.cost && typeof base.cost === 'object' ? base.cost : {};
+    const cost = { ...baseCost, ...(conf.cost && typeof conf.cost === 'object' ? conf.cost : {}) };
+    for (const [key] of COST_KEYS) {
+      const input = card.querySelector(`[data-field="cost"][data-cost="${key}"]`);
+      if (input) input.value = Number(cost[key]) || 0;
+    }
+    if (item.rate) {
+      const input = card.querySelector('[data-field="successRate"]');
+      if (input) input.value = Number(conf.successRate) || 0;
+    }
+    if (item.amount) {
+      const input = card.querySelector('[data-field="amount"]');
+      if (input) input.value = Number(conf.amount) || 0;
+    }
+    if (item.percent) {
+      const input = card.querySelector('[data-field="percent"]');
+      if (input) input.value = Number(conf.percent) || 0;
+    }
+    if (item.kinds) {
+      const allowed = Array.isArray(conf.kinds) ? conf.kinds : ['money', 'food'];
+      for (const kind of ['money', 'food']) {
+        const input = card.querySelector(`[data-field="kinds"][data-kind="${kind}"]`);
+        if (input) input.checked = allowed.includes(kind);
+      }
+    }
+  }
+}
+
+function readSchemeConfig() {
+  const out = {};
+  const box = ruleSchemeBox();
+  for (const item of SCHEME_ADMIN_SPEC) {
+    const card = box ? box.querySelector(`[data-scheme-card="${item.key}"]`) : null;
+    const conf = {};
+    const cost = {};
+    if (card) {
+      for (const [key] of COST_KEYS) {
+        const input = card.querySelector(`[data-field="cost"][data-cost="${key}"]`);
+        cost[key] = Number(input && input.value) || 0;
+      }
+      if (item.rate) {
+        const input = card.querySelector('[data-field="successRate"]');
+        conf.successRate = Number(input && input.value) || 0;
+      }
+      if (item.amount) {
+        const input = card.querySelector('[data-field="amount"]');
+        conf.amount = Number(input && input.value) || 0;
+      }
+      if (item.percent) {
+        const input = card.querySelector('[data-field="percent"]');
+        conf.percent = Number(input && input.value) || 0;
+      }
+      if (item.kinds) {
+        conf.kinds = ['money', 'food'].filter((kind) => {
+          const input = card.querySelector(`[data-field="kinds"][data-kind="${kind}"]`);
+          return !!input && input.checked;
+        });
+      }
+    }
+    out[item.key] = { cost, ...conf };
+  }
+  return out;
+}
+
+initSchemeConfigForm();
+
+/** 规则表单的任意输入有变化：提示未保存，点「保存规则」写入这套规则 */
+function markRuleDirty() {
+  if (!refs.rulesStatus) return;
+  refs.rulesStatus.className = 'status-line warn';
+  refs.rulesStatus.textContent = '有未保存的修改，点「保存规则」写入这套规则。';
+}
+
+function fillRulesValues(d) {
+  refs.fCountdown.value = d.countdownSeconds;
+  ruleRoundSeconds = Math.max(0, Number(d.roundSeconds) || 0);
+  refs.fMoney.value = d.startMoney;
+  refs.fFood.value = d.startFood;
+  refs.fTroops.value = d.startTroops;
+  refs.fHonor.value = d.startHonor;
+  refs.fDay.value = d.daySeconds;
+  refs.fMinMoney.value = d.minDailyMoney;
+  refs.fMinFood.value = d.minDailyFood;
+  refs.fTroopFood.value = d.troopFoodPerDay;
+  // 招兵配置：旧规则没存这些字段时按默认值显示（开放 / 氪金 / 1 份 1 氪金换 10 兵 / 冷却 1 天）
+  refs.fRecruitEnabled.checked = d.recruitEnabled !== false;
+  const recruitPayKind = ['money', 'food', 'troops', 'premium', 'honor'].includes(d.recruitPayKind)
+    ? d.recruitPayKind
+    : 'premium';
+  refs.fRecruitPayKind.value = recruitPayKind;
+  refs.fRecruitPrice.value = d.recruitPrice === undefined || d.recruitPrice === null
+    ? 1
+    : Math.max(1, Number(d.recruitPrice) || 1);
+  refs.fRecruitAmount.value = d.recruitAmount === undefined || d.recruitAmount === null
+    ? 10
+    : Math.max(1, Number(d.recruitAmount) || 1);
+  // 旧规则没存这个字段时按默认 1 天显示；更旧的秒数按当前「一天多少秒」换算，避免显示成 0
+  const dayLen = Math.max(1, Number(d.daySeconds) || 10);
+  const legacyDays = (days, seconds, fallback) => {
+    if (days !== undefined && days !== null) return Math.max(0, Number(days) || 0);
+    if (seconds !== undefined && seconds !== null) return Math.max(0, Math.ceil((Number(seconds) || 0) / dayLen));
+    return fallback;
+  };
+  const recruitCd = legacyDays(d.recruitCooldownDays, d.recruitCooldownSeconds, 1);
+  refs.fRecruitCooldown.value = recruitCd;
+  refs.fTransportCooldown.value = legacyDays(d.transportCooldownDays, d.transportCooldownSeconds, 1);
+  refs.fBuildingLimit.value = d.buildingLimit;
+  refs.fMaxBuilds.value = d.maxConcurrentBuilds;
+  refs.fMarchSeconds.value = d.marchSecondsPerTile;
+  refs.fBattleSeconds.value = d.battleSeconds;
+  const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
+  const schemeDays = (key, fallback) => legacyDays(
+    scheme[key] && scheme[key].cooldownDays,
+    scheme[key] && scheme[key].cooldownSeconds,
+    fallback,
+  );
+  refs.fCooldownIntel.value = schemeDays('intel', 2);
+  refs.fCooldownSteal.value = schemeDays('steal', 2);
+  refs.fCooldownIncite.value = schemeDays('incite', 3);
+  refs.fCooldownFire.value = schemeDays('fire', 3);
+  fillSchemeConfig(scheme);
+  fillCost(refs.fDepriveCost, d.depriveCost, d.depriveCostMoney);
+  fillCost(refs.fDefyCost, d.defyCost, d.defyCostMoney);
+  fillCost(refs.fRebelCost, d.rebelCost, d.rebelCostMoney);
+  const trade = d.tradeKinds || {};
+  refs.fTradeMoney.checked = trade.money !== false;
+  refs.fTradeFood.checked = trade.food !== false;
+  refs.fTradeTroops.checked = trade.troops !== false;
+  refs.fTradeHonor.checked = trade.honor !== false;
+  refs.fTradePremium.checked = trade.premium !== false;
+  ruleVictoryMode = d.victoryMode || 'honor';
+  ruleVictoryHonor = Math.max(1, Number(d.victoryHonor) || 100);
+  // 附庸税率范围：钱 / 粮 两个税种各自回填；旧规则只有单一区间时两边都用它
+  const legacyMin = d.vassalTaxMin;
+  const legacyMax = d.vassalTaxMax;
+  const taxRange = (minSrc, maxSrc) => {
+    const min = Math.max(0, Math.min(100, Number(minSrc) || 0));
+    const maxRaw = Number(maxSrc);
+    return { min, max: Math.max(min, Math.min(100, Number.isFinite(maxRaw) ? maxRaw : 100)) };
+  };
+  const moneyTax = taxRange(d.vassalTaxMoneyMin ?? legacyMin, d.vassalTaxMoneyMax ?? legacyMax);
+  const foodTax = taxRange(d.vassalTaxFoodMin ?? legacyMin, d.vassalTaxFoodMax ?? legacyMax);
+  refs.fVassalTaxMoneyMin.value = moneyTax.min;
+  refs.fVassalTaxMoneyMax.value = moneyTax.max;
+  refs.fVassalTaxFoodMin.value = foodTax.min;
+  refs.fVassalTaxFoodMax.value = foodTax.max;
+  ruleNeutralCityDraft = normalizeNeutralCityDraft(d.neutralCity);
+  renderRuleNeutralCity();
+  ruleIncomeDecayPercent = ruleDecayPercentOf(d);
+  renderRuleIncomeDecay();
+}
+
+function fillRulesForm(state) {
+  const d = state.config.draft;
+  fillRulesValues(d);
+  fillRuleMapConfig(state);
+  renderRuleBuildings(state.buildingDefaults || state.buildings || []);
+  formInited = true;
+}
+
+/* 游戏规则里的地图与城池等级默认值：地图决定等级，规则决定每级兵数和建筑 */
+let ruleLevelMapId = '';
+let ruleLevelDraft = [];
+let ruleIncomeDecayPercent = 0;
+let ruleMapCityCount = 0;
+let ruleNeutralCityDraft = { troops: 0, buildings: [] };
+// 「单局时长 / 胜利条件 / 荣誉目标」已从规则表单移除，保存规则时沿用草稿里的原值，避免提交 undefined
+let ruleRoundSeconds = 0;
+let ruleVictoryMode = 'honor';
+let ruleVictoryHonor = 100;
+
+/** 读取规则里的每档衰减百分比；旧规则的逐档数组取第一档作为每档百分比 */
+function ruleDecayPercentOf(fixed) {
+  const src = fixed && typeof fixed === 'object' ? fixed : {};
+  const legacy = Array.isArray(src.cityIncomeDecay) ? src.cityIncomeDecay[0] : undefined;
+  const value = Number(src.cityDecayPercent ?? legacy);
+  return Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+}
+
+// 副城收益系数预览：第 1 座副城 100%（不衰减），之后每多 1 座副城，
+// 所有副城的衰减都再增加一档（副城数 - 1）× 每档百分比
+function ruleDecayPreviewText() {
+  const percent = ruleIncomeDecayPercent;
+  if (!percent) {
+    const maxSub = ruleMapCityCount ? Math.max(1, ruleMapCityCount - 1) : 0;
+    return `不衰减：所有城池都按 100% 产出${maxSub ? `（副城最多 ${maxSub} 座）` : ''}。`;
+  }
+  if (!ruleMapCityCount) {
+    return `每多 1 座副城衰减 +${percent}%；选择地图后显示副城收益系数预览。`;
+  }
+  const maxSub = Math.max(1, ruleMapCityCount - 1);
+  const shown = Math.min(maxSub, 5);
+  const rows = [];
+  for (let sub = 1; sub <= shown; sub += 1) {
+    const multiplier = sub <= 1 ? 1 : Math.max(0, 1 - ((sub - 1) * percent) / 100);
+    rows.push(`${Math.round(multiplier * 100)}%`);
+  }
+  const tail = maxSub > shown ? ` …（最多 ${maxSub} 座副城）` : `（最多 ${maxSub} 座副城）`;
+  return `每多 1 座副城衰减 +${percent}%；副城收益系数 ${rows.join(' → ')}${tail}`;
+}
+
+/** 卡片里的输入框是固定 DOM，这里只同步数值和下面的预览文案 */
+function renderRuleIncomeDecay() {
+  if (refs.fCityDecay) {
+    refs.fCityDecay.value = String(Math.max(0, Math.min(100, Number(ruleIncomeDecayPercent) || 0)));
+  }
+  if (refs.ruleIncomeDecayStatus) refs.ruleIncomeDecayStatus.textContent = ruleDecayPreviewText();
+}
+
+function readRuleIncomeDecay() {
+  if (!refs.fCityDecay) return ruleIncomeDecayPercent;
+  return Math.max(0, Math.min(100, Number(refs.fCityDecay.value) || 0));
+}
+
+if (refs.fCityDecay) {
+  refs.fCityDecay.addEventListener('input', () => {
+    ruleIncomeDecayPercent = readRuleIncomeDecay();
+    if (refs.ruleIncomeDecayStatus) refs.ruleIncomeDecayStatus.textContent = ruleDecayPreviewText();
+  });
+}
+
+function normalizeNeutralCityDraft(seed) {
+  const src = seed && typeof seed === 'object' ? seed : {};
+  const buildings = [];
+  for (const entry of Array.isArray(src.buildings) ? src.buildings : []) {
+    const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
+    if (!id) continue;
+    const count = Math.max(1, Math.min(99, Math.floor(Number(entry.count) || 1)));
+    if (buildings.some((b) => b.id === id)) continue;
+    buildings.push({ id, count });
+  }
+  return {
+    troops: Math.max(0, Math.min(9999, Math.floor(Number(src.troops) || 0))),
+    buildings,
+  };
+}
+
+function readRuleNeutralCity() {
+  return normalizeNeutralCityDraft(ruleNeutralCityDraft);
+}
+
+function renderRuleNeutralCity() {
+  const list = refs.ruleNeutralCity;
+  if (!list) return;
+  list.innerHTML = '';
+  const defs = cityLevelBuildingDefs();
+  const rowData = normalizeNeutralCityDraft(ruleNeutralCityDraft);
+  ruleNeutralCityDraft = rowData;
+
+  const card = document.createElement('div');
+  card.className = 'level-card level-neutral';
+  const head = document.createElement('div');
+  head.className = 'level-card-head';
+  const title = document.createElement('strong');
+  title.textContent = '无主 1 级城';
+  const badge = document.createElement('span');
+  badge.className = 'level-badge';
+  badge.textContent = '未分配到玩家的 1 级城';
+  head.append(title, badge);
+  card.append(head);
+
+  const troopsRow = document.createElement('label');
+  troopsRow.className = 'level-troops';
+  const troopsLabel = document.createElement('span');
+  troopsLabel.textContent = '默认兵数';
+  const troopsInput = document.createElement('input');
+  troopsInput.type = 'number';
+  troopsInput.min = '0';
+  troopsInput.max = '9999';
+  troopsInput.step = '1';
+  troopsInput.value = String(rowData.troops);
+  troopsInput.addEventListener('input', () => {
+    rowData.troops = Math.max(0, Math.min(9999, Math.floor(Number(troopsInput.value) || 0)));
+  });
+  troopsRow.append(troopsLabel, troopsInput);
+  card.append(troopsRow);
+
+  const buildingHead = document.createElement('div');
+  buildingHead.className = 'level-buildings-title';
+  buildingHead.textContent = '可持有建筑';
+  card.append(buildingHead);
+
+  const buildingList = document.createElement('div');
+  buildingList.className = 'level-buildings';
+  for (const def of defs) {
+    const existing = rowData.buildings.find((b) => b.id === def.id) || null;
+    const item = document.createElement('div');
+    item.className = 'level-building-row';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = !!existing;
+    const label = document.createElement('span');
+    label.className = 'level-building-name';
+    label.textContent = def.name || def.id;
+    const count = document.createElement('input');
+    count.type = 'number';
+    count.className = 'level-building-count';
+    count.min = '1';
+    count.max = '99';
+    count.step = '1';
+    count.value = String(existing ? existing.count : 1);
+    count.disabled = !existing;
+    check.addEventListener('change', () => {
+      if (check.checked) {
+        const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
+        rowData.buildings.push({ id: def.id, count: value });
+      } else {
+        rowData.buildings = rowData.buildings.filter((b) => b.id !== def.id);
+      }
+      count.disabled = !check.checked;
+    });
+    count.addEventListener('input', () => {
+      const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
+      const entry = rowData.buildings.find((b) => b.id === def.id);
+      if (entry) entry.count = value;
+    });
+    item.append(check, label, count);
+    buildingList.append(item);
+  }
+  if (!defs.length) {
+    const empty = document.createElement('span');
+    empty.className = 'level-empty';
+    empty.textContent = '建筑配置暂不可用';
+    buildingList.append(empty);
+  }
+  card.append(buildingList);
+  list.append(card);
+}
+
+function normalizeRuleLevelDraft(map, seeds) {
+  const seedRows = Array.isArray(seeds) ? seeds : [];
+  const cities = Array.isArray(map && map.cities) ? map.cities : [];
+  // 规则只配置地图上实际出现的固定等级；不再从地图 levels 数量或规则数量生成等级。
+  let levels = [...new Set(cities.map((city) => Math.max(1, Math.min(10, Number(city && city.level) || 1))))]
+    .sort((a, b) => a - b);
+  if (!levels.length) {
+    levels = [...new Set((Array.isArray(map && map.levels) ? map.levels : [])
+      .map((item) => Number(item && item.level) || 0)
+      .filter((level) => level >= 1 && level <= 10))]
+      .sort((a, b) => a - b);
+  }
+  if (!levels.length) levels = [1];
+  return levels.map((level) => {
+    const seed = seedRows.find((item) => Number(item.level) === level);
+    if (seed) {
+      return {
+        level,
+        troops: Math.max(0, Math.min(9999, Number(seed.troops) || 0)),
+        buildings: (Array.isArray(seed.buildings) ? seed.buildings : [])
+          .filter((b) => b && b.id && Number(b.count) > 0)
+          .map((b) => ({ id: String(b.id), count: Math.max(1, Number(b.count) || 1) })),
+      };
+    }
+    return {
+      level,
+      troops: level === 1 ? Math.max(0, Number(refs.fTroops?.value) || 0) : 0,
+      buildings: [],
+    };
+  });
+}
+
+function renderRuleMapOptions(state, mapId) {
+  const el = refs.ruleMapSelect;
+  if (!el) return;
+  const maps = stateMapEntries(state);
+  el.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = '请选择地图';
+  el.append(placeholder);
+  for (const map of maps) {
+    const option = document.createElement('option');
+    option.value = map.id;
+    option.textContent = mapBriefText(map);
+    el.append(option);
+  }
+  const wanted = mapId || el.value || '';
+  el.value = maps.some((map) => map.id === wanted) ? wanted : '';
+}
+
+function readRuleCityLevels() {
+  return ruleLevelDraft.map((row) => ({
+    level: row.level,
+    troops: Math.max(0, Math.min(9999, Math.floor(Number(row.troops) || 0))),
+    buildings: row.buildings.map((b) => ({ id: b.id, count: Math.max(1, Math.min(99, Math.floor(Number(b.count) || 1))) })),
+  }));
+}
+
+function removeRuleCityLevel(level) {
+  if (level <= 1) return;
+  ruleLevelDraft = ruleLevelDraft.filter((row) => row.level !== level);
+  renderRuleCityLevels();
+}
+
+function addRuleCityLevel() {
+  if (ruleLevelDraft.length >= 10) return toast('最多 10 级城池', 'error');
+  let next = 1;
+  while (ruleLevelDraft.some((row) => row.level === next)) next += 1;
+  if (next > 10) return toast('最多 10 级城池', 'error');
+  ruleLevelDraft.push({ level: next, count: 0, troops: 0, buildings: [] });
+  ruleLevelDraft.sort((a, b) => a.level - b.level);
+  renderRuleCityLevels();
+}
+
+function renderRuleCityLevels() {
+  const list = refs.ruleCityLevels;
+  if (!list) return;
+  list.innerHTML = '';
+  if (!ruleLevelMapId) {
+    const empty = document.createElement('p');
+    empty.className = 'level-empty';
+    empty.textContent = '先选择地图；等级卡会按地图上实际设置的城池等级生成。';
+    list.append(empty);
+    return;
+  }
+  if (!ruleLevelDraft.length) {
+    const empty = document.createElement('p');
+    empty.className = 'level-empty';
+    empty.textContent = '当前地图还没有设置任何城池等级，请先到「地图创建」页给城池设置等级。';
+    list.append(empty);
+    return;
+  }
+  const defs = cityLevelBuildingDefs();
+  for (const rowData of ruleLevelDraft) {
+    const card = document.createElement('div');
+    card.className = `level-card${rowData.level === 1 ? ' level-one' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'level-card-head';
+    const title = document.createElement('strong');
+    title.textContent = `${rowData.level} 级`;
+    const badge = document.createElement('span');
+    badge.className = `level-badge${rowData.level === 1 ? ' assignable' : ''}`;
+    badge.textContent = rowData.level === 1 ? '参与玩家分配' : '固定中立城';
+    head.append(title, badge);
+    card.append(head);
+
+    const troopsRow = document.createElement('label');
+    troopsRow.className = 'level-troops';
+    const troopsLabel = document.createElement('span');
+    troopsLabel.textContent = '默认兵数';
+    const troopsInput = document.createElement('input');
+    troopsInput.type = 'number';
+    troopsInput.min = '0';
+    troopsInput.max = '9999';
+    troopsInput.step = '1';
+    troopsInput.value = String(rowData.troops);
+    troopsInput.addEventListener('input', () => {
+      rowData.troops = Math.max(0, Math.min(9999, Math.floor(Number(troopsInput.value) || 0)));
+    });
+    troopsRow.append(troopsLabel, troopsInput);
+    card.append(troopsRow);
+
+    const buildingHead = document.createElement('div');
+    buildingHead.className = 'level-buildings-title';
+    buildingHead.textContent = '可持有建筑';
+    card.append(buildingHead);
+
+    const buildingList = document.createElement('div');
+    buildingList.className = 'level-buildings';
+    for (const def of defs) {
+      const existing = rowData.buildings.find((b) => b.id === def.id) || null;
+      const item = document.createElement('div');
+      item.className = 'level-building-row';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = !!existing;
+      const label = document.createElement('span');
+      label.className = 'level-building-name';
+      label.textContent = def.name || def.id;
+      const count = document.createElement('input');
+      count.type = 'number';
+      count.className = 'level-building-count';
+      count.min = '1';
+      count.max = '99';
+      count.step = '1';
+      count.value = String(existing ? existing.count : 1);
+      count.disabled = !existing;
+      check.addEventListener('change', () => {
+        if (check.checked) {
+          const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
+          rowData.buildings.push({ id: def.id, count: value });
+        } else {
+          rowData.buildings = rowData.buildings.filter((b) => b.id !== def.id);
+        }
+        count.disabled = !check.checked;
+      });
+      count.addEventListener('input', () => {
+        const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
+        const entry = rowData.buildings.find((b) => b.id === def.id);
+        if (entry) entry.count = value;
+      });
+      item.append(check, label, count);
+      buildingList.append(item);
+    }
+    if (!defs.length) {
+      const empty = document.createElement('span');
+      empty.className = 'level-empty';
+      empty.textContent = '建筑配置暂不可用';
+      buildingList.append(empty);
+    }
+    card.append(buildingList);
+    list.append(card);
+  }
+  if (refs.ruleCityLevelsStatus && ruleMapCityCount) {
+    const levelsText = ruleLevelDraft.map((row) => `${row.level}级`).join('、');
+    refs.ruleCityLevelsStatus.textContent =
+      `地图共 ${ruleMapCityCount} 座城，实际等级：${levelsText || '无'}；每座城的等级和位置在地图中固定，本局只随机分配 1 级城。`;
+  }
+}
+
+async function loadRuleCityLevels(mapId, seeds = [], decay = null) {
+  if (decay !== null && decay !== undefined) {
+    const value = Number(decay);
+    ruleIncomeDecayPercent = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+  }
+  ruleLevelMapId = String(mapId || '');
+  if (!ruleLevelMapId) {
+    ruleLevelDraft = [];
+    ruleMapCityCount = 0;
+    renderRuleCityLevels();
+    renderRuleIncomeDecay();
+    return;
+  }
+  if (refs.ruleCityLevelsStatus) refs.ruleCityLevelsStatus.textContent = '正在读取地图城池等级…';
+  const data = await api(`/maps/${encodeURIComponent(ruleLevelMapId)}`);
+  const map = data.map || data;
+  ruleLevelDraft = normalizeRuleLevelDraft(map, seeds);
+  ruleMapCityCount = Array.isArray(map.cities) ? map.cities.length : 0;
+  renderRuleCityLevels();
+  renderRuleIncomeDecay();
+}
+
+function fillRuleMapConfig(state) {
+  const roomConfig = state.roomConfig || {};
+  const mapId = roomConfig.mapId || '';
+  renderRuleMapOptions(state, mapId);
+  const fixed = roomConfig.fixed && typeof roomConfig.fixed === 'object' ? roomConfig.fixed : {};
+  if (fixed.neutralCity) {
+    ruleNeutralCityDraft = normalizeNeutralCityDraft(fixed.neutralCity);
+    renderRuleNeutralCity();
+  }
+  const decay = ruleDecayPercentOf(fixed);
+  loadRuleCityLevels(mapId, roomConfig.cityLevels || [], decay).catch((e) => {
+    if (refs.ruleCityLevelsStatus) refs.ruleCityLevelsStatus.textContent = `读取地图等级失败：${e.message}`;
+  });
+}
+
+/* 「单局时长 / 胜利条件 / 荣誉目标」已从规则表单移除，仍保留在规则数据里并由服务端使用 */
+function victoryText(cfgView) {
+  const mode = cfgView.victoryMode;
+  if (mode === 'survival') return '一方独存（消灭其他势力）';
+  if (mode === 'timeout') return `时间结算（${cfgView.roundSeconds > 0 ? `${cfgView.roundSeconds} 秒后` : '单局时长未设，暂不生效'}荣誉最高者胜）`;
+  if (mode === 'blood') return '血战到底（不自动结束，房主或后台重置房间）';
+  return `荣誉达标（先到 ${cfgView.victoryHonor}）`;
+}
+
+function readRulesForm() {
+  const taxRange = (minInput, maxInput) => {
+    const min = Math.max(0, Math.min(100, Number(minInput.value) || 0));
+    const maxRaw = Number(maxInput.value);
+    return { min, max: Math.max(min, Math.min(100, Number.isFinite(maxRaw) ? maxRaw : 100)) };
+  };
+  const moneyTax = taxRange(refs.fVassalTaxMoneyMin, refs.fVassalTaxMoneyMax);
+  const foodTax = taxRange(refs.fVassalTaxFoodMin, refs.fVassalTaxFoodMax);
+  // 计谋参数卡片与「计谋冷却」同属一套规则：冷却写回同一个 scheme 对象
+  const scheme = readSchemeConfig();
+  for (const [key, input] of [
+    ['intel', refs.fCooldownIntel],
+    ['steal', refs.fCooldownSteal],
+    ['incite', refs.fCooldownIncite],
+    ['fire', refs.fCooldownFire],
+  ]) {
+    scheme[key].cooldownDays = Number(input && input.value) || 0;
+  }
+  return {
+    countdownSeconds: Number(refs.fCountdown.value),
+    roundSeconds: ruleRoundSeconds,
+    startMoney: Number(refs.fMoney.value),
+    startFood: Number(refs.fFood.value),
+    startTroops: Number(refs.fTroops.value),
+    startHonor: Number(refs.fHonor.value),
+    daySeconds: Number(refs.fDay.value),
+    minDailyMoney: Number(refs.fMinMoney.value),
+    minDailyFood: Number(refs.fMinFood.value),
+    troopFoodPerDay: Number(refs.fTroopFood.value),
+    recruitEnabled: !!refs.fRecruitEnabled.checked,
+    recruitPayKind: refs.fRecruitPayKind.value,
+    recruitPrice: Math.max(1, Math.round(Number(refs.fRecruitPrice.value) || 1)),
+    recruitAmount: Math.max(1, Math.round(Number(refs.fRecruitAmount.value) || 1)),
+    recruitCooldownDays: Math.max(0, Math.round(Number(refs.fRecruitCooldown.value) || 0)),
+    transportCooldownDays: Math.max(0, Math.round(Number(refs.fTransportCooldown.value) || 0)),
+    buildingLimit: Number(refs.fBuildingLimit.value),
+    maxConcurrentBuilds: Number(refs.fMaxBuilds.value),
+    marchSecondsPerTile: Number(refs.fMarchSeconds.value),
+    battleSeconds: Number(refs.fBattleSeconds.value),
+    scheme,
+    depriveCost: readCost(refs.fDepriveCost),
+    defyCost: readCost(refs.fDefyCost),
+    rebelCost: readCost(refs.fRebelCost),
+    tradeKinds: {
+      money: refs.fTradeMoney.checked,
+      food: refs.fTradeFood.checked,
+      troops: refs.fTradeTroops.checked,
+      honor: refs.fTradeHonor.checked,
+      premium: refs.fTradePremium.checked,
+    },
+    victoryMode: ruleVictoryMode,
+    victoryHonor: ruleVictoryHonor,
+    vassalTaxMoneyMin: moneyTax.min,
+    vassalTaxMoneyMax: moneyTax.max,
+    vassalTaxFoodMin: foodTax.min,
+    vassalTaxFoodMax: foodTax.max,
+    neutralCity: readRuleNeutralCity(),
+    cityDecayPercent: readRuleIncomeDecay(),
+  };
+}
+
+function setDirtyFlag(dirty) {
+  if (refs.dirtyPill) refs.dirtyPill.hidden = ruleFormMode === 'view' ? true : !dirty;
+}
+
+function renderRuleSets(state) {
+  if (!refs.ruleSetsList) return;
+  refs.ruleSetsList.innerHTML = '';
+  const rules = Array.isArray(state.ruleSets) ? state.ruleSets : [];
+  if (!rules.length) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '还没有已保存的规则配置。点「创建新规则」开始配置。';
+    refs.ruleSetsList.append(empty);
+    return;
+  }
+  for (const rule of rules) {
+    const card = document.createElement('div');
+    card.className = `rule-card${rule.id === editingRuleId ? ' editing' : ''}`;
+    const name = document.createElement('strong');
+    name.className = 'rule-card-name';
+    name.textContent = rule.name;
+    const actions = document.createElement('div');
+    actions.className = 'order-actions';
+    const view = document.createElement('button');
+    view.className = 'btn warn small';
+    view.type = 'button';
+    view.textContent = '查看';
+    view.addEventListener('click', () => showRuleView(rule));
+    const edit = document.createElement('button');
+    edit.className = 'btn small';
+    edit.type = 'button';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => showRuleEdit(rule));
+    const del = document.createElement('button');
+    del.className = 'btn danger small';
+    del.type = 'button';
+    del.textContent = '删除';
+    del.addEventListener('click', () => deleteRuleSet(rule));
+    actions.append(view, edit, del);
+    card.append(name, actions);
+    refs.ruleSetsList.append(card);
+  }
+  // 名称一行放不下（换行）时，缩小字号
+  requestAnimationFrame(() => {
+    for (const el of refs.ruleSetsList.querySelectorAll('.rule-card-name')) {
+      el.classList.toggle('long', el.scrollHeight > 21);
+    }
+  });
+}
+
+function setRuleSetEditUI() {
+  if (!refs.saveRuleSetBtn) return;
+  const editing = !!editingRuleId;
+  const readonly = ruleFormMode === 'view';
+  refs.saveRuleSetBtn.textContent = editing ? '保存修改' : '保存规则';
+  refs.saveRuleSetBtn.hidden = readonly;
+  if (refs.cancelRuleSetBtn) refs.cancelRuleSetBtn.hidden = readonly || !editing;
+  if (refs.ruleEditTitle) {
+    refs.ruleEditTitle.textContent = readonly ? '查看规则' : editing ? '编辑规则' : '创建新规则';
+  }
+}
+
+/** 按表单模式切换只读列表 / 编辑表单；view 模式下全部只读，不显示保存与模板操作 */
+function applyRuleFormMode() {
+  const readonly = ruleFormMode === 'view';
+  if (refs.ruleViewPanel) refs.ruleViewPanel.hidden = !readonly;
+  if (refs.rulesForm) refs.rulesForm.hidden = readonly;
+  if (refs.rulesForm) {
+    refs.rulesForm.querySelectorAll('input, select, textarea').forEach((c) => { c.disabled = readonly; });
+  }
+  if (refs.dirtyPill) refs.dirtyPill.hidden = readonly;
+  if (refs.ruleEditHint) {
+    refs.ruleEditHint.textContent = readonly
+      ? '只读展示该规则的各项配置，不能修改；如需调整请返回列表点「编辑」。'
+      : ruleFormMode === 'edit'
+        ? '修改后点「保存修改」覆盖原规则；已有房间使用创建时的快照，不受后续修改影响。'
+        : '配置完成后保存，生成一份独立规则；已有房间使用创建时的快照，不受后续修改影响。';
+    if (refs.ruleEditHelp) refs.ruleEditHelp.setAttribute('aria-label', refs.ruleEditHint.textContent);
+  }
+  setRuleSetEditUI();
+}
+
+function exitRuleSetEdit() {
+  editingRuleId = null;
+  ruleFormMode = 'create';
+  if (refs.ruleSetNameInput) refs.ruleSetNameInput.value = '';
+  setRuleSetEditUI();
+}
+
+function showRuleList() {
+  rulesViewMode = 'list';
+  switchView('rules');
+  exitRuleSetEdit();
+  if (snapshot) renderRuleSets(snapshot);
+}
+
+function loadRuleSetForm(rule) {
+  // rule 为已保存规则则回填编辑；为 null 时按模板草稿新建
+  if (rule) {
+    editingRuleId = rule.id;
+    const fixed = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
+    refs.ruleSetNameInput.value = rule.name || '';
+    fillRulesValues(fixed);
+    renderRuleBuildings(rule.buildings && rule.buildings.length ? rule.buildings : (snapshot.buildingDefaults || []));
+    renderRuleMapOptions(snapshot, rule.mapId || '');
+    loadRuleCityLevels(rule.mapId || '', rule.cityLevels || [], ruleDecayPercentOf(fixed))
+      .then(() => applyRuleFormMode())
+      .catch((e) => {
+        if (refs.ruleCityLevelsStatus) refs.ruleCityLevelsStatus.textContent = `读取地图等级失败：${e.message}`;
+      });
+  } else {
+    editingRuleId = null;
+    refs.ruleSetNameInput.value = '';
+    if (snapshot) fillRulesForm(snapshot);
+  }
+  setRuleSetEditUI();
+}
+
+function showRuleEdit(rule) {
+  ruleFormMode = rule ? 'edit' : 'create';
+  rulesViewMode = 'edit';
+  switchView('ruleEdit');
+  loadRuleSetForm(rule || null);
+  applyRuleFormMode();
+  if (refs.rulesStatus) {
+    refs.rulesStatus.className = 'status-line';
+    refs.rulesStatus.textContent = rule
+      ? `正在编辑规则「${rule.name}」：修改后点「保存修改」覆盖原规则；已创建的房间仍使用创建时的快照，不受影响。`
+      : '新建规则：配置完成后点「保存规则」生成新规则。';
+  }
+}
+
+function showRuleView(rule) {
+  ruleFormMode = 'view';
+  rulesViewMode = 'view';
+  editingRuleId = null;
+  switchView('ruleEdit');
+  renderRuleView(rule);
+  applyRuleFormMode();
+  if (refs.rulesStatus) {
+    refs.rulesStatus.className = 'status-line';
+    refs.rulesStatus.textContent = `查看规则「${rule.name}」：只读展示各项配置，不能修改。`;
+  }
+}
+
+function renderRuleView(rule) {
+  const body = refs.ruleViewBody;
+  if (!body) return;
+  body.innerHTML = '';
+  const d = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
+  const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
+  const maps = Array.isArray(snapshot && snapshot.maps) ? snapshot.maps : [];
+  const map = maps.find((m) => m.id === rule.mapId) || null;
+  const levelDefs = cityLevelBuildingDefs();
+
+  const sections = [];
+  const sec = (title, rows) => { if (rows.length) sections.push({ title, rows }); };
+  const cd = (k) => Number(scheme[k] && scheme[k].cooldownDays) || 0;
+  const tradeLabels = [['money', '钱'], ['food', '粮'], ['troops', '兵'], ['honor', '荣誉'], ['premium', '氪金']]
+    .filter(([k]) => (d.tradeKinds || {})[k] !== false)
+    .map(([, label]) => label);
+  const buildingText = (buildings) => (buildings || [])
+    .map((b) => {
+      const def = levelDefs.find((x) => x.id === b.id);
+      return `${def ? def.name : b.id}×${b.count}`;
+    })
+    .filter(Boolean)
+    .join('、');
+
+  sec('基础设置', [
+    ['规则名称', rule.name || '—'],
+    ['游戏地图', rule.mapLabel || (map ? mapBriefText(map) : '未选择')],
+    ['开局倒计时', `${d.countdownSeconds ?? '—'} 秒`],
+    ['单局时长', Number(d.roundSeconds) > 0 ? `${d.roundSeconds} 秒` : '不限时'],
+  ]);
+
+  sec('初始资源', [
+    ['开局资源', `钱 ${d.startMoney ?? 0} / 粮 ${d.startFood ?? 0} / 兵 ${d.startTroops ?? 0} / 荣誉 ${d.startHonor ?? 0}`],
+    ['产出周期', `${d.daySeconds ?? '—'} 秒 / 天`],
+    ['每日最低系统产出', `钱 ${d.minDailyMoney ?? 0} / 粮 ${d.minDailyFood ?? 0}`],
+    ['每兵每日粮耗', Number(d.troopFoodPerDay) > 0 ? `${d.troopFoodPerDay} 粮 / 兵 / 天` : '不消耗'],
+  ]);
+
+  sec('建筑与行军', [
+    ['建筑上限', Number(d.buildingLimit) > 0 ? `${d.buildingLimit} 座/人` : '不限'],
+    ['最大施工量', `${d.maxConcurrentBuilds ?? '—'} 座/人`],
+    ['行军速度', `${d.marchSecondsPerTile ?? '—'} 秒/格`],
+    ['交战时长', `${d.battleSeconds ?? '—'} 秒`],
+  ]);
+
+  // 建筑配置：随规则固定的四种建筑参数
+  const buildingRows = (rule.buildings || []).map((b) => {
+    const cost = costSummary({ money: b.costMoney, food: b.costFood, troops: b.costTroops, honor: b.costHonor });
+    const parts = [
+      `${b.enabled ? '开放' : '关闭'}`,
+      `建造消耗 ${cost}`,
+      `建造耗时 ${b.buildSeconds ?? 0} 秒`,
+      `取消折损 ${b.cancelLoss ?? 0}%`,
+      `每方上限 ${b.maxCount ?? 0} 座`,
+    ];
+    if (b.id !== 'barracks') {
+      const produceName = (snapshot && snapshot.produceKinds || []).find((k) => k.key === b.produce);
+      parts.push(`${produceName ? produceName.name : b.produce} 产出 ${b.output ?? 0} / 游戏日`);
+    } else {
+      parts.push(`粮耗减免 ${b.upkeepReduce ?? 0}%`);
+    }
+    if (b.id === 'shogunate') {
+      const names = (b.skills || []).map((key) => {
+        const hit = RULE_BUILDING_SKILLS.find((s) => s.key === key);
+        return hit ? hit.name : key;
+      });
+      parts.push(`幕府技能 ${names.length ? names.join(' / ') : '无'}`);
+    }
+    return [b.name || b.id, parts.join(' · ')];
+  });
+  sec('建筑配置', buildingRows);
+
+  // 计谋参数：消耗 / 冷却 / 成功率等，全部随规则固定
+  const schemeRows = SCHEME_ADMIN_SPEC.map((item) => {
+    const conf = scheme[item.key] && typeof scheme[item.key] === 'object' ? scheme[item.key] : {};
+    const parts = [`消耗 ${costSummary(conf.cost)}`, `冷却 ${Number(conf.cooldownDays) || 0} 天`];
+    if (item.rate) parts.push(`成功率 ${Number(conf.successRate) || 0}%`);
+    if (item.amount) parts.push(`${item.key === 'incite' ? '策反兵数' : '偷取数量'} ${Number(conf.amount) || 0}`);
+    if (item.percent) parts.push(`偷取比例 ${Number(conf.percent) || 0}%`);
+    if (item.kinds) {
+      const kinds = Array.isArray(conf.kinds) ? conf.kinds : [];
+      parts.push(`可偷 ${kinds.map((k) => (k === 'money' ? '钱' : '粮')).join(' / ') || '无'}`);
+    }
+    return [item.name, parts.join(' · ')];
+  });
+  sec('计谋参数', schemeRows);
+
+  sec('操作消耗', [
+    ['附庸税率范围（对钱）', `${d.vassalTaxMoneyMin ?? d.vassalTaxMin ?? 0}% – ${d.vassalTaxMoneyMax ?? d.vassalTaxMax ?? 100}%`],
+    ['附庸税率范围（对粮）', `${d.vassalTaxFoodMin ?? d.vassalTaxMin ?? 0}% – ${d.vassalTaxFoodMax ?? d.vassalTaxMax ?? 100}%`],
+    ['剥夺附庸消耗', costSummary(d.depriveCost)],
+    ['抗命消耗', costSummary(d.defyCost)],
+    ['叛乱消耗', costSummary(d.rebelCost)],
+  ]);
+
+  sec('交易与胜利', [
+    ['允许交易类型', tradeLabels.length ? tradeLabels.join(' / ') : '无'],
+    ['胜利条件', victoryText(d)],
+  ]);
+
+  const levelRows = (rule.cityLevels || []).map((row) => {
+    const blds = buildingText(row.buildings);
+    return [`${row.level} 级城`, `守军 ${row.troops ?? 0} 兵${blds ? ` · 建筑 ${blds}` : ''}`];
+  });
+  const neutral = d.neutralCity || {};
+  const neutralBlds = buildingText(neutral.buildings);
+  levelRows.push(['无主 1 级城', `守军 ${neutral.troops ?? 0} 兵${neutralBlds ? ` · 建筑 ${neutralBlds}` : ''}`]);
+  sec('城池配置', levelRows);
+
+  const decayPercent = ruleDecayPercentOf(d);
+  sec('副城收益衰减', [[
+    '每多 1 座副城',
+    decayPercent
+      ? `所有副城统一衰减：持有 1 座副城时 0%，持有 2 座副城时都衰减 ${decayPercent}%，持有 3 座副城时都衰减 ${Math.min(100, decayPercent * 2)}%（每多 1 座副城再加 ${decayPercent}%）；副城减少时自动回落。主城收益不受副城收益衰减（始终按 100% 计算）`
+      : '不衰减（所有城池均按 100% 产出）。主城收益不受副城收益衰减',
+  ]]);
+
+  for (const section of sections) {
+    const h = document.createElement('h3');
+    h.className = 'rule-view-section';
+    h.textContent = section.title;
+    body.append(h);
+    for (const [label, value] of section.rows) {
+      const row = document.createElement('div');
+      row.className = 'rule-view-row';
+      const l = document.createElement('span');
+      l.className = 'rule-view-label';
+      l.textContent = label;
+      const v = document.createElement('span');
+      v.className = 'rule-view-value';
+      v.textContent = value;
+      row.append(l, v);
+      body.append(row);
+    }
+  }
+}
+
+function cancelEditRuleSet() {
+  showRuleList();
+  if (refs.rulesStatus) {
+    refs.rulesStatus.className = 'status-line';
+    refs.rulesStatus.textContent = '已取消，返回规则列表。';
+  }
+}
+
+async function saveRuleSet() {
+  const name = String(refs.ruleSetNameInput?.value || '').trim();
+  if (!name) {
+    refs.ruleSetNameInput?.focus();
+    return toast('请先填写规则名称', 'error');
+  }
+  const mapId = refs.ruleMapSelect?.value || '';
+  if (!mapId) {
+    refs.ruleMapSelect?.focus();
+    return toast('请先选择这套规则使用的游戏地图', 'error');
+  }
+  const payload = {
+    name,
+    config: readRulesForm(),
+    mapId,
+    cityLevels: readRuleCityLevels(),
+    buildings: readRuleBuildings(),
+  };
+  const wasEditing = !!editingRuleId;
+  const data = editingRuleId
+    ? await api(`/rule-sets/${encodeURIComponent(editingRuleId)}`, { method: 'PUT', body: JSON.stringify(payload) })
+    : await api('/rule-sets', { method: 'POST', body: JSON.stringify(payload) });
+  snapshot = data;
+  showRuleList();
+  if (refs.rulesStatus) {
+    refs.rulesStatus.className = 'status-line ok';
+    refs.rulesStatus.textContent = wasEditing
+      ? `已保存对规则「${name}」的修改；创建新房间时使用最新配置，已有房间仍保持创建时的快照。`
+      : `已保存规则「${name}」，地图与各等级默认兵数、建筑一并写入；创建新房间时选择这套规则即可。`;
+  }
+  toast(wasEditing ? `已更新规则：${name}` : `已保存规则：${name}`);
+}
+
+async function deleteRuleSet(rule) {
+  const ok = window.confirm(`删除已保存的规则「${rule.name}」？\n\n不会影响已经创建的房间。`);
+  if (!ok) return;
+  if (editingRuleId === rule.id) exitRuleSetEdit();
+  const data = await api(`/rule-sets/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+  snapshot = data;
+  renderRuleSets(data);
+  toast(`已删除规则：${rule.name}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* 地图                                                               */
+/* ------------------------------------------------------------------ */
+
+const editor = {
+  map: null,
+  tool: 'city',
+  cityId: null,
+  painting: false,
+  panning: false,
+  hover: null,
+  // 无限画布：view 是视口左上角对应的画布坐标（像素），右键拖动改它
+  view: { x: 0, y: 0 },
+  viewReady: false,
+  panFrom: null,
+  // 缩放只影响查看比例（六边形半径），不改地图数据
+  zoom: 1,
+  baseRadius: 14,
+  cityPage: 0,
+  cityPageSize: 10,
+  layoutCopyMode: null,
+  cityTemplate: null,
+  panMoved: false,
+  cityFlash: null,
+  flashRaf: 0,
+};
+// 编辑时单边格子数硬上限，只用于防内存爆掉（正常手拖远远到不了）
+const MAX_EDIT_SPAN = 1000;
+let hex = null;
+
+function cities() {
+  if (!editor.map) return [];
+  if (!Array.isArray(editor.map.cities)) editor.map.cities = [];
+  return editor.map.cities;
+}
+
+/** 找出没有和任何其他城池领地相邻的城（六边形 6 邻格） */
+function cityAdjacencyFailures() {
+  const map = editor.map;
+  if (!map) return [];
+  const body = cities();
+  const linked = new Set();
+  const offsetsEven = [[-1, 0], [1, 0], [-1, -1], [0, -1], [-1, 1], [0, 1]];
+  const offsetsOdd = [[-1, 0], [1, 0], [0, -1], [1, -1], [0, 1], [1, 1]];
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      const index = cityIndexOf(cellChar(x, y));
+      if (index < 0 || index >= body.length) continue;
+      const offsets = Math.abs(y) % 2 === 1 ? offsetsOdd : offsetsEven;
+      for (const [dx, dy] of offsets) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= map.width || ny >= map.height) continue;
+        const other = cityIndexOf(cellChar(nx, ny));
+        if (other < 0 || other >= body.length || other === index) continue;
+        linked.add(index);
+        linked.add(other);
+      }
+    }
+  }
+  return body
+    .map((city, index) => ({ city, index }))
+    .filter(({ index }) => !linked.has(index))
+    .map(({ city, index }) => city.name || `城 ${index + 1}`);
+}
+
+function cityLevels() {
+  if (!editor.map) return [];
+  const cities = Array.isArray(editor.map.cities) ? editor.map.cities : [];
+  // 地图上的等级是固定配置：等级集合直接由每座城的 level 派生，
+  // 不再由规则配置数量、也不参与开局随机落位。
+  const levels = [...new Set(cities.map((city) => Math.max(1, Math.min(10, Number(city && city.level) || 1))))]
+    .sort((a, b) => a - b);
+  if (!levels.length) levels.push(1);
+  editor.map.levels = levels.map((level) => ({ level }));
+  return editor.map.levels;
+}
+
+function cityLevelBuildingDefs() {
+  const source = (snapshot && (snapshot.buildings || snapshot.buildingDefaults)) || [];
+  return source.filter((b) => b && b.id && b.enabled !== false);
+}
+
+function removeCityLevel(level) {
+  if (level <= 1) return;
+  editor.map.levels = cityLevels().filter((item) => item.level !== level);
+  renderCityLevels();
+  drawMap();
+}
+
+function addCityLevel() {
+  if (!editor.map) return;
+  const rows = cityLevels();
+  if (rows.length >= 10) return toast('最多 10 级城池', 'error');
+  const next = Math.min(10, Math.max(...rows.map((r) => r.level), 0) + 1);
+  if (next <= 0 || rows.some((r) => r.level === next)) return;
+  rows.push({ level: next, count: 1 });
+  editor.map.levels = rows.sort((a, b) => a.level - b.level);
+  renderCityLevels();
+}
+
+function renderCityLevels() {
+  const list = refs.cityLevelList;
+  if (!list) return;
+  list.innerHTML = '';
+  if (!editor.map) return;
+  const rows = cityLevels();
+  if (refs.addCityLevelBtn) {
+    refs.addCityLevelBtn.disabled = rows.length >= 10;
+    refs.addCityLevelBtn.textContent = rows.length >= 10 ? '已达 10 级' : '＋ 新增等级';
+  }
+
+  for (const rowData of rows) {
+    const card = document.createElement('div');
+    card.className = `level-card${rowData.level === 1 ? ' level-one' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'level-card-head';
+    const title = document.createElement('strong');
+    title.textContent = `${rowData.level} 级`;
+    const badge = document.createElement('span');
+    badge.className = `level-badge${rowData.level === 1 ? ' assignable' : ''}`;
+    badge.textContent = rowData.level === 1 ? '玩家城' : '随机中立城';
+    head.append(title, badge);
+    if (rowData.level > 1) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn tiny danger';
+      del.textContent = '删除';
+      del.addEventListener('click', () => removeCityLevel(rowData.level));
+      head.append(del);
+    }
+    card.append(head);
+
+    const countRow = document.createElement('div');
+    countRow.className = 'level-count';
+    if (rowData.level === 1) {
+      const hint = document.createElement('span');
+      hint.textContent = '数量由本局玩家人数决定，不在地图里固定';
+      countRow.append(hint);
+    } else {
+      const label = document.createElement('span');
+      label.textContent = '数量';
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.max = '36';
+      input.step = '1';
+      input.value = String(Math.max(0, Number(rowData.count) || 0));
+      input.setAttribute('aria-label', `${rowData.level} 级城池数量`);
+      input.addEventListener('input', () => {
+        rowData.count = Math.max(0, Math.min(36, Math.round(Number(input.value) || 0)));
+      });
+      input.addEventListener('change', () => {
+        input.value = String(rowData.count);
+      });
+      const unit = document.createElement('span');
+      unit.textContent = '座';
+      countRow.append(label, input, unit);
+    }
+    card.append(countRow);
+    list.append(card);
+  }
+}
+
+function selectedCity() {
+  return cities().find((c) => c.id === editor.cityId) || null;
+}
+
+function cityColorOf(ch) {
+  const index = cityIndexOf(ch);
+  if (index < 0) return '#101b19';
+  return (cities()[index] && cities()[index].color) || '#3fe0c8';
+}
+
+/** 城池等级标记：1 级圆点、2 级月亮、3 级太阳、4 级皇冠、5–10 级数字徽章 */
+function cityLevelIconPath(ctx, cx, cy, r, level) {
+  if (level === 2) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI * 0.34, Math.PI * 1.66, false);
+    ctx.arc(cx + r * 0.46, cy, r * 0.82, Math.PI * 1.52, Math.PI * 0.48, true);
+    ctx.closePath();
+    return;
+  }
+  if (level === 3) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.48, 0, Math.PI * 2);
+    return;
+  }
+  if (level === 4) {
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.9, cy + r * 0.55);
+    ctx.lineTo(cx - r * 0.9, cy - r * 0.15);
+    ctx.lineTo(cx - r * 0.45, cy + r * 0.05);
+    ctx.lineTo(cx, cy - r * 0.65);
+    ctx.lineTo(cx + r * 0.45, cy + r * 0.05);
+    ctx.lineTo(cx + r * 0.9, cy - r * 0.15);
+    ctx.lineTo(cx + r * 0.9, cy + r * 0.55);
+    ctx.closePath();
+    return;
+  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
+}
+
+function drawCityLevelIcon(ctx, cx, cy, r, level) {
+  const lv = Math.max(1, Math.min(10, Number(level) || 1));
+  ctx.save();
+  cityLevelIconPath(ctx, cx + 1, cy + 1, r, lv);
+  if (lv === 3) {
+    ctx.lineWidth = Math.max(1, r * 0.26);
+    ctx.strokeStyle = '#0b1413';
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(cx + 1 + Math.cos(angle) * r * 0.58, cy + 1 + Math.sin(angle) * r * 0.58);
+      ctx.lineTo(cx + 1 + Math.cos(angle) * r * 1.02, cy + 1 + Math.sin(angle) * r * 1.02);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = '#0b1413';
+    ctx.fill();
+  }
+  ctx.restore();
+
+  if (lv === 1) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
+    ctx.fillStyle = '#f6fbf9';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b1413';
+    ctx.fill();
+    return;
+  }
+  if (lv === 3) {
+    ctx.lineWidth = Math.max(1, r * 0.22);
+    ctx.strokeStyle = '#f6fbf9';
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * r * 0.58, cy + Math.sin(angle) * r * 0.58);
+      ctx.lineTo(cx + Math.cos(angle) * r * 1.02, cy + Math.sin(angle) * r * 1.02);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.48, 0, Math.PI * 2);
+    ctx.fillStyle = '#f6fbf9';
+    ctx.fill();
+    return;
+  }
+  cityLevelIconPath(ctx, cx, cy, r, lv);
+  ctx.fillStyle = '#f6fbf9';
+  ctx.fill();
+  if (lv > 4) {
+    ctx.fillStyle = '#0b1413';
+    ctx.font = `bold ${Math.max(8, Math.round(r * 1.1))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(lv), cx, cy + 0.5);
+  }
+}
+
+/* ---------------- 城池面板 ---------------- */
+
+function renderCityPager(pageCount, total) {
+  const pager = refs.cityPager;
+  if (!pager) return;
+  pager.innerHTML = '';
+  if (pageCount <= 1) {
+    pager.hidden = true;
+    return;
+  }
+  pager.hidden = false;
+  const prev = document.createElement('button');
+  prev.type = 'button';
+  prev.className = 'btn ghost small';
+  prev.textContent = '上一页';
+  prev.disabled = editor.cityPage <= 0;
+  prev.addEventListener('click', () => {
+    editor.cityPage = Math.max(0, editor.cityPage - 1);
+    renderCities();
+  });
+  const label = document.createElement('span');
+  label.className = 'city-pager-label';
+  label.textContent = `第 ${editor.cityPage + 1} / ${pageCount} 页 · 共 ${total} 座`;
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'btn ghost small';
+  next.textContent = '下一页';
+  next.disabled = editor.cityPage >= pageCount - 1;
+  next.addEventListener('click', () => {
+    editor.cityPage = Math.min(pageCount - 1, editor.cityPage + 1);
+    renderCities();
+  });
+  pager.append(prev, label, next);
+}
+
+function renderCities() {
+  const list = refs.cityList;
+  if (!list) return;
+  list.innerHTML = '';
+  if (!editor.map) return;
+
+  const body = cities();
+  const pageSize = Math.max(1, Number(editor.cityPageSize) || 10);
+  const pageCount = Math.max(1, Math.ceil(body.length / pageSize));
+  editor.cityPage = Math.max(0, Math.min(pageCount - 1, Number(editor.cityPage) || 0));
+  const start = editor.cityPage * pageSize;
+  const pageBody = body.slice(start, start + pageSize);
+
+  for (let i = 0; i < pageBody.length; i++) {
+    const city = pageBody[i];
+    const realIndex = start + i;
+    const row = document.createElement('li');
+    row.className = 'city-row';
+    if (editor.tool === 'city' && editor.cityId === city.id) row.classList.add('active');
+    if (editor.cityFlash && editor.cityFlash.cityId === city.id && performance.now() < editor.cityFlash.until) {
+      row.classList.add('city-flash');
+      setTimeout(() => row.classList.remove('city-flash'), 2400);
+    }
+
+    const main = document.createElement('div');
+    main.className = 'city-row-main';
+
+    const sw = document.createElement('input');
+    sw.type = 'color';
+    sw.className = 'city-color';
+    sw.value = city.color || '#3fe0c8';
+    sw.title = '城池颜色（可自选）';
+    sw.addEventListener('focus', () => {
+      editor.cityId = city.id;
+      editor.tool = 'city';
+      for (const node of list.querySelectorAll('.city-row')) node.classList.toggle('active', node === row);
+      drawMap();
+    });
+    sw.addEventListener('input', () => {
+      city.color = sw.value;
+      drawMap();
+    });
+    sw.addEventListener('change', () => {
+      drawMap();
+    });
+
+    const levelInput = document.createElement('input');
+    levelInput.type = 'number';
+    levelInput.className = 'city-level-input';
+    levelInput.min = '1';
+    levelInput.max = '10';
+    levelInput.step = '1';
+    levelInput.value = String(Math.max(1, Math.min(10, Number(city.level) || 1)));
+    levelInput.title = '城池等级（固定生效；只有 1 级城参与本局随机分配）';
+    levelInput.setAttribute('aria-label', '城池等级');
+    const levelUnit = document.createElement('span');
+    levelUnit.className = 'city-level-unit';
+    levelUnit.textContent = '级';
+    levelInput.addEventListener('focus', () => {
+      editor.cityId = city.id;
+      editor.tool = 'city';
+      for (const node of list.querySelectorAll('.city-row')) node.classList.toggle('active', node === row);
+      drawMap();
+    });
+    levelInput.addEventListener('input', () => {
+      city.level = Math.max(1, Math.min(10, Math.floor(Number(levelInput.value) || 1)));
+    });
+    levelInput.addEventListener('change', () => {
+      city.level = Math.max(1, Math.min(10, Math.floor(Number(levelInput.value) || 1)));
+      levelInput.value = String(city.level);
+    });
+
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.className = 'city-name';
+    name.maxLength = 12;
+    name.value = city.name || `城 ${realIndex + 1}`;
+    name.title = '城池名称';
+    name.addEventListener('focus', () => {
+      editor.cityId = city.id;
+      editor.tool = 'city';
+      for (const node of list.querySelectorAll('.city-row')) node.classList.toggle('active', node === row);
+      drawMap();
+    });
+    name.addEventListener('input', () => {
+      city.name = name.value.slice(0, 12);
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'btn tiny danger city-del';
+    del.textContent = '删除';
+    del.addEventListener('click', () => removeCity(city.id));
+
+    main.append(sw, levelInput, levelUnit, name, del);
+
+    const actions = document.createElement('div');
+    actions.className = 'city-row-actions';
+
+    const paintBtn = document.createElement('button');
+    paintBtn.type = 'button';
+    paintBtn.className = 'btn tiny';
+    paintBtn.textContent = '涂领地';
+    paintBtn.addEventListener('click', () => selectCity(city.id, 'city'));
+
+    const coreBtn = document.createElement('button');
+    coreBtn.type = 'button';
+    coreBtn.className = `btn tiny${editor.tool === 'core' && editor.cityId === city.id ? ' primary' : ''}`;
+    coreBtn.textContent = city.x === null || city.x === undefined ? '核心点' : '核心点 ✓';
+    coreBtn.addEventListener('click', () => selectCity(city.id, 'core'));
+
+    actions.append(paintBtn, coreBtn);
+    row.append(main, actions);
+    list.append(row);
+  }
+
+  // 空地笔
+  if (refs.brushErase) {
+    refs.brushErase.classList.toggle('active', editor.tool === 'erase');
+    refs.brushErase.textContent = '空地（擦除）';
+  }
+  if (!body.length) {
+    const empty = document.createElement('li');
+    empty.className = 'city-empty';
+    empty.textContent = '还没有城池：点「＋ 新增城池」建一座，颜色可自选。';
+    list.append(empty);
+  }
+  renderCityPager(pageCount, body.length);
+}
+
+function selectCity(id, tool) {
+  editor.cityId = id;
+  editor.tool = tool;
+  if (tool === 'core') {
+    editor.cityFlash = { cityId: id, until: performance.now() + 2400 };
+  }
+  renderCities();
+  drawMap();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent =
+      tool === 'core' ? '核心点笔：点本城领地内的格子放置核心点（每城一个，会替换旧的）。' : '领地笔：在网格上拖动给这座城涂地盘。';
+  }
+}
+
+function beginCityLayoutCopy() {
+  if (!editor.map) return;
+  editor.layoutCopyMode = 'pick';
+  editor.cityTemplate = null;
+  editor.cityFlash = null;
+  editor.painting = false;
+  editor.panning = false;
+  refs.mapCanvas.style.cursor = 'copy';
+  renderCities();
+  drawMap();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = '复制城池：把鼠标移到地图上的某座城，左键点击复制它的领地布局；复制后右键地图粘贴。';
+  }
+  toast('复制城池：鼠标移到地图上，左键点击要复制的城');
+}
+
+function copyCityAt(cell) {
+  const map = editor.map;
+  if (!map || !cell) return;
+  const ch = cellChar(cell.x, cell.y);
+  const cityIdx = cityIndexOf(ch);
+  const body = cities();
+  if (cityIdx < 0 || !body[cityIdx]) {
+    toast('这一格没有城池，请把鼠标移到已有城池的领地上再点左键', 'error');
+    return;
+  }
+  const cells = [];
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      if (cellChar(x, y) === ch) cells.push({ dx: x - cell.x, dy: y - cell.y });
+    }
+  }
+  if (!cells.length) {
+    toast('这座城还没有领地，无法复制', 'error');
+    return;
+  }
+  const city = body[cityIdx];
+  const core = city.x === null || city.x === undefined
+    ? null
+    : { dx: Number(city.x) - cell.x, dy: Number(city.y) - cell.y };
+  editor.cityTemplate = {
+    cells,
+    core,
+    sourceName: city.name || `城 ${cityIdx + 1}`,
+  };
+  editor.layoutCopyMode = 'paste';
+  editor.hover = cell;
+  refs.mapCanvas.style.cursor = 'crosshair';
+  drawMap();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line ok';
+    refs.mapStatus.textContent = `已复制「${editor.cityTemplate.sourceName}」的领地（${cells.length} 格）。把鼠标移到目标位置，绿色预览时右键粘贴；粘贴会覆盖命中的城池格子。`;
+  }
+  toast(`已复制「${editor.cityTemplate.sourceName}」，右键粘贴`);
+}
+
+function expandMapForBounds(minX, minY, maxX, maxY) {
+  const map = editor.map;
+  if (!map || !hex) return null;
+  const left = Math.max(0, -minX);
+  const top = Math.max(0, -minY);
+  const right = Math.max(0, maxX - map.width + 1);
+  const bottom = Math.max(0, maxY - map.height + 1);
+  const nextW = map.width + left + right;
+  const nextH = map.height + top + bottom;
+  if (nextW > MAX_EDIT_SPAN || nextH > MAX_EDIT_SPAN) return null;
+  if (!left && !top && !right && !bottom) return { left: 0, top: 0, right: 0, bottom: 0 };
+
+  const fullRow = EMPTY_TILE.repeat(nextW);
+  const grid = [];
+  for (let i = 0; i < top; i++) grid.push(fullRow);
+  for (let y = 0; y < map.height; y++) {
+    const row = (map.grid[y] || '').padEnd(map.width, EMPTY_TILE);
+    grid.push(EMPTY_TILE.repeat(left) + row + EMPTY_TILE.repeat(right));
+  }
+  for (let i = 0; i < bottom; i++) grid.push(fullRow);
+
+  map.grid = grid;
+  map.width = nextW;
+  map.height = nextH;
+  for (const city of cities()) {
+    if (city.x !== null && city.x !== undefined) city.x += left;
+    if (city.y !== null && city.y !== undefined) city.y += top;
+  }
+  // 视口跟着平移，保证已有画面不动
+  editor.view.x += left * hex.colStep;
+  editor.view.y += top * hex.rowStep;
+  hex = hexMetrics(map.width, map.height, hex.radius);
+  editor.hover = null;
+  return { left, top, right, bottom };
+}
+
+function buildPastePlacement(anchor) {
+  const tpl = editor.cityTemplate;
+  const map = editor.map;
+  if (!tpl || !map || !anchor) return null;
+  const cells = tpl.cells.map((item) => ({ x: anchor.x + item.dx, y: anchor.y + item.dy }));
+  const core = tpl.core ? { x: anchor.x + tpl.core.dx, y: anchor.y + tpl.core.dy } : null;
+  const points = core ? [...cells, core] : cells;
+  const minX = Math.min(...points.map((item) => item.x));
+  const minY = Math.min(...points.map((item) => item.y));
+  const maxX = Math.max(...points.map((item) => item.x));
+  const maxY = Math.max(...points.map((item) => item.y));
+  const left = Math.max(0, -minX);
+  const top = Math.max(0, -minY);
+  const right = Math.max(0, maxX - map.width + 1);
+  const bottom = Math.max(0, maxY - map.height + 1);
+  const nextW = map.width + left + right;
+  const nextH = map.height + top + bottom;
+  let valid = true;
+  let reason = '';
+  if (nextW > MAX_EDIT_SPAN || nextH > MAX_EDIT_SPAN) {
+    valid = false;
+    reason = '粘贴范围超过编辑器上限';
+  }
+  return { cells, core, valid, reason, bounds: { minX, minY, maxX, maxY } };
+}
+
+function pasteCityAt(anchor) {
+  const map = editor.map;
+  if (!map || editor.layoutCopyMode !== 'paste' || !editor.cityTemplate) return;
+  let placement = buildPastePlacement(anchor);
+  if (!placement) return;
+  if (!placement.valid) {
+    toast(`${placement.reason}，换一个位置再右键`, 'error');
+    drawMap();
+    return;
+  }
+  const { minX, minY, maxX, maxY } = placement.bounds;
+  const shift = expandMapForBounds(minX, minY, maxX, maxY);
+  if (!shift) {
+    toast('粘贴范围超过编辑器上限，无法扩展地图', 'error');
+    drawMap();
+    return;
+  }
+  const placedAnchor = { x: anchor.x + shift.left, y: anchor.y + shift.top };
+  placement = buildPastePlacement(placedAnchor);
+  if (!placement || !placement.valid) {
+    toast(placement ? placement.reason : '粘贴失败', 'error');
+    drawMap();
+    return;
+  }
+
+  const targetKeys = new Set(placement.cells.map((item) => `${item.x},${item.y}`));
+  const body = cities();
+  const counts = new Array(body.length).fill(0);
+  const covered = new Array(body.length).fill(0);
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      const idx = cityIndexOf(cellChar(x, y));
+      if (idx < 0 || idx >= body.length) continue;
+      counts[idx] += 1;
+      if (targetKeys.has(`${x},${y}`)) covered[idx] += 1;
+    }
+  }
+  const doomed = new Set();
+  const cutNames = [];
+  for (let i = 0; i < body.length; i++) {
+    if (covered[i] > 0 && counts[i] > 0 && covered[i] >= counts[i]) doomed.add(i);
+    else if (covered[i] > 0) cutNames.push(body[i].name || `城 ${i + 1}`);
+  }
+  const survivors = body.filter((_, index) => !doomed.has(index));
+  if (survivors.length >= MAX_CITIES) {
+    toast(`一张地图最多 ${MAX_CITIES} 座城池，这次粘贴会超出上限`, 'err');
+    return;
+  }
+  const remap = new Map();
+  let nextIndex = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (!doomed.has(i)) remap.set(i, nextIndex++);
+  }
+  map.grid = map.grid.map((row) => {
+    let line = '';
+    for (let x = 0; x < map.width; x++) {
+      const oldIndex = cityIndexOf(row[x] || EMPTY_TILE);
+      const mapped = oldIndex >= 0 ? remap.get(oldIndex) : undefined;
+      line += mapped === undefined ? EMPTY_TILE : cityChar(mapped);
+    }
+    return line;
+  });
+  // 被覆盖到的核心点要清空，否则会残留在别城领地里
+  for (const city of survivors) {
+    if (city.x === null || city.y === null || city.x === undefined || city.y === undefined) continue;
+    if (targetKeys.has(`${city.x},${city.y}`)) {
+      city.x = null;
+      city.y = null;
+    }
+  }
+
+  const index = survivors.length;
+  const cityId = `city-${Date.now().toString(36)}${index}`;
+  const city = {
+    id: cityId,
+    name: nextCityDefaultName(survivors),
+    color: CITY_DEFAULT_COLORS[index % CITY_DEFAULT_COLORS.length],
+    level: 1,
+    x: placement.core ? placement.core.x : null,
+    y: placement.core ? placement.core.y : null,
+  };
+  const ch = cityChar(index);
+  for (const item of placement.cells) {
+    const row = (map.grid[item.y] || '').padEnd(map.width, EMPTY_TILE);
+    map.grid[item.y] = row.slice(0, item.x) + ch + row.slice(item.x + 1);
+  }
+  map.cities = survivors;
+  map.cities.push(city);
+  editor.layoutCopyMode = null;
+  editor.cityTemplate = null;
+  editor.cityId = cityId;
+  editor.cityPage = Math.floor(index / (Number(editor.cityPageSize) || 10));
+  editor.cityFlash = { cityId, until: performance.now() + 2400 };
+  editor.hover = { x: placedAnchor.x, y: placedAnchor.y };
+  refs.mapCanvas.style.cursor = '';
+  scheduleMeta();
+  renderCities();
+  drawMap();
+  const deletedNames = [...doomed].map((i) => `「${body[i].name || `城 ${i + 1}`}」`);
+  const expanded = !!(shift.left || shift.top || shift.right || shift.bottom);
+  const coveredText = cutNames.length || deletedNames.length
+    ? `；覆盖了 ${cutNames.length + deletedNames.length} 座城${deletedNames.length ? `，${deletedNames.join('、')} 被完全覆盖并删除` : ''}`
+    : '';
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line ok';
+    refs.mapStatus.textContent = `已粘贴一座新城池「${city.name}」${coveredText}${expanded ? '，地图已自动扩展' : ''}，记得保存。`;
+  }
+  toast(`已粘贴新城「${city.name}」${deletedNames.length ? '，完整覆盖的城已删除' : ''}`);
+}
+
+const CITY_DEFAULT_NAMES = [
+  '雁归城', '铁壁城', '锁阳城', '朔风城', '贺兰城', '云中城', '灵武城', '凉州城', '幽州城', '云州城',
+  '龙城', '凤凰城', '虎牢城', '剑阁城', '玉门城', '居庸城', '北平城', '江南城', '锦城', '江城',
+];
+
+/** 新建城池默认名：优先从 20 个城名里随机取未重复的；用完后改为「随机名+数字递增」 */
+function nextCityDefaultName(list) {
+  const used = new Set((Array.isArray(list) ? list : []).map((city) => String(city && city.name || '').trim()));
+  const available = CITY_DEFAULT_NAMES.filter((name) => !used.has(name));
+  if (available.length) return available[Math.floor(Math.random() * available.length)];
+  const base = CITY_DEFAULT_NAMES[Math.floor(Math.random() * CITY_DEFAULT_NAMES.length)];
+  let sequence = 2;
+  while (used.has(`${base}${sequence}`)) sequence += 1;
+  return `${base}${sequence}`;
+}
+
+function addCity() {
+  if (!editor.map) return;
+  const body = cities();
+  if (body.length >= MAX_CITIES) {
+    toast(`一张地图最多 ${MAX_CITIES} 座城池`, 'err');
+    return;
+  }
+  const index = body.length;
+  const city = {
+    id: `city-${Date.now().toString(36)}${index}`,
+    name: nextCityDefaultName(body),
+    color: CITY_DEFAULT_COLORS[index % CITY_DEFAULT_COLORS.length],
+    level: 1,
+    x: null,
+    y: null,
+  };
+  body.push(city);
+  editor.cityId = city.id;
+  editor.tool = 'city';
+  editor.cityPage = Math.floor((body.length - 1) / (Number(editor.cityPageSize) || 10));
+  renderCities();
+  drawMap();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = `已新增「${city.name}」，颜色可点色块换，记得保存。`;
+  }
+}
+
+function removeCity(id) {
+  const body = cities();
+  const index = body.findIndex((c) => c.id === id);
+  if (index < 0) return;
+  const name = body[index].name || `城 ${index + 1}`;
+  if (!window.confirm(`删除城池「${name}」？它的领地会变回空地，核心点一并清除。`)) return;
+
+  // 重映射网格字符：该城变空地，后面的城下标整体前移
+  editor.map.grid = editor.map.grid.map((row) =>
+    row
+      .split('')
+      .map((ch) => {
+        const i = cityIndexOf(ch);
+        if (i < 0) return EMPTY_TILE;
+        if (i === index) return EMPTY_TILE;
+        return cityChar(i > index ? i - 1 : i);
+      })
+      .join(''),
+  );
+  body.splice(index, 1);
+  if (editor.cityId === id) {
+    editor.cityId = body[0] ? body[0].id : null;
+    editor.tool = body.length ? 'city' : 'erase';
+  }
+  renderCities();
+  drawMap();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = `已删除「${name}」（未保存）。`;
+  }
+}
+
+/* ---------------- 画布（无限网格 + 右键拖动） ---------------- */
+
+/** 读某格字符；超出当前网格一律当空地（无限画布只在落笔时才真正补格子） */
+function cellChar(x, y) {
+  const map = editor.map;
+  if (!map) return EMPTY_TILE;
+  if (x < 0 || y < 0 || y >= map.height) return EMPTY_TILE;
+  const row = map.grid[y] || '';
+  return row[x] || EMPTY_TILE;
+}
+
+/** 画布坐标 → 六边形格子（不夹在当前 map 尺寸内，负下标也照算） */
+/** 画布内坐标 → 格子坐标：先叠加视口偏移换算成“世界坐标”，再找最近的中心点 */
+function pxToCell(px, py) {
+  if (!hex) return null;
+  px += editor.view.x;
+  py += editor.view.y;
+  const { radius, colStep, rowStep } = hex;
+  const approxRow = Math.round((py - radius) / rowStep);
+  let best = null;
+  let bestDist = Infinity;
+  for (let y = approxRow - 1; y <= approxRow + 1; y++) {
+    const cy = hex.centerY(y);
+    const shift = Math.abs(y) % 2 === 1 ? colStep / 2 : 0;
+    const approxCol = Math.round((px - colStep / 2 - shift) / colStep);
+    for (let x = approxCol - 1; x <= approxCol + 1; x++) {
+      const cx = hex.centerX(x, y);
+      const dist = Math.hypot(px - cx, py - cy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x, y };
+      }
+    }
+  }
+  return best && bestDist <= radius * 1.05 ? best : null;
+}
+
+/** 把地图内容摆到视口中央：优先对准已有领地（就是客户端会画出来的那块），没领地就对准整张网格 */
+function centerView() {
+  const map = editor.map;
+  if (!map || !hex) return;
+  const cw = refs.mapCanvas.clientWidth || 0;
+  const ch = refs.mapCanvas.clientHeight || 0;
+  const bounds = contentBounds();
+  if (bounds) {
+    const midCol = (bounds.minX + bounds.maxX + 1) / 2;
+    const midRow = (bounds.minY + bounds.maxY + 1) / 2;
+    editor.view.x = Math.round(hex.colStep * midCol + hex.colStep / 2 - cw / 2);
+    editor.view.y = Math.round(hex.radius + hex.rowStep * midRow - ch / 2);
+  } else {
+    editor.view.x = Math.round(hex.totalW / 2 - cw / 2);
+    editor.view.y = Math.round(hex.totalH / 2 - ch / 2);
+  }
+}
+
+function fitCanvas() {
+  const map = editor.map;
+  if (!map) return;
+  const wrap = refs.mapCanvas.parentElement;
+  const cssW = Math.max(320, (wrap ? wrap.clientWidth : 720) - 4);
+  const cssH = Math.max(320, Math.min(520, window.innerHeight - 430));
+  // 六边形基础尺寸（只随面板宽度微调），实际半径再乘缩放比例
+  editor.baseRadius = Math.max(9, Math.min(20, Math.floor(cssW / 30)));
+  const radius = clampRadius(editor.baseRadius * editor.zoom);
+  hex = hexMetrics(map.width, map.height, radius);
+
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  refs.mapCanvas.style.width = `${cssW}px`;
+  refs.mapCanvas.style.height = `${cssH}px`;
+  refs.mapCanvas.width = Math.floor(cssW * dpr);
+  refs.mapCanvas.height = Math.floor(cssH * dpr);
+  refs.mapCanvas.dataset.dpr = String(dpr);
+
+  if (!editor.viewReady && refs.mapCanvas.clientWidth > 0) {
+    centerView();
+    editor.viewReady = true;
+  }
+  syncZoomLabel();
+  drawMap();
+}
+
+function clampRadius(radius) {
+  return Math.max(6, Math.min(40, Math.round(radius)));
+}
+
+function syncZoomLabel() {
+  if (refs.zoomLabel) refs.zoomLabel.textContent = `${Math.round(editor.zoom * 100)}%`;
+}
+
+/** 以画布内某点为锚点缩放：锚点下的格子保持不动 */
+function zoomTo(nextZoom, pivotX, pivotY) {
+  const map = editor.map;
+  if (!map || !hex) return;
+  const zoom = Math.max(0.3, Math.min(3, nextZoom));
+  const radius = clampRadius(editor.baseRadius * zoom);
+  if (radius === hex.radius) { editor.zoom = zoom; syncZoomLabel(); return; }
+
+  const cw = refs.mapCanvas.clientWidth;
+  const ch = refs.mapCanvas.clientHeight;
+  const px = pivotX === undefined ? cw / 2 : pivotX;
+  const py = pivotY === undefined ? ch / 2 : pivotY;
+
+  const old = hex;
+  const rowF = (py + editor.view.y - old.radius) / old.rowStep;
+  const rowRound = Math.round(rowF);
+  const shiftOld = Math.abs(rowRound) % 2 ? old.colStep / 2 : 0;
+  const colF = (px + editor.view.x - old.colStep / 2 - shiftOld) / old.colStep;
+
+  editor.zoom = zoom;
+  hex = hexMetrics(map.width, map.height, radius);
+  const shiftNew = Math.abs(rowRound) % 2 ? hex.colStep / 2 : 0;
+  editor.view.x = Math.round(hex.colStep * colF + hex.colStep / 2 + shiftNew - px);
+  editor.view.y = Math.round(hex.radius + hex.rowStep * rowF - py);
+  editor.hover = null;
+  syncZoomLabel();
+  drawMap();
+}
+
+function drawMap() {
+  const map = editor.map;
+  const c = refs.mapCanvas;
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const dpr = Number(c.dataset.dpr || 1);
+  const cssW = c.clientWidth;
+  const cssH = c.clientHeight;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#06100f';
+  ctx.fillRect(0, 0, cssW, cssH);
+  if (!map || !hex) return;
+
+  const { radius, colStep, rowStep } = hex;
+  const vx = editor.view.x;
+  const vy = editor.view.y;
+  const flashNow = performance.now();
+  const flashCity = editor.cityFlash && flashNow < editor.cityFlash.until
+    ? cities().find((city) => city.id === editor.cityFlash.cityId)
+    : null;
+  const flashChar = flashCity ? cityChar(cities().indexOf(flashCity)) : '';
+  const flashAlpha = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(flashNow / 90));
+  const copyPickIdx = editor.layoutCopyMode === 'pick' && editor.hover
+    ? cityIndexOf(cellChar(editor.hover.x, editor.hover.y))
+    : -1;
+  const copyPickChar = copyPickIdx >= 0 ? CITY_CHARS[copyPickIdx] : '';
+  const pastePreview = editor.layoutCopyMode === 'paste' && editor.hover
+    ? buildPastePlacement(editor.hover)
+    : null;
+
+  // 只画视口内的格子：超出已存地图范围的同样铺成空地，保证“无限画布”观感
+  const rowFrom = Math.floor((vy - radius) / rowStep) - 1;
+  const rowTo = Math.ceil((vy + cssH) / rowStep) + 1;
+  const colFrom = Math.floor(vx / colStep) - 2;
+  const colTo = Math.ceil((vx + cssW) / colStep) + 1;
+
+  // 领地填充 + 蜂窝边框：地图范围内的格子铺实色，范围外只留淡淡格线（就是可继续落笔的空格）
+  for (let y = rowFrom; y <= rowTo; y++) {
+    for (let x = colFrom; x <= colTo; x++) {
+      const cx = hex.centerX(x, y) - vx;
+      const cy = hex.centerY(y) - vy;
+      if (cx < -radius * 3 || cx > cssW + radius * 3) continue;
+      if (cy < -radius * 3 || cy > cssH + radius * 3) continue;
+      const inside = x >= 0 && y >= 0 && x < map.width && y < map.height;
+      hexPath(ctx, cx, cy, radius, 1.03);
+      if (inside) {
+        ctx.fillStyle = cityColorOf(cellChar(x, y));
+        ctx.fill();
+        if (copyPickChar && cellChar(x, y) === copyPickChar) {
+          hexPath(ctx, cx, cy, radius, 1.01);
+          ctx.fillStyle = 'rgba(255, 236, 150, 0.18)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 236, 150, 0.95)';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+        if (flashChar && cellChar(x, y) === flashChar) {
+          hexPath(ctx, cx, cy, radius, 1.01);
+          ctx.strokeStyle = `rgba(255, 236, 150, ${flashAlpha})`;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+      }
+      hexPath(ctx, cx, cy, radius, 1);
+      ctx.strokeStyle = inside ? 'rgba(6, 16, 15, 0.62)' : 'rgba(63, 224, 200, 0.07)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  // 核心点：地图编辑期只画通用核心点，具体等级由开局随机落位后在游戏里显示
+  for (const city of cities()) {
+    if (city.x === null || city.y === null || city.x === undefined || city.y === undefined) continue;
+    const cx = hex.centerX(city.x, city.y) - vx;
+    const cy = hex.centerY(city.y) - vy;
+    if (cx < -radius * 3 || cx > cssW + radius * 3) continue;
+    if (cy < -radius * 3 || cy > cssH + radius * 3) continue;
+    const r = Math.max(3, radius * 0.62);
+    if (flashCity && flashCity.id === city.id) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 236, 150, ${flashAlpha})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    drawCityLevelIcon(ctx, cx, cy, r, 1);
+  }
+
+  // 粘贴预览：绿色可以放，红色表示越界或会压到已有城池
+  if (pastePreview) {
+    const previewFill = pastePreview.valid ? 'rgba(124, 242, 192, 0.20)' : 'rgba(239, 107, 107, 0.22)';
+    const previewStroke = pastePreview.valid ? 'rgba(124, 242, 192, 0.95)' : 'rgba(239, 107, 107, 0.95)';
+    for (const item of pastePreview.cells) {
+      const cx = hex.centerX(item.x, item.y) - vx;
+      const cy = hex.centerY(item.y) - vy;
+      if (cx < -radius * 3 || cx > cssW + radius * 3) continue;
+      if (cy < -radius * 3 || cy > cssH + radius * 3) continue;
+      hexPath(ctx, cx, cy, radius, 1.01);
+      ctx.fillStyle = previewFill;
+      ctx.fill();
+      ctx.strokeStyle = previewStroke;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    if (pastePreview.core) {
+      const cx = hex.centerX(pastePreview.core.x, pastePreview.core.y) - vx;
+      const cy = hex.centerY(pastePreview.core.y) - vy;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(3, radius * 0.62), 0, Math.PI * 2);
+      ctx.fillStyle = previewStroke;
+      ctx.fill();
+    }
+  }
+
+  // 鼠标悬停的格子高亮
+  if (editor.hover) {
+    const { x, y } = editor.hover;
+    const cx = hex.centerX(x, y) - vx;
+    const cy = hex.centerY(y) - vy;
+    hexPath(ctx, cx, cy, radius, 1);
+    ctx.strokeStyle = 'rgba(63, 224, 200, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  if (flashCity && performance.now() < editor.cityFlash.until) {
+    if (!editor.flashRaf) {
+      editor.flashRaf = requestAnimationFrame(() => {
+        editor.flashRaf = 0;
+        drawMap();
+      });
+    }
+  } else if (editor.cityFlash && performance.now() >= editor.cityFlash.until) {
+    editor.cityFlash = null;
+    drawMap();
+  }
+}
+
+/** 落笔到当前网格之外的格子时，四边补格子（坐标整体平移，画面不跳）。
+ *  返回本次补格造成的坐标位移 {left, top}，调用方要把手里的 cell 同步挪过去；失败返回 null。 */
+function ensureCell(x, y) {
+  const map = editor.map;
+  if (!map || !hex) return null;
+  let left = 0;
+  let top = 0;
+  let right = 0;
+  let bottom = 0;
+  if (x < 0) left = -x;
+  if (y < 0) top = -y;
+  if (x >= map.width) right = x - map.width + 1;
+  if (y >= map.height) bottom = y - map.height + 1;
+  if (!left && !top && !right && !bottom) return { left: 0, top: 0 };
+
+  const nextW = map.width + left + right;
+  const nextH = map.height + top + bottom;
+  if (nextW > MAX_EDIT_SPAN || nextH > MAX_EDIT_SPAN) return null;
+
+  const fullRow = EMPTY_TILE.repeat(nextW);
+  const grid = [];
+  for (let i = 0; i < top; i++) grid.push(fullRow);
+  for (let yy = 0; yy < map.height; yy++) {
+    const row = (map.grid[yy] || '').padEnd(map.width, EMPTY_TILE);
+    grid.push(EMPTY_TILE.repeat(left) + row + EMPTY_TILE.repeat(right));
+  }
+  for (let i = 0; i < bottom; i++) grid.push(fullRow);
+
+  map.grid = grid;
+  map.width = nextW;
+  map.height = nextH;
+  for (const city of cities()) {
+    if (city.x !== null && city.x !== undefined) city.x += left;
+    if (city.y !== null && city.y !== undefined) city.y += top;
+  }
+  // 视口跟着平移，保证已有画面不动
+  editor.view.x += left * hex.colStep;
+  editor.view.y += top * hex.rowStep;
+  hex = hexMetrics(map.width, map.height, hex.radius);
+  editor.hover = null;
+  return { left, top };
+}
+
+/** 领地（非空格子）的最外圈：保存时据此算实际尺寸 */
+function contentBounds() {
+  const map = editor.map;
+  if (!map) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let y = 0; y < map.height; y++) {
+    const row = map.grid[y] || '';
+    for (let x = 0; x < map.width; x++) {
+      const ch = row[x];
+      if (!ch || ch === EMPTY_TILE) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (minX === Infinity) return null;
+  return { minX, minY, maxX, maxY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+/** 按领地外缘裁掉四周空地，尺寸/坐标一起更新 */
+function cropToContent() {
+  const map = editor.map;
+  const bounds = contentBounds();
+  if (!map || !bounds) return null;
+  // 最外圈领地之外再留两排（两列）空地当边缘，客户端看到的是完整可走的地图范围
+  const PAD = 2;
+  const left = bounds.minX - PAD;
+  const top = bounds.minY - PAD;
+  const right = bounds.maxX + PAD;
+  const bottom = bounds.maxY + PAD;
+  const nextW = right - left + 1;
+  const nextH = bottom - top + 1;
+  const grid = [];
+  for (let y = top; y <= bottom; y++) {
+    if (y < 0 || y >= map.height) {
+      grid.push(EMPTY_TILE.repeat(nextW));
+      continue;
+    }
+    const row = (map.grid[y] || '').padEnd(map.width, EMPTY_TILE);
+    let seg = row.slice(Math.max(0, left), Math.min(map.width, right + 1));
+    if (left < 0) seg = EMPTY_TILE.repeat(-left) + seg;
+    if (right >= map.width) seg += EMPTY_TILE.repeat(right - map.width + 1);
+    if (seg.length < nextW) seg = seg.padEnd(nextW, EMPTY_TILE);
+    grid.push(seg);
+  }
+  map.grid = grid;
+  map.width = nextW;
+  map.height = nextH;
+  for (const city of cities()) {
+    if (city.x !== null && city.x !== undefined) city.x -= left;
+    if (city.y !== null && city.y !== undefined) city.y -= top;
+  }
+  hex = hexMetrics(map.width, map.height, hex.radius);
+  editor.viewReady = false;
+  fitCanvas();
+  return { width: nextW, height: nextH, padded: PAD };
+}
+
+function eventCell(evt) {
+  if (!editor.map || !hex || !evt) return null;
+  const rect = refs.mapCanvas.getBoundingClientRect();
+  return pxToCell(evt.clientX - rect.left, evt.clientY - rect.top);
+}
+
+function paintAt(evt) {
+  const map = editor.map;
+  if (!map || !hex) return;
+  const rect = refs.mapCanvas.getBoundingClientRect();
+  const cell = pxToCell(evt.clientX - rect.left, evt.clientY - rect.top);
+  if (!cell) return;
+
+  const before = cellChar(cell.x, cell.y);
+  const index = cityIndexOf(before);
+  const body = cities();
+
+  if (editor.tool === 'erase') {
+    if (before === EMPTY_TILE) return;
+    map.grid[cell.y] = map.grid[cell.y].slice(0, cell.x) + EMPTY_TILE + map.grid[cell.y].slice(cell.x + 1);
+    // 被擦掉的格子如果正是某城核心点，核心一并清除
+    for (const city of body) {
+      if (city.x === cell.x && city.y === cell.y) {
+        city.x = null;
+        city.y = null;
+      }
+    }
+    scheduleMeta();
+  } else if (editor.tool === 'city') {
+    const cityIdx = body.findIndex((c) => c.id === editor.cityId);
+    if (cityIdx < 0) return;
+    const ch = cityChar(cityIdx);
+    // 覆盖别的城核心格时，先清掉那座城的核心（一城只能一个核心，且核心必须在本城领地）
+    if (index >= 0 && index !== cityIdx) {
+      const other = body[index];
+      if (other && other.x === cell.x && other.y === cell.y) {
+        other.x = null;
+        other.y = null;
+      }
+    }
+    if (before === ch) return;
+    const shift = ensureCell(cell.x, cell.y);
+    if (!shift) return;
+    // 补格会让所有坐标整体平移，手里的 cell 必须跟着挪，否则会涂到隔壁格
+    cell.x += shift.left;
+    cell.y += shift.top;
+    map.grid[cell.y] = map.grid[cell.y].slice(0, cell.x) + ch + map.grid[cell.y].slice(cell.x + 1);
+    scheduleMeta();
+  } else if (editor.tool === 'core') {
+    const city = selectedCity();
+    if (!city) return;
+    const cityIdx = body.indexOf(city);
+    if (index !== cityIdx) {
+      toast('核心点必须落在该城的领地内：先用「涂领地」把这一格涂成它的颜色', 'err');
+      return;
+    }
+    if (city.x === cell.x && city.y === cell.y) return;
+    city.x = cell.x;
+    city.y = cell.y;
+    renderCities();
+  }
+
+  drawMap();
+}
+
+function updateHover(evt) {
+  if (!editor.map || !hex || editor.panning) return;
+  const rect = refs.mapCanvas.getBoundingClientRect();
+  const cell = pxToCell(evt.clientX - rect.left, evt.clientY - rect.top);
+  const same =
+    (!cell && !editor.hover) ||
+    (cell && editor.hover && cell.x === editor.hover.x && cell.y === editor.hover.y);
+  if (same) return;
+  editor.hover = cell;
+  drawMap();
+}
+let metaTimer = null;
+function scheduleMeta() {
+  if (metaTimer) return;
+  metaTimer = setTimeout(() => {
+    metaTimer = null;
+    renderMapMeta();
+  }, 120);
+}
+
+function renderMapMeta() {
+  const map = editor.map;
+  if (!map) return;
+  if (!editor.nameDirty) refs.mapName.value = map.name;
+  if (refs.mapIdLabel) {
+    refs.mapIdLabel.textContent = `ID：${map.id}（不可修改）`;
+    refs.mapIdLabel.title = `地图 ID：${map.id}，创建后不可修改；地图名称可以修改。`;
+  }
+}
+
+function renderMapList() {
+  refs.mapList.innerHTML = '';
+  if (!snapshot) return;
+  for (const m of snapshot.maps) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `map-item${editor.map && editor.map.id === m.id ? ' active' : ''}`;
+    const name = document.createElement('span');
+    name.textContent = m.name;
+    const meta = document.createElement('small');
+    meta.textContent = `${m.id} · ${m.width}×${m.height}`;
+    btn.append(name, meta);
+    btn.addEventListener('click', () => loadMap(m.id));
+    refs.mapList.append(btn);
+  }
+}
+
+async function loadMap(id) {
+  const { map } = await api(`/maps/${encodeURIComponent(id)}`);
+  editor.map = map;
+  editor.nameDirty = false;
+  editor.cityPage = 0;
+  editor.cityFlash = null;
+  editor.layoutCopyMode = null;
+  editor.cityTemplate = null;
+  editor.panMoved = false;
+  editor.hover = null;
+  editor.viewReady = false;
+  if (!Array.isArray(editor.map.cities)) editor.map.cities = [];
+  editor.cityId = editor.map.cities.length ? editor.map.cities[0].id : null;
+  editor.tool = editor.map.cities.length ? 'city' : 'erase';
+  renderMapList();
+  renderMapMeta();
+  renderCities();
+  renderCityLevels();
+  fitCanvas();
+  refs.mapStatus.textContent = '';
+}
+
+async function saveMap() {
+  if (!editor.map) return;
+  // 保存前校验：每座城都必须有核心点
+  const list = editor.map.cities || [];
+  const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
+  if (missing.length) {
+    const names = missing.map((c) => `「${c.name || '未命名城池'}」`).join('、');
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = `不能保存：${names} 还没有设置核心点。选中该城后点「核心点」，在本城领地内点一格把它设为核心。`;
+    toast('有城池没有核心点，不能保存', 'error');
+    renderCities();
+    return;
+  }
+  const isolated = cityAdjacencyFailures();
+  if (isolated.length) {
+    const names = isolated.map((name) => `「${name}」`).join('、');
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = `不能保存：${names} 没有和其他城池接壤。每座城至少要有一个领地格与另一座城的领地相邻。`;
+    toast('有城池没有和其他城池接壤，不能保存', 'error');
+    renderCities();
+    return;
+  }
+  // 保存时按领地最外圈格子算出真实尺寸，四周空白不写进地图
+  const bounds = cropToContent();
+  if (!bounds) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent =
+      '不能保存：地图上还没有任何城池领地。先用「涂领地」给某座城涂出至少一格，再设核心点。';
+    toast('没有领地格子，无法计算地图尺寸', 'error');
+    return;
+  }
+  editor.map.name = refs.mapName.value.trim() || editor.map.name;
+  const { map } = await api(`/maps/${encodeURIComponent(editor.map.id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      name: editor.map.name,
+      width: editor.map.width,
+      height: editor.map.height,
+      grid: editor.map.grid,
+      cities: editor.map.cities || [],
+      levels: cityLevels(),
+    }),
+  });
+  editor.map = map;
+  editor.nameDirty = false;
+  editor.viewReady = false;
+  renderMapMeta();
+  renderCities();
+  renderCityLevels();
+  fitCanvas();
+  refs.mapStatus.className = 'status-line ok';
+  refs.mapStatus.textContent = `已保存 ${map.name}（${map.width}×${map.height}，领地外缘各留 ${bounds.padded} 排格子作为边缘）。`;
+  toast('地图已保存');
+  await refresh(true);
+}
+
+async function createMap() {
+  const name = window.prompt('新地图名称', `地图 ${(snapshot ? snapshot.maps.length : 0) + 1}`);
+  if (name === null) return;
+  // 编辑器是无限画布，这里只给一块初始格；最终尺寸由保存时的领地外缘决定
+  const data = await api('/maps', {
+    method: 'POST',
+    body: JSON.stringify({ name, width: 24, height: 16 }),
+  });
+  await refresh(true);
+  await loadMap(data.map.id);
+  refs.mapStatus.className = 'status-line ok';
+  refs.mapStatus.textContent = '新地图已创建，右键拖动可平移画布，先建城池、再涂领地、最后放核心点，记得保存。';
+  toast('已新建地图');
+}
+
+async function deleteMap() {
+  if (!editor.map) return;
+  if (!window.confirm(`删除地图「${editor.map.name}」？`)) return;
+  const data = await api(`/maps/${encodeURIComponent(editor.map.id)}`, { method: 'DELETE' });
+  editor.map = null;
+  applySnapshot(data);
+  if (data.maps[0]) {
+    await loadMap(data.maps[0].id);
+  } else {
+    fitCanvas();
+  }
+  toast('地图已删除');
+}
+
+/* ------------------------------------------------------------------ */
+/* 建筑配置（属于游戏规则，在规则表单「资源」页签内编辑）               */
+/* ------------------------------------------------------------------ */
+
+let buildingDraft = null;
+
+// 幕府技能固定为五种；勾选结果随规则保存，下发到「计谋」面板
+const RULE_BUILDING_SKILLS = [
+  { key: 'fire', name: '放火' },
+  { key: 'incite', name: '策反' },
+  { key: 'steal', name: '盗窃' },
+  { key: 'intel', name: '情报' },
+  { key: 'block', name: '阻断' },
+];
+
+function markBuildingsDirty() {
+  markRuleDirty();
+}
+
+function renderRuleBuildings(list) {
+  buildingDraft = (Array.isArray(list) ? list : []).map((b) => ({
+    ...b,
+    skills: Array.isArray(b.skills) ? [...b.skills] : [],
+  }));
+  if (!refs.ruleBuildingGrid) return;
+  refs.ruleBuildingGrid.innerHTML = '';
+
+
+  for (const b of buildingDraft) {
+    const card = document.createElement('div');
+    card.className = `building-card${b.enabled ? '' : ' off'}`;
+
+    // 头部：名称 + 内部 id + 开放开关
+    const head = document.createElement('div');
+    head.className = 'b-card-head';
+
+    const name = document.createElement('input');
+    name.className = 'b-name';
+    name.maxLength = 12;
+    name.value = b.name;
+    name.title = '建筑显示名，最多 12 字';
+    name.addEventListener('input', () => {
+      b.name = name.value;
+      markBuildingsDirty();
+    });
+
+    const idTag = document.createElement('span');
+    idTag.className = 'b-id';
+    idTag.textContent = b.id;
+
+    const openLabel = document.createElement('label');
+    openLabel.className = 'b-open';
+    const openChk = document.createElement('input');
+    openChk.type = 'checkbox';
+    openChk.checked = b.enabled;
+    openChk.addEventListener('change', () => {
+      b.enabled = openChk.checked;
+      card.classList.toggle('off', !b.enabled);
+      markBuildingsDirty();
+    });
+    openLabel.append(openChk, document.createTextNode('开放'));
+
+    head.append(name, idTag, openLabel);
+
+    const numRow = (labelText, key, unit, min, max, tip) => {
+      const row = document.createElement('div');
+      row.className = 'b-row';
+      const lab = document.createElement('label');
+      lab.textContent = labelText;
+      if (tip) lab.title = tip;
+
+      const tail = document.createElement('span');
+      tail.className = 'tail';
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = String(min);
+      input.max = String(max);
+      input.step = '1';
+      input.value = String(b[key]);
+      input.addEventListener('input', () => {
+        const n = Number(input.value);
+        if (Number.isFinite(n)) b[key] = n;
+        markBuildingsDirty();
+      });
+      const unitEl = document.createElement('span');
+      unitEl.className = 'unit';
+      unitEl.textContent = unit;
+      tail.append(input, unitEl);
+      row.append(lab, tail);
+      return row;
+    };
+
+    // 建造消耗：钱 / 粮 / 兵 / 荣誉 四项，0 表示该项不消耗
+    const COST_ROWS = [
+      ['costMoney', '钱'],
+      ['costFood', '粮'],
+      ['costTroops', '兵'],
+      ['costHonor', '荣誉'],
+    ];
+
+    const costRow = () => {
+      const block = document.createElement('div');
+      block.className = 'b-cost';
+      const lab = document.createElement('label');
+      lab.textContent = '建造消耗';
+      lab.title = '建这座建筑时要扣掉的资源，0 表示不消耗该项';
+
+      const grid = document.createElement('div');
+      grid.className = 'cost-grid';
+      for (const [key, label] of COST_ROWS) {
+        const cell = document.createElement('span');
+        cell.className = 'cost-cell';
+        const em = document.createElement('em');
+        em.textContent = label;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.max = '9999';
+        input.step = '1';
+        input.value = String(b[key] ?? 0);
+        input.title = `建造消耗：${label}`;
+        input.addEventListener('input', () => {
+          const n = Number(input.value);
+          if (Number.isFinite(n)) b[key] = n;
+          markBuildingsDirty();
+        });
+        cell.append(em, input);
+        grid.append(cell);
+      }
+      block.append(lab, grid);
+      return block;
+    };
+
+    // 每游戏日产出一行：产出类型（钱 / 粮 / 兵 / 计谋）+ 每游戏日数量
+    const produceRow = () => {
+      const row = document.createElement('div');
+      row.className = 'b-row';
+      const lab = document.createElement('label');
+      lab.textContent = '每游戏日产出';
+      lab.style.flex = '0 0 auto';
+
+      const tail = document.createElement('span');
+      tail.className = 'tail';
+      const sel = document.createElement('select');
+      sel.className = 'b-produce';
+      const kinds = (snapshot && snapshot.produceKinds) || [
+        { key: 'money', name: '钱' },
+        { key: 'food', name: '粮' },
+        { key: 'troops', name: '兵' },
+        { key: 'stratagem', name: '计谋' },
+        { key: 'none', name: '无产出' },
+      ];
+      for (const k of kinds) {
+        const opt = document.createElement('option');
+        opt.value = k.key;
+        opt.textContent = k.name;
+        if (k.key === b.produce) opt.selected = true;
+        sel.append(opt);
+      }
+      sel.addEventListener('change', () => {
+        b.produce = sel.value;
+        markBuildingsDirty();
+      });
+
+      const out = document.createElement('input');
+      out.type = 'number';
+      out.min = '0';
+      out.max = '999';
+      out.step = '1';
+      out.value = String(b.output);
+      out.addEventListener('input', () => {
+        const n = Number(out.value);
+        if (Number.isFinite(n)) b.output = n;
+        markBuildingsDirty();
+      });
+
+      tail.append(sel, out);
+      row.append(lab, tail);
+      return row;
+    };
+
+    // 幕府技能：随本套规则勾选；创建房间时随规则快照下发到「计谋」面板
+    const skillRow = () => {
+      const block = document.createElement('div');
+      block.className = 'b-skills';
+      const lab = document.createElement('label');
+      lab.textContent = '幕府技能（随本套规则启用）';
+      lab.title = '勾选后才会出现在对局的「计谋」面板；随规则保存，创建房间时写入快照；全部不勾选则没有可用计谋';
+      const grid = document.createElement('div');
+      grid.className = 'b-skill-grid';
+      const skillDefs = RULE_BUILDING_SKILLS;
+      if (!skillDefs.length) {
+        const empty = document.createElement('p');
+        empty.className = 'field-tip';
+        empty.textContent = '暂无可勾选的幕府技能。';
+        block.append(lab, empty);
+        return block;
+      }
+      const validKeys = new Set(skillDefs.map((skill) => skill.key));
+      if (Array.isArray(b.skills)) b.skills = b.skills.filter((key) => validKeys.has(key));
+      for (const skill of skillDefs) {
+        const option = document.createElement('label');
+        option.className = 'b-skill-option';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = skill.key;
+        input.checked = Array.isArray(b.skills) && b.skills.includes(skill.key);
+        input.addEventListener('change', () => {
+          if (!Array.isArray(b.skills)) b.skills = [];
+          if (input.checked) {
+            if (!b.skills.includes(skill.key)) b.skills.push(skill.key);
+          } else {
+            b.skills = b.skills.filter((key) => key !== skill.key);
+          }
+          markBuildingsDirty();
+        });
+        option.append(input, document.createTextNode(skill.name));
+        grid.append(option);
+      }
+      block.append(lab, grid);
+      return block;
+    };
+
+    card.append(
+      head,
+      costRow(),
+      numRow('建造耗时', 'buildSeconds', '秒', 0, 600),
+      numRow('取消折损', 'cancelLoss', '%', 0, 100, '取消建造时按这个百分比折损已投入的资源，返还剩余部分'),
+    );
+    if (b.id !== 'barracks') card.append(produceRow());
+    card.append(numRow('每方上限', 'maxCount', '座', 0, 20));
+    if (b.id === 'shogunate') card.append(skillRow());
+    if (b.id === 'barracks') {
+      card.append(numRow('粮耗减免', 'upkeepReduce', '%', 0, 100, '每座已建成兵营降低每日每兵粮耗的比例；多座兵营叠加，最高 100%'));
+    }
+
+    const note = document.createElement('input');
+    note.className = 'b-note';
+    note.maxLength = 60;
+    note.value = b.note;
+    note.title = '写给自己看的效果说明，不参与计算';
+    note.addEventListener('input', () => {
+      b.note = note.value;
+      markBuildingsDirty();
+    });
+    card.append(note);
+
+    refs.ruleBuildingGrid.append(card);
+  }
+}
+
+/** 读取规则表单中的建筑配置，随规则一起保存 */
+function readRuleBuildings() {
+  if (!buildingDraft) {
+    const fallback = (snapshot && (snapshot.buildingDefaults || snapshot.buildings)) || [];
+    return fallback.map((b) => ({ ...b, skills: Array.isArray(b.skills) ? [...b.skills] : [] }));
+  }
+  return buildingDraft.map((b) => ({ ...b, skills: Array.isArray(b.skills) ? [...b.skills] : [] }));
+}
+
+/* ------------------------------------------------------------------ */
+/* 状态同步                                                            */
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* 氪金管理                                                            */
+/* ------------------------------------------------------------------ */
+
+const ORDER_STATUS = { pending: '待确认', approved: '已通过', rejected: '已拒绝' };
+const ORDER_PAGE_SIZE = 10;
+let orderPage = 1;
+
+function orderTime(ms) {
+  const n = Number(ms) || 0;
+  if (!n) return '—';
+  return new Date(n).toLocaleString('zh-CN', { hour12: false });
+}
+
+function renderOrders(state) {
+  if (!refs.orderTable) return;
+  const data = (state && state.orders) || { stats: {}, list: [] };
+  const stats = data.stats || {};
+  const pending = Number(stats.pending) || 0;
+  if (refs.railOrders) refs.railOrders.hidden = pending === 0;
+  if (refs.railOrders) refs.railOrders.textContent = pending ? String(pending) : '';
+
+  if (refs.orderStats) {
+    refs.orderStats.innerHTML = '';
+    for (const [label, value] of [
+      ['待确认', pending],
+      ['已通过', Number(stats.approved) || 0],
+      ['已拒绝', Number(stats.rejected) || 0],
+      ['订单总数', Number(stats.total) || 0],
+    ]) {
+      const box = document.createElement('div');
+      box.className = 'stat';
+      const l = document.createElement('div');
+      l.className = 'label';
+      l.textContent = label;
+      const v = document.createElement('div');
+      v.className = 'value';
+      v.textContent = String(value);
+      box.append(l, v);
+      refs.orderStats.append(box);
+    }
+  }
+
+  const filter = refs.orderFilter ? refs.orderFilter.value : 'pending';
+  const list = Array.isArray(data.list) ? data.list : [];
+  const rows = filter ? list.filter((o) => o.status === filter) : list;
+
+  // 每页最多 10 条；订单增删导致总页数变化时把页码夹回有效范围
+  const pageCount = Math.max(1, Math.ceil(rows.length / ORDER_PAGE_SIZE));
+  if (orderPage > pageCount) orderPage = pageCount;
+  if (orderPage < 1) orderPage = 1;
+  const start = (orderPage - 1) * ORDER_PAGE_SIZE;
+  const pageRows = rows.slice(start, start + ORDER_PAGE_SIZE);
+
+  refs.orderTable.innerHTML = '';
+  if (rows.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'order-empty';
+    empty.textContent = filter === 'pending' ? '暂无待确认的氪金订单' : '暂无订单';
+    refs.orderTable.append(empty);
+  } else {
+    for (const order of pageRows) {
+      const row = document.createElement('div');
+      row.className = `order-row status-${order.status || 'pending'}`;
+
+      const main = document.createElement('div');
+      main.className = 'order-main';
+      const name = document.createElement('strong');
+      name.textContent = `${order.playerName || '未知玩家'} · ${order.playerId || order.uid}`;
+      const amount = document.createElement('span');
+      amount.className = 'order-amount';
+      amount.textContent = `购买 ${order.amount} 氪金`;
+      main.append(name, amount);
+
+      const meta = document.createElement('div');
+      meta.className = 'order-meta';
+      const st = document.createElement('span');
+      st.className = 'order-status';
+      st.textContent = ORDER_STATUS[order.status] || order.status;
+      meta.append(st);
+      const times = document.createElement('span');
+      times.textContent = `单号 ${order.id} · 提交 ${orderTime(order.createdAt)}${
+        order.decidedAt ? ` · 处理 ${orderTime(order.decidedAt)}` : ''
+      }`;
+      meta.append(times);
+
+      const actions = document.createElement('div');
+      actions.className = 'order-actions';
+      if (order.status === 'pending') {
+        const ok = document.createElement('button');
+        ok.className = 'btn primary small';
+        ok.type = 'button';
+        ok.textContent = '同意';
+        ok.addEventListener('click', () => decideOrder(order.id, 'approve', ok));
+        const no = document.createElement('button');
+        no.className = 'btn danger small';
+        no.type = 'button';
+        no.textContent = '拒绝';
+        no.addEventListener('click', () => decideOrder(order.id, 'reject', no));
+        actions.append(ok, no);
+      }
+
+      row.append(main, meta, actions);
+      refs.orderTable.append(row);
+    }
+  }
+  if (refs.orderPager) {
+    refs.orderPager.hidden = pageCount <= 1;
+    if (refs.orderPageLabel) refs.orderPageLabel.textContent = `第 ${orderPage} / ${pageCount} 页`;
+    if (refs.orderPrevBtn) refs.orderPrevBtn.disabled = orderPage <= 1;
+    if (refs.orderNextBtn) refs.orderNextBtn.disabled = orderPage >= pageCount;
+  }
+  if (refs.orderStatus) {
+    refs.orderStatus.textContent = `当前显示 ${pageRows.length} 条（第 ${orderPage} / ${pageCount} 页）${
+      filter ? `（${ORDER_STATUS[filter] || filter}）` : ''
+    }，共 ${list.length} 条记录，每页最多 ${ORDER_PAGE_SIZE} 条`;
+  }
+}
+
+async function decideOrder(id, action, btn) {
+  const label = action === 'approve' ? '同意该氪金订单并发放氪金？' : '拒绝该氪金订单？';
+  if (!window.confirm(label)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api(`/orders/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+    if (data.state) applySnapshot(data.state);
+    const order = data.order || {};
+    if (action === 'approve') {
+      toast(data.premium !== undefined ? `已通过，玩家当前氪金 ${data.premium}` : '已通过');
+    } else {
+      toast('已拒绝该订单');
+    }
+    if (order.status) renderOrders(snapshot);
+  } catch (err) {
+    toast(err.message, 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 商店管理                                                            */
+/* ------------------------------------------------------------------ */
+
+let shopFormInited = false;
+let shopFormDirty = false;
+// 购买类型选项：钱 / 粮 / 兵 / 氪金 / 荣誉（服务端 adminState().shopPayKinds 下发，兜底用这份）
+let shopPayKinds = [
+  { id: 'money', name: '钱' },
+  { id: 'food', name: '粮' },
+  { id: 'troops', name: '兵' },
+  { id: 'honor', name: '荣誉' },
+  { id: 'premium', name: '氪金' },
+];
+// 后台下拉希望按「钱、粮、兵、荣誉、氪金」这个顺序展示
+const SHOP_PAY_ORDER = ['money', 'food', 'troops', 'honor', 'premium'];
+
+function orderedShopPayKinds() {
+  const byId = new Map(shopPayKinds.map((k) => [k.id, k]));
+  const ordered = [];
+  for (const id of SHOP_PAY_ORDER) {
+    const item = byId.get(id);
+    if (item) ordered.push(item);
+  }
+  for (const item of shopPayKinds) {
+    if (!SHOP_PAY_ORDER.includes(item.id)) ordered.push(item);
+  }
+  return ordered;
+}
+
+function toLocalInput(ms) {
+  const n = Number(ms) || 0;
+  if (!n) return '';
+  const d = new Date(n);
+  const p = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(
+    d.getSeconds(),
+  )}`;
+}
+
+function fromLocalInput(value) {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return Number.isFinite(t) && t > 0 ? t : 0;
+}
+
+function renderShopProductInputs(products) {
+  if (!refs.shopAdminGrid) return;
+  refs.shopAdminGrid.innerHTML = '';
+  const kinds = orderedShopPayKinds();
+  for (const item of Array.isArray(products) ? products : []) {
+    const row = document.createElement('div');
+    row.className = 'shop-admin-row';
+    row.dataset.id = item.id;
+
+    const name = document.createElement('div');
+    name.className = 'shop-admin-name';
+    name.textContent = item.name || item.id;
+    row.append(name);
+
+    // 购买类型：下拉单选一种货币
+    const payField = document.createElement('label');
+    payField.className = 'shop-admin-field';
+    payField.textContent = '购买类型';
+    const paySelect = document.createElement('select');
+    paySelect.dataset.field = 'payKind';
+    paySelect.title = '这件商品用哪种货币结算';
+    for (const kind of kinds) {
+      const option = document.createElement('option');
+      option.value = kind.id;
+      option.textContent = kind.name;
+      if ((item.payKind || 'premium') === kind.id) option.selected = true;
+      paySelect.append(option);
+    }
+    payField.append(paySelect);
+    row.append(payField);
+
+    // 单位价格：买一份要花多少该货币
+    const priceField = document.createElement('label');
+    priceField.className = 'shop-admin-field';
+    priceField.textContent = '单位价格';
+    const priceInput = document.createElement('input');
+    priceInput.type = 'number';
+    priceInput.min = '1';
+    priceInput.max = '99999';
+    priceInput.step = '1';
+    priceInput.title = '买一份要花多少「购买类型」货币（例：单位价格 10、数量 100，就是 10 氪金换 100 钱）';
+    priceInput.value = String(Math.max(1, Number(item.price) || 1));
+    priceInput.dataset.field = 'price';
+    priceField.append(priceInput);
+    row.append(priceField);
+
+    // 单位数量：一份给多少资源
+    const amountField = document.createElement('label');
+    amountField.className = 'shop-admin-field';
+    amountField.textContent = '单位数量';
+    const amountInput = document.createElement('input');
+    amountInput.type = 'number';
+    amountInput.min = '1';
+    amountInput.max = '99999';
+    amountInput.step = '1';
+    amountInput.title = '一份商品给多少资源（例：单位价格 10、单位数量 100，就是 10 氪金换 100 钱）';
+    amountInput.value = String(Math.max(1, Number(item.amount) || 1));
+    amountInput.dataset.field = 'amount';
+    amountField.append(amountInput);
+    row.append(amountField);
+
+    const listed = document.createElement('label');
+    listed.className = 'check-line';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = item.enabled !== false;
+    check.dataset.field = 'enabled';
+    listed.append(check, document.createTextNode(' 上架'));
+    row.append(listed);
+
+    refs.shopAdminGrid.append(row);
+  }
+}
+
+function markShopDirty() {
+  shopFormDirty = true;
+  if (refs.shopStatus) refs.shopStatus.textContent = '有未保存的修改，点「保存商店配置」立即生效';
+}
+
+function fillShopForm(shopData) {
+  if (!shopData) return;
+  if (refs.shopOpen) refs.shopOpen.checked = !!shopData.open;
+  if (refs.shopAuto) refs.shopAuto.checked = !!shopData.auto;
+  if (refs.shopOpenAt) refs.shopOpenAt.value = toLocalInput(shopData.openAt);
+  if (refs.shopCloseAt) refs.shopCloseAt.value = toLocalInput(shopData.closeAt);
+  renderShopProductInputs(shopData.products);
+  shopFormInited = true;
+  shopFormDirty = false;
+  if (refs.shopStatus) {
+    const openText = shopData.open ? '营业中' : '已关闭';
+    const autoText = shopData.auto ? '，定时开关已启用' : '';
+    refs.shopStatus.textContent = `当前状态：${openText}${autoText}`;
+  }
+}
+
+function readShopForm() {
+  const products = [];
+  for (const row of refs.shopAdminGrid ? refs.shopAdminGrid.querySelectorAll('.shop-admin-row') : []) {
+    const id = row.dataset.id;
+    const paySelect = row.querySelector('[data-field="payKind"]');
+    const priceInput = row.querySelector('[data-field="price"]');
+    const amountInput = row.querySelector('[data-field="amount"]');
+    const enabled = row.querySelector('[data-field="enabled"]');
+    products.push({
+      id,
+      payKind: paySelect ? paySelect.value : 'premium',
+      price: Math.max(1, Math.round(Number(priceInput && priceInput.value) || 1)),
+      amount: Math.max(1, Math.round(Number(amountInput && amountInput.value) || 1)),
+      enabled: !!(enabled && enabled.checked),
+    });
+  }
+  return {
+    open: !!(refs.shopOpen && refs.shopOpen.checked),
+    auto: !!(refs.shopAuto && refs.shopAuto.checked),
+    openAt: fromLocalInput(refs.shopOpenAt ? refs.shopOpenAt.value : ''),
+    closeAt: fromLocalInput(refs.shopCloseAt ? refs.shopCloseAt.value : ''),
+    products,
+  };
+}
+
+async function saveShop() {
+  const query = configRoomQuery();
+  const data = await api(`/shop${query}`, { method: 'PUT', body: JSON.stringify({ shop: readShopForm() }) });
+  if (data.state) applySnapshot(data.state);
+  fillShopForm(data.shop);
+  toast('商店配置已保存，仅对当前房间立即生效');
+}
+
+function configRoomQuery() {
+  if (activeView === 'roomDetail' || RUNTIME_VIEWS.has(activeView)) {
+    if (!configRoomId && snapshot?.rooms) configRoomId = defaultConfigRoomId(snapshot.rooms);
+    if (configRoomId) return `?room=${encodeURIComponent(configRoomId)}`;
+  }
+  return '';
+}
+
+function defaultConfigRoomId(rooms) {
+  const list = Array.isArray(rooms) ? rooms : [];
+  const picked = list.find((room) => room.phase === 'playing')
+    || list.find((room) => room.phase && room.phase !== 'result')
+    || list[0];
+  return picked?.id || '';
+}
+
+function syncConfigRoomPicker(state) {
+  const picker = refs.configRoomPicker;
+  const select = refs.configRoomSelect;
+  if (!picker || !select) return;
+  const visible = RUNTIME_VIEWS.has(activeView);
+  picker.hidden = !visible;
+  if (!visible) return;
+
+  const rooms = Array.isArray(state.rooms) ? state.rooms : [];
+  if (!rooms.length) return;
+  if (!configRoomId || !rooms.some((room) => room.id === configRoomId)) {
+    configRoomId = defaultConfigRoomId(rooms);
+  }
+
+  select.innerHTML = '';
+  for (const room of rooms) {
+    const option = document.createElement('option');
+    option.value = room.id;
+    const phase = PHASE_LABEL[room.phase] || room.phase || '大厅';
+    option.textContent = `${room.name || room.id} · ${phase}`;
+    option.selected = room.id === configRoomId;
+    select.append(option);
+  }
+}
+
+function applySnapshot(state) {
+  const previousRoomId = configRoomId;
+  snapshot = state;
+  syncConfigRoomPicker(state);
+  if (state.roomConfig && state.roomConfig.id && state.roomConfig.id !== previousRoomId) {
+    // 切换配置房间时，强制用新房间的运行时配置重填表单，不能在旧房间的编辑态上叠加
+    shopFormInited = false;
+    shopFormDirty = false;
+  }
+  renderRoom(state);
+  renderRooms(state);
+  renderRoomDrafts(state);
+  renderRuleSets(state);
+  renderRoomPlayers(state);
+  renderMapList();
+  if (activeView === 'createRoom') {
+    renderCreateRoomSources(state, refs.createRoomRuleSelect?.value || '');
+    renderCreateRoomPreview(state);
+  }
+  setDirtyFlag(state.config.dirty);
+  if (!formInited) fillRulesForm(state);
+  if (state.orders) renderOrders(state);
+  if (state.shopPayKinds) shopPayKinds = state.shopPayKinds;
+  if (state.shop && !shopFormDirty) fillShopForm(state.shop);
+  if (state.analytics) {
+    // 统计分析独立成页，只统计当前打开的这个房间
+    if (activeView === 'roomAnalytics') {
+      pushAnalyticsSample(state);
+      renderAnalytics(state);
+    }
+  }
+  if (editor.map) renderMapMeta();
+}
+
+async function refresh(force = false) {
+  try {
+    const query = configRoomQuery();
+    const state = await api(`/state${query}`);
+    applySnapshot(state);
+    setLive(true, `已连接 · ${PHASE_LABEL[state.room.phase] || state.room.phase}`);
+    if (force && editor.map) {
+      const { map } = await api(`/maps/${encodeURIComponent(editor.map.id)}`);
+      editor.map = map;
+      if (!Array.isArray(editor.map.cities)) editor.map.cities = [];
+      if (!editor.map.cities.some((c) => c.id === editor.cityId) && editor.map.cities[0]) {
+        editor.cityId = editor.map.cities[0].id;
+      }
+      renderMapMeta();
+      renderCities();
+      renderCityLevels();
+      fitCanvas();
+    }
+  } catch (err) {
+    setLive(false, '后台接口不可用');
+    if (force) toast(err.message, 'error');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 视图切换                                                            */
+/* ------------------------------------------------------------------ */
+
+function switchView(view) {
+  activeView = view;
+  const railView = view === 'roomDetail' || view === 'roomAnalytics' || view === 'createRoom'
+    ? 'rooms'
+    : view === 'ruleEdit'
+      ? 'rules'
+      : view;
+  for (const btn of document.querySelectorAll('.rail-btn')) {
+    btn.classList.toggle('active', btn.dataset.view === railView);
+  }
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop']) {
+    el(`view-${v}`).hidden = v !== view;
+  }
+  if (view === 'rooms' && snapshot) renderRooms(snapshot);
+  if (view === 'roomDetail' && snapshot) renderRoom(snapshot);
+  if (view === 'roomAnalytics' && snapshot) {
+    if (snapshot.analytics) {
+      pushAnalyticsSample(snapshot);
+      renderAnalytics(snapshot);
+    }
+  }
+  if (view === 'createRoom' && snapshot) {
+    renderCreateRoomSources(snapshot, refs.createRoomRuleSelect?.value || '');
+    renderCreateRoomPreview(snapshot);
+  }
+  if (view === 'rules' && snapshot) renderRuleSets(snapshot);
+  if (view === 'maps') {
+    if (!editor.map && snapshot && snapshot.maps.length) loadMap(snapshot.maps[0].id);
+    else fitCanvas();
+  }
+  if (view === 'orders' && snapshot) renderOrders(snapshot);
+  if (view === 'shop' && snapshot && snapshot.shop && !shopFormInited) fillShopForm(snapshot.shop);
+  if (snapshot) syncConfigRoomPicker(snapshot);
+  // 运行时配置页必须带上「配置房间」重新拉一次，避免首屏用默认房间的数据
+  if (RUNTIME_VIEWS.has(view)) refresh(true);
+}
+
+/* ------------------------------------------------------------------ */
+/* 事件                                                                */
+/* ------------------------------------------------------------------ */
+
+for (const btn of document.querySelectorAll('.rail-btn')) {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+}
+
+// 房间数据页内的标签页：玩家 / 规则 / 地图
+for (const btn of document.querySelectorAll('.room-tab')) {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.roomTab;
+    for (const b of document.querySelectorAll('.room-tab')) b.classList.toggle('active', b === btn);
+    for (const panel of document.querySelectorAll('.room-tab-panel')) {
+      panel.hidden = panel.id !== `roomTab-${tab}`;
+    }
+  });
+}
+
+if (refs.configRoomSelect) {
+  refs.configRoomSelect.addEventListener('change', () => {
+    configRoomId = refs.configRoomSelect.value;
+    // 切换房间时清掉旧房间的编辑态，重新按新房间配置填充
+    shopFormInited = false;
+    shopFormDirty = false;
+    refresh(true).catch((err) => toast(err.message, 'error'));
+  });
+}
+
+el('refreshBtn').addEventListener('click', async () => {
+  await refresh(true);
+  toast('已刷新');
+});
+
+if (el('refreshAnalyticsBtn')) {
+  el('refreshAnalyticsBtn').addEventListener('click', async () => {
+    await refresh(true);
+    toast('统计已刷新');
+  });
+}
+
+// 房间数据 → 统计分析（统计当前打开的这个房间）
+if (el('roomAnalyticsBtn')) {
+  el('roomAnalyticsBtn').addEventListener('click', async () => {
+    switchView('roomAnalytics');
+    await refresh(true).catch((err) => toast(err.message, 'error'));
+  });
+}
+
+if (el('roomAnalyticsBackBtn')) {
+  el('roomAnalyticsBackBtn').addEventListener('click', () => switchView('roomDetail'));
+}
+
+el('dissolveBtn').addEventListener('click', () => resetRoom().catch((e) => toast(e.message, 'error')));
+
+if (el('refreshRoomsBtn')) {
+  el('refreshRoomsBtn').addEventListener('click', async () => {
+    await refresh(true);
+    toast('已刷新房间管理');
+  });
+}
+if (el('roomsDissolveBtn')) {
+  el('roomsDissolveBtn').addEventListener('click', () => resetRoom().catch((e) => toast(e.message, 'error')));
+}
+if (refs.roomBackBtn) {
+  refs.roomBackBtn.addEventListener('click', () => {
+    detailRoom = null;
+    switchView('rooms');
+  });
+}
+if (refs.createRoomBtn) {
+  refs.createRoomBtn.addEventListener('click', () => {
+    if (snapshot) openCreateRoom();
+    else refresh(true).then(() => openCreateRoom()).catch((e) => toast(e.message, 'error'));
+  });
+}
+if (refs.createRoomBackBtn) {
+  refs.createRoomBackBtn.addEventListener('click', () => switchView('rooms'));
+}
+if (refs.createRoomRuleSelect) {
+  refs.createRoomRuleSelect.addEventListener('change', () => {
+    createRoomDraftId = '';
+    if (snapshot) {
+      const rules = (Array.isArray(snapshot.ruleSets) ? snapshot.ruleSets : []).filter((item) => item.mapId);
+      syncCreateRoomCapacity(rules.find((rule) => rule.id === refs.createRoomRuleSelect.value));
+      renderCreateRoomPreview(snapshot);
+    }
+  });
+}
+if (refs.createRoomModeSelect) {
+  refs.createRoomModeSelect.addEventListener('change', () => {
+    if (snapshot) renderCreateRoomPreview(snapshot);
+  });
+}
+if (refs.ruleMapSelect) {
+  refs.ruleMapSelect.addEventListener('change', () => {
+    loadRuleCityLevels(refs.ruleMapSelect.value, ruleLevelDraft).catch((e) => {
+      if (refs.ruleCityLevelsStatus) refs.ruleCityLevelsStatus.textContent = `读取地图等级失败：${e.message}`;
+    });
+  });
+}
+if (refs.saveRuleSetBtn) {
+  refs.saveRuleSetBtn.addEventListener('click', () => saveRuleSet().catch((e) => toast(e.message, 'error')));
+}
+if (refs.cancelRuleSetBtn) {
+  refs.cancelRuleSetBtn.addEventListener('click', () => cancelEditRuleSet());
+}
+if (refs.createRuleSetBtn) {
+  refs.createRuleSetBtn.addEventListener('click', () => showRuleEdit(null));
+}
+if (refs.ruleBackBtn) {
+  refs.ruleBackBtn.addEventListener('click', () => cancelEditRuleSet());
+}
+if (refs.saveRoomDraftBtn) {
+  refs.saveRoomDraftBtn.addEventListener('click', () => saveRoomDraft().catch((e) => toast(e.message, 'error')));
+}
+if (refs.applyRoomConfigBtn) {
+  refs.applyRoomConfigBtn.addEventListener('click', () => applyRoomConfig().catch((e) => toast(e.message, 'error')));
+}
+if (refs.roomRuleUpdateBtn) {
+  refs.roomRuleUpdateBtn.addEventListener('click', () => updateRoomRule().catch((e) => toast(e.message, 'error')));
+}
+if (refs.deleteRoomBtn) {
+  refs.deleteRoomBtn.addEventListener('click', () => deleteRoom().catch((e) => toast(e.message, 'error')));
+}
+
+if (refs.refreshOrdersBtn) {
+  refs.refreshOrdersBtn.addEventListener('click', () => {
+    refresh(true).then(() => {
+      if (snapshot) renderOrders(snapshot);
+      toast('已刷新订单');
+    });
+  });
+}
+if (refs.orderFilter) {
+  refs.orderFilter.addEventListener('change', () => {
+    orderPage = 1;
+    if (snapshot) renderOrders(snapshot);
+  });
+}
+if (refs.orderPrevBtn) {
+  refs.orderPrevBtn.addEventListener('click', () => {
+    if (orderPage > 1) orderPage -= 1;
+    if (snapshot) renderOrders(snapshot);
+  });
+}
+if (refs.orderNextBtn) {
+  refs.orderNextBtn.addEventListener('click', () => {
+    orderPage += 1;
+    if (snapshot) renderOrders(snapshot);
+  });
+}
+
+if (refs.saveShopBtn) {
+  refs.saveShopBtn.addEventListener('click', () => saveShop().catch((e) => toast(e.message, 'error')));
+}
+for (const node of [refs.shopOpen, refs.shopAuto, refs.shopOpenAt, refs.shopCloseAt]) {
+  if (!node) continue;
+  node.addEventListener('input', markShopDirty);
+  node.addEventListener('change', markShopDirty);
+}
+if (refs.shopAdminGrid) {
+  refs.shopAdminGrid.addEventListener('input', markShopDirty);
+  refs.shopAdminGrid.addEventListener('change', markShopDirty);
+}
+
+/* 规则表单标签页：地图 / 资源 / 条件 */
+const ruleTabButtons = Array.from(document.querySelectorAll('.rule-tab'));
+const ruleTabPanes = Array.from(document.querySelectorAll('.rule-tab-pane'));
+
+function switchRuleTab(name) {
+  for (const btn of ruleTabButtons) {
+    const active = btn.dataset.ruleTab === name;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  for (const pane of ruleTabPanes) {
+    pane.hidden = pane.dataset.ruleTabPane !== name;
+  }
+  hideHelpTip();
+}
+
+for (const btn of ruleTabButtons) {
+  btn.addEventListener('click', () => switchRuleTab(btn.dataset.ruleTab));
+}
+
+refs.rulesForm.addEventListener('submit', (e) => e.preventDefault());
+
+/* 规则页标题旁的绿色问号：悬停 / 聚焦时显示当前模式的说明文字 */
+if (refs.ruleEditHelp) {
+  const showRuleEditHelp = () => {
+    const text = refs.ruleEditHint ? refs.ruleEditHint.textContent.trim() : '';
+    if (text) showHelpTip(refs.ruleEditHelp, text);
+  };
+  refs.ruleEditHelp.addEventListener('mouseenter', showRuleEditHelp);
+  refs.ruleEditHelp.addEventListener('focus', showRuleEditHelp);
+  refs.ruleEditHelp.addEventListener('mouseleave', hideHelpTip);
+  refs.ruleEditHelp.addEventListener('blur', hideHelpTip);
+}
+for (const id of [
+  'fCountdown',
+  'fMoney',
+  'fFood',
+  'fTroops',
+  'fHonor',
+  'fDay',
+  'fMinMoney',
+  'fMinFood',
+  'fTroopFood',
+  'fRecruitEnabled',
+  'fRecruitPayKind',
+  'fRecruitPrice',
+  'fRecruitAmount',
+  'fRecruitCooldown',
+  'fTransportCooldown',
+  'fBuildingLimit',
+  'fMaxBuilds',
+  'fMarchSeconds',
+  'fBattleSeconds',
+]) {
+  el(id).addEventListener('input', markRuleDirty);
+}
+
+const schemeConfigBox = refs.ruleSchemeFields;
+if (schemeConfigBox) {
+  schemeConfigBox.addEventListener('input', markRuleDirty);
+  schemeConfigBox.addEventListener('change', markRuleDirty);
+}
+if (refs.ruleBuildingGrid) {
+  refs.ruleBuildingGrid.addEventListener('input', markRuleDirty);
+  refs.ruleBuildingGrid.addEventListener('change', markRuleDirty);
+}
+el('newMapBtn').addEventListener('click', () => createMap().catch((e) => toast(e.message, 'error')));
+el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toast(e.message, 'error')));
+el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toast(e.message, 'error')));
+refs.mapName.addEventListener('input', () => {
+  if (editor.map) editor.nameDirty = true;
+});
+
+// 缩放：只影响查看比例，不动地图数据
+refs.zoomInBtn.addEventListener('click', () => zoomTo(editor.zoom * 1.2));
+refs.zoomOutBtn.addEventListener('click', () => zoomTo(editor.zoom / 1.2));
+refs.mapCanvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (!editor.map) return;
+    e.preventDefault();
+    const rect = refs.mapCanvas.getBoundingClientRect();
+    zoomTo(editor.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - rect.left, e.clientY - rect.top);
+  },
+  { passive: false },
+);
+
+refs.brushErase.addEventListener('click', () => {
+  editor.tool = 'erase';
+  renderCities();
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line warn';
+    refs.mapStatus.textContent = '空地笔：在网格上涂抹把格子变回空地（原有核心点会被清除）。';
+  }
+});
+refs.addCityBtn.addEventListener('click', () => addCity());
+if (refs.copyCityLayoutBtn) {
+  refs.copyCityLayoutBtn.addEventListener('click', () => beginCityLayoutCopy());
+}
+if (refs.addCityLevelBtn) refs.addCityLevelBtn.addEventListener('click', () => addCityLevel());
+if (refs.addRuleCityLevelBtn) {
+  refs.addRuleCityLevelBtn.addEventListener('click', () => addRuleCityLevel());
+}
+
+// 右键拖动平移画布（不触发系统菜单），左键落笔
+refs.mapCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+refs.mapCanvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) {
+    editor.panning = true;
+    editor.painting = false;
+    editor.panMoved = false;
+    editor.panFrom = { mx: e.clientX, my: e.clientY, vx: editor.view.x, vy: editor.view.y };
+    const cell = eventCell(e);
+    if (cell) editor.hover = cell;
+    try { refs.mapCanvas.setPointerCapture(e.pointerId); } catch {}
+    refs.mapCanvas.style.cursor = editor.layoutCopyMode === 'paste' ? 'crosshair' : 'grabbing';
+    drawMap();
+    return;
+  }
+  if (e.button !== 0) return;
+  if (editor.layoutCopyMode === 'pick') {
+    editor.painting = false;
+    const cell = eventCell(e);
+    if (cell) copyCityAt(cell);
+    return;
+  }
+  if (editor.layoutCopyMode === 'paste') return;
+  editor.painting = true;
+  try { refs.mapCanvas.setPointerCapture(e.pointerId); } catch {}
+  paintAt(e);
+});
+refs.mapCanvas.addEventListener('pointermove', (e) => {
+  if (editor.panning && editor.panFrom) {
+    const dx = e.clientX - editor.panFrom.mx;
+    const dy = e.clientY - editor.panFrom.my;
+    if (!editor.panMoved && Math.hypot(dx, dy) < 4) return;
+    editor.panMoved = true;
+    editor.view.x = editor.panFrom.vx - dx;
+    editor.view.y = editor.panFrom.vy - dy;
+    drawMap();
+    return;
+  }
+  updateHover(e);
+  if (editor.painting && !editor.layoutCopyMode) paintAt(e);
+});
+refs.mapCanvas.addEventListener('pointerleave', () => {
+  if (editor.panning) endPointer();
+  if (!editor.hover) return;
+  editor.hover = null;
+  drawMap();
+});
+function endPointer(e) {
+  if (editor.panning) {
+    const pasteNow = e
+      && e.type === 'pointerup'
+      && e.button === 2
+      && !editor.panMoved
+      && editor.layoutCopyMode === 'paste';
+    const cell = e ? eventCell(e) : editor.hover;
+    editor.panning = false;
+    editor.panFrom = null;
+    editor.panMoved = false;
+    if (pasteNow) {
+      if (cell) pasteCityAt(cell);
+    } else {
+      refs.mapCanvas.style.cursor = editor.layoutCopyMode === 'pick'
+        ? 'copy'
+        : (editor.layoutCopyMode === 'paste' ? 'crosshair' : '');
+      drawMap();
+    }
+  }
+  editor.painting = false;
+}
+refs.mapCanvas.addEventListener('pointerup', endPointer);
+refs.mapCanvas.addEventListener('pointercancel', endPointer);
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(fitCanvas, 150);
+});
+
+renderCities();
+decorateFixedMarks();
+/* 顶栏实际高度写入 CSS 变量：规则编辑页的标题栏靠它紧贴顶栏固定 */
+const adminTopbar = document.querySelector('.topbar');
+if (adminTopbar) {
+  const syncTopbarHeight = () => {
+    document.documentElement.style.setProperty('--admin-topbar-h', `${Math.round(adminTopbar.getBoundingClientRect().height)}px`);
+  };
+  syncTopbarHeight();
+  window.addEventListener('resize', syncTopbarHeight);
+}
+
+decorateFieldTips();
+new MutationObserver(() => decorateFieldTips()).observe(document.body, { childList: true, subtree: true });
+window.addEventListener('scroll', hideHelpTip, true);
+window.addEventListener('resize', hideHelpTip);
+refresh().then(() => {
+  if (snapshot && snapshot.maps.length) {
+    loadMap(snapshot.maps[0].id);
+  }
+});
+setInterval(() => refresh(false), 2000);

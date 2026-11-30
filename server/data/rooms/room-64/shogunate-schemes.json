@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "roomId": "room-64",
+  "roomName": "排主393994的房间",
+  "source": "scheme-management",
+  "generatedAt": "2026-11-30T04:19:54.054Z",
+  "shogunateSkills": [
+    {
+      "key": "fire",
+      "name": "放火"
+    },
+    {
+      "key": "incite",
+      "name": "策反"
+    },
+    {
+      "key": "steal",
+      "name": "盗窃"
+    },
+    {
+      "key": "intel",
+      "name": "情报"
+    },
+    {
+      "key": "block",
+      "name": "阻断"
+    },
+    {
+      "key": "publicity",
+      "name": "宣传"
+    }
+  ],
+  "schemes": [
+    {
+      "key": "fire",
+      "name": "放火",
+      "cost": {
+        "money": 40,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "successRate": 100
+    },
+    {
+      "key": "incite",
+      "name": "策反",
+      "cost": {
+        "money": 30,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "successRate": 100,
+      "amount": 2
+    },
+    {
+      "key": "steal",
+      "name": "盗窃",
+      "cost": {
+        "money": 30,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "successRate": 100,
+      "percent": 10,
+      "kinds": [
+        "money",
+        "food"
+      ]
+    },
+    {
+      "key": "intel",
+      "name": "情报",
+      "cost": {
+        "money": 10,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 1
+    },
+    {
+      "key": "block",
+      "name": "阻断",
+      "cost": {
+        "money": 20,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      }
+    },
+    {
+      "key": "publicity",
+      "name": "宣传",
+      "cost": {
+        "money": 0,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "honor": 5
+    }
+  ]
+}

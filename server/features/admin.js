@@ -1,0 +1,1394 @@
+import {
+  api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
+  rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
+} from '../runtime.js';
+import { presetError } from '../matchmakingTable.js';
+import { normalizeRankRules, normalizeRankRewardSchemes, setRankPromotion } from '../rankTable.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import {
+  DATA_DIR,
+  DB_FILE,
+  loadAccounts as dbLoadAccounts,
+  saveAccounts as dbSaveAccounts,
+  loadConfig as dbLoadConfig,
+  saveConfig as dbSaveConfig,
+  loadMaps as dbLoadMaps,
+  saveMaps as dbSaveMaps,
+  loadBuildings as dbLoadBuildings,
+  saveBuildings as dbSaveBuildings,
+  loadRechargeOrders,
+  createRechargeOrder,
+  decideRechargeOrder,
+  rechargeOrderStats,
+  loadShop,
+  saveShop,
+  loadHallMall,
+  saveHallMall,
+  loadRooms as dbLoadRooms,
+  saveRooms as dbSaveRooms,
+  loadRoomDrafts as dbLoadRoomDrafts,
+  saveRoomDrafts as dbSaveRoomDrafts,
+  loadRuleSets as dbLoadRuleSets,
+  saveRuleSets as dbSaveRuleSets,
+  loadRoundSnapshot,
+  saveRoundSnapshot,
+  clearRoundSnapshot,
+  getMatchSettings,
+  saveMatchSettings,
+  loadNpcs as dbLoadNpcs,
+  saveNpcs as dbSaveNpcs,
+  saveLords as dbSaveLords,
+  saveDrawRates as dbSaveDrawRates,
+  saveStarterGeneralId as dbSaveStarterGeneralId,
+  storageSummary,
+  verifyAdminLogin,
+  createAdmin,
+  changeAdminPassword,
+  deleteAdmin,
+  listAdmins,
+  adminAllowIp,
+  bindAdminAllowIp,
+  createAdminSession,
+  adminFromSession,
+  revokeAdminSession,
+} from '../db/index.js';
+import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
+import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
+import { defaultLordCatalog, lordPortraitChoices, normalizeLordCatalog } from '../lords.js';
+import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
+import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
+import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
+import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
+import {
+  isCommittedAttackerMarch,
+  isDefenderReliefMarch,
+  joinsOngoingAttack,
+  lateArrivalDisposition,
+  shouldRecallOnCityBreak,
+  autoReinforceUids,
+  canRelieveCity,
+  settleBattleTroops,
+  battleLossCounts,
+  multiSideLossCounts,
+  isCaptureReturnMarch,
+  sideTroopsAfterRemoval,
+  reinforceCityGarrison,
+  returnSpeedMode,
+  hopUsesInsideSpeed,
+} from '../battleArrival.js';
+import {
+  COST_KINDS,
+  DEFAULT_BUILDINGS,
+  DEFAULT_CONFIG,
+  DEFAULT_SHOP,
+  PRODUCE_KINDS,
+  RESOURCE_KINDS,
+  SHOP_PAY_KINDS,
+  SHOP_PRODUCT_KINDS,
+  SHOGUNATE_SKILLS,
+  TRADE_KINDS,
+  clampInt,
+  normalizeBuilding as normalizeBuildingParams,
+  normalizeConfig,
+  normalizeSchemeConfig,
+  normalizeShop,
+  DEFENSE_LEVEL_CAP,
+  rebelPriceLevelCost,
+  rebelPriceUpgradeCost,
+} from '../config-defaults.js';
+import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+
+function applyAdminConfig() {
+  const template = api.config;
+  template.applied = normalizeConfig(template.draft, template.applied);
+  template.draft = api.cloneConfig(template.applied);
+
+  api.saveConfig();
+  api.writeSchemeProfile();
+
+  // 模板只影响「以后创建的房间」；已有房间的规则/地图在创建时已固定，不重置、不回大厅
+  console.log(
+    `[后台] 保存房间模板（已有房间 ${rooms.size} 个不变） 座位=${template.applied.capacity} 倒计时=${template.applied.countdownSeconds} 单局=${template.applied.roundSeconds} 资源=${template.applied.startMoney}/${template.applied.startFood}/${template.applied.startTroops}/${template.applied.startHonor}`,
+  );
+}
+
+function adminAnalytics() {
+  const roundPlayers = api.roundPlayerList().sort((a, b) => (a.seat || 0) - (b.seat || 0));
+  const resourceTotals = { money: 0, food: 0, troops: 0, honor: 0 };
+  const dailyTotals = { money: 0, food: 0, troops: 0, stratagem: 0 };
+  const buildingCounts = new Map(
+    api.roomBuildings().map((b) => [b.id, { id: b.id, name: b.name, enabled: b.enabled, completed: 0, pending: 0 }]),
+  );
+
+  const players = roundPlayers.map((p) => {
+    const resources = { ...api.resourcesOf(p) };
+    const daily = p.dailyOutput || api.dailyProductionOf(p);
+    const city = api.playerCity(p);
+    const completed = api.buildingsOf(p);
+    const pending = api.pendingBuildingsOf(p);
+
+    for (const kind of RESOURCE_KINDS) {
+      resourceTotals[kind.key] += Number(resources[kind.key]) || 0;
+      dailyTotals[kind.key] += Number(daily[kind.key]) || 0;
+    }
+    dailyTotals.stratagem += Number(daily.stratagem) || 0;
+
+    for (const entry of completed) {
+      const id = api.buildingIdOf(entry);
+      if (buildingCounts.has(id)) buildingCounts.get(id).completed += 1;
+    }
+    for (const entry of pending) {
+      if (buildingCounts.has(entry.id)) buildingCounts.get(entry.id).pending += 1;
+    }
+
+    return {
+      name: p.name,
+      seat: p.seat,
+      color: p.color || '',
+      city: city ? { id: city.id, name: city.name, color: city.color || '' } : null,
+      resources,
+      daily: {
+        money: Number(daily.money) || 0,
+        food: Number(daily.food) || 0,
+        troops: Number(daily.troops) || 0,
+        stratagem: Number(daily.stratagem) || 0,
+      },
+      completed: completed.length,
+      pending: pending.length,
+      buildingCount: completed.length + pending.length,
+    };
+  });
+
+  const buildingList = [...buildingCounts.values()];
+  const totalCompleted = buildingList.reduce((sum, b) => sum + b.completed, 0);
+  const totalPending = buildingList.reduce((sum, b) => sum + b.pending, 0);
+
+  return {
+    generatedAt: Date.now(),
+    players,
+    resourceTotals,
+    dailyTotals,
+    buildings: buildingList,
+    totalCompleted,
+    totalPending,
+    roundPlayers: players.length,
+  };
+}
+
+function adminState(roomId = '') {
+  const room = rooms.get(String(roomId || '')) || rooms.values().next().value || null;
+
+  const build = () => {
+    // 固定配置取当前房间快照；模板草稿单独返回，用于「新建房间」模板编辑
+    const fixed = { ...api.cfg() };
+    const template = api.config;
+    const draft = { ...template.draft };
+    const dirty = Object.keys(template.applied).some((k) => template.applied[k] !== draft[k]);
+    const runtime = room
+      ? { scheme: room.runtime.scheme, shop: api.roomShop(room), buildings: api.roomBuildings(room) }
+      : { scheme: template.applied.scheme, shop: api.publicShop(), buildings: api.roomBuildings() };
+    const summary = room ? api.roomSummary(room) : null;
+    // 建筑管理里的「幕府技能」引用当前房间的计谋运行时配置
+    const runtimeScheme = runtime.scheme && typeof runtime.scheme === 'object' ? runtime.scheme : {};
+    const shogunateSkills = SHOGUNATE_SKILLS.filter((item) => runtimeScheme[item.key]).map((item) => ({
+      key: item.key,
+      name: item.name,
+      desc: item.desc || '',
+    }));
+
+    return {
+      config: {
+        applied: fixed,
+        draft,
+        dirty,
+        // 「重置为默认」用的基准值：默认值只读
+        defaults: { ...DEFAULT_CONFIG },
+        // 模板是「以后创建房间」的配置来源，已有房间不会被模板改动影响
+        template: {
+          applied: { ...api.config.applied },
+          draft,
+          dirty,
+        },
+      },
+      // 当前配置房间的只读固定配置和运行时可编辑配置
+      roomConfig: room
+        ? {
+            id: room.id,
+            name: room.name,
+            fixed,
+            sourceRule: {
+              id: room.ruleId || 'template',
+              name: room.ruleLabel || '当前规则模板',
+            },
+            map: room.fixedMap ? api.cloneConfig(room.fixedMap) : null,
+            mapId: room.fixedMap ? room.fixedMap.id : '',
+            cityLevels: room.cityLevels || [],
+            listed: room.listed !== false,
+            runtime: {
+              scheme: runtime.scheme,
+              shop: runtime.shop,
+              buildings: runtime.buildings,
+            },
+          }
+        : null,
+      runtime,
+      maps: api.maps.map((m) => ({
+        id: m.id,
+        name: m.name,
+        width: m.width,
+        height: m.height,
+        updatedAt: m.updatedAt,
+      })),
+      buildings: runtime.buildings.map((b) => ({ ...b })),
+      buildingDefaults: DEFAULT_BUILDINGS.map((b) => ({ ...b })),
+      resources: RESOURCE_KINDS,
+      produceKinds: PRODUCE_KINDS,
+      shogunateSkills,
+      room: summary,
+      // 房间列表：后台「房间管理」卡片、大厅选房都用它
+      rooms: [...rooms.values()].map((r) => inRoom(r, () => api.roomSummary(r))),
+      // 已保存到后台、尚未创建房间的新房间；客户端完全不可见
+      roomDrafts: roomDrafts.map((draft) => api.roomDraftRow(draft)),
+      matchSettings: getMatchSettings(),
+      // 已保存的游戏规则：创建新房间时选择规则 + 地图，不再复制已有房间
+      ruleSets: ruleSets.map((ruleSet) => api.ruleSetRow(ruleSet)),
+      // 统计分析：当前选中房间的对局账本汇总，随后台 2 秒轮询一起下发
+      analytics: room ? adminAnalytics() : null,
+      // 地图格子编码：城下标用双位十六进制（00-ff），空地 ".."
+      tileChars: { encoding: 'hex2', empty: api.EMPTY_CODE, maxCities: api.MAX_CITIES },
+      // 氪金订单：概览 + 最近 50 条（后台「氪金管理」每页 10 条翻页用）
+      orders: {
+        stats: rechargeOrderStats(),
+        list: loadRechargeOrders(50),
+      },
+      // 商店配置：后台「商店管理」编辑这一份，保存后写入所有房间
+      shop: api.shopForAdmin(),
+      shopKinds: SHOP_PRODUCT_KINDS,
+      shopPayKinds: SHOP_PAY_KINDS,
+    };
+  };
+
+  return room ? inRoom(room, build) : build();
+}
+
+function findMap(id) {
+  return api.maps.find((m) => m.id === String(id || ''));
+}
+
+function npcAdminPayload() {
+  return {
+    npcs: api.npcCatalog,
+    portraits: portraitChoices(),
+  };
+}
+
+function lordAdminPayload() {
+  return {
+    lords: api.lordCatalog,
+    portraits: lordPortraitChoices(),
+  };
+}
+
+function broadcastNpcRules() {
+  for (const room of rooms.values()) {
+    inRoom(room, () => {
+      if (state.phase !== 'playing' && state.phase !== 'result') return;
+      const portraits = new Map((api.npcCatalog || []).map((npc) => [npc.id, portraitOf(npc)]));
+      state.npcCards = (state.npcCards || []).map((card) => {
+        if (!card) return card;
+        const portrait = portraits.has(card.id) ? portraits.get(card.id) : card.portrait;
+        if (portrait === card.portrait) return card;
+        return { ...card, portrait };
+      });
+      if (state.phase === 'playing') api.broadcastNpcState();
+    });
+  }
+}
+
+function adminTokenFrom(req) {
+  const header = String(req.headers.authorization || '');
+  if (/^Bearer\s+/i.test(header)) return header.replace(/^Bearer\s+/i, '').trim();
+  const extra = req.headers['x-admin-token'];
+  return extra ? String(extra).trim() : '';
+}
+
+const ADMIN_LOGIN_MAX_FAILS = 3;
+
+const ADMIN_LOGIN_LOCK_MS = 60 * 60 * 1000;
+
+const adminLoginFails = new Map();
+
+function adminLoginBlock(ip) {
+  const row = adminLoginFails.get(ip);
+  if (!row || !row.lockedUntil) return '';
+  const now = Date.now();
+  if (row.lockedUntil <= now) {
+    adminLoginFails.delete(ip);
+    return '';
+  }
+  const minutes = Math.max(1, Math.ceil((row.lockedUntil - now) / 60000));
+  return `密码错误次数过多，该 IP 1 小时内禁止登录（约 ${minutes} 分钟后可再试）`;
+}
+
+function noteAdminLoginFail(ip) {
+  const now = Date.now();
+  const row = adminLoginFails.get(ip) || { count: 0, lockedUntil: 0 };
+  row.count += 1;
+  if (row.count > ADMIN_LOGIN_MAX_FAILS) {
+    row.lockedUntil = now + ADMIN_LOGIN_LOCK_MS;
+    console.log(`[后台] IP ${ip || '未知'} 密码错误超过 ${ADMIN_LOGIN_MAX_FAILS} 次，锁定 1 小时`);
+  }
+  adminLoginFails.set(ip, row);
+  return row;
+}
+
+function starterGeneralPayload() {
+  return {
+    id: api.starterGeneralId || '',
+    generals: GENERALS.map((row) => {
+      const pub = publicGeneral(row);
+      return { id: pub.id, name: pub.name, rarityLabel: pub.rarityLabel };
+    }),
+  };
+}
+
+async function handleAdminApi(req, res, url) {
+  const p = url.pathname.replace(/^\/api\/admin/, '') || '/';
+  const method = req.method || 'GET';
+
+  try {
+    if (method === 'POST' && p === '/login') {
+      const body = await readJsonBody(req, 8 * 1024);
+      const username = String(body.username || '').trim();
+      const password = String(body.password ?? '');
+      const ip = api.normalizeIp(req);
+      const builtinAdmin = username.toLowerCase() === 'admin';
+      if (builtinAdmin) {
+        const allowIp = adminAllowIp();
+        if (allowIp && allowIp !== ip) {
+          return sendJson(res, 403, { error: 'admin 账号只能从已绑定的 IP 登录', code: 'admin-ip' });
+        }
+      } else {
+        const blocked = adminLoginBlock(ip);
+        if (blocked) return sendJson(res, 429, { error: blocked });
+      }
+      const admin = verifyAdminLogin(username, password);
+      if (!admin) {
+        if (!builtinAdmin) {
+          const row = noteAdminLoginFail(ip);
+          if (row.lockedUntil > Date.now()) {
+            return sendJson(res, 429, { error: '密码错误次数过多，该 IP 1 小时内禁止登录' });
+          }
+        }
+        return sendJson(res, 401, { error: '账号或密码不正确' });
+      }
+      if (admin.username === 'admin') {
+        const allowIp = adminAllowIp();
+        if (allowIp && allowIp !== ip) {
+          return sendJson(res, 403, { error: 'admin 账号只能从已绑定的 IP 登录', code: 'admin-ip' });
+        }
+        if (!allowIp) {
+          bindAdminAllowIp(ip);
+          console.log(`[后台] admin 账号已绑定 IP ${ip}`);
+        }
+      } else {
+        adminLoginFails.delete(ip);
+      }
+      const token = createAdminSession(admin.username);
+      console.log(`[后台] ${admin.username} 登录`);
+      return sendJson(res, 200, { ok: true, token, username: admin.username });
+    }
+
+    const token = adminTokenFrom(req);
+    const session = token ? adminFromSession(token) : null;
+    if (!session) return sendJson(res, 401, { error: '请先登录管理后台' });
+    const adminUser = session.username;
+    if (adminUser === 'admin') {
+      const ip = api.normalizeIp(req);
+      const allowIp = adminAllowIp();
+      if (!allowIp) {
+        bindAdminAllowIp(ip);
+        console.log(`[后台] admin 账号已绑定 IP ${ip}`);
+      } else if (allowIp !== ip) {
+        return sendJson(res, 403, { error: 'admin 账号只能从已绑定的 IP 使用', code: 'admin-ip' });
+      }
+    }
+
+    if (method === 'GET' && p === '/me') {
+      return sendJson(res, 200, { ok: true, username: adminUser });
+    }
+
+    function normalizeRuleMatch(raw) {
+      const source = raw && typeof raw === 'object' ? raw : {};
+      const saved = source.rewards && typeof source.rewards === 'object' ? source.rewards : {};
+      const nonNegative = (value) => Math.max(0, Math.round(Number(value) || 0));
+      const seconds = (value) => {
+        const n = Math.round(Number(value));
+        if (!Number.isFinite(n)) return 30;
+        return Math.min(180, Math.max(5, n));
+      };
+      return {
+        matchDraftId: String(source.matchDraftId || ''),
+        rankedDraftId: String(source.rankedDraftId || ''),
+        matchLordSeconds: seconds(source.matchLordSeconds),
+        rankedLordSeconds: seconds(source.rankedLordSeconds),
+        rewards: {
+          arrive: Array.from({ length: 8 }, (_, index) => nonNegative(saved.arrive && saved.arrive[index])),
+          stars: Array.from({ length: 6 }, (_, tier) => {
+            const row = saved.stars && saved.stars[tier];
+            const caps = [3, 4, 5, 6, 6, 7];
+            return Array.from({ length: caps[tier] }, (_, star) => nonNegative(row && row[star]));
+          }),
+          wangPerStar: nonNegative(saved.wangPerStar),
+          huangPerStar: nonNegative(saved.huangPerStar),
+        },
+      };
+    }
+
+    function storeRuleMatch(raw) {
+      return normalizeRuleMatch(raw);
+    }
+
+    if (method === 'PUT' && p === '/queue-size') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const ranked = body && body.mode === 'ranked';
+      const count = Math.min(12, Math.max(1, Math.round(Number(body && body.count) || 12)));
+      const current = getMatchSettings();
+      const ruleId = ranked ? current.rankedRuleId : current.matchRuleId;
+      const summary = ruleId && typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(ruleId) : null;
+      if (summary && summary.levelOneCities < count) {
+        return sendJson(res, 400, { error: `这套规则只有 ${summary.levelOneCities} 座 1 级城，开房人数不能超过 ${summary.levelOneCities}` });
+      }
+      const next = {
+        ...current,
+        matchPlayerCount: ranked ? current.matchPlayerCount : count,
+        rankedPlayerCount: ranked ? count : current.rankedPlayerCount,
+      };
+      if (ranked && Array.isArray(body.ladder)) {
+        next.rankRules = normalizeRankRules({
+          tiers: body.ladder,
+          protectThrough: body.protectThrough,
+          victory: body.victory,
+        });
+        next.rankLadder = next.rankRules.tiers;
+        setRankPromotion(next.rankRules);
+      }
+      saveMatchSettings(next);
+      console.log(`[后台] ${ranked ? '排位' : '匹配'}开房人数改为 ${count}`);
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'PUT' && p === '/match-room-rules') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const check = (ruleId, label) => {
+        const id = String(ruleId || '');
+        if (!id) return `请选择${label}使用的游戏规则`;
+        const summary = typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(id) : null;
+        if (!summary) return `${label}的游戏规则不存在，或还没有选择地图`;
+        const current = getMatchSettings();
+        const need = label === '排位房间' ? current.rankedPlayerCount : current.matchPlayerCount;
+        if (summary.levelOneCities < need) {
+          return `${label}的地图只有 ${summary.levelOneCities} 座 1 级城，开房人数是 ${need}`;
+        }
+        return '';
+      };
+      const matchError = check(body && body.matchRuleId, '匹配房间');
+      if (matchError) return sendJson(res, 400, { error: matchError });
+      const rankedError = check(body && body.rankedRuleId, '排位房间');
+      if (rankedError) return sendJson(res, 400, { error: rankedError });
+      const current = getMatchSettings();
+      saveMatchSettings({
+        ...current,
+        matchRuleId: String(body.matchRuleId),
+        rankedRuleId: String(body.rankedRuleId),
+      });
+      console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId}，排位房间使用规则 ${body.rankedRuleId}`);
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'PUT' && p === '/match-settings') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const matchDraft = roomDrafts.find((item) => item.id === String((body && body.matchDraftId) || '')) || null;
+      const rankedDraft = roomDrafts.find((item) => item.id === String((body && body.rankedDraftId) || '')) || null;
+      const draftSummary = (draft) => {
+        if (!draft) return null;
+        const cities = draft.fixedMap && Array.isArray(draft.fixedMap.cities) ? draft.fixedMap.cities : [];
+        return {
+          mode: draft.mode,
+          capacity: Number(draft.fixed && draft.fixed.capacity) || 0,
+          levelOneCities: cities.filter((city) => Math.max(1, Math.min(10, Number(city && city.level) || 1)) === 1).length,
+        };
+      };
+      const matchError = presetError('match', draftSummary(matchDraft));
+      if (matchError) return sendJson(res, 400, { error: matchError });
+      const rankedError = presetError('ranked', draftSummary(rankedDraft));
+      if (rankedError) return sendJson(res, 400, { error: rankedError });
+      const saved = body && body.rewards && typeof body.rewards === 'object' ? body.rewards : {};
+      const nonNegative = (value) => Math.max(0, Math.round(Number(value) || 0));
+      saveMatchSettings({
+        matchDraftId: matchDraft.id,
+        rankedDraftId: rankedDraft.id,
+        matchLordSeconds: body && body.matchLordSeconds,
+        rankedLordSeconds: body && body.rankedLordSeconds,
+        rewards: {
+          arrive: Array.from({ length: 8 }, (_, index) => nonNegative(saved.arrive && saved.arrive[index])),
+          stars: Array.from({ length: 6 }, (_, tier) => {
+            const row = saved.stars && saved.stars[tier];
+            const caps = [3, 4, 5, 6, 6, 7];
+            return Array.from({ length: caps[tier] }, (_, star) => nonNegative(row && row[star]));
+          }),
+          wangPerStar: nonNegative(saved.wangPerStar),
+          huangPerStar: nonNegative(saved.huangPerStar),
+        },
+      });
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'PUT' && p === '/rank-rewards') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const current = getMatchSettings();
+      const saved = body && body.rewards && typeof body.rewards === 'object' ? body.rewards : {};
+      const pack = normalizeRankRewardSchemes(saved);
+      const active = pack.schemes.find((row) => row.id === pack.activeId);
+      saveMatchSettings({
+        ...current,
+        rewards: {
+          activeId: pack.activeId,
+          schemes: pack.schemes,
+          items: active ? active.items : [],
+        },
+      });
+      console.log('[后台] 已更新段位奖励');
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'POST' && p === '/logout') {
+      revokeAdminSession(token);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && p === '/password') {
+      const body = await readJsonBody(req, 8 * 1024);
+      const result = changeAdminPassword(adminUser, body.oldPassword, body.newPassword);
+      if (!result.ok) return sendJson(res, result.status || 400, { error: result.error });
+      console.log(`[后台] ${adminUser} 修改了密码`);
+      return sendJson(res, 200, { ok: true, relogin: true });
+    }
+
+    if (method === 'GET' && p === '/admins') {
+      return sendJson(res, 200, { admins: listAdmins(), me: adminUser });
+    }
+
+    if (method === 'POST' && p === '/admins') {
+      const body = await readJsonBody(req, 8 * 1024);
+      const result = createAdmin(body.username, body.password);
+      if (!result.ok) return sendJson(res, result.status || 400, { error: result.error });
+      console.log(`[后台] ${adminUser} 添加管理员 ${result.username}`);
+      return sendJson(res, 200, { ok: true, admins: listAdmins(), me: adminUser });
+    }
+
+    if (method === 'DELETE' && p.startsWith('/admins/')) {
+      const name = decodeURIComponent(p.slice('/admins/'.length)).trim().toLowerCase();
+      if (name === adminUser) return sendJson(res, 400, { error: '不能删除当前登录的管理员' });
+      const result = deleteAdmin(name);
+      if (!result.ok) return sendJson(res, result.status || 400, { error: result.error });
+      console.log(`[后台] ${adminUser} 删除管理员 ${name}`);
+      return sendJson(res, 200, { ok: true, admins: listAdmins(), me: adminUser });
+    }
+
+    if (method === 'GET' && p === '/state') return sendJson(res, 200, adminState(url.searchParams.get('room') || ''));
+
+    if (method === 'PUT' && p === '/config') {
+      const body = await readJsonBody(req);
+      api.config.draft = normalizeConfig(body, api.config.draft);
+      api.saveConfig();
+      api.writeSchemeProfile();
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'POST' && p === '/config/apply') {
+      applyAdminConfig();
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'POST' && p === '/config/reset') {
+      api.config.draft = api.cloneConfig(api.config.applied);
+      api.saveConfig();
+      api.writeSchemeProfile();
+      return sendJson(res, 200, adminState());
+    }
+
+    // ---- 房间级运行时配置（计谋 / 建筑）；商店是全服一份，不走这里 ----
+    const runtimeRoom = () => {
+      const id = url.searchParams.get('room') || '';
+      return rooms.get(id) || rooms.values().next().value || null;
+    };
+
+    if (method === 'GET' && p === '/runtime') {
+      const target = runtimeRoom();
+      if (!target) return sendJson(res, 404, { error: '没有房间' });
+      return sendJson(res, 200, adminState(target.id));
+    }
+
+    if (method === 'PUT' && p === '/runtime/scheme') {
+      if (!url.searchParams.get('room')) return sendJson(res, 400, { error: '缺少 room 参数，未明确要保存的房间' });
+      const target = runtimeRoom();
+      if (!target) return sendJson(res, 404, { error: '没有房间' });
+      const body = await readJsonBody(req);
+      target.runtime.scheme = api.lockSchemeCooldowns(
+        normalizeSchemeConfig(body.scheme ?? body, target.runtime.scheme, target.fixed.daySeconds),
+        target.runtime.scheme,
+      );
+      api.saveRoomsConfig();
+      api.writeRoomSchemeProfile(target);
+      inRoom(target, () => broadcast({ t: 'scheme-config', scheme: api.publicConfig().scheme }));
+      console.log(`[后台] ${target.name} 计谋配置已更新（房间级运行时）`);
+      return sendJson(res, 200, adminState(target.id));
+    }
+
+    if (method === 'POST' && p === '/runtime/scheme/reset') {
+      const target = runtimeRoom();
+      if (!target) return sendJson(res, 404, { error: '没有房间' });
+      target.runtime.scheme = api.lockSchemeCooldowns(
+        normalizeSchemeConfig(api.config.applied.scheme, target.runtime.scheme, api.config.applied.daySeconds),
+        target.runtime.scheme,
+      );
+      api.saveRoomsConfig();
+      api.writeRoomSchemeProfile(target);
+      inRoom(target, () => broadcast({ t: 'scheme-config', scheme: api.publicConfig().scheme }));
+      return sendJson(res, 200, adminState(target.id));
+    }
+
+    // ---- 已保存的游戏规则：编辑一套就另存一份，创建新房间时选用 ----
+    if (method === 'POST' && p === '/rule-sets') {
+      const body = await readJsonBody(req, 128 * 1024);
+      const name = String(body.name ?? '').trim().slice(0, 12);
+      if (!name) return sendJson(res, 400, { error: '请填写规则名称' });
+      if (ruleSets.some((item) => item.name === name)) return sendJson(res, 409, { error: '已有同名规则配置' });
+      const fixed = normalizeConfig(body.config || body, api.config.applied);
+      const mapId = String(body.mapId || '');
+      const map = api.maps.find((item) => item.id === mapId) || null;
+      if (!map) return sendJson(res, 400, { error: '请选择这套规则使用的游戏地图' });
+      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, api.normalizeCityLevels(map.levels), fixed.startTroops);
+      const ruleSet = {
+        id: `rule-set-${gate.nextRuleSetSeq++}`,
+        name,
+        createdAt: Date.now(),
+        fixed,
+        mapId: map.id,
+        cityLevels,
+        buildings: api.normalizeRuleBuildings(body.buildings),
+        match: storeRuleMatch(body.match),
+      };
+      ruleSets.push(ruleSet);
+      api.saveRuleSetsConfig();
+      console.log(`[后台] 已保存游戏规则「${ruleSet.name}」（${ruleSet.id}）`);
+      return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
+    }
+
+    const ruleSetMatch = p.match(/^\/rule-sets\/([^/]+)$/);
+    if (ruleSetMatch && method === 'PUT') {
+      const ruleSet = ruleSets.find((item) => item.id === decodeURIComponent(ruleSetMatch[1]));
+      if (!ruleSet) return sendJson(res, 404, { error: '规则配置不存在' });
+      const body = await readJsonBody(req, 128 * 1024);
+      const name = String(body.name ?? '').trim().slice(0, 12);
+      if (!name) return sendJson(res, 400, { error: '请填写规则名称' });
+      if (ruleSets.some((item) => item.id !== ruleSet.id && item.name === name)) {
+        return sendJson(res, 409, { error: '已有同名规则配置' });
+      }
+      const fixed = normalizeConfig(body.config || body, api.config.applied);
+      const mapId = String(body.mapId || '');
+      const map = api.maps.find((item) => item.id === mapId) || null;
+      if (!map) return sendJson(res, 400, { error: '请选择这套规则使用的游戏地图' });
+      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, api.normalizeCityLevels(map.levels), fixed.startTroops);
+      ruleSet.name = name;
+      ruleSet.fixed = fixed;
+      ruleSet.mapId = map.id;
+      ruleSet.cityLevels = cityLevels;
+      if (body.buildings !== undefined) ruleSet.buildings = api.normalizeRuleBuildings(body.buildings);
+      if (body.match !== undefined) {
+        const nextMatch = storeRuleMatch(body.match);
+        if ((body.match == null || body.match.rewards == null) && ruleSet.match && ruleSet.match.rewards) {
+          nextMatch.rewards = ruleSet.match.rewards;
+        }
+        ruleSet.match = nextMatch;
+      }
+      api.saveRuleSetsConfig();
+      console.log(`[后台] 已更新游戏规则「${ruleSet.name}」（${ruleSet.id}）`);
+      return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
+    }
+
+    if (ruleSetMatch && method === 'DELETE') {
+      const removed = api.removeRuleSet(decodeURIComponent(ruleSetMatch[1]));
+      if (!removed) return sendJson(res, 404, { error: '规则配置不存在' });
+      console.log(`[后台] 已删除游戏规则「${removed.name}」（${removed.id}）`);
+      return sendJson(res, 200, adminState());
+    }
+
+    // ---- 已保存的新房间（只在后台可见，发布后才创建房间）----
+    if (method === 'POST' && p === '/room-drafts') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const name = String(body.name ?? '').trim().slice(0, 12);
+      if (!name) return sendJson(res, 400, { error: '请填写房间名称' });
+      if (roomDrafts.some((d) => d.name === name)) return sendJson(res, 409, { error: '已有同名已保存房间' });
+      if ([...rooms.values()].some((r) => r.name === name)) {
+        return sendJson(res, 409, { error: '已有同名房间，换一个房间名称' });
+      }
+      const built = api.roomCreationConfig(body.rule);
+      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+      const draft = {
+        id: `room-draft-${gate.nextRoomDraftSeq++}`,
+        name,
+        createdAt: Date.now(),
+        ruleId: built.ruleId,
+        ruleLabel: built.ruleLabel,
+        mapId: built.mapId,
+        mapLabel: built.mapLabel,
+        mode: api.normalizeRoomMode(body.mode),
+        cityLevels: built.cityLevels,
+        sourceLabel: `${built.ruleLabel} + ${built.mapLabel}`,
+        publishedRoomId: '',
+        ...api.roomDraftConfig({ ...built.config, cityLevels: built.cityLevels }),
+      };
+      roomDrafts.push(draft);
+      api.saveRoomDraftsConfig();
+      console.log(`[后台] 已保存新房间「${draft.name}」（${draft.id}，${draft.sourceLabel}），未创建房间`);
+      return sendJson(res, 200, { ...adminState(), draftId: draft.id });
+    }
+
+    const draftMatch = p.match(/^\/room-drafts\/([^/]+)$/);
+    if (draftMatch && method === 'PUT') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const draft = roomDrafts.find((d) => d.id === decodeURIComponent(draftMatch[1]));
+      if (!draft) return sendJson(res, 404, { error: '已保存的新房间不存在' });
+      const name = String(body.name ?? '').trim().slice(0, 12);
+      if (!name) return sendJson(res, 400, { error: '请填写房间名称' });
+      const linked = draft.publishedRoomId ? rooms.get(draft.publishedRoomId) || null : null;
+      if (roomDrafts.some((d) => d.id !== draft.id && d.name === name)) {
+        return sendJson(res, 409, { error: '已有同名已保存房间' });
+      }
+      if ([...rooms.values()].some((r) => r.id !== (linked && linked.id) && r.name === name)) {
+        return sendJson(res, 409, { error: '已有同名房间，换一个房间名称' });
+      }
+      const built = api.roomCreationConfig(body.rule);
+      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+      draft.name = name;
+      draft.ruleId = built.ruleId;
+      draft.ruleLabel = built.ruleLabel;
+      draft.mapId = built.mapId;
+      draft.mapLabel = built.mapLabel;
+      draft.mode = api.normalizeRoomMode(body.mode);
+      draft.cityLevels = built.cityLevels;
+      draft.sourceLabel = `${built.ruleLabel} + ${built.mapLabel}`;
+      Object.assign(draft, api.roomDraftConfig({ ...built.config, cityLevels: built.cityLevels }));
+      api.saveRoomDraftsConfig();
+      console.log(`[后台] 已修改新房间「${draft.name}」（${draft.id}，${draft.sourceLabel}）`);
+      return sendJson(res, 200, { ...adminState(), draftId: draft.id });
+    }
+
+    const draftActionMatch = p.match(/^\/room-drafts\/([^/]+)\/(publish|unpublish)$/);
+    if (draftActionMatch) {
+      const draft = roomDrafts.find((d) => d.id === decodeURIComponent(draftActionMatch[1]));
+      if (!draft) return sendJson(res, 404, { error: '已保存的新房间不存在' });
+      const action = draftActionMatch[2];
+      let room = draft.publishedRoomId ? rooms.get(draft.publishedRoomId) || null : null;
+
+      if (action === 'publish') {
+        if ([...rooms.values()].some((r) => r.name === draft.name && (!room || r.id !== room.id))) {
+          return sendJson(res, 409, { error: '已有同名房间，先修改保存的新房间名称' });
+        }
+      }
+
+      if (action === 'unpublish') {
+        if (!room) return sendJson(res, 400, { error: '该新房间还没有发布' });
+        room.listed = false;
+        api.saveRoomsConfig();
+        console.log(`[后台] 已下架房间「${room.name}」（${room.id}），客户端大厅不再展示`);
+        return sendJson(res, 200, adminState(room.id));
+      }
+
+      if (room) {
+        if (room.listed !== false) return sendJson(res, 409, { error: '该新房间已发布，请先下架' });
+        if (room.state.players.size > 0 || room.state.phase !== 'lobby') {
+          return sendJson(res, 409, { error: '房间还有玩家或正在对局，暂时不能重新发布' });
+        }
+        const config = api.roomDraftConfig(draft);
+        if (!config.fixedMap) return sendJson(res, 400, { error: '请选择地图' });
+        room.name = draft.name;
+        room.fixed = config.fixed;
+        room.fixedMap = config.fixedMap;
+        room.cityLevels = config.cityLevels;
+        room.runtime = config.runtime;
+        room.ruleId = draft.ruleId || 'template';
+        room.ruleLabel = draft.ruleLabel || '当前规则模板';
+        room.mode = api.normalizeRoomMode(draft.mode);
+        room.listed = true;
+        api.saveRoomsConfig();
+        api.writeRoomSchemeProfile(room);
+        console.log(`[后台] 已重新发布房间「${room.name}」（${room.id}）`);
+        return sendJson(res, 200, adminState(room.id));
+      }
+
+      const config = api.roomDraftConfig(draft);
+      if (!config.fixedMap) return sendJson(res, 400, { error: '请选择地图' });
+      room = api.addRoom(draft.name, {
+        ...config,
+        ruleId: draft.ruleId || 'template',
+        ruleLabel: draft.ruleLabel || '当前规则模板',
+        mode: draft.mode,
+        listed: true,
+      });
+      draft.publishedRoomId = room.id;
+      api.saveRoomDraftsConfig();
+      api.saveRoomsConfig();
+      api.writeRoomSchemeProfile(room);
+      console.log(`[后台] 已发布新房间「${room.name}」（${room.id}）`);
+      return sendJson(res, 200, adminState(room.id));
+    }
+
+    if (draftMatch && method === 'DELETE') {
+      const draft = roomDrafts.find((d) => d.id === decodeURIComponent(draftMatch[1]));
+      if (!draft) return sendJson(res, 404, { error: '已保存的新房间不存在' });
+      const linked = draft.publishedRoomId ? rooms.get(draft.publishedRoomId) || null : null;
+      if (linked) {
+        api.removeRoomById(linked.id);
+        api.saveRoomsConfig();
+      }
+      api.removeRoomDraft(draft.id);
+      console.log(`[后台] 已删除新房间「${draft.name}」（${draft.id}${linked ? `，同时删除房间 ${linked.id}` : ''}）`);
+      return sendJson(res, 200, adminState());
+    }
+
+    // ---- 多房间 ----
+    if (method === 'GET' && p === '/rooms') return sendJson(res, 200, adminState().rooms);
+
+    if (method === 'POST' && p === '/rooms') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const name = String(body.name ?? '').trim().slice(0, 12);
+      if (!name) return sendJson(res, 400, { error: '请填写房间名称' });
+      let draft = null;
+      let publishedRoom = null;
+      if (body.draftId) {
+        draft = roomDrafts.find((d) => d.id === String(body.draftId)) || null;
+        if (!draft) return sendJson(res, 400, { error: '已保存的新房间不存在' });
+        publishedRoom = draft.publishedRoomId ? rooms.get(draft.publishedRoomId) || null : null;
+      }
+      if ([...rooms.values()].some((r) => r.name === name && (!publishedRoom || r.id !== publishedRoom.id))) {
+        return sendJson(res, 409, { error: '已有同名房间，换一个名字' });
+      }
+      let built = null;
+      if (draft) {
+        const config = api.roomDraftConfig(draft);
+        if (!config.fixedMap) return sendJson(res, 400, { error: '该新房间引用的规则还没有选择地图' });
+        built = {
+          ruleId: draft.ruleId || 'template',
+          ruleLabel: draft.ruleLabel || '已保存规则',
+          mapId: config.fixedMap.id,
+          mapLabel: `地图「${config.fixedMap.name}」`,
+          cityLevels: config.cityLevels,
+          mode: api.normalizeRoomMode(draft.mode),
+          config,
+        };
+      } else {
+        built = api.roomCreationConfig(body.rule);
+        if (built) built.mode = api.normalizeRoomMode(body.mode);
+      }
+      if (!built || !built.config) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+
+      // 座位是「创建房间」时的参数，不再属于游戏规则；上限受所选地图 1 级城数量约束
+      const capacity = Math.max(1, Math.min(12, Math.round(Number(body.capacity) || 6)));
+      const playerLimit = api.roomCreationPlayerLimit(built);
+      if (capacity > playerLimit.limit) {
+        return sendJson(res, 400, {
+          error: `所选规则的地图只有 ${playerLimit.cityLimit} 座 1 级城可分配，房间座位最多 ${playerLimit.limit} 人`,
+        });
+      }
+      built.config.fixed.capacity = capacity;
+
+      // 已保存的新房间已经发布过：重新发布只更新配置并恢复上架，不重复创建房间
+      if (publishedRoom) {
+        if (publishedRoom.listed !== false) {
+          return sendJson(res, 409, { error: '该新房间已发布，请先下架再重新发布' });
+        }
+        if (publishedRoom.state.players.size > 0 || publishedRoom.state.phase !== 'lobby') {
+          return sendJson(res, 409, { error: '房间还有玩家或正在对局，暂时不能重新发布' });
+        }
+        publishedRoom.name = name;
+        publishedRoom.fixed = api.cloneConfig(built.config.fixed);
+        publishedRoom.fixedMap = api.cloneConfig(built.config.fixedMap);
+        publishedRoom.cityLevels = api.cloneConfig(built.cityLevels);
+        publishedRoom.runtime = api.cloneConfig(built.config.runtime);
+        publishedRoom.ruleId = built.ruleId || 'template';
+        publishedRoom.ruleLabel = built.ruleLabel || '当前规则模板';
+        publishedRoom.mode = api.normalizeRoomMode(built.mode);
+        publishedRoom.listed = true;
+        api.saveRoomsConfig();
+        api.writeRoomSchemeProfile(publishedRoom);
+        console.log(`[后台] 重新发布新房间 ${publishedRoom.name}（${publishedRoom.id}），${built.ruleLabel} + ${built.mapLabel}`);
+        return sendJson(res, 200, adminState(publishedRoom.id));
+      }
+
+      const room = api.addRoom(name, {
+        ...built.config,
+        cityLevels: built.cityLevels,
+        ruleId: built.ruleId,
+        ruleLabel: built.ruleLabel,
+        mode: built.mode,
+        listed: true,
+      });
+      if (draft) {
+        draft.publishedRoomId = room.id;
+        api.saveRoomDraftsConfig();
+      }
+      api.saveRoomsConfig();
+      api.writeRoomSchemeProfile(room);
+      console.log(`[后台] 创建房间 ${room.name}（${room.id}），${built.ruleLabel} + ${built.mapLabel}，共 ${rooms.size} 个`);
+      return sendJson(res, 200, adminState(room.id));
+    }
+
+    const roomMatch = p.match(/^\/rooms\/([^/]+)(\/settings|\/reset|\/dissolve|\/kick|\/rule)?$/);
+    if (roomMatch) {
+      const target = rooms.get(decodeURIComponent(roomMatch[1]));
+      if (!target) return sendJson(res, 404, { error: '房间不存在' });
+      const action = roomMatch[2] || '';
+
+      if (action === '/settings' && method === 'POST') {
+        const body = await readJsonBody(req, 64 * 1024);
+        const name = String(body.name ?? body.roomName ?? '').trim().slice(0, 12);
+        if (!name) return sendJson(res, 400, { error: '房间名称不能为空' });
+        if ([...rooms.values()].some((r) => r !== target && r.name === name)) {
+          return sendJson(res, 409, { error: '已有同名房间，换一个名字' });
+        }
+        target.name = name;
+        api.saveRoomsConfig();
+        return sendJson(res, 200, adminState(target.id));
+      }
+
+      if (action === '/reset' && method === 'POST') {
+        inRoom(target, () => api.resetRoom('管理员'));
+        return sendJson(res, 200, adminState(target.id));
+      }
+
+      if (action === '/dissolve' && method === 'POST') {
+        inRoom(target, () => api.dissolveRoom('管理员'));
+        return sendJson(res, 200, adminState(target.id));
+      }
+
+      if (action === '/rule' && method === 'POST') {
+        const body = await readJsonBody(req, 64 * 1024);
+        const ruleId = String(body.ruleId ?? body.rule ?? '').trim();
+        if (!ruleId) return sendJson(res, 400, { error: '请选择要更新到房间的游戏规则' });
+        // 空闲校验：对局中 / 倒计时中 / 结算中都不允许更新，必须等本局结束、房间回到大厅空闲状态
+        if (target.state.phase !== 'lobby') {
+          const busyLabel = target.state.phase === 'countdown'
+            ? '正在开局倒计时'
+            : target.state.phase === 'result'
+              ? '对局结算中'
+              : '对局进行中';
+          return sendJson(res, 409, { error: `房间${busyLabel}，需等待本局结束、房间回到空闲大厅后才能更新规则` });
+        }
+        const built = api.roomCreationConfig(ruleId);
+        if (!built || !built.config) {
+          return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+        }
+        target.pendingRule = {
+          ruleId: built.ruleId,
+          ruleLabel: built.ruleLabel,
+          mapId: built.mapId,
+          mapLabel: built.mapLabel,
+          fixed: api.cloneConfig(built.config.fixed),
+          fixedMap: api.cloneConfig(built.config.fixedMap),
+          cityLevels: api.cloneConfig(built.cityLevels),
+          // 计谋 / 建筑参数也随新规则在下一局生效
+          runtime: {
+            scheme: api.cloneConfig(built.config.runtime.scheme),
+            buildings: api.cloneConfig(built.config.runtime.buildings),
+          },
+          createdAt: Date.now(),
+        };
+        api.saveRoomsConfig();
+        console.log(`[后台] 房间 ${target.name} 已排程更新规则：${built.ruleLabel} + ${built.mapLabel}，下一局开局生效`);
+        return sendJson(res, 200, adminState(target.id));
+      }
+
+      if (action === '/kick' && method === 'POST') {
+        const body = await readJsonBody(req, 64 * 1024);
+        const key = String(body.uid ?? body.id ?? '').trim();
+        if (!key) return sendJson(res, 400, { error: '缺少要踢出的玩家标识' });
+        return inRoom(target, () => {
+          const who = api.allPlayers().find((x) => x.uid === key || x.id === key);
+          if (!who) return sendJson(res, 404, { error: '该玩家不在房间里（可能已离线）' });
+          try {
+            send(who.ws, { t: 'toast', text: '你已被管理员移出房间' });
+            who.ws.close(4003, 'kicked');
+          } catch {
+            /* ignore */
+          }
+          state.players.delete(who.uid);
+          if (sessions.get(who.uid)?.ws === who.ws) sessions.delete(who.uid);
+          api.promoteOverflow();
+          broadcast({ t: 'sys', text: `${who.name} 被管理员移出房间` }, who.uid);
+          api.broadcastLobby();
+          if (state.phase === 'countdown' && !api.seatedPlayers().every((x) => x.ready)) {
+            api.cancelCountdown('有玩家被移出，倒计时取消');
+          }
+          if (state.phase === 'playing' && state.players.size === 0) api.backToLobby();
+          console.log(`[后台] 踢出 ${target.name} 的玩家 ${who.name}（${who.id}），在线 ${state.players.size}`);
+          return sendJson(res, 200, { ok: true, uid: who.uid, state: adminState(target.id) });
+        });
+      }
+
+      if (!action && method === 'DELETE') {
+        api.removeRoomById(target.id);
+        api.saveRoomsConfig();
+        console.log(`[后台] 删除房间 ${target.name}（${target.id}），剩 ${rooms.size} 个`);
+        return sendJson(res, 200, adminState());
+      }
+
+      if (!action && method === 'GET') {
+        return sendJson(res, 200, { room: inRoom(target, () => api.roomSummary(target)) });
+      }
+    }
+
+    // 兼容旧接口：不带房间参数时作用在第一个房间
+    if (method === 'POST' && p === '/room/dissolve') {
+      const first = rooms.values().next().value;
+      if (!first) return sendJson(res, 404, { error: '没有房间' });
+      inRoom(first, () => api.dissolveRoom('管理员'));
+      return sendJson(res, 200, adminState(first.id));
+    }
+
+    if (method === 'POST' && p === '/room/settings') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const first = rooms.values().next().value;
+      if (!first) return sendJson(res, 404, { error: '没有房间' });
+      const name = String(body.name ?? body.roomName ?? '').trim().slice(0, 12);
+      if (name) {
+        first.name = name;
+        api.saveRoomsConfig();
+      }
+      return sendJson(res, 200, adminState(first.id));
+    }
+
+    if (method === 'POST' && p === '/room/kick') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const first = rooms.values().next().value;
+      if (!first) return sendJson(res, 404, { error: '没有房间' });
+      return inRoom(first, () => {
+        const key = String(body.uid ?? body.id ?? '').trim();
+        const who = api.allPlayers().find((x) => x.uid === key || x.id === key);
+        if (!who) return sendJson(res, 404, { error: '该玩家不在房间里（可能已离线）' });
+        try {
+          send(who.ws, { t: 'toast', text: '你已被管理员移出房间' });
+          who.ws.close(4003, 'kicked');
+        } catch {
+          /* ignore */
+        }
+        state.players.delete(who.uid);
+        api.promoteOverflow();
+        api.broadcastLobby();
+        return sendJson(res, 200, { ok: true, state: adminState(first.id) });
+      });
+    }
+
+    if (method === 'GET' && p === '/orders') {
+      const status = url.searchParams.get('status') || '';
+      return sendJson(res, 200, {
+        stats: rechargeOrderStats(),
+        orders: loadRechargeOrders(200, status),
+      });
+    }
+
+    if (method === 'GET' && p === '/achievements') {
+      return sendJson(res, 200, {
+        achievements: api.achievementCatalog(),
+        conditions: [
+          { id: 'troops', label: '拥有兵' },
+          { id: 'capture', label: '攻下城市' },
+          { id: 'cities', label: '拥有城市' },
+          { id: 'vassals', label: '附庸势力' },
+        ],
+        rewards: [{ id: 'honor', label: '荣誉点' }],
+      });
+    }
+
+    if (method === 'PUT' && p === '/achievements') {
+      const body = await readJsonBody(req);
+      const result = api.replaceAchievements(body.achievements || body);
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'GET' && p === '/hall-mall') {
+      return sendJson(res, 200, { goods: loadHallMall() });
+    }
+
+    if (method === 'PUT' && p === '/hall-mall') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const goods = saveHallMall(body && body.goods);
+      console.log(`[后台] 商城商品已保存，共 ${goods.length} 件`);
+      return sendJson(res, 200, { goods });
+    }
+
+    if (method === 'GET' && p === '/shop') {
+      return sendJson(res, 200, {
+        shop: api.shopForAdmin(),
+        kinds: SHOP_PRODUCT_KINDS,
+        payKinds: SHOP_PAY_KINDS,
+        state: adminState(),
+      });
+    }
+
+    if (method === 'PUT' && p === '/shop') {
+      const body = await readJsonBody(req);
+      const next = api.applyShopConfig(body.shop ?? body);
+      console.log(`[后台] 商店配置已更新（全部房间）：${next.open ? '开启' : '关闭'}，${next.products.filter((x) => x.enabled).length} 项上架`);
+      return sendJson(res, 200, { shop: next, state: adminState() });
+    }
+
+    const orderMatch = p.match(/^\/orders\/([^/]+)\/(approve|reject)$/);
+    if (orderMatch && method === 'POST') {
+      const id = decodeURIComponent(orderMatch[1]);
+      const result =
+        orderMatch[2] === 'approve' ? api.approveRechargeOrder(id, '管理员') : api.rejectRechargeOrder(id, '管理员');
+      if (result.error && result.status === 404) return sendJson(res, 404, { error: result.error });
+      return sendJson(res, 200, { ...result, state: adminState() });
+    }
+
+    if (method === 'GET' && p === '/buildings') {
+      const target = runtimeRoom();
+      return sendJson(res, 200, {
+        buildings: adminState(target ? target.id : '').buildings,
+        defaults: DEFAULT_BUILDINGS.map((b) => ({ ...b })),
+      });
+    }
+
+    if (method === 'PUT' && p === '/buildings') {
+      if (!url.searchParams.get('room')) return sendJson(res, 400, { error: '缺少 room 参数，未明确要保存的房间' });
+      const target = runtimeRoom();
+      if (!target) return sendJson(res, 404, { error: '没有房间' });
+      const body = await readJsonBody(req);
+      const list = Array.isArray(body.buildings) ? body.buildings : [];
+      target.runtime.buildings = target.runtime.buildings.map((b) => {
+        const incoming = list.find((x) => x && x.id === b.id);
+        return incoming ? api.normalizeBuilding(incoming, b) : b;
+      });
+      api.saveRoomsConfig();
+      inRoom(target, () => broadcast({ t: 'buildings', buildings: api.publicBuildings() }));
+      console.log(`[后台] ${target.name} 建筑配置已更新（房间级运行时）`);
+      return sendJson(res, 200, adminState(target.id));
+    }
+
+    if (method === 'POST' && p === '/buildings/reset') {
+      const target = runtimeRoom();
+      if (!target) return sendJson(res, 404, { error: '没有房间' });
+      target.runtime.buildings = DEFAULT_BUILDINGS.map((b) => api.normalizeBuilding({}, b));
+      api.saveRoomsConfig();
+      inRoom(target, () => broadcast({ t: 'buildings', buildings: api.publicBuildings() }));
+      return sendJson(res, 200, adminState(target.id));
+    }
+
+    if (method === 'GET' && p === '/maps') return sendJson(res, 200, { maps: adminState().maps });
+
+    if (method === 'POST' && p === '/maps') {
+      const body = await readJsonBody(req);
+      const width = clampInt(body.width, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, 24);
+      const height = clampInt(body.height, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, 16);
+      const id = `map-${Date.now().toString(36)}${api.nextMapSeq++}`;
+      const map = api.makeMap(id, body.name, width, height);
+      api.maps.push(map);
+      dbSaveMaps(api.maps);
+      console.log(`[后台] 新建地图 ${map.name} ${map.width}x${map.height}`);
+      return sendJson(res, 200, { maps: adminState().maps, map });
+    }
+
+    const mapMatch = p.match(/^\/maps\/([^/]+)$/);
+    if (mapMatch) {
+      const map = findMap(decodeURIComponent(mapMatch[1]));
+      if (!map) return sendJson(res, 404, { error: '地图不存在' });
+
+      if (method === 'GET') {
+        return sendJson(res, 200, { map });
+      }
+
+      if (method === 'PUT') {
+        const body = await readJsonBody(req);
+        const width = clampInt(body.width, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.width);
+        const height = clampInt(body.height, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.height);
+        const grid = api.normalizeGrid(body.grid, width, height);
+        const rawCities = body.cities === undefined ? map.cities : body.cities;
+        const normalized = api.normalizeCities(rawCities, width, height, grid);
+
+        // 保存前校验：每座城都必须有核心点（核心是否在本城领地，归一化时已校验）。
+        // 跨海世界地图允许海洋隔断：不再强制每城与他城领地接壤，隔海国家可独立成块。
+        const missing = normalized.cities.filter((c) => c.x === null || c.y === null);
+        if (missing.length) {
+          return sendJson(res, 400, {
+            error: `${missing.map((c) => `「${c.name}」`).join('、')} 还没有设置核心点，不能保存`,
+          });
+        }
+
+        map.name = api.sanitizeMapName(body.name, map.name);
+        map.width = width;
+        map.height = height;
+        map.grid = normalized.grid;
+        map.terrain = api.normalizeTerrainGrid(
+          body.terrain === undefined ? map.terrain : body.terrain,
+          width,
+          height,
+        );
+        map.wildTerrain = api.normalizeWildTerrain(
+          body.wildTerrain === undefined ? map.wildTerrain : body.wildTerrain,
+        );
+        map.decor = normalizeDecorGrid(
+          body.decor === undefined ? map.decor : body.decor,
+          width,
+          height,
+        );
+        map.levelMarkers = ensureLevelMarkers(
+          body.levelMarkers === undefined ? map.levelMarkers : body.levelMarkers,
+          normalized.cities,
+        );
+        const allowedLevels = createdLevelNumbers(map.levelMarkers);
+        const allowedSet = new Set(allowedLevels);
+        for (const city of normalized.cities) {
+          const level = clampInt(city.level, 1, 10, allowedLevels[0]);
+          city.level = allowedSet.has(level) ? level : allowedLevels[0];
+        }
+        map.cities = normalized.cities;
+        map.levels = allowedLevels.map((level) => ({ level }));
+        map.updatedAt = Date.now();
+        dbSaveMaps(api.maps);
+        api.pushMapToRooms(map);
+        return sendJson(res, 200, { map, maps: adminState().maps });
+      }
+
+      if (method === 'DELETE') {
+        if (api.maps.length <= 1) return sendJson(res, 400, { error: '至少保留一张地图' });
+        api.maps = api.maps.filter((m) => m.id !== map.id);
+        dbSaveMaps(api.maps);
+        api.broadcastLobby();
+        return sendJson(res, 200, adminState());
+      }
+    }
+
+    if (method === 'GET' && p === '/npcs') {
+      return sendJson(res, 200, npcAdminPayload());
+    }
+
+    if (method === 'PUT' && p === '/npcs') {
+      const body = await readJsonBody(req, 256 * 1024);
+      const parsed = normalizeNpcCatalog(body.npcs ?? body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      if (!parsed.list.length) return sendJson(res, 400, { error: '至少保留 1 个 NPC' });
+      api.npcCatalog = parsed.list;
+      dbSaveNpcs(packNpcStore(api.npcCatalog, api.npcRules));
+      broadcastNpcRules();
+      console.log(`[后台] NPC 目录已保存，共 ${api.npcCatalog.length} 个`);
+      return sendJson(res, 200, npcAdminPayload());
+    }
+
+    if (method === 'POST' && p === '/npcs/reset') {
+      api.npcCatalog = defaultNpcCatalog();
+      dbSaveNpcs(packNpcStore(api.npcCatalog, api.npcRules));
+      broadcastNpcRules();
+      console.log(`[后台] NPC 目录已恢复为默认 ${defaultNpcCatalog().length} 人`);
+      return sendJson(res, 200, npcAdminPayload());
+    }
+
+    if (method === 'GET' && p === '/lords') {
+      return sendJson(res, 200, lordAdminPayload());
+    }
+
+    if (method === 'PUT' && p === '/lords') {
+      const body = await readJsonBody(req, 256 * 1024);
+      const parsed = normalizeLordCatalog(body.lords ?? body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      if (!parsed.list.length) return sendJson(res, 400, { error: '至少保留 1 名主公' });
+      api.lordCatalog = parsed.list;
+      dbSaveLords(api.lordCatalog);
+      console.log(`[后台] 主公名单已保存，共 ${api.lordCatalog.length} 名`);
+      return sendJson(res, 200, lordAdminPayload());
+    }
+
+    if (method === 'POST' && p === '/lords/reset') {
+      api.lordCatalog = defaultLordCatalog();
+      dbSaveLords(api.lordCatalog);
+      console.log(`[后台] 主公名单已恢复为默认 ${api.lordCatalog.length} 名`);
+      return sendJson(res, 200, lordAdminPayload());
+    }
+
+    if (method === 'GET' && p === '/draw-rates') {
+      return sendJson(res, 200, { rates: api.drawRates });
+    }
+
+    if (method === 'PUT' && p === '/draw-rates') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const parsed = normalizeDrawRates(body.rates ?? body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      api.drawRates = parsed.rates;
+      dbSaveDrawRates(api.drawRates);
+      console.log('[后台] 抽卡概率已保存');
+      return sendJson(res, 200, { rates: api.drawRates });
+    }
+
+    if (method === 'POST' && p === '/draw-rates/reset') {
+      api.drawRates = defaultDrawRates();
+      dbSaveDrawRates(api.drawRates);
+      console.log('[后台] 抽卡概率已恢复默认');
+      return sendJson(res, 200, { rates: api.drawRates });
+    }
+
+    if (method === 'GET' && p === '/starter-general') {
+      return sendJson(res, 200, starterGeneralPayload());
+    }
+
+    if (method === 'PUT' && p === '/starter-general') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const id = String((body && body.id) || '');
+      if (!generalById(id)) return sendJson(res, 400, { error: '请从主公名单里选择赠送的主公' });
+      api.starterGeneralId = id;
+      dbSaveStarterGeneralId(id);
+      const general = generalById(id);
+      console.log(`[后台] 新用户赠送主公已设为${general.name}`);
+      return sendJson(res, 200, starterGeneralPayload());
+    }
+
+    return sendJson(res, 404, { error: '未知接口' });
+  } catch (err) {
+    const code = err.message === 'too-large' ? 413 : 400;
+    return sendJson(res, code, { error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '请求处理失败' });
+  }
+}
+
+/* BEGIN API */
+Object.assign(api, {
+  applyAdminConfig,
+  adminAnalytics,
+  adminState,
+  findMap,
+  npcAdminPayload,
+  broadcastNpcRules,
+  adminTokenFrom,
+  adminLoginBlock,
+  noteAdminLoginFail,
+  handleAdminApi,
+  handleHttp,
+});
+/* END API */
+
+export const wsHandlers = {};
+export const httpClaims = [{ method: '*', pathname: '/api/admin', prefix: true }];
+export function handleHttp(req, res, url) {
+  if (!url.pathname.startsWith('/api/admin')) return false;
+  handleAdminApi(req, res, url);
+  return true;
+}

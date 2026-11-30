@@ -1,0 +1,1 @@
+gender-set kinship-propose kinship-reject kinship-accept npc-draw npc-abandon npc-acquire npc-marry npc-divorce npc-breed npc-captive-execute npc-captive-notify npc-captive-marry npc-captive-station npc-captive-recall npc-captive-breed npc-station npc-city-dismiss npc-recall npc-ransom-offer npc-captive-notice-close npc-ransom-reply npc-release npc-child-abandon npc-child-raise

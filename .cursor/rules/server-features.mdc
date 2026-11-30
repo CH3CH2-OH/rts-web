@@ -1,0 +1,26 @@
+---
+description: 服务端新功能必须独立成模块，不能再写进 index.js
+alwaysApply: true
+---
+
+# 服务端功能解耦
+
+新功能写在 `server/features/` 的独立模块里。`server/index.js` 只负责启动和登记，不再承接玩法。
+
+`index.js` 里允许留的顶层函数只有 `parseArgs`、`serveStatic`、`boot`、`healthPayload`、`start`。允许改的登记只有三处：`mergeWsHandlers` 的模块列表、`mergeHttpClaims` 的声明列表、`createServer` 里按账号、房间、后台、`/api/health`、静态文件这个顺序调用 `handleHttp`。
+
+新模块放在 `server/features/<功能>.js`，导出：
+
+- `wsHandlers`：`msg.t` 到 `(p, msg)` 的映射。没有消息时导出 `{}`。
+- `httpClaims`：`{ method, pathname, prefix? }` 列表。没有 HTTP 时导出 `[]`。
+- `handleHttp(req, res, url)`：处理自己的路径并返回 `true`，其余返回 `false`。
+
+模块之间不互相 import。要用别的模块的函数，在本文件 `/* BEGIN API */` 与 `/* END API */` 之间 `Object.assign(api, { ... })`，调用处写 `api.函数名()`。房间上下文继续用 `server/runtime.js` 的 `state`，不要把 `state.xxx` 改成参数。
+
+纯计算留在已有的 `server/*.js`（如 `production.js`、`hegemony.js`）。功能模块可以 import 这些纯模块、`runtime.js`、`registry.js`、`db` 和 `config-defaults.js`。
+
+举例：
+
+- 「加一个计谋消息」→ 改 `server/features/schemes.js` 的 `wsHandlers`，并在 `index.js` 的 `mergeWsHandlers` 里保留 `schemes`。不要在 `index.js` 加 `switch` 或 `function`。
+- 「加一个后台接口」→ 改 `server/features/admin.js`。`/api/admin` 这个前缀只由后台模块认领。
+- 「加一块全新功能」→ 新建 `server/features/<功能>.js`，在 `index.js` 登记该模块的 `wsHandlers`、`httpClaims`、`handleHttp`。

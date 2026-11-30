@@ -1,0 +1,1912 @@
+/** 游戏大厅里的主公、观星和信物背包。 */
+
+import { net } from '../net.js';
+import { lobby, me } from './state.js';
+import { dismissHallPopups, syncChatZone } from './chat.js';
+import { showGameToast } from './modals.js';
+import { mountLordFigure, setLordSceneShader } from './lordShader.js';
+
+const PAGE_TITLES = {
+  shopPage: '商城',
+  stargazePage: '观星',
+  generalPage: '主公',
+  bagPage: '背包',
+  settingsPage: '设置',
+  rankedPage: '排位',
+  matchPage: '匹配组队',
+};
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function setHallHint(text) {
+  const hint = el('roomPickerHint');
+  if (hint) hint.textContent = text || '';
+  const homeHint = el('hallHomeHint');
+  if (homeHint) {
+    homeHint.textContent = text || '';
+    homeHint.hidden = !text;
+  }
+}
+
+export function setHallHomeStage(on) {
+  const stage = el('hallHomeStage');
+  if (stage) stage.hidden = !on;
+  const card = document.querySelector('#lobby .lobby-card');
+  if (card) card.classList.toggle('is-hall-home', !!on);
+}
+
+const PAGES = Object.keys(PAGE_TITLES);
+const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage']);
+
+function setHallProfileHidden(hidden) {
+  const profile = el('lobbyHeadProfile');
+  if (!profile) return;
+  const inRoom = el('lobbyBody') && !el('lobbyBody').hidden;
+  profile.hidden = hidden || !!inRoom;
+}
+
+const HIDE_PROFILE_TITLES = new Set(['房间', '排位', '排位组队', '匹配组队', '选择主公']);
+
+export function setHallPageTitle(title) {
+  const bar = el('hallPageBar');
+  const heading = el('hallPageTitle');
+  const back = el('hallPageBackWrap');
+  if (heading) heading.textContent = title || '';
+  if (bar) bar.hidden = !title;
+  if (back) back.hidden = !title;
+  if (!title || HIDE_PROFILE_TITLES.has(title)) setHallProfileHidden(!!title && HIDE_PROFILE_TITLES.has(title));
+}
+
+export function showHallHome() {
+  dismissHallPopups();
+  for (const id of PAGES) {
+    const page = el(id);
+    if (page) page.hidden = true;
+  }
+  paintLordScene(null);
+  const rankedTaskBtn = el('rankedTaskBtn');
+  if (rankedTaskBtn) rankedTaskBtn.hidden = true;
+  rankedTaskBtn?.classList.remove('is-on');
+  const rankedTasks = el('rankedTaskPanel');
+  if (rankedTasks) {
+    rankedTasks.hidden = true;
+    rankedTasks.classList.remove('is-entering');
+  }
+  const menu = el('hallMenu');
+  if (menu) menu.hidden = true;
+  const bar = el('hallBar');
+  if (bar) bar.hidden = true;
+  setHallHomeStage(true);
+  setLordOwnTabsVisible(false);
+  setHallPageTitle('');
+  setHallProfileHidden(false);
+  const hint = el('roomPickerHint');
+  if (hint) hint.hidden = false;
+  syncChatZone();
+}
+
+export function openPage(id) {
+  dismissHallPopups();
+  setHallHomeStage(false);
+  const menu = el('hallMenu');
+  if (menu) menu.hidden = true;
+  const bar = el('hallBar');
+  if (bar) bar.hidden = true;
+  setHallPageTitle(PAGE_TITLES[id] || '');
+  setLordOwnTabsVisible(id === 'generalPage');
+  setHallProfileHidden(HIDE_PROFILE_PAGES.has(id));
+  const hint = el('roomPickerHint');
+  if (hint) hint.hidden = true;
+  let opened = null;
+  for (const pageId of PAGES) {
+    const page = el(pageId);
+    if (!page) continue;
+    const show = pageId === id;
+    page.hidden = !show;
+    if (show) opened = page;
+  }
+  if (id !== 'generalPage') paintLordScene(null);
+  playHallEnter(opened);
+  playHallEnter(el('hallPageBar'));
+  syncChatZone();
+}
+
+function playHallEnter(node) {
+  if (!node) return;
+  node.classList.remove('is-entering');
+  void node.offsetWidth;
+  node.classList.add('is-entering');
+  node.addEventListener('animationend', () => node.classList.remove('is-entering'), { once: true });
+}
+
+async function loadState() {
+  const res = await fetch(`/api/generals?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '主公数据加载失败');
+  return data;
+}
+
+function rarityNode(item) {
+  const mark = document.createElement('span');
+  mark.className = `general-rarity ${item.rarity || ''}`;
+  mark.textContent = item.rarityLabel || '';
+  return mark;
+}
+
+function emptyLine(text) {
+  const li = document.createElement('li');
+  li.className = 'empty';
+  li.textContent = text;
+  return li;
+}
+
+const GENERAL_PAGE_SIZE = 12;
+let generalPageIndex = 0;
+let generalPageData = null;
+
+function renderGenerals(data) {
+  generalPageData = data;
+  const board = el('generalBoard');
+  const pager = el('generalPager');
+  if (!board) return;
+  board.replaceChildren();
+  const owned = Array.isArray(data.generals) ? data.generals : [];
+  if (!owned.length) {
+    board.append(emptyLine('还没有主公，去观星获取'));
+    if (pager) {
+      pager.hidden = true;
+      pager.replaceChildren();
+    }
+    return;
+  }
+  const pages = Math.max(1, Math.ceil(owned.length / GENERAL_PAGE_SIZE));
+  if (generalPageIndex >= pages) generalPageIndex = pages - 1;
+  if (generalPageIndex < 0) generalPageIndex = 0;
+  const start = generalPageIndex * GENERAL_PAGE_SIZE;
+  for (const general of owned.slice(start, start + GENERAL_PAGE_SIZE)) {
+    const card = document.createElement('article');
+    card.className = `general-hero rarity-${general.rarity || 'white'}`;
+    const name = document.createElement('strong');
+    name.textContent = general.name;
+    card.append(rarityNode(general), name);
+    if (general.active) {
+      const on = document.createElement('span');
+      on.className = 'general-state';
+      on.textContent = '上阵中';
+      card.append(on);
+    } else {
+      const btn = document.createElement('button');
+      btn.className = 'ghost small';
+      btn.type = 'button';
+      btn.textContent = '上阵';
+      btn.addEventListener('click', () => setActive(general.id));
+      card.append(btn);
+    }
+    board.append(card);
+  }
+  if (!pager) return;
+  pager.replaceChildren();
+  if (pages <= 1) {
+    pager.hidden = true;
+    return;
+  }
+  pager.hidden = false;
+  const prev = document.createElement('button');
+  prev.className = 'ghost small';
+  prev.type = 'button';
+  prev.textContent = '上一页';
+  prev.disabled = generalPageIndex <= 0;
+  prev.addEventListener('click', () => {
+    generalPageIndex -= 1;
+    renderGenerals(generalPageData);
+  });
+  const label = document.createElement('span');
+  label.textContent = `${generalPageIndex + 1} / ${pages}`;
+  const next = document.createElement('button');
+  next.className = 'ghost small';
+  next.type = 'button';
+  next.textContent = '下一页';
+  next.disabled = generalPageIndex >= pages - 1;
+  next.addEventListener('click', () => {
+    generalPageIndex += 1;
+    renderGenerals(generalPageData);
+  });
+  pager.append(prev, label, next);
+}
+
+const BAG_COLUMNS = 8;
+const BAG_GAP = 6;
+const BAG_SLOT = 72;
+let bagTokens = [];
+let bagSelectedId = '';
+let bagFitKey = '';
+let bagFitObserver = null;
+
+/** 行数和高按页眉底到窗口底来算，让网格上方空档和窗口底空档一样。物品多过格子时改回固定格并允许滚动。 */
+function measureBagFit(itemCount) {
+  const page = el('bagPage');
+  const board = page?.querySelector('.bag-board');
+  const head = document.querySelector('#lobby .lobby-head');
+  const card = document.querySelector('#lobby .lobby-card');
+  const itemRows = Math.max(1, Math.ceil(itemCount / BAG_COLUMNS));
+  const fallback = { rows: Math.max(6, itemRows), slot: BAG_SLOT, scroll: itemRows > 6 };
+  if (!page || page.hidden || !board || !head || !card) return fallback;
+  const boardRect = board.getBoundingClientRect();
+  const headRect = head.getBoundingClientRect();
+  const cardRect = card.getBoundingClientRect();
+  const pageRect = page.getBoundingClientRect();
+  if (pageRect.height < 120) return fallback;
+  const style = getComputedStyle(board);
+  const chrome = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+    + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const topGap = boardRect.top - headRect.bottom;
+  if (topGap < 4) return fallback;
+  const boardOuter = cardRect.bottom - topGap - boardRect.top;
+  const gridHeight = boardOuter - chrome;
+  if (gridHeight < BAG_SLOT) return fallback;
+  const rows = Math.max(1, Math.floor((gridHeight + BAG_GAP) / (BAG_SLOT + BAG_GAP)));
+  if (itemRows > rows) return { rows: itemRows, slot: BAG_SLOT, scroll: true };
+  const slot = (gridHeight - (rows - 1) * BAG_GAP) / rows;
+  return { rows, slot, scroll: false };
+}
+
+function queueBagRefit() {
+  const page = el('bagPage');
+  if (!page) return;
+  const run = () => {
+    if (page.hidden) return;
+    const fit = measureBagFit(bagTokens.length);
+    const key = `${fit.rows}:${fit.slot.toFixed(2)}`;
+    if (key === bagFitKey) return;
+    renderBag({ tokens: bagTokens });
+  };
+  requestAnimationFrame(() => requestAnimationFrame(run));
+  if (page.classList.contains('is-entering')) page.addEventListener('animationend', run, { once: true });
+}
+
+function watchBagFit() {
+  const body = el('bagPage')?.querySelector('.bag-body');
+  if (!body || bagFitObserver) return;
+  bagFitObserver = new ResizeObserver(() => {
+    const page = el('bagPage');
+    if (!page || page.hidden) return;
+    const fit = measureBagFit(bagTokens.length);
+    const key = `${fit.rows}:${fit.slot.toFixed(2)}`;
+    if (key === bagFitKey) return;
+    renderBag({ tokens: bagTokens });
+  });
+  bagFitObserver.observe(body);
+}
+
+function isMapCosmetic(token) {
+  return !!token && (token.kind === 'city-icon' || token.kind === 'troop-icon');
+}
+
+function cosmeticImageUrl(token) {
+  if (!token || !token.file) return '';
+  if (token.kind === 'city-icon') return `/img/decor/${token.file}`;
+  if (token.kind === 'troop-icon') return `/img/troops/${token.file}`;
+  return '';
+}
+
+function bagIntro(token) {
+  if (token.kind === 'city-icon') {
+    const using = token.equipped ? '当前正在使用。取消使用后，对局主城恢复地图默认标志。' : '尚未使用。使用后，对局里所有玩家看到的你的主城会换成这个标志。';
+    return `${token.name}。地图核心点标志，可作为主城图标。${using}`;
+  }
+  if (token.kind === 'troop-icon') {
+    const using = token.equipped ? '当前正在使用。取消使用后，对局部队恢复默认圆点。' : '尚未使用。使用后，对局里你的部队标记换成这个图标，其他玩家看到的是他们自己的选择。';
+    return `${token.name}。对局地图上的部队标记。${using}`;
+  }
+  const name = token.tokenName || `${token.name}信物`;
+  const rarity = token.rarityLabel || '未知';
+  return `${name}。重复获得「${token.name}」时转化而成。品质${rarity}，当前持有 ${token.count} 个。`;
+}
+
+function paintBagDetail(token) {
+  const name = el('bagDetailName');
+  const text = el('bagDetailText');
+  const sell = el('bagSellBtn');
+  const use = el('bagUseBtn');
+  const hint = el('bagActionHint');
+  if (hint) hint.textContent = '';
+  if (!token) {
+    if (name) name.textContent = '未选择物品';
+    if (text) text.textContent = bagTokens.length ? '点一件物品查看介绍。' : '背包是空的。';
+    if (sell) sell.disabled = true;
+    if (use) {
+      use.disabled = true;
+      use.textContent = '使用';
+    }
+    return;
+  }
+  if (name) name.textContent = isMapCosmetic(token) ? token.name : (token.tokenName || `${token.name}信物`);
+  if (text) text.textContent = bagIntro(token);
+  if (sell) sell.disabled = isMapCosmetic(token);
+  if (use) {
+    use.disabled = false;
+    use.textContent = isMapCosmetic(token) ? (token.equipped ? '取消使用' : '使用') : '使用';
+  }
+}
+
+function renderBag(data) {
+  bagTokens = Array.isArray(data.tokens) ? data.tokens : [];
+  const list = el('bagList');
+  if (!list) return;
+  list.replaceChildren();
+  if (bagSelectedId && !bagTokens.some((row) => row.id === bagSelectedId)) bagSelectedId = '';
+  const fit = measureBagFit(bagTokens.length);
+  bagFitKey = `${fit.rows}:${fit.slot.toFixed(2)}`;
+  list.style.setProperty('--bag-slot', `${fit.slot}px`);
+  list.closest('.bag-board')?.classList.toggle('is-scroll', fit.scroll);
+  const slots = fit.rows * BAG_COLUMNS;
+  watchBagFit();
+  queueBagRefit();
+  for (let index = 0; index < slots; index += 1) {
+    const token = bagTokens[index] || null;
+    const item = document.createElement('li');
+    item.className = 'bag-slot';
+    if (!token) {
+      list.append(item);
+      continue;
+    }
+    const selected = token.id === bagSelectedId;
+    if (selected) item.classList.add('is-on');
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `bag-card rarity-${token.rarity || 'white'}`;
+    card.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    if (token.portraitUrl) card.style.backgroundImage = `url("${String(token.portraitUrl).replace(/"/g, '')}")`;
+    const name = document.createElement('strong');
+    name.textContent = token.name || token.tokenName || '信物';
+    const count = document.createElement('span');
+    count.className = 'bag-count';
+    count.textContent = isMapCosmetic(token) ? (token.equipped ? '使用中' : '') : `×${token.count}`;
+    const picture = cosmeticImageUrl(token);
+    if (picture) {
+      card.style.backgroundImage = `url("${picture}")`;
+      if (token.kind === 'troop-icon') {
+        card.style.backgroundSize = 'contain';
+        card.style.backgroundPosition = 'center';
+        card.style.backgroundRepeat = 'no-repeat';
+      }
+    }
+    if (!isMapCosmetic(token)) card.append(rarityNode(token));
+    card.append(name, count);
+    card.addEventListener('click', () => {
+      bagSelectedId = token.id;
+      renderBag({ tokens: bagTokens });
+    });
+    item.append(card);
+    list.append(item);
+  }
+  paintBagDetail(bagTokens.find((row) => row.id === bagSelectedId) || null);
+}
+
+let stargazeData = null;
+
+const GAZE_RARITY_ORDER = ['orange', 'purple', 'blue', 'green', 'white'];
+const GAZE_RARITY_NAME = {
+  orange: '橙色',
+  purple: '紫色',
+  blue: '蓝色',
+  green: '绿色',
+  white: '白色',
+};
+const GAZE_DEFAULT_RATES = { white: 45, green: 30, blue: 15, purple: 8, orange: 2 };
+
+function ratePercentText(tenths) {
+  const whole = Math.floor(tenths / 10);
+  const frac = tenths % 10;
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+
+/** 按 0.1% 摊平，各项相加为 100。 */
+function ratePercents(weights) {
+  const total = GAZE_RARITY_ORDER.reduce((sum, key) => sum + (Number(weights[key]) || 0), 0);
+  if (!total) return Object.fromEntries(GAZE_RARITY_ORDER.map((key) => [key, '0']));
+  const exact = GAZE_RARITY_ORDER.map((key) => ((Number(weights[key]) || 0) * 1000) / total);
+  const floors = exact.map((value) => Math.floor(value));
+  let leftover = 1000 - floors.reduce((sum, value) => sum + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index);
+  for (let i = 0; leftover > 0; i += 1) {
+    floors[order[i % order.length].index] += 1;
+    leftover -= 1;
+  }
+  const text = {};
+  GAZE_RARITY_ORDER.forEach((key, index) => {
+    text[key] = ratePercentText(floors[index]);
+  });
+  return text;
+}
+
+function gazeRateLines(data) {
+  const weights = { ...GAZE_DEFAULT_RATES, ...((data && data.rates) || {}) };
+  const percents = ratePercents(weights);
+  const pityMax = Math.max(1, Number(data && data.pityMax) || 20);
+  const lines = ['每次观星获得1名主公，重复的主公化为信物'];
+  for (const key of GAZE_RARITY_ORDER) {
+    lines.push(`${percents[key]}%几率获得${GAZE_RARITY_NAME[key]}主公`);
+  }
+  lines.push(`最多连续观星${pityMax}次，必定获得1名橙色主公`);
+  return lines;
+}
+
+function mountGazeSheet(mask) {
+  if (mask && mask.parentElement !== document.body) document.body.append(mask);
+}
+
+function closeGazeSheet(id) {
+  const mask = el(id);
+  if (mask) mask.hidden = true;
+}
+
+async function ensureStargazeData() {
+  if (stargazeData && Array.isArray(stargazeData.pool) && stargazeData.rates) return stargazeData;
+  const data = await loadState();
+  renderStargaze(data);
+  return data;
+}
+
+function openGazeRates(data) {
+  const mask = el('gazeRateMask');
+  const list = el('gazeRateList');
+  if (!mask || !list) return;
+  list.replaceChildren();
+  for (const text of gazeRateLines(data)) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    list.append(item);
+  }
+  mountGazeSheet(mask);
+  mask.hidden = false;
+}
+
+function openGazePool(data) {
+  const mask = el('gazePoolMask');
+  const body = el('gazePoolBody');
+  if (!mask || !body) return;
+  body.replaceChildren();
+  const pool = Array.isArray(data && data.pool) ? data.pool : [];
+  if (!pool.length) {
+    const empty = document.createElement('p');
+    empty.className = 'gaze-pool-empty';
+    empty.textContent = '卡池是空的';
+    body.append(empty);
+  } else {
+    for (const key of GAZE_RARITY_ORDER) {
+      const rows = pool.filter((row) => row && row.rarity === key);
+      if (!rows.length) continue;
+      const group = document.createElement('section');
+      group.className = 'gaze-pool-group';
+      const title = document.createElement('h3');
+      title.textContent = `${GAZE_RARITY_NAME[key]}主公`;
+      const row = document.createElement('div');
+      row.className = 'gaze-pool-row';
+      for (const general of rows) {
+        const card = document.createElement('article');
+        card.className = 'gaze-pool-card';
+        if (general.portraitUrl) {
+          const img = document.createElement('img');
+          img.alt = '';
+          img.src = general.portraitUrl;
+          card.append(img);
+        }
+        const name = document.createElement('span');
+        name.textContent = general.name || '';
+        card.append(name);
+        row.append(card);
+      }
+      group.append(title, row);
+      body.append(group);
+    }
+  }
+  mountGazeSheet(mask);
+  mask.hidden = false;
+}
+
+function renderStargaze(data, results) {
+  stargazeData = data;
+  const premium = el('stargazePremium');
+  const pity = el('stargazePity');
+  if (premium) premium.textContent = String(data.premium ?? 0);
+  const pityMax = Math.max(1, Number(data.pityMax) || 20);
+  const remain = Math.max(1, pityMax - (Number(data.pity) || 0));
+  if (pity) pity.textContent = String(remain);
+  const single = el('drawOneCost');
+  const five = el('drawFiveCost');
+  if (single && data.costs && data.costs.single != null) single.textContent = String(data.costs.single);
+  if (five && data.costs && data.costs.five != null) five.textContent = String(data.costs.five);
+  const list = el('drawResult');
+  if (!list || !results) return;
+  list.replaceChildren();
+  for (const row of results) {
+    const card = document.createElement('li');
+    card.className = 'general-card';
+    if (row.portraitUrl) {
+      const portrait = document.createElement('img');
+      portrait.className = 'general-portrait';
+      portrait.alt = '';
+      portrait.src = row.portraitUrl;
+      card.append(portrait);
+    }
+    const name = document.createElement('strong');
+    name.textContent = row.text || row.name;
+    card.append(rarityNode(row), name);
+    list.append(card);
+  }
+}
+
+const SHOP_KIND = { item: '道具', lord: '主公', skin: '皮肤' };
+const SHOP_GOODS = {
+  item: [{ id: 'enhance-card', name: '强化卡', price: 50, link: '' }],
+  lord: [{ id: 'lord', name: '主公', price: 100, link: '' }],
+  skin: [
+    { id: 'avatar-frame', name: '头像框', price: 80, link: '' },
+    { id: 'city-icon', name: '主城图标', price: 100, link: 'city-icon' },
+    { id: 'troop-icon', name: '部队图标', price: 80, link: 'troop-icon' },
+  ],
+};
+
+let shopCityIcons = null;
+let hallMallGoods = null;
+
+function mallOnSale(item, now = Date.now()) {
+  if (!item || !item.timed) return true;
+  return !(item.offAt > 0 && item.offAt <= now);
+}
+
+function mallPriceLabel(price) {
+  return Number(price) > 0 ? `${Number(price)} 氪金` : '免费';
+}
+
+function mallLimitLabel(item, now = Date.now()) {
+  if (!item || !item.timed || !(item.offAt > 0) || item.offAt <= now) return '';
+  const days = Math.max(1, Math.ceil((item.offAt - now) / 86400000));
+  return `限时 剩余${days}天`;
+}
+
+function renderShopGoods(tab) {
+  const board = el('shopHallGoods');
+  if (!board) return;
+  shopCityIcons = null;
+  const goods = hallMallGoods
+    ? hallMallGoods.filter((row) => row.category === tab)
+    : (SHOP_GOODS[tab] || []);
+  board.replaceChildren();
+  for (const item of goods) {
+    const onSale = mallOnSale(item);
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'shop-hall-card';
+    card.dataset.goods = item.id;
+    if (item.link === 'city-icon' && onSale) card.dataset.shopOpen = 'city-icon';
+    if (item.link === 'troop-icon' && onSale) card.dataset.shopOpen = 'troop-icon';
+    if (!onSale) card.disabled = true;
+    const mark = document.createElement('span');
+    mark.className = 'shop-hall-mark';
+    mark.textContent = String(item.name || '商').slice(0, 1);
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const kind = document.createElement('span');
+    kind.textContent = SHOP_KIND[tab] || '';
+    const price = document.createElement('em');
+    price.textContent = onSale ? mallPriceLabel(item.price) : '已下架';
+    card.append(mark, name, kind, price);
+    const limit = mallLimitLabel(item);
+    if (limit) {
+      const left = document.createElement('em');
+      left.textContent = limit;
+      card.append(left);
+    }
+    board.append(card);
+  }
+}
+
+async function loadHallMall() {
+  const res = await fetch('/api/hall-mall', { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (res.ok && data && Array.isArray(data.goods)) hallMallGoods = data.goods;
+}
+
+async function loadCityIcons() {
+  const res = await fetch(`/api/city-icons?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '主城图标加载失败');
+  return data;
+}
+
+function renderCityIconShop(data) {
+  const board = el('shopHallGoods');
+  if (!board) return;
+  shopCityIcons = data;
+  board.replaceChildren();
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'shop-hall-card';
+  back.dataset.shopBack = 'skin';
+  const backMark = document.createElement('span');
+  backMark.className = 'shop-hall-mark';
+  backMark.textContent = '返';
+  const backName = document.createElement('strong');
+  backName.textContent = '返回分类';
+  back.append(backMark, backName);
+  board.append(back);
+  for (const item of data.icons || []) {
+    const card = document.createElement('article');
+    card.className = 'shop-hall-card';
+    const img = document.createElement('img');
+    img.className = 'shop-hall-icon';
+    img.alt = '';
+    img.src = `/img/decor/${item.file}`;
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const kind = document.createElement('span');
+    const onSale = item.listed !== false && mallOnSale(item);
+    kind.textContent = item.owned ? '已拥有' : (onSale ? mallPriceLabel(item.price) : '已下架');
+    const buy = document.createElement('button');
+    buy.type = 'button';
+    buy.className = 'hall-menu-btn';
+    buy.dataset.cityBuy = item.code;
+    buy.textContent = item.owned ? '已拥有' : (onSale ? '购买' : '已下架');
+    buy.disabled = !!item.owned || !onSale;
+    card.append(img, name, kind, buy);
+    const limit = onSale ? mallLimitLabel(item) : '';
+    if (limit) {
+      const left = document.createElement('em');
+      left.textContent = limit;
+      card.append(left);
+    }
+    board.append(card);
+  }
+}
+
+async function openCityIconShop() {
+  const board = el('shopHallGoods');
+  if (board) board.replaceChildren();
+  try {
+    renderCityIconShop(await loadCityIcons());
+  } catch (err) {
+    if (board) board.textContent = err.message || '主城图标加载失败';
+  }
+}
+
+async function buyCityIcon(code) {
+  const res = await fetch('/api/city-icons/buy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: net.token, code }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '购买失败');
+  return data;
+}
+
+async function loadTroopIcons() {
+  const res = await fetch(`/api/troop-icons?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '部队图标加载失败');
+  return data;
+}
+
+function renderTroopIconShop(data) {
+  const board = el('shopHallGoods');
+  if (!board) return;
+  board.replaceChildren();
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'shop-hall-card';
+  back.dataset.shopBack = 'skin';
+  const backMark = document.createElement('span');
+  backMark.className = 'shop-hall-mark';
+  backMark.textContent = '返';
+  const backName = document.createElement('strong');
+  backName.textContent = '返回分类';
+  back.append(backMark, backName);
+  board.append(back);
+  for (const item of data.icons || []) {
+    const card = document.createElement('article');
+    card.className = 'shop-hall-card';
+    const img = document.createElement('img');
+    img.className = 'shop-hall-icon';
+    img.alt = '';
+    img.src = `/img/troops/${item.file}`;
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const kind = document.createElement('span');
+    const onSale = item.listed !== false && mallOnSale(item);
+    kind.textContent = item.owned ? '已拥有' : (onSale ? mallPriceLabel(item.price) : '已下架');
+    const buy = document.createElement('button');
+    buy.type = 'button';
+    buy.className = 'hall-menu-btn';
+    buy.dataset.troopBuy = item.code;
+    buy.textContent = item.owned ? '已拥有' : (onSale ? '购买' : '已下架');
+    buy.disabled = !!item.owned || !onSale;
+    card.append(img, name, kind, buy);
+    const limit = onSale ? mallLimitLabel(item) : '';
+    if (limit) {
+      const left = document.createElement('em');
+      left.textContent = limit;
+      card.append(left);
+    }
+    board.append(card);
+  }
+}
+
+async function openTroopIconShop() {
+  const board = el('shopHallGoods');
+  if (board) board.replaceChildren();
+  try {
+    renderTroopIconShop(await loadTroopIcons());
+  } catch (err) {
+    if (board) board.textContent = err.message || '部队图标加载失败';
+  }
+}
+
+async function buyTroopIcon(code) {
+  const res = await fetch('/api/troop-icons/buy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: net.token, code }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '购买失败');
+  return data;
+}
+
+function setShopTab(tab) {
+  const bar = el('shopHallTabs');
+  if (!bar) return;
+  for (const btn of bar.querySelectorAll('[data-shop-tab]')) {
+    const on = btn.dataset.shopTab === tab;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  renderShopGoods(tab);
+}
+
+function openShop() {
+  loadHallMall().finally(() => {
+    setShopTab('item');
+    openPage('shopPage');
+  });
+}
+
+let lordBoardPaged = false;
+let lordFocusId = 0;
+let lordOwnFilter = 'all';
+
+function setLordOwnTabsVisible(visible) {
+  const bar = el('generalOwnTabs');
+  if (bar) bar.hidden = !visible;
+}
+
+function paintLordOwnTabs() {
+  const bar = el('generalOwnTabs');
+  const page = el('generalPage');
+  if (!bar) return;
+  if (page && page.classList.contains('match-lord')) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  for (const btn of bar.querySelectorAll('[data-own]')) {
+    btn.classList.toggle('is-on', btn.dataset.own === lordOwnFilter);
+  }
+}
+
+function lordsForOwnFilter(lords) {
+  if (lordOwnFilter === 'unowned') return lords.filter((row) => !row.owned);
+  if (lordOwnFilter === 'all') return lords;
+  return lords.filter((row) => row.owned);
+}
+
+function starMarks(count) {
+  const n = Math.max(0, Math.min(5, Number(count) || 0));
+  return `${'★'.repeat(n)}${'☆'.repeat(5 - n)}`;
+}
+
+function lordNameTone(star) {
+  const n = Number(star) || 0;
+  if (n >= 5) return 'tone-orange';
+  if (n >= 4) return 'tone-purple';
+  return 'tone-blue';
+}
+
+function genderMark(gender) {
+  const text = String(gender || '');
+  if (text.includes('女')) return '♀';
+  if (text.includes('男')) return '♂';
+  return text;
+}
+
+function lordCard(lord, activeId) {
+  if (!onRoomLordPick()) return hallLordCard(lord, activeId);
+  const card = document.createElement('article');
+  card.className = 'general-hero lord-pick';
+  card.dataset.lordId = String(lord.id);
+  if (!lord.owned) card.classList.add('is-unowned');
+  if (Number(lordFocusId) === Number(lord.id) || (!lordFocusId && Number(activeId) === Number(lord.id))) {
+    card.classList.add('is-focus');
+  }
+  if (lord.portraitUrl) card.style.backgroundImage = `url("${lord.portraitUrl}")`;
+  const foot = document.createElement('div');
+  foot.className = 'seat-foot';
+  const name = document.createElement('strong');
+  name.textContent = lord.name || '主公';
+  foot.append(name);
+  if (lord.owned) {
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'ghost small';
+    const active = Number(activeId) === Number(lord.id);
+    use.textContent = active ? '使用中' : '使用';
+    use.disabled = active;
+    use.addEventListener('click', () => chooseRoomLord(lord.id));
+    foot.append(use);
+  }
+  card.addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    lordFocusId = Number(lord.id) || 0;
+    paintLordDetail(generalPageData);
+  });
+  card.append(foot);
+  return card;
+}
+
+function hallLordCard(lord, activeId) {
+  const card = document.createElement('article');
+  card.className = 'general-hero lord-pick lord-sheet';
+  card.dataset.lordId = String(lord.id);
+  if (!lord.owned) card.classList.add('is-unowned');
+  if (Number(lordFocusId) === Number(lord.id) || (!lordFocusId && Number(activeId) === Number(lord.id))) {
+    card.classList.add('is-focus');
+  }
+  const stars = document.createElement('div');
+  stars.className = `lord-sheet-stars ${lordNameTone(lord.star)}`;
+  stars.textContent = starMarks(lord.star);
+  const art = lord.portraitUrl || lord.avatarUrl;
+  if (art) card.style.backgroundImage = `url("${art}")`;
+  const name = document.createElement('strong');
+  name.className = `lord-sheet-name ${lordNameTone(lord.star)}`;
+  name.textContent = lord.name || '主公';
+  card.addEventListener('click', () => {
+    lordFocusId = Number(lord.id) || 0;
+    paintLordDetail(generalPageData);
+  });
+  card.append(stars, name);
+  return card;
+}
+
+function paintHallLordDetail(box, lord, data) {
+  const wrap = document.createElement('div');
+  wrap.className = 'lord-sheet-detail';
+  const top = document.createElement('div');
+  top.className = 'lord-sheet-top';
+  const main = document.createElement('div');
+  main.className = 'lord-sheet-main';
+  const portrait = document.createElement('div');
+  portrait.className = 'lord-sheet-portrait';
+  const figure = lord.figureUrl || lord.portraitUrl;
+  if (figure && !mountLordFigure(portrait, figure, lord.name || '主公')) {
+    const img = document.createElement('img');
+    img.className = 'lord-sheet-figure';
+    img.src = figure;
+    img.alt = lord.name || '主公';
+    portrait.append(img);
+  }
+  if (typeof data.onPick === 'function') {
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'lord-sheet-pick';
+    const selected = Number(data.activeId) === Number(lord.id);
+    pick.textContent = selected ? '已选择' : '选择';
+    pick.disabled = selected || !lord.owned;
+    if (!lord.owned) pick.title = '尚未拥有这位主公';
+    pick.addEventListener('click', () => data.onPick(lord));
+    portrait.append(pick);
+  }
+  const stats = document.createElement('div');
+  stats.className = 'lord-sheet-stats';
+  for (const [label, value] of [['政治', lord.politics], ['商业', lord.commerce], ['军事', lord.military]]) {
+    const cell = document.createElement('span');
+    cell.className = 'lord-sheet-stat';
+    const name = document.createElement('em');
+    name.textContent = label;
+    const num = document.createElement('b');
+    num.textContent = String(value ?? 0);
+    cell.append(name, num);
+    stats.append(cell);
+  }
+  const skillName = document.createElement('span');
+  skillName.className = 'lord-sheet-skill';
+  if (lord.skillIconUrl) {
+    const icon = document.createElement('img');
+    icon.className = 'lord-sheet-skill-icon';
+    icon.src = lord.skillIconUrl;
+    icon.alt = '';
+    skillName.append(icon);
+  }
+  skillName.append(document.createTextNode(lord.skillName || '技能'));
+  stats.append(skillName);
+  main.append(portrait, stats);
+  const idCol = document.createElement('div');
+  idCol.className = 'lord-sheet-id';
+  const vstars = document.createElement('div');
+  vstars.className = `lord-sheet-vstars ${lordNameTone(lord.star)}`;
+  vstars.textContent = starMarks(lord.star);
+  const nameCol = document.createElement('div');
+  nameCol.className = 'lord-sheet-namecol';
+  const vname = document.createElement('div');
+  vname.className = 'lord-sheet-vname';
+  vname.textContent = lord.name || '主公名称';
+  const gender = document.createElement('div');
+  gender.className = 'lord-sheet-gender';
+  const genderText = String(lord.gender || '');
+  if (genderText.includes('女')) gender.classList.add('is-female');
+  else if (genderText.includes('男')) gender.classList.add('is-male');
+  gender.textContent = genderMark(lord.gender);
+  nameCol.append(vname, gender);
+  idCol.append(vstars, nameCol);
+  const cd = document.createElement('span');
+  cd.className = 'lord-sheet-cd';
+  const cooldown = String(lord.skillCooldownText || '').trim();
+  cd.textContent = cooldown ? `CD ${cooldown}` : 'CD';
+  top.append(main, idCol, cd);
+  const effect = document.createElement('p');
+  effect.className = 'lord-sheet-effect';
+  effect.textContent = lord.skillEffect || '';
+  wrap.append(top, effect);
+  box.append(wrap);
+}
+
+function paintLordDetail(data) {
+  const box = el('matchLordDetail');
+  const page = el('generalPage');
+  const on = !!(page && !page.hidden);
+  if (!box) return;
+  if (!on) {
+    box.hidden = true;
+    box.replaceChildren();
+    if (!el('roomLordPage') || el('roomLordPage').hidden) paintLordScene(null);
+    return;
+  }
+  box.hidden = false;
+  const lords = Array.isArray(data && data.lords) ? data.lords : [];
+  const activeId = Number(data && data.activeId) || 0;
+  if (!lordFocusId || !lords.some((row) => Number(row.id) === Number(lordFocusId))) lordFocusId = activeId;
+  const lord = lords.find((row) => Number(row.id) === Number(lordFocusId)) || null;
+  const board = el('generalBoard');
+  if (board) {
+    for (const card of board.querySelectorAll('.lord-pick')) {
+      card.classList.toggle('is-focus', !!(lord && card.dataset.lordId === String(lord.id)));
+    }
+  }
+  box.replaceChildren();
+  if (!lord) {
+    const empty = document.createElement('p');
+    empty.className = 'match-lord-detail-empty';
+    empty.textContent = '选择一位主公后，这里显示主公信息。';
+    box.append(empty);
+    paintLordScene(null);
+    return;
+  }
+  if (!onRoomLordPick()) {
+    paintHallLordDetail(box, lord, data);
+    paintLordScene(lord);
+    return;
+  }
+  paintLordScene(null);
+  if (lord.portraitUrl) {
+    const portrait = document.createElement('img');
+    portrait.src = lord.portraitUrl;
+    portrait.alt = lord.name || '主公';
+    box.append(portrait);
+  }
+  const title = document.createElement('h3');
+  title.textContent = lord.name || '主公';
+  const meta = document.createElement('p');
+  meta.className = 'match-lord-detail-meta';
+  const bits = [];
+  if (lord.gender) bits.push(lord.gender);
+  if (lord.star) bits.push(`${lord.star}星`);
+  if (Number(data.activeId) === Number(lord.id)) bits.push('使用中');
+  meta.textContent = bits.join(' · ');
+  const stats = document.createElement('div');
+  stats.className = 'match-lord-stats';
+  for (const [label, value] of [['政治', lord.politics], ['商业', lord.commerce], ['军事', lord.military]]) {
+    const cell = document.createElement('span');
+    cell.textContent = `${label} ${value ?? 0}`;
+    stats.append(cell);
+  }
+  const skill = document.createElement('div');
+  skill.className = 'match-lord-skill';
+  if (lord.skillIconUrl) {
+    const icon = document.createElement('img');
+    icon.src = lord.skillIconUrl;
+    icon.alt = '';
+    skill.classList.add('has-icon');
+    skill.append(icon);
+  }
+  const skillName = document.createElement('strong');
+  skillName.textContent = lord.skillName || '技能';
+  const skillText = document.createElement('p');
+  skillText.textContent = lord.skillEffect || '';
+  skill.append(skillName, skillText);
+  const enhance = document.createElement('div');
+  enhance.className = 'match-lord-enhance';
+  const cost = document.createElement('p');
+  cost.className = 'match-lord-enhance-cost';
+  const ownedTokens = Math.max(0, Number(lord.tokenCount) || 0);
+  const needTokens = Math.max(1, Number(lord.enhanceNeed) || 1);
+  cost.textContent = `信物 ${ownedTokens}/${needTokens}`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'primary';
+  button.textContent = '强化';
+  button.disabled = !lord.owned || ownedTokens < needTokens;
+  enhance.append(cost, button);
+  box.append(title, meta, stats, skill, enhance);
+}
+
+function hideLordPageNav() {
+  const nav = el('lordPickNav');
+  if (nav) nav.hidden = true;
+}
+
+function onRoomLordPick() {
+  const page = el('generalPage');
+  return !!(page && !page.hidden && page.classList.contains('match-lord'));
+}
+
+function paintLordPager(pages) {
+  const pager = el('generalPager');
+  if (onRoomLordPick()) {
+    if (pager) {
+      pager.hidden = true;
+      pager.replaceChildren();
+    }
+    const nav = el('lordPickNav');
+    if (nav) nav.hidden = false;
+    const prev = el('lordPrevBtn');
+    const next = el('lordNextBtn');
+    if (prev) prev.disabled = generalPageIndex <= 0 || pages <= 1;
+    if (next) next.disabled = generalPageIndex >= pages - 1 || pages <= 1;
+    return;
+  }
+  hideLordPageNav();
+  if (!pager) return;
+  pager.replaceChildren();
+  if (!lordBoardPaged || pages <= 1) {
+    pager.hidden = true;
+    return;
+  }
+  pager.hidden = false;
+  const prev = document.createElement('button');
+  prev.className = 'ghost small';
+  prev.type = 'button';
+  prev.textContent = '上一页';
+  prev.disabled = generalPageIndex <= 0;
+  prev.addEventListener('click', () => {
+    generalPageIndex -= 1;
+    renderLordBoard(generalPageData);
+  });
+  const label = document.createElement('span');
+  label.textContent = `${generalPageIndex + 1} / ${pages}`;
+  const next = document.createElement('button');
+  next.className = 'ghost small';
+  next.type = 'button';
+  next.textContent = '下一页';
+  next.disabled = generalPageIndex >= pages - 1;
+  next.addEventListener('click', () => {
+    generalPageIndex += 1;
+    renderLordBoard(generalPageData);
+  });
+  pager.append(prev, label, next);
+}
+
+function renderLordBoard(data) {
+  generalPageData = data;
+  const board = el('generalBoard');
+  if (!board) return;
+  board.classList.toggle('lord-board', lordBoardPaged);
+  board.replaceChildren();
+  const catalog = Array.isArray(data.lords) ? data.lords : [];
+  const lords = lordsForOwnFilter(catalog);
+  paintLordOwnTabs();
+  if (!catalog.some((row) => Number(row.id) === Number(lordFocusId))) lordFocusId = Number(data.activeId) || 0;
+  if (lords.length && !lords.some((row) => Number(row.id) === Number(lordFocusId))) {
+    lordFocusId = Number(lords[0].id) || 0;
+  }
+  if (!lords.length) {
+    const emptyText = lordOwnFilter === 'unowned'
+      ? '没有未拥有的主公'
+      : lordOwnFilter === 'all'
+        ? '还没有可选择的主公'
+        : '还没有已拥有的主公';
+    board.append(emptyLine(emptyText));
+    paintLordPager(1);
+    paintLordDetail(data);
+    return;
+  }
+  const pages = lordBoardPaged ? Math.max(1, Math.ceil(lords.length / GENERAL_PAGE_SIZE)) : 1;
+  if (generalPageIndex >= pages) generalPageIndex = pages - 1;
+  if (generalPageIndex < 0) generalPageIndex = 0;
+  const start = lordBoardPaged ? generalPageIndex * GENERAL_PAGE_SIZE : 0;
+  const slice = lordBoardPaged ? lords.slice(start, start + GENERAL_PAGE_SIZE) : lords;
+  for (const lord of slice) board.append(lordCard(lord, data.activeId));
+  paintLordPager(pages);
+  paintLordDetail(data);
+}
+
+async function showGeneralBoard() {
+  lordBoardPaged = true;
+  lordOwnFilter = 'all';
+  generalPageIndex = 0;
+  const board = el('generalBoard');
+  if (board) board.replaceChildren(emptyLine('正在读取主公…'));
+  try {
+    renderLordBoard(await loadRoomLords());
+  } catch (err) {
+    const next = el('generalBoard');
+    if (next) next.replaceChildren(emptyLine(err.message || '主公数据加载失败'));
+  }
+}
+
+async function openGenerals() {
+  openPage('generalPage');
+  await showGeneralBoard();
+}
+
+function showRoomLordPage() {
+  setHallHomeStage(false);
+  setLordOwnTabsVisible(false);
+  const menu = el('hallMenu');
+  if (menu) menu.hidden = true;
+  const hint = el('roomPickerHint');
+  if (hint) hint.hidden = true;
+  const list = el('roomList');
+  if (list) list.hidden = true;
+  const pager = el('generalPager');
+  if (pager) {
+    pager.hidden = true;
+    pager.replaceChildren();
+  }
+  for (const pageId of PAGES) {
+    const page = el(pageId);
+    if (page) page.hidden = pageId !== 'generalPage';
+  }
+  syncChatZone();
+}
+
+function renderRoomLords(data) {
+  lordBoardPaged = true;
+  lordOwnFilter = 'all';
+  generalPageIndex = 0;
+  renderLordBoard(data);
+}
+
+async function loadRoomLords() {
+  const res = await fetch(`/api/lords?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '主公数据加载失败');
+  return data;
+}
+
+async function chooseRoomLord(lordId) {
+  const board = el('generalBoard');
+  try {
+    const res = await fetch('/api/lords/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: net.token, lordId }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '选择主公失败');
+    lordFocusId = Number(lordId) || 0;
+    renderLordBoard(data);
+  } catch (err) {
+    if (board) board.prepend(emptyLine(err.message || '选择主公失败'));
+  }
+}
+
+/** 房间玩家页里选主公：只打开主公卡片，不改房间页眉。 */
+export async function openRoomGeneralBoard() {
+  showRoomLordPage();
+  const board = el('generalBoard');
+  if (board) board.replaceChildren(emptyLine('正在读取主公…'));
+  try {
+    renderRoomLords(await loadRoomLords());
+  } catch (err) {
+    if (board) board.replaceChildren(emptyLine(err.message || '主公数据加载失败'));
+  }
+}
+
+export function closeRoomGeneralBoard() {
+  const page = el('generalPage');
+  if (page) page.hidden = true;
+  paintLordScene(null);
+  setLordOwnTabsVisible(false);
+  hideLordPageNav();
+  syncChatZone();
+}
+
+function lordSheetPageOpen() {
+  const general = el('generalPage');
+  const room = el('roomLordPage');
+  return !!((general && !general.hidden && !general.classList.contains('match-lord')) || (room && !room.hidden));
+}
+
+function paintLordScene(lord) {
+  const img = el('lordSceneBg');
+  const card = document.querySelector('#lobby .lobby-card');
+  const show = !!(lordSheetPageOpen() && lord && lord.backgroundUrl);
+  if (card) card.classList.toggle('has-lord-scene', show);
+  if (setLordSceneShader(show ? lord.backgroundUrl : '')) {
+    if (img) img.hidden = true;
+    return;
+  }
+  const gl = el('lordSceneGl');
+  if (gl) gl.hidden = true;
+  if (!img) return;
+  if (!show) {
+    img.hidden = true;
+    return;
+  }
+  if (img.getAttribute('src') !== lord.backgroundUrl) img.src = lord.backgroundUrl;
+  img.hidden = false;
+}
+
+let roomLordOpen = false;
+let roomLordOrigin = 'room';
+let roomLordBackLatch = false;
+let roomLordData = null;
+let roomLordFocusId = 0;
+let roomLordPageIndex = 0;
+let roomLordOwnFilter = 'all';
+let roomLordOnOpen = null;
+let roomLordOnClose = null;
+
+export function bindRoomLordChrome(handlers = {}) {
+  roomLordOnOpen = handlers.onOpen || null;
+  roomLordOnClose = handlers.onClose || null;
+}
+
+export function roomLordIsOpen() {
+  return roomLordOpen;
+}
+
+export function roomLordOriginOf() {
+  return roomLordOrigin;
+}
+
+export function takeRoomLordBack() {
+  if (roomLordOpen) {
+    closeRoomLordScreen();
+    roomLordBackLatch = true;
+    queueMicrotask(() => { roomLordBackLatch = false; });
+    return true;
+  }
+  return roomLordBackLatch;
+}
+
+function roomSeatLordId() {
+  const mine = (lobby.players || []).find((player) => player && player.id === me.id);
+  return Number(mine && mine.lordId) || 0;
+}
+
+let partyLordConfirmed = false;
+
+export function setPartyLordConfirmed(on) {
+  partyLordConfirmed = !!on;
+}
+
+function displayedLordId(data) {
+  if (roomLordOrigin === 'room') return roomSeatLordId();
+  if (roomLordOrigin === 'match' && !partyLordConfirmed) return 0;
+  return Number(data && data.activeId) || 0;
+}
+
+function roomLordsForFilter(lords) {
+  if (roomLordOwnFilter === 'unowned') return lords.filter((row) => !row.owned);
+  if (roomLordOwnFilter === 'all') return lords;
+  return lords.filter((row) => row.owned);
+}
+
+function paintRoomLordOwnTabs() {
+  const bar = el('generalOwnTabs');
+  if (!bar) return;
+  bar.hidden = false;
+  for (const btn of bar.querySelectorAll('[data-own]')) {
+    btn.classList.toggle('is-on', btn.dataset.own === roomLordOwnFilter);
+  }
+}
+
+function renderRoomLordBoard() {
+  const data = roomLordData;
+  const board = el('roomLordBoard');
+  const pager = el('roomLordPager');
+  const box = el('roomLordDetail');
+  if (!board || !data) return;
+  board.classList.add('lord-board');
+  board.replaceChildren();
+  paintRoomLordOwnTabs();
+  const catalog = Array.isArray(data.lords) ? data.lords : [];
+  const lords = roomLordsForFilter(catalog);
+  const activeId = displayedLordId(data);
+  if (!catalog.some((row) => Number(row.id) === Number(roomLordFocusId))) roomLordFocusId = activeId;
+  if (lords.length && !lords.some((row) => Number(row.id) === Number(roomLordFocusId))) {
+    roomLordFocusId = Number(lords[0].id) || 0;
+  }
+  const pages = Math.max(1, Math.ceil(lords.length / GENERAL_PAGE_SIZE));
+  if (roomLordPageIndex >= pages) roomLordPageIndex = pages - 1;
+  if (roomLordPageIndex < 0) roomLordPageIndex = 0;
+  if (!lords.length) {
+    const emptyText = roomLordOwnFilter === 'unowned'
+      ? '没有未拥有的主公'
+      : roomLordOwnFilter === 'all'
+        ? '还没有可选择的主公'
+        : '还没有已拥有的主公';
+    board.append(emptyLine(emptyText));
+  } else {
+    const slice = lords.slice(roomLordPageIndex * GENERAL_PAGE_SIZE, (roomLordPageIndex + 1) * GENERAL_PAGE_SIZE);
+    for (const lord of slice) board.append(roomLordCard(lord, activeId));
+  }
+  if (pager) {
+    pager.replaceChildren();
+    if (pages > 1) {
+      const prev = document.createElement('button');
+      prev.type = 'button';
+      prev.textContent = '上一页';
+      prev.disabled = roomLordPageIndex <= 0;
+      prev.addEventListener('click', () => {
+        roomLordPageIndex -= 1;
+        renderRoomLordBoard();
+      });
+      const label = document.createElement('span');
+      label.textContent = `${roomLordPageIndex + 1} / ${pages}`;
+      const next = document.createElement('button');
+      next.type = 'button';
+      next.textContent = '下一页';
+      next.disabled = roomLordPageIndex >= pages - 1;
+      next.addEventListener('click', () => {
+        roomLordPageIndex += 1;
+        renderRoomLordBoard();
+      });
+      pager.append(prev, label, next);
+    }
+  }
+  if (!box) return;
+  box.hidden = false;
+  box.replaceChildren();
+  const lord = lords.find((row) => Number(row.id) === Number(roomLordFocusId)) || null;
+  if (!lord) {
+    const empty = document.createElement('p');
+    empty.className = 'match-lord-detail-empty';
+    empty.textContent = '选择一位主公后，这里显示主公信息。';
+    box.append(empty);
+    paintLordScene(null);
+    return;
+  }
+  paintHallLordDetail(box, lord, {
+    activeId,
+    onPick: (picked) => confirmRoomLord(picked.id),
+  });
+  paintLordScene(lord);
+}
+
+function roomLordCard(lord, activeId) {
+  const card = document.createElement('article');
+  card.className = 'general-hero lord-pick lord-sheet';
+  card.dataset.lordId = String(lord.id);
+  if (!lord.owned) card.classList.add('is-unowned');
+  if (Number(roomLordFocusId) === Number(lord.id) || (!roomLordFocusId && Number(activeId) === Number(lord.id))) {
+    card.classList.add('is-focus');
+  }
+  const stars = document.createElement('div');
+  stars.className = `lord-sheet-stars ${lordNameTone(lord.star)}`;
+  stars.textContent = starMarks(lord.star);
+  const art = lord.portraitUrl || lord.avatarUrl;
+  if (art) card.style.backgroundImage = `url("${art}")`;
+  const name = document.createElement('strong');
+  name.className = `lord-sheet-name ${lordNameTone(lord.star)}`;
+  name.textContent = lord.name || '主公';
+  card.addEventListener('click', () => {
+    roomLordFocusId = Number(lord.id) || 0;
+    renderRoomLordBoard();
+  });
+  card.append(stars, name);
+  return card;
+}
+
+async function confirmRoomLord(lordId) {
+  try {
+    const res = await fetch('/api/lords/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: net.token, lordId }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '选择主公失败');
+    roomLordData = data;
+    roomLordFocusId = Number(lordId) || 0;
+    closeRoomLordScreen();
+  } catch (err) {
+    showGameToast(err.message || '选择主公失败', 'danger');
+  }
+}
+
+export function closeRoomLordScreen() {
+  if (!roomLordOpen) return;
+  roomLordOpen = false;
+  const page = el('roomLordPage');
+  if (page) page.hidden = true;
+  paintLordDetail(generalPageData);
+  setLordOwnTabsVisible(false);
+  if (roomLordOnClose) roomLordOnClose();
+  syncChatZone();
+}
+
+export async function openRoomLordScreen(origin) {
+  roomLordOrigin = origin === 'match' ? 'match' : 'room';
+  roomLordOpen = true;
+  roomLordOwnFilter = 'all';
+  roomLordPageIndex = 0;
+  roomLordFocusId = 0;
+  if (roomLordOnOpen) roomLordOnOpen();
+  const board = el('roomLordBoard');
+  if (board) board.replaceChildren(emptyLine('正在读取主公…'));
+  try {
+    roomLordData = await loadRoomLords();
+    roomLordFocusId = displayedLordId(roomLordData);
+    renderRoomLordBoard();
+  } catch (err) {
+    if (board) board.replaceChildren(emptyLine(err.message || '主公数据加载失败'));
+  }
+}
+
+function cityIconBagRows(data) {
+  return (Array.isArray(data && data.owned) ? data.owned : (data && data.icons) || [])
+    .filter((item) => item && item.owned !== false && item.code)
+    .map((item) => ({
+      id: `city:${item.code}`,
+      kind: 'city-icon',
+      code: item.code,
+      name: item.name,
+      file: item.file,
+      equipped: !!(data.equipped ? item.code === data.equipped : item.equipped),
+    }));
+}
+
+function troopIconBagRows(data) {
+  return (Array.isArray(data && data.owned) ? data.owned : (data && data.icons) || [])
+    .filter((item) => item && item.owned !== false && item.code)
+    .map((item) => ({
+      id: `troop:${item.code}`,
+      kind: 'troop-icon',
+      code: item.code,
+      name: item.name,
+      file: item.file,
+      equipped: !!(data.equipped ? item.code === data.equipped : item.equipped),
+    }));
+}
+
+async function loadBagTokens() {
+  const [state, icons, troops] = await Promise.all([loadState(), loadCityIcons(), loadTroopIcons()]);
+  const cityOwned = (icons.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === icons.equipped }));
+  const troopOwned = (troops.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === troops.equipped }));
+  return [
+    ...(state.tokens || []),
+    ...cityIconBagRows({ owned: cityOwned, equipped: icons.equipped }),
+    ...troopIconBagRows({ owned: troopOwned, equipped: troops.equipped }),
+  ];
+}
+
+async function openBag() {
+  openPage('bagPage');
+  bagSelectedId = '';
+  renderBag({ tokens: [] });
+  const text = el('bagDetailText');
+  if (text) text.textContent = '正在读取背包…';
+  try {
+    renderBag({ tokens: await loadBagTokens() });
+  } catch (err) {
+    renderBag({ tokens: [] });
+    if (text) text.textContent = err.message || '背包加载失败';
+  }
+}
+
+async function openStargaze() {
+  openPage('stargazePage');
+  const hint = el('stargazeHint');
+  if (hint) hint.textContent = '';
+  const list = el('drawResult');
+  if (list) list.replaceChildren();
+  try {
+    renderStargaze(await loadState());
+  } catch (err) {
+    if (hint) hint.textContent = err.message || '观星加载失败';
+  }
+}
+
+async function setActive(generalId) {
+  try {
+    const res = await fetch('/api/generals/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: net.token, generalId }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '上阵失败');
+    renderGenerals(data);
+  } catch (err) {
+    const board = el('generalBoard');
+    if (board) board.prepend(emptyLine(err.message || '上阵失败'));
+  }
+}
+
+let drawing = false;
+let gazeSkip = false;
+let gazeWake = null;
+
+function motionDelay(ms) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 30;
+  return ms;
+}
+
+function pause(ms) {
+  if (gazeSkip) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, motionDelay(ms));
+    gazeWake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+}
+
+function setDrawBusy(busy) {
+  for (const id of ['drawOneBtn', 'drawFiveBtn']) {
+    const btn = el(id);
+    if (btn) btn.disabled = busy;
+  }
+}
+
+function gazeCaption(text) {
+  const node = el('gazeCaption');
+  if (node) node.textContent = text;
+}
+
+function openGaze(text) {
+  gazeSkip = false;
+  const stage = el('gazeStage');
+  const board = el('gazeBoard');
+  const skip = el('gazeSkip');
+  const done = el('gazeDone');
+  if (board) board.replaceChildren();
+  if (skip) skip.hidden = false;
+  if (done) done.hidden = true;
+  if (stage) {
+    if (stage.parentElement !== document.body) document.body.append(stage);
+    stage.hidden = false;
+    stage.classList.add('is-charge');
+    stage.classList.remove('is-orange');
+  }
+  gazeCaption(text);
+}
+
+function closeGaze() {
+  const stage = el('gazeStage');
+  if (stage) {
+    stage.hidden = true;
+    stage.classList.remove('is-charge', 'is-orange');
+  }
+}
+
+function gazeCard(row) {
+  const card = document.createElement('article');
+  card.className = `gaze-card rarity-${row.rarity || 'white'}`;
+  const inner = document.createElement('div');
+  inner.className = 'gaze-inner';
+  const back = document.createElement('div');
+  back.className = 'gaze-back';
+  back.textContent = '星';
+  const front = document.createElement('div');
+  front.className = 'gaze-front';
+  if (row.portraitUrl) {
+    front.classList.add('has-portrait');
+    front.style.backgroundImage = `url("${row.portraitUrl}")`;
+  }
+  const rarity = document.createElement('span');
+  rarity.className = 'gaze-rarity';
+  rarity.textContent = row.rarityLabel || '';
+  const name = document.createElement('strong');
+  name.textContent = row.name || '';
+  const token = document.createElement('em');
+  token.textContent = row.duplicate ? `${row.name}信物` : '';
+  front.append(rarity, name, token);
+  inner.append(back, front);
+  card.append(inner);
+  return card;
+}
+
+function showGazeDone(results) {
+  const stage = el('gazeStage');
+  const orange = results.some((row) => row.rarity === 'orange');
+  if (stage) {
+    stage.classList.remove('is-charge');
+    stage.classList.toggle('is-orange', orange);
+  }
+  gazeCaption(orange ? '橙色主公' : '观星完成');
+  const skip = el('gazeSkip');
+  const done = el('gazeDone');
+  if (skip) skip.hidden = true;
+  if (done) done.hidden = false;
+}
+
+function finishGaze(results) {
+  const board = el('gazeBoard');
+  if (board) {
+    board.replaceChildren();
+    for (const row of results) {
+      const card = gazeCard(row);
+      card.classList.add('is-open');
+      if (row.duplicate) card.classList.add('is-token');
+      board.append(card);
+    }
+  }
+  showGazeDone(results);
+}
+
+async function playGaze(results) {
+  const board = el('gazeBoard');
+  const stage = el('gazeStage');
+  if (!board || !stage) return;
+  stage.classList.remove('is-charge');
+  gazeCaption('星象落下');
+  await pause(420);
+  if (gazeSkip) {
+    finishGaze(results);
+    return;
+  }
+  for (const row of results) {
+    if (gazeSkip) {
+      finishGaze(results);
+      return;
+    }
+    const card = gazeCard(row);
+    board.append(card);
+    card.classList.add('is-in');
+    gazeCaption('揭晓');
+    await pause(280);
+    if (gazeSkip) {
+      finishGaze(results);
+      return;
+    }
+    card.classList.add('is-open', 'is-burst');
+    if (row.rarity === 'orange') {
+      stage.classList.add('is-orange');
+      gazeCaption('橙色主公');
+    } else {
+      stage.classList.remove('is-orange');
+      gazeCaption(row.rarityLabel ? `${row.rarityLabel}色主公` : row.name);
+    }
+    await pause(row.rarity === 'orange' ? 720 : 460);
+    if (gazeSkip) {
+      finishGaze(results);
+      return;
+    }
+    if (row.duplicate) {
+      card.classList.add('is-token');
+      gazeCaption(`${row.name}化为信物`);
+      await pause(520);
+    }
+  }
+  showGazeDone(results);
+}
+
+function waitGazeDone() {
+  return new Promise((resolve) => {
+    const done = el('gazeDone');
+    if (!done) {
+      resolve();
+      return;
+    }
+    done.addEventListener('click', () => resolve(), { once: true });
+  });
+}
+
+async function draw(count) {
+  if (drawing) return;
+  drawing = true;
+  setDrawBusy(true);
+  const hint = el('stargazeHint');
+  if (hint) hint.textContent = '';
+  const list = el('drawResult');
+  if (list) list.replaceChildren();
+  openGaze('星光汇聚');
+  if (el('gazeFast')?.checked) gazeSkip = true;
+  try {
+    const res = await fetch('/api/generals/draw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: net.token, count }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '抽卡失败');
+    const results = Array.isArray(data.results) ? data.results : [];
+    await playGaze(results);
+    await waitGazeDone();
+    closeGaze();
+    renderStargaze(data, results);
+  } catch (err) {
+    closeGaze();
+    if (hint) hint.textContent = err.message || '抽卡失败';
+  } finally {
+    drawing = false;
+    setDrawBusy(false);
+  }
+}
+
+export function initGenerals() {
+  el('generalOwnTabs')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-own]');
+    if (!btn) return;
+    const next = btn.dataset.own;
+    if (next !== 'owned' && next !== 'unowned' && next !== 'all') return;
+    if (roomLordOpen) {
+      if (next === roomLordOwnFilter) return;
+      roomLordOwnFilter = next;
+      roomLordPageIndex = 0;
+      renderRoomLordBoard();
+      return;
+    }
+    if (!generalPageData) return;
+    if (next === lordOwnFilter) return;
+    lordOwnFilter = next;
+    generalPageIndex = 0;
+    renderLordBoard(generalPageData);
+  });
+  el('lordPrevBtn')?.addEventListener('click', () => {
+    if (!generalPageData || generalPageIndex <= 0) return;
+    generalPageIndex -= 1;
+    renderLordBoard(generalPageData);
+  });
+  el('lordNextBtn')?.addEventListener('click', () => {
+    if (!generalPageData) return;
+    const lords = lordsForOwnFilter(Array.isArray(generalPageData.lords) ? generalPageData.lords : []);
+    const pages = Math.max(1, Math.ceil(lords.length / GENERAL_PAGE_SIZE));
+    if (generalPageIndex >= pages - 1) return;
+    generalPageIndex += 1;
+    renderLordBoard(generalPageData);
+  });
+  el('shopHallTabs')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-shop-tab]');
+    if (!btn) return;
+    const next = btn.dataset.shopTab;
+    if (next !== 'item' && next !== 'lord' && next !== 'skin') return;
+    setShopTab(next);
+  });
+  el('shopHallGoods')?.addEventListener('click', async (event) => {
+    const back = event.target.closest('[data-shop-back]');
+    if (back) {
+      setShopTab('skin');
+      return;
+    }
+    const open = event.target.closest('[data-shop-open]');
+    if (open && open.dataset.shopOpen === 'city-icon') {
+      await openCityIconShop();
+      return;
+    }
+    if (open && open.dataset.shopOpen === 'troop-icon') {
+      await openTroopIconShop();
+      return;
+    }
+    const troopBuy = event.target.closest('[data-troop-buy]');
+    if (troopBuy) {
+      if (troopBuy.disabled) return;
+      troopBuy.disabled = true;
+      try {
+        renderTroopIconShop(await buyTroopIcon(troopBuy.dataset.troopBuy));
+        showGameToast('已购买部队图标');
+      } catch (err) {
+        troopBuy.disabled = false;
+        showGameToast(err.message || '购买失败', 'danger');
+      }
+      return;
+    }
+    const buy = event.target.closest('[data-city-buy]');
+    if (!buy || buy.disabled) return;
+    buy.disabled = true;
+    try {
+      const data = await buyCityIcon(buy.dataset.cityBuy);
+      renderCityIconShop(data);
+      showGameToast('已购买主城图标');
+    } catch (err) {
+      buy.disabled = false;
+      showGameToast(err.message || '购买失败', 'danger');
+    }
+  });
+  el('hallShopBtn')?.addEventListener('click', openShop);
+  el('hallGeneralBtn')?.addEventListener('click', openGenerals);
+  el('hallStargazeBtn')?.addEventListener('click', openStargaze);
+  el('hallBagBtn')?.addEventListener('click', openBag);
+  const bagClosed = () => {
+    const hint = el('bagActionHint');
+    if (hint) hint.textContent = '还没开放';
+  };
+  el('bagSellBtn')?.addEventListener('click', bagClosed);
+  el('bagUseBtn')?.addEventListener('click', async () => {
+    const token = bagTokens.find((row) => row.id === bagSelectedId);
+    const hint = el('bagActionHint');
+    if (!isMapCosmetic(token)) {
+      bagClosed();
+      return;
+    }
+    const equipUrl = token.kind === 'troop-icon' ? '/api/troop-icons/equip' : '/api/city-icons/equip';
+    const wasEquipped = !!token.equipped;
+    try {
+      const res = await fetch(equipUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: net.token, code: wasEquipped ? '' : token.code }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '使用失败');
+      bagSelectedId = token.id;
+      renderBag({ tokens: await loadBagTokens() });
+      if (hint) {
+        if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? '已恢复默认部队标记' : '已使用这个部队图标';
+        else hint.textContent = wasEquipped ? '已恢复默认主城图标' : '已使用这个主城图标';
+      }
+    } catch (err) {
+      if (hint) hint.textContent = err.message || '使用失败';
+    }
+  });
+  el('hallPageBack')?.addEventListener('click', (event) => {
+    if (takeRoomLordBack()) {
+      event.stopImmediatePropagation();
+      return;
+    }
+    showHallHome();
+    setHallHint('');
+  });
+  el('drawOneBtn')?.addEventListener('click', () => draw(1));
+  el('drawFiveBtn')?.addEventListener('click', () => draw(5));
+  el('gazeBack')?.addEventListener('click', () => el('hallPageBack')?.click());
+  el('gazePoolBtn')?.addEventListener('click', async () => {
+    const hint = el('stargazeHint');
+    try {
+      openGazePool(await ensureStargazeData());
+    } catch (err) {
+      if (hint) hint.textContent = err.message || '卡池加载失败';
+    }
+  });
+  el('gazeRateBtn')?.addEventListener('click', async () => {
+    const hint = el('stargazeHint');
+    try {
+      openGazeRates(await ensureStargazeData());
+    } catch (err) {
+      if (hint) hint.textContent = err.message || '概率加载失败';
+    }
+  });
+  for (const [maskId, closeId] of [['gazeRateMask', 'gazeRateClose'], ['gazePoolMask', 'gazePoolClose']]) {
+    el(closeId)?.addEventListener('click', () => closeGazeSheet(maskId));
+    el(maskId)?.addEventListener('click', (event) => {
+      if (event.target === el(maskId)) closeGazeSheet(maskId);
+    });
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (el('gazeRateMask') && !el('gazeRateMask').hidden) closeGazeSheet('gazeRateMask');
+    if (el('gazePoolMask') && !el('gazePoolMask').hidden) closeGazeSheet('gazePoolMask');
+  });
+  el('gazeSkip')?.addEventListener('click', () => {
+    gazeSkip = true;
+    if (gazeWake) gazeWake();
+  });
+}

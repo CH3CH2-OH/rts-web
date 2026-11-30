@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "roomId": "room-3",
+  "roomName": "999",
+  "source": "scheme-management",
+  "generatedAt": "2026-11-12T03:33:23.267Z",
+  "shogunateSkills": [
+    {
+      "key": "fire",
+      "name": "放火"
+    },
+    {
+      "key": "incite",
+      "name": "策反"
+    },
+    {
+      "key": "steal",
+      "name": "盗窃"
+    },
+    {
+      "key": "intel",
+      "name": "情报"
+    },
+    {
+      "key": "block",
+      "name": "阻断"
+    }
+  ],
+  "schemes": [
+    {
+      "key": "fire",
+      "name": "放火",
+      "cost": {
+        "money": 50,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownSeconds": 30,
+      "successRate": 60
+    },
+    {
+      "key": "incite",
+      "name": "策反",
+      "cost": {
+        "money": 40,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownSeconds": 30,
+      "successRate": 50,
+      "amount": 5
+    },
+    {
+      "key": "steal",
+      "name": "盗窃",
+      "cost": {
+        "money": 30,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownSeconds": 20,
+      "successRate": 65,
+      "amount": 20,
+      "kinds": [
+        "money",
+        "food"
+      ]
+    },
+    {
+      "key": "intel",
+      "name": "情报",
+      "cost": {
+        "money": 10,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownSeconds": 20
+    },
+    {
+      "key": "block",
+      "name": "阻断",
+      "cost": {
+        "money": 20,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      }
+    }
+  ]
+}

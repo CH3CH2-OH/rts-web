@@ -1,0 +1,152 @@
+{
+  "meta": {
+    "roomId": "room-35",
+    "roomName": "库兰1服",
+    "mapId": "map-mwd1shlz3",
+    "mapName": "China",
+    "mode": "hegemony",
+    "ruleId": "rule-set-28",
+    "note": "本文件为数值平衡建议方案，未写入线上房间与数据库；字段结构与 game_rules.rooms 中 room-35 的 fixed / cityLevels / runtime 一一对应，可由后台或迁移脚本按字段回填。",
+    "targetPacing": "中速争霸：开局可在第 1-2 天争夺 1 级中立城，第 5-8 天有能力争夺 2 级城，单局约 15-25 分钟分出争霸胜负；多城扩张到 5-6 座仍有正向收益。"
+  },
+  "fixed": {
+    "roomName": "库兰1服",
+    "capacity": 12,
+    "countdownSeconds": 3,
+    "roundSeconds": 0,
+    "startMoney": 80,
+    "startFood": 90,
+    "startTroops": 10,
+    "startHonor": 5,
+    "buildingLimit": 8,
+    "maxConcurrentBuilds": 2,
+    "marchSecondsPerTile": 5,
+    "battleSeconds": 10,
+    "minDailyMoney": 12,
+    "minDailyFood": 14,
+    "troopFoodPerDay": 2,
+    "daySeconds": 45,
+    "depriveCost": { "money": 0, "food": 0, "troops": 0, "premium": 0, "honor": 15 },
+    "defyCost": { "money": 0, "food": 0, "troops": 0, "premium": 0, "honor": 3 },
+    "rebelCost": { "money": 0, "food": 0, "troops": 0, "premium": 0, "honor": 5 },
+    "cityDecayPercent": 15,
+    "vassalTaxMoneyMin": 10,
+    "vassalTaxMoneyMax": 60,
+    "vassalTaxFoodMin": 10,
+    "vassalTaxFoodMax": 60,
+    "neutralCity": { "troops": 8, "buildings": [] },
+    "tradeKinds": { "money": true, "food": true, "troops": true, "honor": true, "premium": true },
+    "victoryMode": "honor",
+    "victoryHonor": 200
+  },
+  "cityLevels": [
+    { "level": 1, "count": 0, "troops": 8, "buildings": [] },
+    { "level": 2, "count": 0, "troops": 35, "buildings": [] }
+  ],
+  "runtime": {
+    "buildings": [
+      {
+        "id": "field",
+        "name": "田地",
+        "costMoney": 25,
+        "costFood": 0,
+        "costTroops": 0,
+        "costHonor": 0,
+        "buildSeconds": 8,
+        "produce": "food",
+        "output": 12,
+        "maxCount": 6,
+        "cancelLoss": 20,
+        "upkeepReduce": 0,
+        "enabled": true,
+        "skills": [],
+        "note": "产粮：每回合产出粮食，兵营与其它建筑的粮草来源。"
+      },
+      {
+        "id": "market",
+        "name": "坊市",
+        "costMoney": 40,
+        "costFood": 10,
+        "costTroops": 0,
+        "costHonor": 0,
+        "buildSeconds": 12,
+        "produce": "money",
+        "output": 12,
+        "maxCount": 3,
+        "cancelLoss": 20,
+        "upkeepReduce": 0,
+        "enabled": true,
+        "skills": [],
+        "note": "产钱：每回合产出钱，建造与扩军的主要货币来源。"
+      },
+      {
+        "id": "barracks",
+        "name": "兵营",
+        "costMoney": 50,
+        "costFood": 15,
+        "costTroops": 0,
+        "costHonor": 0,
+        "buildSeconds": 15,
+        "produce": "none",
+        "output": 0,
+        "maxCount": 3,
+        "cancelLoss": 20,
+        "upkeepReduce": 10,
+        "enabled": true,
+        "skills": [],
+        "note": "不产兵：按百分比降低每日每兵粮耗，多座兵营效果叠加。"
+      },
+      {
+        "id": "shogunate",
+        "name": "幕府",
+        "costMoney": 60,
+        "costFood": 15,
+        "costTroops": 0,
+        "costHonor": 0,
+        "buildSeconds": 18,
+        "produce": "stratagem",
+        "output": 1,
+        "maxCount": 2,
+        "cancelLoss": 20,
+        "upkeepReduce": 0,
+        "enabled": true,
+        "skills": ["fire", "incite", "steal", "intel", "block"],
+        "note": "出计谋：每回合产出一张可用计谋，计谋在使用时消耗。"
+      }
+    ],
+    "shop": {
+      "open": true,
+      "auto": false,
+      "openAt": 0,
+      "closeAt": 0,
+      "products": [
+        { "id": "money", "name": "钱", "channel": "shop", "payKind": "premium", "price": 1, "amount": 10, "enabled": true },
+        { "id": "food", "name": "粮", "channel": "shop", "payKind": "premium", "price": 1, "amount": 10, "enabled": true },
+        { "id": "troops", "name": "招兵", "channel": "city", "payKind": "money", "price": 8, "amount": 1, "enabled": true },
+        { "id": "honor", "name": "荣誉", "channel": "shop", "payKind": "money", "price": 10, "amount": 1, "enabled": true }
+      ]
+    },
+    "scheme": {
+      "block": { "cost": { "money": 20, "food": 0, "troops": 0, "premium": 0, "honor": 0 } },
+      "intel": { "cost": { "money": 10, "food": 0, "troops": 0, "premium": 0, "honor": 0 }, "cooldownSeconds": 30 },
+      "steal": {
+        "cost": { "money": 30, "food": 0, "troops": 0, "premium": 0, "honor": 0 },
+        "cooldownSeconds": 60,
+        "successRate": 65,
+        "percent": 15,
+        "kinds": ["money", "food"]
+      },
+      "incite": {
+        "cost": { "money": 30, "food": 0, "troops": 0, "premium": 0, "honor": 0 },
+        "cooldownSeconds": 90,
+        "successRate": 50,
+        "amount": 4
+      },
+      "fire": {
+        "cost": { "money": 40, "food": 0, "troops": 0, "premium": 0, "honor": 0 },
+        "cooldownSeconds": 90,
+        "successRate": 60
+      }
+    }
+  }
+}

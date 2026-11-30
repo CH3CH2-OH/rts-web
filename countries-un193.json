@@ -1,0 +1,1549 @@
+{
+  "count": 193,
+  "countries": [
+    {
+      "cca2": "AL",
+      "name": "阿尔巴尼亚",
+      "lat": 41,
+      "lng": 20,
+      "area": 28748,
+      "region": "Europe"
+    },
+    {
+      "cca2": "DZ",
+      "name": "阿尔及利亚",
+      "lat": 28,
+      "lng": 3,
+      "area": 2381741,
+      "region": "Africa"
+    },
+    {
+      "cca2": "AF",
+      "name": "阿富汗",
+      "lat": 33,
+      "lng": 65,
+      "area": 652230,
+      "region": "Asia"
+    },
+    {
+      "cca2": "AR",
+      "name": "阿根廷",
+      "lat": -34,
+      "lng": -64,
+      "area": 2780400,
+      "region": "Americas"
+    },
+    {
+      "cca2": "AE",
+      "name": "阿拉伯联合酋长国",
+      "lat": 24,
+      "lng": 54,
+      "area": 83600,
+      "region": "Asia"
+    },
+    {
+      "cca2": "OM",
+      "name": "阿曼",
+      "lat": 21,
+      "lng": 57,
+      "area": 309500,
+      "region": "Asia"
+    },
+    {
+      "cca2": "AZ",
+      "name": "阿塞拜疆",
+      "lat": 40.5,
+      "lng": 47.5,
+      "area": 86600,
+      "region": "Asia"
+    },
+    {
+      "cca2": "EG",
+      "name": "埃及",
+      "lat": 27,
+      "lng": 30,
+      "area": 1002450,
+      "region": "Africa"
+    },
+    {
+      "cca2": "ET",
+      "name": "埃塞俄比亚",
+      "lat": 8,
+      "lng": 38,
+      "area": 1104300,
+      "region": "Africa"
+    },
+    {
+      "cca2": "IE",
+      "name": "爱尔兰",
+      "lat": 53,
+      "lng": -8,
+      "area": 70273,
+      "region": "Europe"
+    },
+    {
+      "cca2": "EE",
+      "name": "爱沙尼亚",
+      "lat": 59,
+      "lng": 26,
+      "area": 45227,
+      "region": "Europe"
+    },
+    {
+      "cca2": "AD",
+      "name": "安道尔",
+      "lat": 42.5,
+      "lng": 1.5,
+      "area": 468,
+      "region": "Europe"
+    },
+    {
+      "cca2": "AO",
+      "name": "安哥拉",
+      "lat": -12.5,
+      "lng": 18.5,
+      "area": 1246700,
+      "region": "Africa"
+    },
+    {
+      "cca2": "AG",
+      "name": "安提瓜和巴布达",
+      "lat": 17.05,
+      "lng": -61.8,
+      "area": 442,
+      "region": "Americas"
+    },
+    {
+      "cca2": "AT",
+      "name": "奥地利",
+      "lat": 47.33333333,
+      "lng": 13.33333333,
+      "area": 83871,
+      "region": "Europe"
+    },
+    {
+      "cca2": "AU",
+      "name": "澳大利亚",
+      "lat": -27,
+      "lng": 133,
+      "area": 7692024,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "BB",
+      "name": "巴巴多斯",
+      "lat": 13.16666666,
+      "lng": -59.53333333,
+      "area": 430,
+      "region": "Americas"
+    },
+    {
+      "cca2": "PG",
+      "name": "巴布亚新几内亚",
+      "lat": -6,
+      "lng": 147,
+      "area": 462840,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "BS",
+      "name": "巴哈马",
+      "lat": 24.25,
+      "lng": -76,
+      "area": 13943,
+      "region": "Americas"
+    },
+    {
+      "cca2": "PK",
+      "name": "巴基斯坦",
+      "lat": 30,
+      "lng": 70,
+      "area": 881912,
+      "region": "Asia"
+    },
+    {
+      "cca2": "PY",
+      "name": "巴拉圭",
+      "lat": -23,
+      "lng": -58,
+      "area": 406752,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BH",
+      "name": "巴林",
+      "lat": 26,
+      "lng": 50.55,
+      "area": 765,
+      "region": "Asia"
+    },
+    {
+      "cca2": "PA",
+      "name": "巴拿马",
+      "lat": 9,
+      "lng": -80,
+      "area": 75417,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BR",
+      "name": "巴西",
+      "lat": -10,
+      "lng": -55,
+      "area": 8515767,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BY",
+      "name": "白俄罗斯",
+      "lat": 53,
+      "lng": 28,
+      "area": 207600,
+      "region": "Europe"
+    },
+    {
+      "cca2": "BG",
+      "name": "保加利亚",
+      "lat": 43,
+      "lng": 25,
+      "area": 110879,
+      "region": "Europe"
+    },
+    {
+      "cca2": "MK",
+      "name": "北马其顿",
+      "lat": 41.83333333,
+      "lng": 22,
+      "area": 25713,
+      "region": "Europe"
+    },
+    {
+      "cca2": "BJ",
+      "name": "贝宁",
+      "lat": 9.5,
+      "lng": 2.25,
+      "area": 112622,
+      "region": "Africa"
+    },
+    {
+      "cca2": "BE",
+      "name": "比利时",
+      "lat": 50.83333333,
+      "lng": 4,
+      "area": 30528,
+      "region": "Europe"
+    },
+    {
+      "cca2": "IS",
+      "name": "冰岛",
+      "lat": 65,
+      "lng": -18,
+      "area": 103000,
+      "region": "Europe"
+    },
+    {
+      "cca2": "BA",
+      "name": "波黑",
+      "lat": 44,
+      "lng": 18,
+      "area": 51209,
+      "region": "Europe"
+    },
+    {
+      "cca2": "PL",
+      "name": "波兰",
+      "lat": 52,
+      "lng": 20,
+      "area": 312679,
+      "region": "Europe"
+    },
+    {
+      "cca2": "BO",
+      "name": "玻利维亚",
+      "lat": -17,
+      "lng": -65,
+      "area": 1098581,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BZ",
+      "name": "伯利兹",
+      "lat": 17.25,
+      "lng": -88.75,
+      "area": 22966,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BW",
+      "name": "博茨瓦纳",
+      "lat": -22,
+      "lng": 24,
+      "area": 582000,
+      "region": "Africa"
+    },
+    {
+      "cca2": "BT",
+      "name": "不丹",
+      "lat": 27.5,
+      "lng": 90.5,
+      "area": 38394,
+      "region": "Asia"
+    },
+    {
+      "cca2": "BF",
+      "name": "布基纳法索",
+      "lat": 13,
+      "lng": -2,
+      "area": 272967,
+      "region": "Africa"
+    },
+    {
+      "cca2": "BI",
+      "name": "布隆迪",
+      "lat": -3.5,
+      "lng": 30,
+      "area": 27834,
+      "region": "Africa"
+    },
+    {
+      "cca2": "KP",
+      "name": "朝鲜",
+      "lat": 40,
+      "lng": 127,
+      "area": 120538,
+      "region": "Asia"
+    },
+    {
+      "cca2": "GQ",
+      "name": "赤道几内亚",
+      "lat": 2,
+      "lng": 10,
+      "area": 28051,
+      "region": "Africa"
+    },
+    {
+      "cca2": "DK",
+      "name": "丹麦",
+      "lat": 56,
+      "lng": 10,
+      "area": 43094,
+      "region": "Europe"
+    },
+    {
+      "cca2": "DE",
+      "name": "德国",
+      "lat": 51,
+      "lng": 9,
+      "area": 357114,
+      "region": "Europe"
+    },
+    {
+      "cca2": "TL",
+      "name": "东帝汶",
+      "lat": -8.83333333,
+      "lng": 125.91666666,
+      "area": 14874,
+      "region": "Asia"
+    },
+    {
+      "cca2": "TG",
+      "name": "多哥",
+      "lat": 8,
+      "lng": 1.16666666,
+      "area": 56785,
+      "region": "Africa"
+    },
+    {
+      "cca2": "DO",
+      "name": "多米尼加",
+      "lat": 19,
+      "lng": -70.66666666,
+      "area": 48671,
+      "region": "Americas"
+    },
+    {
+      "cca2": "DM",
+      "name": "多米尼克",
+      "lat": 15.41666666,
+      "lng": -61.33333333,
+      "area": 751,
+      "region": "Americas"
+    },
+    {
+      "cca2": "RU",
+      "name": "俄罗斯",
+      "lat": 60,
+      "lng": 100,
+      "area": 17098242,
+      "region": "Europe"
+    },
+    {
+      "cca2": "EC",
+      "name": "厄瓜多尔",
+      "lat": -2,
+      "lng": -77.5,
+      "area": 276841,
+      "region": "Americas"
+    },
+    {
+      "cca2": "ER",
+      "name": "厄立特里亚",
+      "lat": 15,
+      "lng": 39,
+      "area": 117600,
+      "region": "Africa"
+    },
+    {
+      "cca2": "FR",
+      "name": "法国",
+      "lat": 46,
+      "lng": 2,
+      "area": 551695,
+      "region": "Europe"
+    },
+    {
+      "cca2": "PH",
+      "name": "菲律宾",
+      "lat": 13,
+      "lng": 122,
+      "area": 342353,
+      "region": "Asia"
+    },
+    {
+      "cca2": "FJ",
+      "name": "斐济",
+      "lat": -18,
+      "lng": 175,
+      "area": 18272,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "FI",
+      "name": "芬兰",
+      "lat": 64,
+      "lng": 26,
+      "area": 338424,
+      "region": "Europe"
+    },
+    {
+      "cca2": "CV",
+      "name": "佛得角",
+      "lat": 16,
+      "lng": -24,
+      "area": 4033,
+      "region": "Africa"
+    },
+    {
+      "cca2": "GM",
+      "name": "冈比亚",
+      "lat": 13.46666666,
+      "lng": -16.56666666,
+      "area": 10689,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CG",
+      "name": "刚果（布）",
+      "lat": -1,
+      "lng": 15,
+      "area": 342000,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CD",
+      "name": "刚果（金）",
+      "lat": 0,
+      "lng": 25,
+      "area": 2344858,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CO",
+      "name": "哥伦比亚",
+      "lat": 4,
+      "lng": -72,
+      "area": 1141748,
+      "region": "Americas"
+    },
+    {
+      "cca2": "CR",
+      "name": "哥斯达黎加",
+      "lat": 10,
+      "lng": -84,
+      "area": 51100,
+      "region": "Americas"
+    },
+    {
+      "cca2": "GD",
+      "name": "格林纳达",
+      "lat": 12.11666666,
+      "lng": -61.66666666,
+      "area": 344,
+      "region": "Americas"
+    },
+    {
+      "cca2": "GE",
+      "name": "格鲁吉亚",
+      "lat": 42,
+      "lng": 43.5,
+      "area": 69700,
+      "region": "Asia"
+    },
+    {
+      "cca2": "CU",
+      "name": "古巴",
+      "lat": 21.5,
+      "lng": -80,
+      "area": 109884,
+      "region": "Americas"
+    },
+    {
+      "cca2": "GY",
+      "name": "圭亚那",
+      "lat": 5,
+      "lng": -59,
+      "area": 214969,
+      "region": "Americas"
+    },
+    {
+      "cca2": "KZ",
+      "name": "哈萨克斯坦",
+      "lat": 48,
+      "lng": 68,
+      "area": 2724900,
+      "region": "Asia"
+    },
+    {
+      "cca2": "HT",
+      "name": "海地",
+      "lat": 19,
+      "lng": -72.41666666,
+      "area": 27750,
+      "region": "Americas"
+    },
+    {
+      "cca2": "KR",
+      "name": "韩国",
+      "lat": 37,
+      "lng": 127.5,
+      "area": 100210,
+      "region": "Asia"
+    },
+    {
+      "cca2": "NL",
+      "name": "荷兰",
+      "lat": 52.5,
+      "lng": 5.75,
+      "area": 41850,
+      "region": "Europe"
+    },
+    {
+      "cca2": "ME",
+      "name": "黑山",
+      "lat": 42.5,
+      "lng": 19.3,
+      "area": 13812,
+      "region": "Europe"
+    },
+    {
+      "cca2": "HN",
+      "name": "洪都拉斯",
+      "lat": 15,
+      "lng": -86.5,
+      "area": 112492,
+      "region": "Americas"
+    },
+    {
+      "cca2": "KI",
+      "name": "基里巴斯",
+      "lat": 1.41666666,
+      "lng": 173,
+      "area": 811,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "DJ",
+      "name": "吉布提",
+      "lat": 11.5,
+      "lng": 43,
+      "area": 23200,
+      "region": "Africa"
+    },
+    {
+      "cca2": "KG",
+      "name": "吉尔吉斯斯坦",
+      "lat": 41,
+      "lng": 75,
+      "area": 199951,
+      "region": "Asia"
+    },
+    {
+      "cca2": "GN",
+      "name": "几内亚",
+      "lat": 11,
+      "lng": -10,
+      "area": 245857,
+      "region": "Africa"
+    },
+    {
+      "cca2": "GW",
+      "name": "几内亚比绍",
+      "lat": 12,
+      "lng": -15,
+      "area": 36125,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CA",
+      "name": "加拿大",
+      "lat": 60,
+      "lng": -95,
+      "area": 9984670,
+      "region": "Americas"
+    },
+    {
+      "cca2": "GH",
+      "name": "加纳",
+      "lat": 8,
+      "lng": -2,
+      "area": 238533,
+      "region": "Africa"
+    },
+    {
+      "cca2": "GA",
+      "name": "加蓬",
+      "lat": -1,
+      "lng": 11.75,
+      "area": 267668,
+      "region": "Africa"
+    },
+    {
+      "cca2": "KH",
+      "name": "柬埔寨",
+      "lat": 13,
+      "lng": 105,
+      "area": 181035,
+      "region": "Asia"
+    },
+    {
+      "cca2": "CZ",
+      "name": "捷克",
+      "lat": 49.75,
+      "lng": 15.5,
+      "area": 78865,
+      "region": "Europe"
+    },
+    {
+      "cca2": "ZW",
+      "name": "津巴布韦",
+      "lat": -20,
+      "lng": 30,
+      "area": 390757,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CM",
+      "name": "喀麦隆",
+      "lat": 6,
+      "lng": 12,
+      "area": 475442,
+      "region": "Africa"
+    },
+    {
+      "cca2": "QA",
+      "name": "卡塔尔",
+      "lat": 25.5,
+      "lng": 51.25,
+      "area": 11586,
+      "region": "Asia"
+    },
+    {
+      "cca2": "KM",
+      "name": "科摩罗",
+      "lat": -12.16666666,
+      "lng": 44.25,
+      "area": 1862,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CI",
+      "name": "科特迪瓦",
+      "lat": 8,
+      "lng": -5,
+      "area": 322463,
+      "region": "Africa"
+    },
+    {
+      "cca2": "KW",
+      "name": "科威特",
+      "lat": 29.5,
+      "lng": 45.75,
+      "area": 17818,
+      "region": "Asia"
+    },
+    {
+      "cca2": "HR",
+      "name": "克罗地亚",
+      "lat": 45.16666666,
+      "lng": 15.5,
+      "area": 56594,
+      "region": "Europe"
+    },
+    {
+      "cca2": "KE",
+      "name": "肯尼亚",
+      "lat": 1,
+      "lng": 38,
+      "area": 580367,
+      "region": "Africa"
+    },
+    {
+      "cca2": "LV",
+      "name": "拉脱维亚",
+      "lat": 57,
+      "lng": 25,
+      "area": 64559,
+      "region": "Europe"
+    },
+    {
+      "cca2": "LS",
+      "name": "莱索托",
+      "lat": -29.5,
+      "lng": 28.5,
+      "area": 30355,
+      "region": "Africa"
+    },
+    {
+      "cca2": "LA",
+      "name": "老挝",
+      "lat": 18,
+      "lng": 105,
+      "area": 236800,
+      "region": "Asia"
+    },
+    {
+      "cca2": "LB",
+      "name": "黎巴嫩",
+      "lat": 33.83333333,
+      "lng": 35.83333333,
+      "area": 10452,
+      "region": "Asia"
+    },
+    {
+      "cca2": "LT",
+      "name": "立陶宛",
+      "lat": 56,
+      "lng": 24,
+      "area": 65300,
+      "region": "Europe"
+    },
+    {
+      "cca2": "LR",
+      "name": "利比里亚",
+      "lat": 6.5,
+      "lng": -9.5,
+      "area": 111369,
+      "region": "Africa"
+    },
+    {
+      "cca2": "LY",
+      "name": "利比亚",
+      "lat": 25,
+      "lng": 17,
+      "area": 1759540,
+      "region": "Africa"
+    },
+    {
+      "cca2": "LI",
+      "name": "列支敦士登",
+      "lat": 47.26666666,
+      "lng": 9.53333333,
+      "area": 160,
+      "region": "Europe"
+    },
+    {
+      "cca2": "LU",
+      "name": "卢森堡",
+      "lat": 49.75,
+      "lng": 6.16666666,
+      "area": 2586,
+      "region": "Europe"
+    },
+    {
+      "cca2": "RW",
+      "name": "卢旺达",
+      "lat": -2,
+      "lng": 30,
+      "area": 26338,
+      "region": "Africa"
+    },
+    {
+      "cca2": "RO",
+      "name": "罗马尼亚",
+      "lat": 46,
+      "lng": 25,
+      "area": 238391,
+      "region": "Europe"
+    },
+    {
+      "cca2": "MG",
+      "name": "马达加斯加",
+      "lat": -20,
+      "lng": 47,
+      "area": 587041,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MV",
+      "name": "马尔代夫",
+      "lat": 3.25,
+      "lng": 73,
+      "area": 300,
+      "region": "Asia"
+    },
+    {
+      "cca2": "MT",
+      "name": "马耳他",
+      "lat": 35.83333333,
+      "lng": 14.58333333,
+      "area": 316,
+      "region": "Europe"
+    },
+    {
+      "cca2": "MW",
+      "name": "马拉维",
+      "lat": -13.5,
+      "lng": 34,
+      "area": 118484,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MY",
+      "name": "马来西亚",
+      "lat": 2.5,
+      "lng": 112.5,
+      "area": 330803,
+      "region": "Asia"
+    },
+    {
+      "cca2": "ML",
+      "name": "马里",
+      "lat": 17,
+      "lng": -4,
+      "area": 1240192,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MH",
+      "name": "马绍尔群岛",
+      "lat": 9,
+      "lng": 168,
+      "area": 181,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "MU",
+      "name": "毛里求斯",
+      "lat": -20.28333333,
+      "lng": 57.55,
+      "area": 2040,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MR",
+      "name": "毛里塔尼亚",
+      "lat": 20,
+      "lng": -12,
+      "area": 1030700,
+      "region": "Africa"
+    },
+    {
+      "cca2": "US",
+      "name": "美国",
+      "lat": 38,
+      "lng": -97,
+      "area": 9372610,
+      "region": "Americas"
+    },
+    {
+      "cca2": "MN",
+      "name": "蒙古",
+      "lat": 46,
+      "lng": 105,
+      "area": 1564110,
+      "region": "Asia"
+    },
+    {
+      "cca2": "BD",
+      "name": "孟加拉国",
+      "lat": 24,
+      "lng": 90,
+      "area": 147570,
+      "region": "Asia"
+    },
+    {
+      "cca2": "PE",
+      "name": "秘鲁",
+      "lat": -10,
+      "lng": -76,
+      "area": 1285216,
+      "region": "Americas"
+    },
+    {
+      "cca2": "FM",
+      "name": "密克罗尼西亚联邦",
+      "lat": 6.91666666,
+      "lng": 158.25,
+      "area": 702,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "MM",
+      "name": "缅甸",
+      "lat": 22,
+      "lng": 98,
+      "area": 676578,
+      "region": "Asia"
+    },
+    {
+      "cca2": "MD",
+      "name": "摩尔多瓦",
+      "lat": 47,
+      "lng": 29,
+      "area": 33846,
+      "region": "Europe"
+    },
+    {
+      "cca2": "MA",
+      "name": "摩洛哥",
+      "lat": 32,
+      "lng": -5,
+      "area": 446550,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MC",
+      "name": "摩纳哥",
+      "lat": 43.73333333,
+      "lng": 7.4,
+      "area": 2,
+      "region": "Europe"
+    },
+    {
+      "cca2": "MZ",
+      "name": "莫桑比克",
+      "lat": -18.25,
+      "lng": 35,
+      "area": 801590,
+      "region": "Africa"
+    },
+    {
+      "cca2": "MX",
+      "name": "墨西哥",
+      "lat": 23,
+      "lng": -102,
+      "area": 1964375,
+      "region": "Americas"
+    },
+    {
+      "cca2": "NA",
+      "name": "纳米比亚",
+      "lat": -22,
+      "lng": 17,
+      "area": 825615,
+      "region": "Africa"
+    },
+    {
+      "cca2": "ZA",
+      "name": "南非",
+      "lat": -29,
+      "lng": 24,
+      "area": 1221037,
+      "region": "Africa"
+    },
+    {
+      "cca2": "SS",
+      "name": "南苏丹",
+      "lat": 7,
+      "lng": 30,
+      "area": 619745,
+      "region": "Africa"
+    },
+    {
+      "cca2": "NR",
+      "name": "瑙鲁",
+      "lat": -0.53333333,
+      "lng": 166.91666666,
+      "area": 21,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "NI",
+      "name": "尼加拉瓜",
+      "lat": 13,
+      "lng": -85,
+      "area": 130373,
+      "region": "Americas"
+    },
+    {
+      "cca2": "NP",
+      "name": "尼泊尔",
+      "lat": 28,
+      "lng": 84,
+      "area": 147181,
+      "region": "Asia"
+    },
+    {
+      "cca2": "NE",
+      "name": "尼日尔",
+      "lat": 16,
+      "lng": 8,
+      "area": 1267000,
+      "region": "Africa"
+    },
+    {
+      "cca2": "NG",
+      "name": "尼日利亚",
+      "lat": 10,
+      "lng": 8,
+      "area": 923768,
+      "region": "Africa"
+    },
+    {
+      "cca2": "NO",
+      "name": "挪威",
+      "lat": 62,
+      "lng": 10,
+      "area": 323802,
+      "region": "Europe"
+    },
+    {
+      "cca2": "PW",
+      "name": "帕劳",
+      "lat": 7.5,
+      "lng": 134.5,
+      "area": 459,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "PT",
+      "name": "葡萄牙",
+      "lat": 39.5,
+      "lng": -8,
+      "area": 92090,
+      "region": "Europe"
+    },
+    {
+      "cca2": "JP",
+      "name": "日本",
+      "lat": 36,
+      "lng": 138,
+      "area": 377930,
+      "region": "Asia"
+    },
+    {
+      "cca2": "SE",
+      "name": "瑞典",
+      "lat": 62,
+      "lng": 15,
+      "area": 450295,
+      "region": "Europe"
+    },
+    {
+      "cca2": "CH",
+      "name": "瑞士",
+      "lat": 47,
+      "lng": 8,
+      "area": 41284,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SV",
+      "name": "萨尔瓦多",
+      "lat": 13.83333333,
+      "lng": -88.91666666,
+      "area": 21041,
+      "region": "Americas"
+    },
+    {
+      "cca2": "WS",
+      "name": "萨摩亚",
+      "lat": -13.58333333,
+      "lng": -172.33333333,
+      "area": 2842,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "RS",
+      "name": "塞尔维亚",
+      "lat": 44,
+      "lng": 21,
+      "area": 88361,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SL",
+      "name": "塞拉利昂",
+      "lat": 8.5,
+      "lng": -11.5,
+      "area": 71740,
+      "region": "Africa"
+    },
+    {
+      "cca2": "SN",
+      "name": "塞内加尔",
+      "lat": 14,
+      "lng": -14,
+      "area": 196722,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CY",
+      "name": "塞浦路斯",
+      "lat": 35,
+      "lng": 33,
+      "area": 9251,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SC",
+      "name": "塞舌尔",
+      "lat": -4.58333333,
+      "lng": 55.66666666,
+      "area": 452,
+      "region": "Africa"
+    },
+    {
+      "cca2": "SA",
+      "name": "沙特阿拉伯",
+      "lat": 25,
+      "lng": 45,
+      "area": 2149690,
+      "region": "Asia"
+    },
+    {
+      "cca2": "ST",
+      "name": "圣多美和普林西比",
+      "lat": 1,
+      "lng": 7,
+      "area": 964,
+      "region": "Africa"
+    },
+    {
+      "cca2": "KN",
+      "name": "圣基茨和尼维斯",
+      "lat": 17.33333333,
+      "lng": -62.75,
+      "area": 261,
+      "region": "Americas"
+    },
+    {
+      "cca2": "LC",
+      "name": "圣卢西亚",
+      "lat": 13.88333333,
+      "lng": -60.96666666,
+      "area": 616,
+      "region": "Americas"
+    },
+    {
+      "cca2": "SM",
+      "name": "圣马力诺",
+      "lat": 43.76666666,
+      "lng": 12.41666666,
+      "area": 61,
+      "region": "Europe"
+    },
+    {
+      "cca2": "VC",
+      "name": "圣文森特和格林纳丁斯",
+      "lat": 13.25,
+      "lng": -61.2,
+      "area": 389,
+      "region": "Americas"
+    },
+    {
+      "cca2": "LK",
+      "name": "斯里兰卡",
+      "lat": 7,
+      "lng": 81,
+      "area": 65610,
+      "region": "Asia"
+    },
+    {
+      "cca2": "SK",
+      "name": "斯洛伐克",
+      "lat": 48.66666666,
+      "lng": 19.5,
+      "area": 49037,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SI",
+      "name": "斯洛文尼亚",
+      "lat": 46.11666666,
+      "lng": 14.81666666,
+      "area": 20273,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SZ",
+      "name": "斯威士兰",
+      "lat": -26.5,
+      "lng": 31.5,
+      "area": 17364,
+      "region": "Africa"
+    },
+    {
+      "cca2": "SD",
+      "name": "苏丹",
+      "lat": 15,
+      "lng": 30,
+      "area": 1886068,
+      "region": "Africa"
+    },
+    {
+      "cca2": "SR",
+      "name": "苏里南",
+      "lat": 4,
+      "lng": -56,
+      "area": 163820,
+      "region": "Americas"
+    },
+    {
+      "cca2": "SB",
+      "name": "所罗门群岛",
+      "lat": -8,
+      "lng": 159,
+      "area": 28896,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "SO",
+      "name": "索马里",
+      "lat": 10,
+      "lng": 49,
+      "area": 637657,
+      "region": "Africa"
+    },
+    {
+      "cca2": "TJ",
+      "name": "塔吉克斯坦",
+      "lat": 39,
+      "lng": 71,
+      "area": 143100,
+      "region": "Asia"
+    },
+    {
+      "cca2": "TH",
+      "name": "泰国",
+      "lat": 15,
+      "lng": 100,
+      "area": 513120,
+      "region": "Asia"
+    },
+    {
+      "cca2": "TZ",
+      "name": "坦桑尼亚",
+      "lat": -6,
+      "lng": 35,
+      "area": 945087,
+      "region": "Africa"
+    },
+    {
+      "cca2": "TO",
+      "name": "汤加",
+      "lat": -20,
+      "lng": -175,
+      "area": 747,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "TT",
+      "name": "特立尼达和多巴哥",
+      "lat": 11,
+      "lng": -61,
+      "area": 5130,
+      "region": "Americas"
+    },
+    {
+      "cca2": "TN",
+      "name": "突尼斯",
+      "lat": 34,
+      "lng": 9,
+      "area": 163610,
+      "region": "Africa"
+    },
+    {
+      "cca2": "TV",
+      "name": "图瓦卢",
+      "lat": -8,
+      "lng": 178,
+      "area": 26,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "TR",
+      "name": "土耳其",
+      "lat": 39,
+      "lng": 35,
+      "area": 783562,
+      "region": "Asia"
+    },
+    {
+      "cca2": "TM",
+      "name": "土库曼斯坦",
+      "lat": 40,
+      "lng": 60,
+      "area": 488100,
+      "region": "Asia"
+    },
+    {
+      "cca2": "VU",
+      "name": "瓦努阿图",
+      "lat": -16,
+      "lng": 167,
+      "area": 12189,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "GT",
+      "name": "危地马拉",
+      "lat": 15.5,
+      "lng": -90.25,
+      "area": 108889,
+      "region": "Americas"
+    },
+    {
+      "cca2": "VE",
+      "name": "委内瑞拉",
+      "lat": 8,
+      "lng": -66,
+      "area": 916445,
+      "region": "Americas"
+    },
+    {
+      "cca2": "BN",
+      "name": "文莱",
+      "lat": 4.5,
+      "lng": 114.66666666,
+      "area": 5765,
+      "region": "Asia"
+    },
+    {
+      "cca2": "UG",
+      "name": "乌干达",
+      "lat": 1,
+      "lng": 32,
+      "area": 241550,
+      "region": "Africa"
+    },
+    {
+      "cca2": "UA",
+      "name": "乌克兰",
+      "lat": 49,
+      "lng": 32,
+      "area": 603500,
+      "region": "Europe"
+    },
+    {
+      "cca2": "UY",
+      "name": "乌拉圭",
+      "lat": -33,
+      "lng": -56,
+      "area": 181034,
+      "region": "Americas"
+    },
+    {
+      "cca2": "UZ",
+      "name": "乌兹别克斯坦",
+      "lat": 41,
+      "lng": 64,
+      "area": 447400,
+      "region": "Asia"
+    },
+    {
+      "cca2": "ES",
+      "name": "西班牙",
+      "lat": 40,
+      "lng": -4,
+      "area": 505992,
+      "region": "Europe"
+    },
+    {
+      "cca2": "GR",
+      "name": "希腊",
+      "lat": 39,
+      "lng": 22,
+      "area": 131990,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SG",
+      "name": "新加坡",
+      "lat": 1.36666666,
+      "lng": 103.8,
+      "area": 710,
+      "region": "Asia"
+    },
+    {
+      "cca2": "NZ",
+      "name": "新西兰",
+      "lat": -41,
+      "lng": 174,
+      "area": 270467,
+      "region": "Oceania"
+    },
+    {
+      "cca2": "HU",
+      "name": "匈牙利",
+      "lat": 47,
+      "lng": 20,
+      "area": 93028,
+      "region": "Europe"
+    },
+    {
+      "cca2": "SY",
+      "name": "叙利亚",
+      "lat": 35,
+      "lng": 38,
+      "area": 185180,
+      "region": "Asia"
+    },
+    {
+      "cca2": "JM",
+      "name": "牙买加",
+      "lat": 18.25,
+      "lng": -77.5,
+      "area": 10991,
+      "region": "Americas"
+    },
+    {
+      "cca2": "AM",
+      "name": "亚美尼亚",
+      "lat": 40,
+      "lng": 45,
+      "area": 29743,
+      "region": "Asia"
+    },
+    {
+      "cca2": "YE",
+      "name": "也门",
+      "lat": 15,
+      "lng": 48,
+      "area": 527968,
+      "region": "Asia"
+    },
+    {
+      "cca2": "IQ",
+      "name": "伊拉克",
+      "lat": 33,
+      "lng": 44,
+      "area": 438317,
+      "region": "Asia"
+    },
+    {
+      "cca2": "IR",
+      "name": "伊朗",
+      "lat": 32,
+      "lng": 53,
+      "area": 1648195,
+      "region": "Asia"
+    },
+    {
+      "cca2": "IL",
+      "name": "以色列",
+      "lat": 31.47,
+      "lng": 35.13,
+      "area": 20770,
+      "region": "Asia"
+    },
+    {
+      "cca2": "IT",
+      "name": "意大利",
+      "lat": 42.83333333,
+      "lng": 12.83333333,
+      "area": 301336,
+      "region": "Europe"
+    },
+    {
+      "cca2": "IN",
+      "name": "印度",
+      "lat": 20,
+      "lng": 77,
+      "area": 3287590,
+      "region": "Asia"
+    },
+    {
+      "cca2": "ID",
+      "name": "印度尼西亚",
+      "lat": -5,
+      "lng": 120,
+      "area": 1904569,
+      "region": "Asia"
+    },
+    {
+      "cca2": "GB",
+      "name": "英国",
+      "lat": 54,
+      "lng": -2,
+      "area": 242900,
+      "region": "Europe"
+    },
+    {
+      "cca2": "JO",
+      "name": "约旦",
+      "lat": 31,
+      "lng": 36,
+      "area": 89342,
+      "region": "Asia"
+    },
+    {
+      "cca2": "VN",
+      "name": "越南",
+      "lat": 16.16666666,
+      "lng": 107.83333333,
+      "area": 331212,
+      "region": "Asia"
+    },
+    {
+      "cca2": "ZM",
+      "name": "赞比亚",
+      "lat": -15,
+      "lng": 30,
+      "area": 752612,
+      "region": "Africa"
+    },
+    {
+      "cca2": "TD",
+      "name": "乍得",
+      "lat": 15,
+      "lng": 19,
+      "area": 1284000,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CL",
+      "name": "智利",
+      "lat": -30,
+      "lng": -71,
+      "area": 756102,
+      "region": "Americas"
+    },
+    {
+      "cca2": "CF",
+      "name": "中非",
+      "lat": 7,
+      "lng": 21,
+      "area": 622984,
+      "region": "Africa"
+    },
+    {
+      "cca2": "CN",
+      "name": "中国",
+      "lat": 35,
+      "lng": 105,
+      "area": 9706961,
+      "region": "Asia"
+    }
+  ]
+}

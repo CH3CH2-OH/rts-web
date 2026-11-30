@@ -1,0 +1,14 @@
+{
+  "name": "@rts/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "局域网 Web 游戏服务端骨架：静态托管 + WebSocket",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

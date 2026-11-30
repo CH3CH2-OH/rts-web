@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "roomId": "room-50",
+  "roomName": "排位11826",
+  "source": "scheme-management",
+  "generatedAt": "2026-11-30T03:43:00.412Z",
+  "shogunateSkills": [
+    {
+      "key": "fire",
+      "name": "放火"
+    },
+    {
+      "key": "incite",
+      "name": "策反"
+    },
+    {
+      "key": "steal",
+      "name": "盗窃"
+    },
+    {
+      "key": "intel",
+      "name": "情报"
+    },
+    {
+      "key": "block",
+      "name": "阻断"
+    },
+    {
+      "key": "publicity",
+      "name": "宣传"
+    }
+  ],
+  "schemes": [
+    {
+      "key": "fire",
+      "name": "放火",
+      "cost": {
+        "money": 400,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 1,
+      "successRate": 100
+    },
+    {
+      "key": "incite",
+      "name": "策反",
+      "cost": {
+        "money": 1000,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "successRate": 100,
+      "amount": 8
+    },
+    {
+      "key": "steal",
+      "name": "盗窃",
+      "cost": {
+        "money": 1000,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "successRate": 100,
+      "percent": 50,
+      "kinds": [
+        "money",
+        "food"
+      ]
+    },
+    {
+      "key": "intel",
+      "name": "情报",
+      "cost": {
+        "money": 100,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 0
+    },
+    {
+      "key": "block",
+      "name": "阻断",
+      "cost": {
+        "money": 300,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      }
+    },
+    {
+      "key": "publicity",
+      "name": "宣传",
+      "cost": {
+        "money": 0,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownDays": 2,
+      "honor": 5
+    }
+  ]
+}

@@ -1,0 +1,1046 @@
+/**
+ * 「计谋」子视图（城池面板内）+ 幕府技能
+ *
+ * 已建成的每座幕府单独一页，标题右侧用数字按钮切换。每座幕府的技能冷却各自计算。
+ * 宣传点击后开始读条，冷却结束获得游戏规则里配置的荣誉。
+ *
+ * 技能执行统一由服务端校验和结算；客户端只负责目标选择、冷却扇形和结果弹窗。
+ */
+
+import { net } from '../net.js';
+import {
+  getGameMap,
+  hasEnteredGame,
+  lobby,
+  me,
+  myBuildings,
+  myDailyOutput,
+  neutralCities,
+  refs,
+  roundClock,
+  roundRoster,
+} from './state.js';
+import { registerCityView, selectedCity, showCityView } from './playerPanel.js';
+import { showNotice } from './march.js';
+import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
+
+let selectedOfficeKey = '';
+
+const COST_LABELS = {
+  money: '钱',
+  food: '粮',
+  troops: '兵',
+  premium: '氪金',
+  honor: '荣誉',
+};
+
+const COOLDOWN_KEYS = ['intel', 'steal', 'incite', 'fire', 'publicity'];
+
+// 后台技能 key 与面板文案的对应；后台没勾选的 key 不会出现在面板里
+const SKILL_META = {
+  fire: { mark: '火', name: '放火', desc: '指定焚毁目标城池的一座已建成建筑' },
+  incite: { mark: '策', name: '策反', desc: '从目标城池策反兵力到自己名下' },
+  steal: { mark: '盗', name: '盗窃', desc: '按后台配置比例偷取目标城池的钱或粮' },
+  intel: { mark: '情', name: '情报', desc: '侦察目标城池资源、建筑与产出' },
+  block: { mark: '阻', name: '阻断', desc: '开启后阻挡其他玩家对你使用计谋' },
+  publicity: { mark: '宣', name: '宣传', desc: '开始读条，冷却结束后获得荣誉' },
+};
+
+const runtime = {
+  config: null,
+  cooldowns: {},
+  block: { active: false, since: 0, paidDay: 0 },
+  blocks: {},
+  day: 0,
+  offset: 0,
+  observedAt: 0,
+};
+
+const skillNodes = new Map();
+const pendingResults = [];
+let tickTimer = null;
+let resultVisible = false;
+let visibleResultId = '';
+
+/** 计谋视图是否真的可见：城池面板和计谋子视图都没被收起 */
+function viewVisible() {
+  return Boolean(
+    refs.schemePanel &&
+      refs.playerPanel &&
+      !refs.schemePanel.classList.contains('hidden') &&
+      !refs.playerPanel.classList.contains('hidden'),
+  );
+}
+
+function isShogunateEntry(entry) {
+  return Boolean(entry) && (entry.id === 'shogunate' || entry.name === '幕府');
+}
+
+/** 旧建筑没有 cityId 时归当前主城，和城池面板、服务端同一口径 */
+function primaryOwnCityId() {
+  const mine = roundRoster.players.find((player) => player && player.id === me.id);
+  const cities = mine && Array.isArray(mine.cities) ? mine.cities : [];
+  const main = cities.find((city) => city && city.isMain === true);
+  return String((main && main.id) || (cities[0] && cities[0].id) || '');
+}
+
+function shogunateCityId(entry) {
+  if (entry && entry.cityId) return String(entry.cityId);
+  return primaryOwnCityId();
+}
+
+/** 某个城池自己的幕府状态：已建成 / 建造中 */
+function cityShogunateState(cityId) {
+  const id = String(cityId || '');
+  if (!id) return { built: false, pending: false };
+  const built = (Array.isArray(myBuildings.completed) ? myBuildings.completed : []).some(
+    (entry) => isShogunateEntry(entry) && shogunateCityId(entry) === id,
+  );
+  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).some(
+    (entry) => isShogunateEntry(entry) && shogunateCityId(entry) === id,
+  );
+  return { built, pending };
+}
+
+function actingCity() {
+  const city = selectedCity();
+  return city && city.id ? city : null;
+}
+
+function shogunateDef() {
+  return (Array.isArray(lobby.buildings) ? lobby.buildings : []).find((item) => item.id === 'shogunate') || null;
+}
+
+function configuredSkills() {
+  const def = shogunateDef();
+  const keys = def && Array.isArray(def.skills) ? def.skills : [];
+  return keys
+    .filter((key) => SKILL_META[key])
+    .map((key) => ({ key, ...SKILL_META[key] }));
+}
+
+/** 后台勾选的幕府技能。宣传始终在列表里，冷却和荣誉数量来自游戏规则。 */
+function panelSkills() {
+  const skills = configuredSkills();
+  if (!skills.some((skill) => skill.key === 'publicity')) {
+    skills.push({ key: 'publicity', ...SKILL_META.publicity });
+  }
+  const publicity = skills.find((skill) => skill.key === 'publicity');
+  const conf = configOf('publicity');
+  if (publicity && conf && (conf.cooldownDays !== undefined || conf.honor !== undefined)) {
+    const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
+    const days = Math.max(0, Math.round(Number(conf.cooldownDays) || 0));
+    publicity.desc = days > 0 ? `读条 ${days} 天后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+  }
+  return skills;
+}
+
+function cityNameById(id) {
+  const players = Array.isArray(roundRoster.players) ? roundRoster.players : [];
+  for (const player of players) {
+    const cities = player && Array.isArray(player.cities) ? player.cities : [];
+    const hit = cities.find((city) => city && city.id === id);
+    if (hit && hit.name) return hit.name;
+  }
+  return '';
+}
+
+/** 玩家已建成的全部幕府，顺序就是按钮上的数字 */
+function shogunateOffices() {
+  const completed = Array.isArray(myBuildings.completed) ? myBuildings.completed : [];
+  const offices = [];
+  for (const entry of completed) {
+    if (!isShogunateEntry(entry)) continue;
+    const cityId = shogunateCityId(entry);
+    offices.push({
+      key: entry.key || `sg${offices.length + 1}`,
+      cityId,
+      cityName: cityNameById(cityId) || '城池',
+    });
+  }
+  return offices;
+}
+
+function selectedOffice() {
+  const offices = shogunateOffices();
+  return offices.find((office) => office.key === selectedOfficeKey) || offices[0] || null;
+}
+
+function officeCooldowns() {
+  const office = selectedOffice();
+  const bag = office && runtime.cooldowns ? runtime.cooldowns[office.key] : null;
+  return bag && typeof bag === 'object' ? bag : {};
+}
+
+function configOf(kind) {
+  const all = runtime.config;
+  if (!all || typeof all !== 'object') return {};
+  const item = all[kind];
+  return item && typeof item === 'object' ? item : {};
+}
+
+function costText(cost) {
+  if (!cost || typeof cost !== 'object') return '免费';
+  const parts = Object.keys(COST_LABELS)
+    .filter((key) => Number(cost[key]) > 0)
+    .map((key) => `${COST_LABELS[key]} ${Number(cost[key])}`);
+  return parts.length ? parts.join('、') : '免费';
+}
+
+function costOf(kind) {
+  return configOf(kind).cost || {};
+}
+
+function cooldownDays(kind) {
+  return Math.max(0, Number(configOf(kind).cooldownDays) || 0);
+}
+
+function currentDay() {
+  const fromClock = Number(roundClock.day);
+  if (Number.isFinite(fromClock) && fromClock > 0) return fromClock;
+  return Math.max(0, Number(runtime.day) || 0);
+}
+
+function serverNow() {
+  return Date.now() + (Number(roundClock.serverOffsetMs) || Number(runtime.offset) || 0);
+}
+
+/** 这座幕府这条技能还剩几天。按它自己的结束时刻算，不跟另一座幕府对齐 */
+function cooldownLeft(kind) {
+  const item = officeCooldowns()[kind];
+  if (!item) return 0;
+  const readyAt = Number(item.readyAt) || 0;
+  if (readyAt > 0) {
+    const leftMs = readyAt - serverNow();
+    if (leftMs <= 0) return 0;
+    const dayMs = Math.max(1000, (Number(roundClock.daySeconds) || 0) * 1000);
+    return leftMs / dayMs;
+  }
+  return Math.max(0, Number(item.untilDay) - currentDay());
+}
+
+/** 当前这座幕府的阻断开关 */
+function officeBlockActive() {
+  const office = selectedOffice();
+  const row = office && runtime.blocks ? runtime.blocks[office.key] : null;
+  return !!(row && row.active);
+}
+
+/**
+ * 读条进度 0–1。优先用服务端给出的结束时刻，在当天内按经过时间连续减少，
+ * 避免只在换天时整段跳变。
+ */
+function cooldownFraction(kind) {
+  const item = officeCooldowns()[kind];
+  if (!item) return 0;
+  const readyAt = Number(item.readyAt) || 0;
+  const totalMs = Number(item.totalMs) || 0;
+  if (readyAt > 0 && totalMs > 0) {
+    const left = readyAt - serverNow();
+    if (left <= 0) return 0;
+    return Math.min(1, left / totalMs);
+  }
+  const leftDays = cooldownLeft(kind);
+  if (leftDays <= 0) return 0;
+  const total = Math.max(1, Number(item.cooldownDays) || cooldownDays(kind) || 1);
+  const dayMs = Math.max(1000, (Number(roundClock.daySeconds) || 0) * 1000);
+  const started = Number(roundClock.dayStartedAt) || 0;
+  const progress = dayMs > 0 && started > 0
+    ? Math.max(0, Math.min(0.999, (serverNow() - started) / dayMs))
+    : 0;
+  return Math.max(0, Math.min(1, (leftDays - progress) / total));
+}
+
+function formatDays(days) {
+  return `${Math.max(1, Math.ceil(days))} 天`;
+}
+
+function remainingText(kind) {
+  if (kind === 'block') return officeBlockActive() ? '已开启' : '可使用';
+  const left = cooldownLeft(kind);
+  return left > 0 ? `冷却 ${formatDays(left)}` : '可使用';
+}
+
+/** 把服务端的计谋运行态合并到本地 */
+function applySchemeState(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  runtime.config = msg.config && typeof msg.config === 'object' ? msg.config : runtime.config;
+  runtime.day = Number(msg.day) || Number(runtime.day) || 0;
+  runtime.offset = Number(msg.now) - Date.now();
+  runtime.blocks = msg.blocks && typeof msg.blocks === 'object' ? msg.blocks : {};
+  const anyBlock = Object.values(runtime.blocks).some((row) => row && row.active);
+  runtime.block = {
+    active: !!(msg.block && msg.block.active) || anyBlock,
+    since: Number(msg.block && msg.block.since) || 0,
+    paidDay: Number(msg.block && msg.block.paidDay) || 0,
+  };
+  const cooldowns = msg.cooldowns && typeof msg.cooldowns === 'object' ? msg.cooldowns : {};
+  runtime.cooldowns = cooldowns;
+  if (viewVisible()) {
+    renderSchemePanel();
+  } else {
+    updateBlockBanner();
+  }
+}
+
+function statusText(kind) {
+  if (kind === 'block') return officeBlockActive() ? '阻断中' : '可使用';
+  const left = cooldownLeft(kind);
+  return left > 0 ? `冷却 ${Math.ceil(left)} 天` : '可使用';
+}
+
+function renderSkillCards(skills) {
+  if (!refs.schemeSkills) return;
+  const keys = skills.map((skill) => skill.key).join('\u0001');
+  const shown = [...refs.schemeSkills.querySelectorAll('.scheme-skill-card')].map((button) => button.dataset.skill || '').join('\u0001');
+  if (keys && keys === shown && skillNodes.size === skills.length) {
+    updateCooldownUI();
+    return;
+  }
+  skillNodes.clear();
+  refs.schemeSkills.replaceChildren();
+  if (!skills.length) {
+    const empty = document.createElement('div');
+    empty.className = 'pp-empty scheme-empty';
+    empty.textContent = '管理后台暂未为幕府勾选技能';
+    refs.schemeSkills.append(empty);
+    return;
+  }
+  for (const skill of skills) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'scheme-skill-card';
+    button.dataset.skill = skill.key;
+    button.setAttribute('aria-label', `${skill.name}：点击使用`);
+
+    const ring = document.createElement('span');
+    ring.className = 'scheme-skill-ring';
+    const mark = document.createElement('span');
+    mark.className = 'scheme-skill-mark';
+    mark.textContent = skill.mark;
+    ring.append(mark);
+
+    const body = document.createElement('span');
+    body.className = 'scheme-skill-body';
+    const head = document.createElement('span');
+    head.className = 'scheme-skill-head';
+    const name = document.createElement('strong');
+    name.className = 'scheme-skill-name';
+    name.textContent = skill.name;
+    const tag = document.createElement('span');
+    tag.className = 'scheme-skill-tag';
+    head.append(name, tag);
+    const desc = document.createElement('span');
+    desc.className = 'scheme-skill-desc';
+    desc.textContent = skill.desc;
+    const cost = document.createElement('span');
+    cost.className = 'scheme-skill-cost';
+    cost.textContent = `消耗 ${costText(costOf(skill.key))}`;
+    body.append(head, desc, cost);
+
+    button.append(ring, body);
+    button.addEventListener('click', () => onSkillClick(skill));
+    refs.schemeSkills.append(button);
+    skillNodes.set(skill.key, { button, ring, tag, cost });
+  }
+  updateCooldownUI();
+}
+
+function updateBlockBanner() {
+  if (!refs.schemeBlockBanner) return;
+  const active = !!runtime.block.active;
+  refs.schemeBlockBanner.classList.toggle('hidden', !active);
+  if (active) {
+    const cost = costText(costOf('block'));
+    refs.schemeBlockBanner.textContent = `阻断已开启 · 每天自动扣除 ${cost}，资源不足自动关闭`;
+  }
+}
+
+function updateCooldownUI() {
+  updateBlockBanner();
+  for (const [kind, node] of skillNodes) {
+    const ratio = kind === 'block' ? 0 : cooldownFraction(kind);
+    const cooling = ratio > 0.001;
+    node.ring.style.setProperty('--angle', `${(ratio * 360).toFixed(2)}deg`);
+    node.ring.classList.toggle('cooling', cooling);
+    node.button.classList.toggle('block-active', kind === 'block' && officeBlockActive());
+    node.button.disabled = cooling;
+    node.tag.textContent = statusText(kind);
+    node.tag.dataset.state = cooling ? 'cooling' : kind === 'block' && officeBlockActive() ? 'block' : 'ready';
+    node.cost.textContent = `消耗 ${costText(costOf(kind))}`;
+  }
+}
+
+function renderOfficeSwitch(offices) {
+  if (!refs.schemeOfficeSwitch) return;
+  const current = selectedOffice();
+  selectedOfficeKey = current ? current.key : '';
+  refs.schemeOfficeSwitch.replaceChildren();
+  offices.forEach((office, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `pp-city-page-btn scheme-office-btn${office.key === selectedOfficeKey ? ' active' : ''}`;
+    button.textContent = String(index + 1);
+    button.title = `幕府 ${index + 1} · ${office.cityName}`;
+    button.addEventListener('click', () => {
+      selectedOfficeKey = office.key;
+      renderSchemePanel();
+    });
+    refs.schemeOfficeSwitch.append(button);
+  });
+}
+
+/** 列出玩家全部幕府，并用数字按钮切换当前这座的技能 */
+export function renderSchemePanel() {
+  if (!refs.schemePanel) return;
+  const inRound = hasEnteredGame();
+  const offices = inRound ? shogunateOffices() : [];
+  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).some((entry) => isShogunateEntry(entry));
+  const canUse = offices.length > 0;
+
+  if (refs.schemeLockSection) refs.schemeLockSection.classList.toggle('hidden', canUse);
+  if (refs.schemeSkillsSection) refs.schemeSkillsSection.classList.toggle('hidden', !canUse);
+  if (refs.schemeBlockBanner) refs.schemeBlockBanner.classList.toggle('hidden', !canUse || !runtime.block.active);
+  renderOfficeSwitch(offices);
+
+  if (!canUse) {
+    if (refs.schemeLockHint) {
+      refs.schemeLockHint.textContent = pending
+        ? '幕府正在建造中，建成后才能使用幕府技能。'
+        : '还没有幕府，不能使用幕府技能。请先在「建筑」中建造幕府。';
+    }
+    if (refs.schemeBuildBtn) refs.schemeBuildBtn.textContent = '建造幕府';
+    if (refs.schemeSkillCount) refs.schemeSkillCount.textContent = '0';
+    return;
+  }
+
+  const skills = panelSkills();
+  if (refs.schemeSkillCount) refs.schemeSkillCount.textContent = String(skills.length);
+  renderSkillCards(skills);
+  ensureCooldownPump();
+}
+
+/** 地图上存在的全部城池，排除自己拥有的城池；没有城主的显示为中立城 */
+function targetCities() {
+  const players = Array.isArray(roundRoster.players) ? roundRoster.players : [];
+  const playerCityRows = (player) => {
+    if (!player) return [];
+    if (Array.isArray(player.cities) && player.cities.length) return player.cities;
+    return player.city ? [player.city] : [];
+  };
+  const mine = players.find((player) => player && player.id === me.id);
+  const ownIds = new Set(playerCityRows(mine).map((city) => city && city.id).filter(Boolean));
+  const owners = new Map();
+  for (const player of players) {
+    for (const city of playerCityRows(player)) {
+      if (city && city.id) owners.set(city.id, player);
+    }
+  }
+
+  const map = getGameMap();
+  const rows = map && Array.isArray(map.cities) && map.cities.length ? map.cities : [];
+  if (rows.length) {
+    const list = [];
+    for (const city of rows) {
+      if (!city || !city.id || ownIds.has(city.id)) continue;
+      const owner = owners.get(city.id);
+      list.push({
+        cityId: city.id,
+        cityName: city.name || city.id,
+        cityColor: city.color || '#7f8b93',
+        playerName: owner ? owner.name || owner.id : '中立城',
+        ownerId: owner ? owner.id : '',
+        badge: owner ? badgeForPlayer(owner) : NEUTRAL_BADGE,
+      });
+    }
+    return list;
+  }
+
+  // 地图数据尚未下发时退回按玩家城池拼列表，避免弹窗直接空掉
+  const list = [];
+  for (const player of players) {
+    if (!player || player.id === me.id) continue;
+    for (const city of playerCityRows(player)) {
+      if (!city || !city.id) continue;
+      list.push({
+        cityId: city.id,
+        cityName: city.name || city.id,
+        cityColor: city.color || '#7f8b93',
+        playerName: player.name || player.id,
+        ownerId: player.id,
+        badge: badgeForPlayer(player),
+      });
+    }
+  }
+  return list;
+}
+
+/** 目标城当前已建成的建筑；玩家城按建筑 cityId 过滤，中立城用服务端下发的运行态 */
+function targetBuildingsOf(target) {
+  if (!target || !target.cityId) return [];
+  if (target.ownerId) {
+    const owner = roundRoster.players.find((player) => player && player.id === target.ownerId);
+    const completed = owner && owner.buildings && Array.isArray(owner.buildings.completed)
+      ? owner.buildings.completed
+      : [];
+    return completed.filter((entry) => entry && entry.cityId === target.cityId);
+  }
+  const neutral = neutralCities.list.find((row) => row && row.cityId === target.cityId);
+  return neutral && Array.isArray(neutral.buildings) ? neutral.buildings : [];
+}
+
+function openSchemeModal(title, bodyNode, actions) {
+  const modal = document.getElementById('schemeModal');
+  const titleEl = document.getElementById('schemeModalTitle');
+  const body = document.getElementById('schemeModalBody');
+  const actionBox = document.getElementById('schemeModalActions');
+  if (!modal || !titleEl || !body || !actionBox) return;
+  titleEl.textContent = title;
+  body.replaceChildren(bodyNode);
+  actionBox.replaceChildren();
+  for (const action of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = action.className || 'ghost';
+    button.textContent = action.label;
+    button.addEventListener('click', action.onClick);
+    actionBox.append(button);
+  }
+  modal.classList.remove('hidden');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeSchemeModal() {
+  const modal = document.getElementById('schemeModal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
+function infoRow(label, value) {
+  const row = document.createElement('div');
+  row.className = 'scheme-info-row';
+  const key = document.createElement('span');
+  key.textContent = label;
+  const val = document.createElement('strong');
+  val.textContent = value;
+  row.append(key, val);
+  return row;
+}
+
+function openTargetModal(skill) {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  if (skill.key !== 'block' && cooldownLeft(skill.key) > 0) {
+    showNotice(`${skill.name}冷却中，还需 ${formatDays(cooldownLeft(skill.key))}`);
+    return;
+  }
+  const targets = targetCities();
+  const body = document.createElement('div');
+  const intro = document.createElement('p');
+  intro.className = 'scheme-modal-tip';
+  intro.textContent = skill.desc;
+  body.append(intro);
+
+  const costLine = document.createElement('p');
+  costLine.className = 'scheme-modal-cost';
+  costLine.textContent = `执行消耗：${costText(costOf(skill.key))}`;
+  body.append(costLine);
+
+  const field = document.createElement('div');
+  field.className = 'scheme-modal-label';
+  const caption = document.createElement('span');
+  caption.textContent = '目标城池';
+  field.append(caption);
+
+  const picker = document.createElement('div');
+  picker.className = 'scheme-target-picker';
+
+  const badgeNode = (badge) => {
+    const node = document.createElement('span');
+    node.className = 'faction-badge';
+    node.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
+    node.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
+    return node;
+  };
+
+  const fillTargetCell = (host, target) => {
+    host.append(badgeNode(target.badge));
+    const swatch = document.createElement('span');
+    swatch.className = 'scheme-target-citycolor';
+    swatch.style.backgroundColor = target.cityColor || '#7f8b93';
+    host.append(swatch);
+    const text = document.createElement('span');
+    text.className = 'scheme-target-text';
+    const name = document.createElement('span');
+    name.className = 'scheme-target-name';
+    name.textContent = target.cityName;
+    const owner = document.createElement('span');
+    owner.className = 'scheme-target-owner';
+    owner.textContent = target.playerName;
+    text.append(name, owner);
+    host.append(text);
+  };
+
+  let selectedCityId = targets.length ? targets[0].cityId : '';
+  let fireBuildingSelect = null;
+  let selectedFireBuildingIndex = -1;
+
+  const refreshFireBuildings = () => {
+    if (!fireBuildingSelect) return;
+    const target = targets.find((item) => item.cityId === selectedCityId) || null;
+    const buildings = target ? targetBuildingsOf(target) : [];
+    fireBuildingSelect.replaceChildren();
+    if (!buildings.length) {
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = '该城暂无可焚毁建筑';
+      fireBuildingSelect.append(empty);
+      fireBuildingSelect.disabled = true;
+      selectedFireBuildingIndex = -1;
+      return;
+    }
+    buildings.forEach((building, index) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = building.name || building.id || '建筑';
+      fireBuildingSelect.append(option);
+    });
+    fireBuildingSelect.disabled = false;
+    selectedFireBuildingIndex = 0;
+    fireBuildingSelect.value = '0';
+  };
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'scheme-target-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+
+  const menu = document.createElement('div');
+  menu.className = 'scheme-target-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.hidden = true;
+
+  const optionNodes = new Map();
+  const renderTrigger = () => {
+    trigger.replaceChildren();
+    const target = targets.find((item) => item.cityId === selectedCityId) || null;
+    if (!target) {
+      const empty = document.createElement('span');
+      empty.className = 'scheme-target-name';
+      empty.textContent = targets.length ? '请选择目标城池' : '暂无可选目标';
+      trigger.append(empty);
+      trigger.disabled = true;
+      return;
+    }
+    fillTargetCell(trigger, target);
+    const chevron = document.createElement('span');
+    chevron.className = 'scheme-target-chevron';
+    chevron.textContent = '▾';
+    trigger.append(chevron);
+  };
+
+  const syncSelected = () => {
+    for (const [cityId, node] of optionNodes) {
+      const active = cityId === selectedCityId;
+      node.classList.toggle('is-selected', active);
+      node.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  };
+
+  for (const target of targets) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'scheme-target-option';
+    option.setAttribute('role', 'option');
+    fillTargetCell(option, target);
+    const check = document.createElement('span');
+    check.className = 'scheme-target-check';
+    check.textContent = '✓';
+    option.append(check);
+    option.addEventListener('click', () => {
+      selectedCityId = target.cityId;
+      syncSelected();
+      renderTrigger();
+      refreshFireBuildings();
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+    });
+    optionNodes.set(target.cityId, option);
+    menu.append(option);
+  }
+
+  if (targets.length) {
+    const closeMenu = () => {
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+    };
+    trigger.addEventListener('click', () => {
+      menu.hidden = !menu.hidden;
+      trigger.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    });
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeMenu();
+    });
+    const onOutside = (event) => {
+      if (!trigger.isConnected) {
+        document.removeEventListener('pointerdown', onOutside, true);
+        return;
+      }
+      if (!picker.contains(event.target)) closeMenu();
+    };
+    document.addEventListener('pointerdown', onOutside, true);
+  }
+
+  renderTrigger();
+  syncSelected();
+  picker.append(trigger, menu);
+  field.append(picker);
+  body.append(field);
+
+  if (skill.key === 'fire') {
+    const buildingField = document.createElement('div');
+    buildingField.className = 'scheme-modal-label';
+    const caption = document.createElement('span');
+    caption.textContent = '目标建筑';
+    fireBuildingSelect = document.createElement('select');
+    fireBuildingSelect.className = 'scheme-target-trigger';
+    fireBuildingSelect.setAttribute('aria-label', '选择要焚毁的建筑');
+    fireBuildingSelect.addEventListener('change', () => {
+      selectedFireBuildingIndex = Number(fireBuildingSelect.value);
+      if (!Number.isInteger(selectedFireBuildingIndex)) selectedFireBuildingIndex = -1;
+    });
+    buildingField.append(caption, fireBuildingSelect);
+    body.append(buildingField);
+    refreshFireBuildings();
+  }
+
+  const hint = document.createElement('p');
+  hint.className = 'scheme-modal-hint';
+  hint.textContent =
+    skill.key === 'block'
+      ? ''
+      : skill.key === 'intel'
+        ? '目标开启阻断时侦查会失败；执行后进入冷却。'
+        : skill.key === 'steal'
+          ? '从后台勾选的种类中随机偷取一种，数量按后台配置的目标当前资源百分比结算；目标开启阻断时盗窃会失败。'
+          : skill.key === 'incite'
+            ? '成功后目标扣兵、你获得兵；成功或失败都会在冷却结束弹出结果。'
+            : '指定焚毁目标城池的一座已建成建筑；目标开启阻断时放火会失败。';
+  if (hint.textContent) body.append(hint);
+
+  const actions = [
+    { label: '取消', className: 'ghost', onClick: closeSchemeModal },
+    {
+      label: '执行',
+      className: 'primary',
+      onClick: () => {
+        const cityId = selectedCityId;
+        if (!cityId) {
+          showNotice('没有可选的城池');
+          return;
+        }
+        if (skill.key === 'fire' && (!Number.isInteger(selectedFireBuildingIndex) || selectedFireBuildingIndex < 0)) {
+          showNotice('请选择要焚毁的建筑');
+          return;
+        }
+        const office = selectedOffice();
+        if (!office) {
+          showNotice('只有建造了幕府才能使用幕府技能');
+          return;
+        }
+        closeSchemeModal();
+        const payload = { t: `scheme-${skill.key}`, cityId, sourceCityId: office.cityId, buildingKey: office.key };
+        if (skill.key === 'fire') payload.buildingIndex = selectedFireBuildingIndex;
+        net.send(payload);
+        showNotice(`已执行${skill.name}，冷却结束后查看结果`);
+      },
+    },
+  ];
+  if (!targets.length) actions[1].label = '关闭';
+  if (!targets.length) actions[1].onClick = closeSchemeModal;
+  openSchemeModal(`${skill.name} · 选择目标`, body, actions);
+}
+
+function openBlockModal() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  const body = document.createElement('div');
+  const status = document.createElement('p');
+  status.className = 'scheme-modal-tip';
+  status.textContent = officeBlockActive()
+    ? '这座幕府的阻断已开启：其他玩家对你城池使用的计谋会失败。'
+    : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
+  body.append(status);
+
+  const cost = document.createElement('p');
+  cost.className = 'scheme-modal-cost';
+  cost.textContent = `开启消耗：${costText(costOf('block'))}（当天再次开启也会重新扣除）`;
+  body.append(cost);
+
+  const hint = document.createElement('p');
+  hint.className = 'scheme-modal-hint';
+  hint.textContent = '开启后每进入新的一天自动扣除一次；资源不足时自动关闭，也可以随时手动关闭。';
+  body.append(hint);
+
+  openSchemeModal('阻断', body, [
+    { label: '取消', className: 'ghost', onClick: closeSchemeModal },
+    {
+      label: officeBlockActive() ? '关闭阻断' : '开启阻断',
+      className: officeBlockActive() ? 'ghost scheme-danger' : 'primary',
+      onClick: () => {
+        if (!selectedOffice()) {
+          showNotice('只有建造了幕府才能使用幕府技能');
+          return;
+        }
+        closeSchemeModal();
+        net.send({ t: 'scheme-block', sourceCityId: office.cityId, buildingKey: office.key });
+      },
+    },
+  ]);
+}
+
+function openPublicityModal() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  if (cooldownLeft('publicity') > 0) {
+    showNotice(`宣传冷却中，还需 ${formatDays(cooldownLeft('publicity'))}`);
+    return;
+  }
+  const conf = configOf('publicity');
+  const known = conf && (conf.cooldownDays !== undefined || conf.honor !== undefined);
+  const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
+  const days = Math.max(0, Math.round(Number(conf.cooldownDays) || 0));
+  const body = document.createElement('div');
+  const intro = document.createElement('p');
+  intro.className = 'scheme-modal-tip';
+  intro.textContent = `对「${office.cityName}」的这座幕府使用宣传。`;
+  const costLine = document.createElement('p');
+  costLine.className = 'scheme-modal-cost';
+  costLine.textContent = !known
+    ? '冷却结束后获得荣誉'
+    : days > 0 ? `读条 ${days} 天，结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+  body.append(intro, costLine);
+  const pay = costText(costOf('publicity'));
+  if (pay !== '免费') {
+    const payLine = document.createElement('p');
+    payLine.className = 'scheme-modal-hint';
+    payLine.textContent = `执行消耗：${pay}`;
+    body.append(payLine);
+  }
+  openSchemeModal('宣传', body, [
+    { label: '取消', className: 'ghost', onClick: closeSchemeModal },
+    {
+      label: '开始',
+      className: 'primary',
+      onClick: () => {
+        const current = selectedOffice();
+        if (!current || current.key !== office.key) {
+          showNotice('这座幕府已经不在了');
+          return;
+        }
+        closeSchemeModal();
+        net.send({ t: 'scheme-publicity', sourceCityId: current.cityId, buildingKey: current.key });
+        showNotice('宣传已开始');
+      },
+    },
+  ]);
+}
+
+function onSkillClick(skill) {
+  if (skill.key === 'publicity') {
+    openPublicityModal();
+    return;
+  }
+  if (skill.key === 'block') {
+    openBlockModal();
+    return;
+  }
+  openTargetModal(skill);
+}
+
+function renderResultBody(result) {
+  const body = document.createElement('div');
+  const text = document.createElement('p');
+  text.className = 'scheme-result-text';
+  text.textContent = result.text || (result.ok ? '计谋成功' : '计谋失败');
+  body.append(text);
+
+  if (result.intel) {
+    const city = result.intel.city || {};
+    const resources = result.intel.resources || {};
+    const daily = result.intel.daily || {};
+    const buildings = Array.isArray(result.intel.buildings) ? result.intel.buildings : [];
+    const grid = document.createElement('div');
+    grid.className = 'scheme-intel-grid';
+    grid.append(
+      infoRow('城池', `${city.name || result.cityName || '-'} · ${city.owner || result.targetName || '-'}`),
+      infoRow('城池类型', city.role === '主城' || city.role === '副城' ? city.role : '中立'),
+      infoRow('坐标', Number.isFinite(Number(city.x)) && Number.isFinite(Number(city.y)) ? `${city.x}, ${city.y}` : '-'),
+      infoRow('资源', `钱 ${resources.money || 0} · 粮 ${resources.food || 0} · 兵 ${resources.troops || 0} · 荣誉 ${resources.honor || 0}`),
+      infoRow('每日产出', `钱 ${daily.money || 0} · 粮 ${daily.food || 0} · 兵 ${daily.troops || 0}`),
+      infoRow('建筑数量', String(result.intel.buildingCount || 0)),
+      infoRow('建筑', buildings.map((item) => item.name || item.id).join('、') || '暂无建筑'),
+      infoRow('阻断', result.intel.blockActive ? '已开启' : '未开启'),
+    );
+    body.append(grid);
+  }
+
+  if (result.reward && Object.keys(result.reward).length) {
+    const reward = document.createElement('p');
+    reward.className = 'scheme-result-reward';
+    reward.textContent = `所得：${costText(result.reward)}`;
+    body.append(reward);
+  }
+  if (result.building && result.building.name) {
+    const building = document.createElement('p');
+    building.className = 'scheme-result-reward';
+    building.textContent = `被摧毁建筑：${result.building.name}`;
+    body.append(building);
+  }
+  return body;
+}
+
+function showSchemeResult(result) {
+  if (!result || !hasEnteredGame()) return;
+  const id = String(result.id || '');
+  if (id && (id === visibleResultId || pendingResults.some((item) => item.id === id))) return;
+  if (resultVisible) {
+    pendingResults.push(result);
+    return;
+  }
+  presentSchemeResult(result);
+}
+
+function presentSchemeResult(result) {
+  const modal = document.getElementById('schemeResultModal');
+  const titleEl = document.getElementById('schemeResultTitle');
+  const body = document.getElementById('schemeResultBody');
+  const actions = document.getElementById('schemeResultActions');
+  if (!modal || !titleEl || !body || !actions) return;
+  resultVisible = true;
+  visibleResultId = String(result.id || '');
+  const title = result.title || (result.ok ? '计谋成功' : '计谋失败');
+  titleEl.textContent = result.officeLabel ? `${title} · ${result.officeLabel}` : title;
+  body.replaceChildren(renderResultBody(result));
+  actions.replaceChildren();
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'ghost';
+  close.textContent = '关闭';
+  close.addEventListener('click', closeResultModal);
+  actions.append(close);
+
+  if (result.claimable && !result.claimed) {
+    const claim = document.createElement('button');
+    claim.type = 'button';
+    claim.className = 'primary';
+    claim.textContent = '领取';
+    claim.addEventListener('click', () => {
+      net.send({ t: 'scheme-claim', resultId: result.id });
+      closeResultModal();
+      showNotice('正在领取计谋所得…');
+    });
+    actions.append(claim);
+  }
+
+  modal.classList.remove('hidden');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeResultModal() {
+  const modal = document.getElementById('schemeResultModal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.setAttribute('aria-hidden', 'true');
+  }
+  resultVisible = false;
+  visibleResultId = '';
+  const next = pendingResults.shift();
+  if (next) presentSchemeResult(next);
+}
+
+/** 离开对局时由城池面板统一收起，这里只需要让视图回到不可见 */
+export function closeSchemePanel() {
+  if (refs.schemePanel) refs.schemePanel.classList.add('hidden');
+  closeSchemeModal();
+}
+
+function pumpCooldown() {
+  tickTimer = 0;
+  if (!viewVisible()) return;
+  updateCooldownUI();
+  tickTimer = requestAnimationFrame(pumpCooldown);
+}
+
+function ensureCooldownPump() {
+  if (tickTimer) return;
+  tickTimer = requestAnimationFrame(pumpCooldown);
+}
+
+export function initSchemePanel() {
+  registerCityView('scheme', () => {
+    renderSchemePanel();
+    ensureCooldownPump();
+  });
+  ensureCooldownPump();
+
+  if (refs.schemeBuildBtn && refs.schemeBuildBtn.dataset.bound !== '1') {
+    refs.schemeBuildBtn.dataset.bound = '1';
+    refs.schemeBuildBtn.addEventListener('click', () => {
+      // 就在同一个城池面板里切到「建造」，城池上下文不动
+      showCityView('build');
+    });
+  }
+
+  net.on('scheme-state', applySchemeState);
+  net.on('scheme-result', (msg) => showSchemeResult(msg));
+  net.on('scheme-config', (msg) => {
+    if (!msg || !msg.scheme) return;
+    runtime.config = msg.scheme;
+    if (viewVisible()) renderSchemePanel();
+  });
+  net.on('scheme-fail', (msg) => {
+    if (msg && msg.text) showNotice(msg.text);
+  });
+  net.on('scheme-alert', (msg) => {
+    if (msg && msg.text) showNotice(msg.text);
+  });
+  net.on('scheme-claimed', (msg) => {
+    closeResultModal();
+    if (msg && msg.text) showNotice(msg.text);
+    if (viewVisible()) renderSchemePanel();
+  });
+
+  net.on('game-start', () => {
+    runtime.config = null;
+    runtime.cooldowns = {};
+    runtime.block = { active: false, since: 0, paidDay: 0 };
+    runtime.blocks = {};
+    pendingResults.length = 0;
+    resultVisible = false;
+    visibleResultId = '';
+    runtime.offset = 0;
+    skillNodes.clear();
+    closeSchemeModal();
+    closeResultModal();
+  });
+
+  // 建造完成 / 拆除 / 每日资源刷新后，如果面板开着就同步一次
+  for (const event of ['resources', 'build-started', 'build-complete', 'build-cancelled', 'building-demolished']) {
+    net.on(event, () => {
+      if (viewVisible()) renderSchemePanel();
+    });
+  }
+}
