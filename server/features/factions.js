@@ -606,6 +606,7 @@ function broadcastRelations() {
       vassalCosts: vassalCostsFor(player.uid),
     });
   }
+  if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
 }
 
 function stashVassalRecord(vassalUid, info) {
@@ -617,9 +618,15 @@ function stashVassalRecord(vassalUid, info) {
   });
 }
 
+function refreshCabinetMarchPace(ownerUid, lordUid) {
+  if (typeof api.refreshMarchesThroughOwner === 'function') api.refreshMarchesThroughOwner(ownerUid, lordUid);
+}
+
 function detachVassal(vassalUid) {
   const info = state.vassalInfo.get(vassalUid);
   if (!info) return;
+  const wasCabinet = info.cabinet === true;
+  const lordUid = info.lordUid;
   stashVassalRecord(vassalUid, info);
   const set = state.vassals.get(info.lordUid);
   if (set) {
@@ -634,6 +641,7 @@ function detachVassal(vassalUid) {
     }
   }
   if (typeof api.cancelReliefForVassal === 'function') api.cancelReliefForVassal(vassalUid);
+  if (wasCabinet) refreshCabinetMarchPace(vassalUid, lordUid);
 }
 
 function vassalSecondaryText(names) {
@@ -1229,6 +1237,7 @@ function resolveCabinetApply(p, msg) {
   if (typeof api.reconcileAllegianceMarches === 'function') {
     api.reconcileAllegianceMarches(p.uid, request.fromUid, { attacks: false });
   }
+  refreshCabinetMarchPace(request.fromUid, p.uid);
   broadcastRelations();
   send(p.ws, { t: 'toast', text: `${applicantName} 已成为内阁，税收为 0` });
   sendCabinetApplyState(request.fromUid);
@@ -1488,6 +1497,28 @@ function captivesPostedIn(cityId, oldOwnerUid) {
   return ids;
 }
 
+function dismissCityOffice(cardId) {
+  if (!state.npcOffices || !state.npcOffices.has(cardId)) return false;
+  state.npcOffices.delete(cardId);
+  return true;
+}
+
+/** 这座城上还挂着官职、人却已经是俘虏或已经不在城里的，把官职空出来。 */
+function dismissOfficesLeftBehind(cityId) {
+  if (!state.npcOffices) return 0;
+  const taken = String(cityId || '');
+  let count = 0;
+  for (const [cardId, row] of [...state.npcOffices]) {
+    if (!row || String(row.cityId) !== taken) continue;
+    const posted = state.npcPosts && state.npcPosts.get(cardId) || '';
+    const captive = state.npcCaptives && state.npcCaptives.get(cardId);
+    if (!captive && posted === taken) continue;
+    state.npcOffices.delete(cardId);
+    count += 1;
+  }
+  return count;
+}
+
 function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {}) {
   const relocate = !!(options && options.relocate);
   const wasSecondary = !!(options && options.wasSecondary);
@@ -1502,6 +1533,7 @@ function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {
   const freed = [];
   const stayed = [];
   const seized = [];
+  const dismissed = [];
   const freshByOwner = new Map();
   const touched = new Set([holderUid, Number(oldOwnerUid) || 0]);
   for (const [cardId, postedCityId] of [...state.npcPosts.entries()]) {
@@ -1520,6 +1552,7 @@ function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {
     if (defenderMember) {
       if (!state.npcCaptives) state.npcCaptives = new Map();
       state.npcCaptives.set(cardId, { holderUid, ownerUid });
+      if (dismissCityOffice(cardId)) dismissed.push(name);
       seized.push(name);
       const bucket = freshByOwner.get(ownerUid) || [];
       bucket.push({ ...card, place: cityName });
@@ -1532,6 +1565,7 @@ function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {
       if (!stayHere) {
         if (mainId) state.npcPosts.set(cardId, mainId);
         else state.npcPosts.delete(cardId);
+        if (dismissCityOffice(cardId)) dismissed.push(name);
       }
       (stayHere ? stayed : freed).push(name);
       notifyUid(holderUid, {
@@ -1548,6 +1582,7 @@ function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {
     if (!state.npcCaptives) state.npcCaptives = new Map();
     state.npcCaptives.set(cardId, { holderUid, ownerUid });
     if (relocate) state.npcPosts.set(cardId, mainId);
+    if (dismissCityOffice(cardId)) dismissed.push(name);
     seized.push(name);
     const owner = relationProfile(ownerUid);
     notifyUid(ownerUid, {
@@ -1558,16 +1593,25 @@ function settleNpcPostsOnCityTaken(cityId, newOwnerUid, oldOwnerUid, options = {
       popup: true,
     });
   }
-  if (freed.length || stayed.length || seized.length) {
+  const sweptOffices = dismissOfficesLeftBehind(taken);
+  if (freed.length || stayed.length || seized.length || dismissed.length || sweptOffices) {
     const bits = [];
     if (stayed.length) bits.push(`${stayed.join('、')} 解除俘虏，仍派遣在这座城`);
     if (freed.length) bits.push(`${freed.join('、')} 解除俘虏并回到主城`);
     if (seized.length) {
-      bits.push(relocate
-        ? `${seized.join('、')} 转归 ${holder ? holder.name : '攻方'}，关进其主城`
-        : `${seized.join('、')} 成为 ${holder ? holder.name : '攻方'} 的俘虏`);
+      const captor = holder ? holder.name : '攻方';
+      if (relocate) {
+        bits.push(`${seized.join('、')} 转归 ${captor}，关进其主城`);
+        if (dismissed.length) bits.push(`${dismissed.join('、')} 解除官职`);
+      } else {
+        const off = new Set(dismissed);
+        const names = seized.map((name) => (off.has(name) ? `${name} 解除官职` : name));
+        bits.push(`${names.join('、')} 成为 ${captor} 的俘虏，仍在这座城`);
+      }
+    } else if (dismissed.length) {
+      bits.push(`${dismissed.join('、')} 解除官职`);
     }
-    api.sendTo(api.roundPlayerList(), { t: 'sys', text: `占领「${cityName}」后，${bits.join('；')}` });
+    if (bits.length) api.sendTo(api.roundPlayerList(), { t: 'sys', text: `占领「${cityName}」后，${bits.join('；')}` });
     api.refreshNpcEconomy(touched);
   }
   for (const [ownerUid, cards] of freshByOwner) {
@@ -1889,6 +1933,8 @@ function performSeize(p, offer, msg, reason) {
     });
   }
   if (p.ws) send(p.ws, { t: 'vassal-result', ok: true, action: 'seize', text, garrison: stayed });
+  const seizedCity = api.mapCities().find((item) => item && item.id === offer.cityId);
+  if (seizedCity && typeof api.announceOccupiedCity === 'function') api.announceOccupiedCity(seizedCity, p);
   api.broadcastMarchState();
   api.broadcastResources();
   api.saveRoundSnapshotNow();
@@ -2010,11 +2056,11 @@ function flushVassalOffers(uid) {
 }
 
 function holdInboundOwnCitiesForSeize() {
-  // 还在路上的主城、副城部队不拉到城下。城破提示弹出时由 recallNonGarrisonInbound 原路返回。
+  // 还在路上的部队不拉到城下。占领窗口关闭前继续前进，窗口关闭后才返程。
   return 0;
 }
 
-function recallNonGarrisonInbound(cityId, cityName, attackerUid, now) {
+function recallNonGarrisonInbound(cityId, cityName, attackerUid, now, reason) {
   if (!cityId || !attackerUid) return 0;
   let turned = 0;
   for (const march of [...state.marches.values()]) {
@@ -2027,7 +2073,9 @@ function recallNonGarrisonInbound(cityId, cityName, attackerUid, now) {
   if (turned > 0) {
     api.sendTo(api.roundPlayerList(), {
       t: 'sys',
-      text: `「${cityName || '目标城池'}」城破选择已弹出，尚未抵达的部队沿原路返回`,
+      text: reason === 'close'
+        ? `「${cityName || '目标城池'}」占领窗口已关闭，尚未抵达的部队开始返程`
+        : `「${cityName || '目标城池'}」城破选择已弹出，尚未抵达的部队沿原路返回`,
     });
   }
   return turned;
@@ -2123,11 +2171,20 @@ function openVassalOffer(battle, attackerUid) {
       const held = offer.attackerMarchId ? state.marches.get(offer.attackerMarchId) : null;
       offer.originCityId = held ? api.marchOriginCityId(held) : '';
     }
+    offer.waitingReturnMarchIds = [];
+    for (const id of battle.waitingReturnMarchIds || []) {
+      const march = state.marches.get(id);
+      if (!march || !march.seizeHold) continue;
+      march.seizeOfferId = offer.id;
+      offer.waitingReturnMarchIds.push(id);
+    }
   }
   state.vassalOffers.set(offerId, offer);
   api.armOccupationShield(offer.cityId);
   armVassalOfferDeadline(offer);
-  recallNonGarrisonInbound(offer.cityId, offer.cityName, attackerUid, Date.now());
+  if (offer.canVassal !== false) {
+    recallNonGarrisonInbound(offer.cityId, offer.cityName, attackerUid, Date.now());
+  }
   const online = state.players.get(attackerUid);
   if (online && online.ws) {
     let payload;
@@ -2198,6 +2255,7 @@ function setVassalCabinet(p, msg) {
   if (typeof api.reconcileAllegianceMarches === 'function') {
     api.reconcileAllegianceMarches(p.uid, found.vassal.uid, { attacks: false });
   }
+  refreshCabinetMarchPace(found.vassal.uid, p.uid);
   broadcastRelations();
   const text = `${found.vassal.name} 已成为内阁，税收为 0`;
   send(p.ws, { t: 'vassal-action-result', ok: true, action: 'cabinet', text });
@@ -3273,13 +3331,12 @@ function requestVassalSupport(p, msg) {
       text: `「${targetCity.name}」与你的势力都不接壤，不能征调`,
     });
   }
-  const reinforceBlock = api.cityBattleReinforceBlock(targetCity.id);
-  if (reinforceBlock || (owner && api.attackerFightingDefender(p.uid, owner.uid) && !api.cityBattleOf(targetCity.id))) {
+  if (owner && api.attackerFightingDefender(p.uid, owner.uid) && !api.cityBattleOf(targetCity.id)) {
     return send(p.ws, {
       t: 'vassal-action-result',
       ok: false,
       action: 'mobilize',
-      text: reinforceBlock || '交战期间不能继续向该守方派兵',
+      text: '交战期间不能继续向该守方派兵',
     });
   }
   const troops = Math.max(0, Math.round(api.conscriptableTroopsOf(found.vassal.uid)));
@@ -3454,16 +3511,6 @@ function resolveVassalOrder(p, msg) {
         text: `「${targetCity.name}」属于本方势力，不能进攻`,
       });
     }
-    const reinforceBlock = api.cityBattleReinforceBlock(targetCity.id);
-    if (reinforceBlock) {
-      return send(p.ws, {
-        t: 'vassal-order-result',
-        ok: false,
-        action: 'obey',
-        text: reinforceBlock,
-      });
-    }
-
     // 附庸在自己面板里勾选的出兵城池：先整体校验，任何一项不合法都不发兵
     const sources = api.normalizeAttackSources(msg.sources);
     if (!sources.length) {
@@ -3526,14 +3573,14 @@ function resolveVassalOrder(p, msg) {
           t: 'vassal-order-result',
           ok: false,
           action: 'obey',
-          text: `「${origin.name}」正在交战，暂时不能出兵`,
+          text: `「${origin.name}」正在交战，不能派出守军`,
         });
       }
       const from = api.cityCore(map, origin);
       if (!from) {
         return send(p.ws, { t: 'vassal-order-result', ok: false, action: 'obey', text: `「${origin.name}」没有设置核心点` });
       }
-      const route = api.shortestPath(map, from, target);
+      const route = api.shortestPath(map, from, target, api.marchPace(map, p.uid, origin.id, 'attack'));
       if (!route || route.length < 2) {
         return send(p.ws, {
           t: 'vassal-order-result',

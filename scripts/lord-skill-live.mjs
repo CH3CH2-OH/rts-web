@@ -246,7 +246,7 @@ async function main() {
   for (let i = 0; i < lords.length; i += 1) {
     const lord = lords[i];
     const username = `sk${stamp}${String(i + 1).padStart(2, '0')}`.slice(0, 16);
-    const created = await post('/api/register', { username, name: lord.name });
+    const created = await post('/api/register', { username, name: lord.name, password: 'test1234', password2: 'test1234' });
     grantPortrait(created.uid, lord.portrait || '');
     await post('/api/lords/active', { token: created.token, lordId: lord.id });
     accounts.push({

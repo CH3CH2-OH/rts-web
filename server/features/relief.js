@@ -166,10 +166,10 @@ function planCityRelief(player, origin, targetCity, dest, troops) {
   if (!origin) return { error: '城池不存在' };
   const owned = api.ownedCityIdsOf(player.uid);
   if (!owned.includes(origin.id)) return { error: `「${origin.name || '城池'}」不是你的城池` };
-  if (api.cityBattleOf(origin.id)) return { error: `「${origin.name || '城池'}」正在交战，不能出兵` };
+  if (api.cityBattleOf(origin.id)) return { error: `「${origin.name || '城池'}」正在交战，不能派出守军` };
   const from = api.cityCore(map, origin);
   if (!from) return { error: `「${origin.name || '城池'}」没有核心点` };
-  const route = api.shortestPath(map, from, dest);
+  const route = api.shortestPath(map, from, dest, api.marchPace(map, player.uid, origin.id, 'attack'));
   if (!route || route.length < 2) return { error: `「${origin.name || '城池'}」找不到通往「${targetCity.name}」的路线` };
   const free = api.freeTroopsOfCity(player.uid, origin.id);
   const take = Math.max(0, Math.round(Number(troops) || 0));
@@ -229,7 +229,7 @@ function planGarrisonRelief(player, march, dest) {
   const now = Date.now();
   const cell = api.marchCellAt(march, now) || march.from || (march.path && march.path[0]);
   if (!cell) return { error: '无法定位驻扎部队' };
-  const route = api.shortestPath(map, cell, dest);
+  const route = api.shortestPath(map, cell, dest, api.marchPace(map, player.uid, march.originCityId || api.marchOriginCityId(march), 'attack'));
   if (!route || route.length < 2) return { error: '驻扎部队找不到通往该城的路线' };
   return { march, route, cell, troops };
 }

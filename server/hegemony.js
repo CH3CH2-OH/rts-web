@@ -22,3 +22,25 @@ export function hegemonyWinnerFromOwners(ownerUids, lordOf) {
   if (!winner || roots.some((uid) => uid !== winner)) return '';
   return winner;
 }
+
+/** 占领者所属势力还差几座最高等级城。附庸及其下级占的城算在最上层宗主名下。 */
+export function hegemonyCitiesLeft(ownerUids, occupierUid, lordOf) {
+  const root = factionRootFrom(occupierUid, lordOf) || occupierUid || '';
+  if (!root) return Math.max(0, ownerUids.length);
+  let held = 0;
+  for (const uid of ownerUids) {
+    if (!uid) continue;
+    const ownerRoot = factionRootFrom(uid, lordOf) || uid;
+    if (ownerRoot === root) held += 1;
+  }
+  return Math.max(0, ownerUids.length - held);
+}
+
+/** 非一级城被占领后的房间广播。还差 0 座时改为宣布已经凑齐。 */
+export function occupationBroadcastText(cityName, playerName, remain) {
+  const city = String(cityName || '城池');
+  const player = String(playerName || '玩家');
+  const left = Math.max(0, Math.floor(Number(remain) || 0));
+  if (left <= 0) return `【${city}】被${player}占领，已占有全部最高等级城池`;
+  return `【${city}】被${player}占领，再占有${left}座即可取得胜利`;
+}

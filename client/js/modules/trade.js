@@ -16,7 +16,7 @@ const TRADE_META = [
   { key: 'food', name: '粮', short: '粮' },
   { key: 'troops', name: '兵', short: '兵' },
   { key: 'honor', name: '荣誉', short: '荣誉' },
-  { key: 'premium', name: '氪金', short: '氪金' },
+  { key: 'premium', name: '元宝', short: '元宝' },
   { key: 'captive', name: '俘虏', short: '俘虏' },
 ];
 

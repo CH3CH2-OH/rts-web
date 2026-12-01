@@ -250,7 +250,7 @@ function createTrade(p, msg, toPublicId) {
     give,
     want,
     createdAt: Date.now(),
-    expiresAt: Date.now() + 5 * 60 * 1000,
+    expiresAt: 0,
   };
   state.tradeOffers.set(id, offer);
   sendTradeOffer(offer);
@@ -266,10 +266,6 @@ function findTradeFor(p, tradeId) {
   const offer = state.tradeOffers.get(String(tradeId || ''));
   if (!offer) return { error: '交易请求不存在或已处理' };
   if (offer.toUid !== p.uid) return { error: '这笔交易不是发给你的' };
-  if (Date.now() > offer.expiresAt) {
-    state.tradeOffers.delete(offer.id);
-    return { error: '交易请求已过期' };
-  }
   return { offer };
 }
 
@@ -311,20 +307,189 @@ function transferTradedCaptive(fromUid, toUid, cardId) {
   return { ownerUid, name, freed: false };
 }
 
-function applyTradePart(payerUid, receiverUid, part, npcTouched) {
-  if (!part || part.key !== 'captive') {
-    tradeSpend(payerUid, part.key, part.qty);
-    tradeGain(receiverUid, part.key, part.qty);
-    return true;
-  }
-  const moved = transferTradedCaptive(payerUid, receiverUid, part.captiveId);
-  if (!moved) return null;
-  npcTouched.add(Number(payerUid));
-  npcTouched.add(Number(receiverUid));
-  npcTouched.add(Number(moved.ownerUid));
-  return moved;
+function tradeDeliveryMs() {
+  const raw = api.cfg().tradeDeliveryMs;
+  const n = raw === undefined || raw === null || raw === '' ? DEFAULT_CONFIG.tradeDeliveryMs : Math.round(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_CONFIG.tradeDeliveryMs;
+  return Math.max(0, Math.min(219000000, n));
 }
 
+function escrowResource(uid, part) {
+  if (!tradeSpend(uid, part.key, part.qty)) return null;
+  return { kind: 'res', key: part.key, qty: part.qty };
+}
+
+function refundResource(uid, escrow) {
+  if (escrow && escrow.kind === 'res') tradeGain(uid, escrow.key, escrow.qty);
+}
+
+function escrowCaptive(uid, part) {
+  const found = api.heldCaptive(uid, part.captiveId);
+  if (!found) return null;
+  const record = {
+    kind: 'captive',
+    captiveId: part.captiveId,
+    fromUid: Number(uid),
+    ownerUid: Number(found.ownerUid),
+    name: found.card.name || part.captiveName || '俘虏',
+  };
+  api.dropNpcRansoms(part.captiveId);
+  if (state.npcPosts) state.npcPosts.delete(part.captiveId);
+  if (!state.npcCaptives) state.npcCaptives = new Map();
+  state.npcCaptives.set(part.captiveId, { holderUid: 0, ownerUid: record.ownerUid, escrow: true });
+  return record;
+}
+
+function restoreCaptive(record) {
+  if (!record || record.kind !== 'captive') return;
+  if (!state.npcCaptives) state.npcCaptives = new Map();
+  state.npcCaptives.set(record.captiveId, { holderUid: record.fromUid, ownerUid: record.ownerUid });
+  const mainId = api.mainCityIdOf(record.fromUid);
+  if (mainId && state.npcPosts) state.npcPosts.set(record.captiveId, mainId);
+}
+
+function escrowPart(uid, part) {
+  if (part && part.key === 'captive') return escrowCaptive(uid, part);
+  return escrowResource(uid, part);
+}
+
+function refundPart(uid, escrow) {
+  if (!escrow) return;
+  if (escrow.kind === 'captive') restoreCaptive(escrow);
+  else refundResource(uid, escrow);
+}
+
+function deliverCaptive(record, toUid) {
+  const cardId = record.captiveId;
+  const name = record.name || '俘虏';
+  const ownerUid = Number(record.ownerUid);
+  const mainId = api.mainCityIdOf(toUid);
+  const mainCity = mainId ? api.mapCities().find((city) => city && city.id === mainId) : null;
+  if (!state.npcCaptives) state.npcCaptives = new Map();
+  if (ownerUid === Number(toUid)) {
+    state.npcCaptives.delete(cardId);
+    if (mainId) state.npcPosts.set(cardId, mainId);
+    else if (state.npcPosts) state.npcPosts.delete(cardId);
+    api.notifyUid(toUid, {
+      t: 'toast',
+      text: mainCity
+        ? `${name} 回到你的家族，不再是俘虏，已派回主城「${mainCity.name}」`
+        : `${name} 回到你的家族，不再是俘虏`,
+      popup: true,
+    });
+    return;
+  }
+  state.npcCaptives.set(cardId, { holderUid: Number(toUid), ownerUid });
+  if (mainId) state.npcPosts.set(cardId, mainId);
+  if (ownerUid !== Number(record.fromUid)) {
+    const from = api.relationProfile(record.fromUid);
+    const to = api.relationProfile(toUid);
+    api.notifyUid(ownerUid, {
+      t: 'toast',
+      text: `${from ? from.name : '玩家'} 把俘虏 ${name} 交易给了 ${to ? to.name : '玩家'}`,
+      popup: true,
+    });
+  }
+}
+
+function deliverPart(escrow, toUid, npcTouched) {
+  if (!escrow) return;
+  if (escrow.kind === 'res') {
+    tradeGain(toUid, escrow.key, escrow.qty);
+    return;
+  }
+  deliverCaptive(escrow, toUid);
+  npcTouched.add(Number(escrow.fromUid));
+  npcTouched.add(Number(toUid));
+  npcTouched.add(Number(escrow.ownerUid));
+}
+
+function finishTradeBooks(task, npcTouched) {
+  if (typeof api.noteVassalForeignTrade === 'function') {
+    api.noteVassalForeignTrade(task.fromUid, task.toUid, task.give);
+    api.noteVassalForeignTrade(task.fromUid, task.toUid, task.want);
+    api.noteVassalForeignTrade(task.toUid, task.fromUid, task.want);
+    api.noteVassalForeignTrade(task.toUid, task.fromUid, task.give);
+  }
+  const premium = (task.give && task.give.key === 'premium') || (task.want && task.want.key === 'premium');
+  if (premium) api.saveAccounts();
+  if (npcTouched.size) api.refreshNpcEconomy(npcTouched);
+  else api.broadcastResources();
+  if (premium) {
+    api.sendPremiumNow(task.fromUid);
+    api.sendPremiumNow(task.toUid);
+  }
+}
+
+function tradeTaskPublic(task) {
+  return {
+    id: task.id,
+    trade: true,
+    status: 'running',
+    periodic: false,
+    fromName: task.fromName || '',
+    toName: task.toName || '',
+    giveText: tradeTextOf(task.give),
+    wantText: tradeTextOf(task.want),
+    sourceCityId: '',
+    sourceCityName: '',
+    targetCityId: '',
+    targetCityName: '',
+    loads: [],
+    note: '',
+    cycleMs: Math.max(0, Number(task.cycleMs) || 0),
+    startedAt: Number(task.startedAt) || 0,
+    finishAt: Number(task.finishAt) || 0,
+    pausedRemainingMs: 0,
+  };
+}
+
+function tradeTasksFor(uid) {
+  const id = Number(uid);
+  return [...state.tradeTasks.values()]
+    .filter((task) => task && (Number(task.fromUid) === id || Number(task.toUid) === id))
+    .map(tradeTaskPublic);
+}
+
+function notifyTradeLists(task) {
+  if (typeof api.sendTransportTasks === 'function') {
+    api.sendTransportTasks(task.fromUid);
+    api.sendTransportTasks(task.toUid);
+  }
+}
+
+function completeTradeTask(task) {
+  const npcTouched = new Set();
+  deliverPart(task.giveEscrow, task.toUid, npcTouched);
+  deliverPart(task.wantEscrow, task.fromUid, npcTouched);
+  if (state.tradeTasks) state.tradeTasks.delete(task.id);
+  finishTradeBooks(task, npcTouched);
+  const from = api.relationProfile(task.fromUid);
+  const to = api.relationProfile(task.toUid);
+  const fromName = from ? from.name : (task.fromName || '玩家');
+  const toName = to ? to.name : (task.toName || '玩家');
+  const textFrom = `交易交付完成：你给出 ${tradeTextOf(task.give)}，获得 ${tradeTextOf(task.want)}`;
+  const textTo = `交易交付完成：你给出 ${tradeTextOf(task.want)}，获得 ${tradeTextOf(task.give)}`;
+  const fromOnline = state.players.get(task.fromUid);
+  const toOnline = state.players.get(task.toUid);
+  if (fromOnline) send(fromOnline.ws, { t: 'trade-result', ok: true, action: 'deliver', text: textFrom });
+  if (toOnline) send(toOnline.ws, { t: 'trade-result', ok: true, action: 'deliver', text: textTo });
+  api.sendTo(api.roundPlayerList(), {
+    t: 'sys',
+    text: `${fromName} 与 ${toName} 的交易已交付：${tradeTextOf(task.give)} ⇄ ${tradeTextOf(task.want)}`,
+  });
+  notifyTradeLists(task);
+  api.saveRoundSnapshotNow();
+}
+
+function settleTradeTasks() {
+  if (state.phase !== 'playing' || !state.tradeTasks) return;
+  const now = Date.now();
+  for (const task of [...state.tradeTasks.values()]) {
+    if (!task || now < Number(task.finishAt)) continue;
+    completeTradeTask(task);
+  }
+}
 function acceptTrade(p, msg) {
   const found = findTradeFor(p, msg.tradeId);
   if (found.error) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: found.error });
@@ -334,39 +499,60 @@ function acceptTrade(p, msg) {
   const error = validateTradeParts(offer.fromUid, offer.toUid, offer.give, offer.want, { checkFrom: true, checkTo: true });
   if (error) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: error });
 
-  // 先确认双方都拿得出来，再过户。俘虏改持有者，并派到接收方主城
-  const npcTouched = new Set();
-  const movedGive = applyTradePart(offer.fromUid, offer.toUid, offer.give, npcTouched);
-  const movedWant = applyTradePart(offer.toUid, offer.fromUid, offer.want, npcTouched);
-  if (offer.give.key === 'captive' && !movedGive || offer.want.key === 'captive' && !movedWant) {
-    return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '俘虏已经不在持有者手里' });
+  const giveEscrow = escrowPart(offer.fromUid, offer.give);
+  if (!giveEscrow) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '发起方的提供物已经不够' });
+  const wantEscrow = escrowPart(offer.toUid, offer.want);
+  if (!wantEscrow) {
+    refundPart(offer.fromUid, giveEscrow);
+    return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '你的提供物已经不够' });
   }
   state.tradeOffers.delete(offer.id);
-  if (typeof api.noteVassalForeignTrade === 'function') {
-    api.noteVassalForeignTrade(offer.fromUid, offer.toUid, offer.give);
-    api.noteVassalForeignTrade(offer.fromUid, offer.toUid, offer.want);
-    api.noteVassalForeignTrade(offer.toUid, offer.fromUid, offer.want);
-    api.noteVassalForeignTrade(offer.toUid, offer.fromUid, offer.give);
+  for (const escrow of [giveEscrow, wantEscrow]) {
+    if (escrow && escrow.kind === 'captive') {
+      api.dropFamilyLink(escrow.fromUid, escrow.captiveId);
+      api.dropBreedCount(escrow.fromUid, escrow.captiveId);
+    }
   }
-
-  if (offer.give.key === 'premium' || offer.want.key === 'premium') api.saveAccounts();
-  if (npcTouched.size) api.refreshNpcEconomy(npcTouched);
-  else api.broadcastResources();
+  const from = api.relationProfile(offer.fromUid);
+  const to = api.relationProfile(offer.toUid);
+  const task = {
+    id: `TR-${state.nextTradeTaskId++}`,
+    fromUid: offer.fromUid,
+    toUid: offer.toUid,
+    fromName: from ? from.name : '玩家',
+    toName: to ? to.name : '玩家',
+    give: offer.give,
+    want: offer.want,
+    giveEscrow,
+    wantEscrow,
+  };
+  const ms = tradeDeliveryMs();
+  if (ms <= 0) {
+    completeTradeTask(task);
+    return;
+  }
+  const now = Date.now();
+  task.cycleMs = ms;
+  task.startedAt = now;
+  task.finishAt = now + ms;
+  state.tradeTasks.set(task.id, task);
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  const held = `交易已达成。服务器已收下双方提供物，${seconds} 秒后交给对方，双方不能取消`;
+  send(fromOnline.ws, { t: 'trade-result', ok: true, action: 'accept', text: held });
+  send(p.ws, { t: 'trade-result', ok: true, action: 'accept', text: held });
+  api.sendTo(api.roundPlayerList(), {
+    t: 'sys',
+    text: `${task.fromName} 与 ${task.toName} 达成交易：${tradeTextOf(offer.give)} ⇄ ${tradeTextOf(offer.want)}，${seconds} 秒后交付`,
+  });
   if (offer.give.key === 'premium' || offer.want.key === 'premium') {
+    api.saveAccounts();
     api.sendPremiumNow(offer.fromUid);
     api.sendPremiumNow(offer.toUid);
   }
-
-  const from = api.relationProfile(offer.fromUid);
-  const to = api.relationProfile(offer.toUid);
-  const textFrom = `交易完成：${to ? to.name : '对方'} 接受了你的请求，你给出 ${tradeTextOf(offer.give)}，获得 ${tradeTextOf(offer.want)}`;
-  const textTo = `交易完成：你给出 ${tradeTextOf(offer.want)}，获得 ${tradeTextOf(offer.give)}`;
-  send(fromOnline.ws, { t: 'trade-result', ok: true, action: 'accept', text: textFrom });
-  send(p.ws, { t: 'trade-result', ok: true, action: 'accept', text: textTo });
-  api.sendTo(api.roundPlayerList(), {
-    t: 'sys',
-    text: `${from ? from.name : '玩家'} 与 ${to ? to.name : '玩家'} 完成交易：${tradeTextOf(offer.give)} ⇄ ${tradeTextOf(offer.want)}`,
-  });
+  if (offer.give.key === 'captive' || offer.want.key === 'captive') {
+    api.refreshNpcEconomy(new Set([offer.fromUid, offer.toUid]));
+  } else api.broadcastResources();
+  notifyTradeLists(task);
   api.saveRoundSnapshotNow();
 }
 
@@ -410,7 +596,7 @@ function counterTrade(p, msg) {
     give,
     want,
     createdAt: Date.now(),
-    expiresAt: Date.now() + 5 * 60 * 1000,
+    expiresAt: 0,
   };
   state.tradeOffers.set(id, offer);
   sendTradeOffer(offer);
@@ -440,7 +626,8 @@ Object.assign(api, {
   createTrade,
   findTradeFor,
   transferTradedCaptive,
-  applyTradePart,
+  tradeTasksFor,
+  settleTradeTasks,
   acceptTrade,
   rejectTrade,
   ignoreTrade,

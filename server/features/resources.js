@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, isLevelMarkerDecor, normalizeDecorGrid } from '../../client/js/decor.js';
 import { isTroopMarker } from '../../client/js/troopMarkers.js';
+import { isAvatarFrame } from '../../client/js/avatarFrames.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -52,6 +53,7 @@ import {
   revokeAdminSession,
   equippedCityIcon,
   equippedTroopIcon,
+  equippedAvatarFrame,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
@@ -403,6 +405,10 @@ function playerInfoRow(p) {
       const code = equippedTroopIcon(p.uid);
       return isTroopMarker(code) ? code : '';
     })(),
+    avatarFrame: (() => {
+      const code = equippedAvatarFrame(p.uid);
+      return isAvatarFrame(code) ? code : '';
+    })(),
     badge: badge.glyph,
     badgeColor: badge.color,
     badgeKey: badge.key,
@@ -749,6 +755,7 @@ function resetRoundResources() {
   state.battles.clear();
   state.vassalInfo.clear();
   state.vassals.clear();
+  if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
   if (state.vassalRebelCounts) state.vassalRebelCounts.clear();
   if (state.vassalAssistPending) state.vassalAssistPending.clear();
   if (state.vassalRecordKeep) state.vassalRecordKeep.clear();
@@ -772,6 +779,8 @@ function resetRoundResources() {
   state.transportCooldowns.clear(); // 运输冷却按局清零
   state.transportTasks.clear();
   state.nextTransportTaskId = 1;
+  state.tradeTasks.clear();
+  state.nextTradeTaskId = 1;
   state.capitalMoves.clear();
   state.occupationShields.clear();
   api.stopMarchTimer();
@@ -904,6 +913,7 @@ function resourcePublicView(raw, prev, partial) {
     name: raw.name,
     color: raw.color || '',
     avatar: raw.avatar || '',
+    avatarFrame: isAvatarFrame(raw.avatarFrame) ? raw.avatarFrame : '',
     badge: raw.badge,
     badgeColor: raw.badgeColor,
     badgeKey: raw.badgeKey,
@@ -1393,6 +1403,7 @@ function stopGameClock() {
   state.battles.clear();
   state.vassalInfo.clear();
   state.vassals.clear();
+  if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
   if (state.vassalRebelCounts) state.vassalRebelCounts.clear();
   if (state.vassalAssistPending) state.vassalAssistPending.clear();
   if (state.vassalRecordKeep) state.vassalRecordKeep.clear();
@@ -1416,6 +1427,8 @@ function stopGameClock() {
   state.transportCooldowns.clear();
   state.transportTasks.clear();
   state.nextTransportTaskId = 1;
+  state.tradeTasks.clear();
+  state.nextTradeTaskId = 1;
   state.capitalMoves.clear();
   state.occupationShields.clear();
   for (const p of api.allPlayers()) {
@@ -1508,6 +1521,10 @@ function resourcePlayerSnapshot(p, cityFilter) {
         name: p.name,
         color: p.color || '',
         avatar: p.avatar || '',
+        avatarFrame: (() => {
+          const code = equippedAvatarFrame(p.uid);
+          return isAvatarFrame(code) ? code : '';
+        })(),
         badge: factionBadge.glyph,
         badgeColor: factionBadge.color,
         badgeKey: factionBadge.key,

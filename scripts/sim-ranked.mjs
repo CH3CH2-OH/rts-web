@@ -27,9 +27,9 @@ async function get(path) {
 async function account(index) {
   const username = `rank${String(index).padStart(2, '0')}`;
   const name = `排位${String(index).padStart(2, '0')}`;
-  const created = await post('/api/register', { username, name });
+  const created = await post('/api/register', { username, name, password: 'test1234', password2: 'test1234' });
   if (created.data.ok) return { username, name, token: created.data.token, uid: created.data.uid };
-  const signed = await post('/api/login', { account: username });
+  const signed = await post('/api/login', { account: username, password: 'test1234' });
   if (!signed.data.ok) throw new Error(`${username} 登录失败：${signed.data.error || signed.status}`);
   return { username, name: signed.data.name || name, token: signed.data.token, uid: signed.data.uid };
 }

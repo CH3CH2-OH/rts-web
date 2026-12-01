@@ -22,12 +22,16 @@
     <section class="login-card">
       <p class="eyebrow">账号登录</p>
       <h1>用账号进入战场</h1>
-      <p class="sub" id="loginSub">账号名或昵称都能登录，不需要密码。没有账号就先注册：填账号名和昵称，头像可不上传，未上传时会用昵称首字生成默认头像。</p>
+      <p class="sub" id="loginSub">用账号名或昵称，加上登录密码进入。没有账号就先注册，注册时要设置密码。还没有密码的旧账号可以先登录，进入大厅后必须设置密码，设置成功后回到这里重新登录。</p>
 
       <form id="loginForm" autocomplete="off">
         <div class="field">
           <label class="field-label" for="account">账号 / 昵称</label>
           <input id="account" maxlength="16" placeholder="填账号名或昵称" autocomplete="username" autofocus />
+        </div>
+        <div class="field">
+          <label class="field-label" for="password">登录密码</label>
+          <input id="password" type="password" maxlength="64" placeholder="4–64 个字符" autocomplete="current-password" />
         </div>
         <div class="field">
           <label class="field-label" for="newname">昵称 <span class="note">注册时用；登录可留空</span></label>
@@ -58,7 +62,7 @@
         <a class="link" id="switchLink" href="/login?switch=1">换个账号（清除本机账号）</a>
       </div>
 
-      <p class="foot-note">一个账号只能同时在一个窗口里玩：在别处登录会把前一个窗口顶下线。登录后可点大厅右上角头像修改头像和昵称。</p>
+      <p class="foot-note">一个账号只能同时在一个窗口里玩：在别处登录会把前一个窗口顶下线。登录后可点大厅右上角头像修改头像和昵称。头像可不上传，未上传时会用昵称首字生成默认头像。</p>
     </section>
   </main>
 

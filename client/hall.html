@@ -128,11 +128,11 @@
           </button>
           <span class="res-chip daily-output-chip">
             <em title="总库存：各城钱、粮、兵之和，以及荣誉">总库存</em>
-            <span class="daily-output-item"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b id="resMoney">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买钱">+</button></span>
+            <span class="daily-output-item" data-stock="money"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b id="resMoney">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买钱">+</button></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b id="resFood">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买粮">+</button></span>
+            <span class="daily-output-item" data-stock="food"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b id="resFood">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买粮">+</button></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item"><span class="res-kind" data-label="兵"><svg class="res-kind-icon troops" viewBox="0 0 24 24" role="img" aria-label="兵"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M12 7v10M8.5 10.5h7"/></svg></span><b id="resTroops">--</b></span>
+            <span class="daily-output-item" data-stock="troops"><span class="res-kind" data-label="兵"><svg class="res-kind-icon troops" viewBox="0 0 24 24" role="img" aria-label="兵"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M12 7v10M8.5 10.5h7"/></svg></span><b id="resTroops">--</b></span>
             <i class="daily-output-sep">，</i>
             <span class="daily-output-item"><span class="res-kind" data-label="荣誉"><svg class="res-kind-icon honor" viewBox="0 0 24 24" role="img" aria-label="荣誉"><path d="M12 3l2.2 4.6L19 8.2l-3.5 3.4.8 4.9L12 14.8 7.7 16.5l.8-4.9L5 8.2l4.8-.6L12 3Z"/></svg></span><b id="resHonor">--</b></span>
           </span>
@@ -159,6 +159,9 @@
       </div>
       <div class="game-viewport">
         <canvas id="game"></canvas>
+        <div id="roomBroadcast" class="room-broadcast" hidden aria-live="polite">
+          <span id="roomBroadcastText" class="room-broadcast-text"></span>
+        </div>
         <div id="settleCountdown" class="settle-countdown hidden" aria-live="polite">
           <strong id="settleCountdownNum">胜利倒计时 30 秒</strong>
         </div>
@@ -241,20 +244,18 @@
             </div>
 
           <section id="ppCityDetail" class="pp-view pp-city-detail" aria-label="城池管理">
-            <div class="pp-manage-row">
-              <section class="pp-section">
-                <div class="pp-section-head">
-                  <h2>操作</h2>
-                </div>
-                <div class="pp-manage-actions">
-                  <button id="ppOpenTransportBtn" class="pp-transport-btn" type="button">运输</button>
-                  <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button">招兵</button>
-                  <span id="ppOpenBuildTip" class="pp-build-tip"><button id="ppOpenBuildBtn" class="pp-transport-btn" type="button">建造</button></span>
-                  <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button">城防</button>
-                  <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button">迁都</button>
-                  <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button">弃城</button>
-                </div>
-              </section>
+            <div class="pp-manage-layout">
+              <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
+                <span id="ppOpenBuildTip" class="pp-build-tip"><button id="ppOpenBuildBtn" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造</button></span>
+                <button id="ppOpenTransportBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运输</button>
+                <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
+                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
+                <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
+                <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">弃城</button>
+              </div>
+              <div id="ppManagePane" class="pp-manage-pane">
+                <p id="ppManageEmpty" class="pp-empty">选择左侧操作</p>
+              </div>
             </div>
           </section>
 
@@ -418,15 +419,19 @@
         <aside id="minePanel" class="player-panel mine-panel hidden" aria-label="人物" aria-hidden="true">
           <section class="pp-section">
             <div class="pp-city-head mine-trait-head">
-              <h2>人物属性<span class="pp-help">
-                <button type="button" class="pp-help-btn" aria-label="人物属性说明">?</button>
+              <h2>主公<span class="pp-help">
+                <button type="button" class="pp-help-btn" aria-label="主公说明">?</button>
                 <span class="pp-help-tip" id="mineTraitHint" role="tooltip">
                   <span>这里是主公的政治、商业、军事，不是玩家自己的人物属性。</span>
                 </span>
               </span></h2>
             </div>
             <div id="mineLord" class="mine-lord" hidden>
-              <img id="mineLordPortrait" alt="" />
+              <div class="mine-lord-portrait">
+                <img id="mineLordPortrait" class="mine-lord-face" alt="" />
+                <img id="mineLordFrame" class="mine-lord-frame" alt="" hidden />
+                <span id="mineLordGender" class="mine-lord-gender" hidden></span>
+              </div>
               <div class="mine-lord-side">
                 <strong id="mineLordName">主公</strong>
                 <ul id="mineTraitList" class="mine-trait-list">
@@ -438,42 +443,54 @@
           </section>
           <section class="pp-section" id="mineSkillSection">
             <h2>技能</h2>
-            <div class="mine-skill-wrap">
-              <button id="mineSkillBtn" class="mine-skill-btn" type="button" disabled>技能</button>
-              <span class="mine-skill-tip" id="mineSkillTip" role="tooltip">还没有主公</span>
+            <div id="mineSkillCard" class="mine-skill-card">
+              <img id="mineSkillIcon" class="mine-skill-icon" alt="" hidden />
+              <div class="mine-skill-copy">
+                <div class="mine-skill-title">
+                  <strong id="mineSkillName">还没有技能</strong>
+                  <button id="mineSkillUseBtn" class="mine-skill-use" type="button" disabled>使用</button>
+                </div>
+                <span id="mineSkillCool" class="mine-skill-sub" hidden></span>
+                <span id="mineSkillCond" class="mine-skill-sub" hidden></span>
+                <span id="mineSkillDesc" class="mine-skill-sub"></span>
+              </div>
             </div>
           </section>
           <section class="pp-section" id="mineDrawSection">
-            <h2>招募人才</h2>
+            <div class="pp-section-head">
+              <h2>人才</h2>
+              <span id="mineFamilyHelp"></span>
+            </div>
             <button id="mineDrawBtn" class="mine-draw-btn" type="button">招募人才</button>
           </section>
-          <section class="pp-section" id="mineFamilySection">
-            <div class="pp-city-head">
-              <h2>人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></h2>
-              <div class="pp-city-tools">
-                <span id="mineFamilyHelp"></span>
-              <div id="mineFamilyPager" class="pp-city-pager hidden">
-                <button id="mineFamilyPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
-                <span id="mineFamilyPage" class="pp-city-page-label">1/1</span>
-                <button id="mineFamilyNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
-              </div>
-              </div>
+          <section class="pp-section" id="mineRosterSection">
+            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="人才和俘虏">
+              <button id="mineTabFamily" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="family">人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
+              <button id="mineTabCaptive" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="captive">俘虏 <span id="mineCaptiveCount" class="pp-city-count">0/12</span></button>
             </div>
-            <div id="mineFamilyList" class="npc-grid">
-              <div class="pp-empty">暂无人才</div>
-            </div>
-          </section>
-          <section class="pp-section" id="mineCaptiveSection">
-            <div class="pp-city-head">
-              <h2>俘虏 <span id="mineCaptiveCount" class="pp-city-count">0/12</span></h2>
-              <div id="mineCaptivePager" class="pp-city-pager hidden">
-                <button id="mineCaptivePrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
-                <span id="mineCaptivePage" class="pp-city-page-label">1/1</span>
-                <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+            <div id="mineFamilySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabFamily">
+              <div class="pp-city-head">
+                <div id="mineFamilyPager" class="pp-city-pager hidden">
+                  <button id="mineFamilyPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
+                  <span id="mineFamilyPage" class="pp-city-page-label">1/1</span>
+                  <button id="mineFamilyNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+                </div>
+              </div>
+              <div id="mineFamilyList" class="npc-grid">
+                <div class="pp-empty">暂无人才</div>
               </div>
             </div>
-            <div id="mineCaptiveList" class="npc-grid">
-              <div class="pp-empty">暂无俘虏</div>
+            <div id="mineCaptiveSection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCaptive" hidden>
+              <div class="pp-city-head">
+                <div id="mineCaptivePager" class="pp-city-pager hidden">
+                  <button id="mineCaptivePrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
+                  <span id="mineCaptivePage" class="pp-city-page-label">1/1</span>
+                  <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+                </div>
+              </div>
+              <div id="mineCaptiveList" class="npc-grid">
+                <div class="pp-empty">暂无俘虏</div>
+              </div>
             </div>
           </section>
         </aside>
@@ -491,7 +508,7 @@
           <section class="pp-section">
             <h2>充值</h2>
             <div class="shop-balance">
-              <span>氪金余额 <b id="shopPremium">0</b></span>
+              <span>元宝余额 <b id="shopPremium">0</b></span>
             </div>
             <div class="shop-grid" id="shopRechargeGrid"></div>
           </section>
@@ -510,7 +527,7 @@
                   <button type="button" class="pp-help-btn" aria-label="出征、驰援与助战说明">?</button>
                   <span class="pp-help-tip" role="tooltip">
                     <b>出征</b>
-                    <span>点非己方城池的核心格，确认按钮是「出征」。目标必须和本势力任意一座城接壤。领主、内阁成员和附庸算同一势力。没有正在被攻击的己方城池不能选中。己方标签页的出征只派自己的城池兵和野外驻军，抵达后加入攻方。附庸、内阁标签页的出征只派该页已经就绪的征召部队。这座城已经在交战、并且攻方不是己方势力时，只有守方当前兵力多于交战中的攻方才能再出征；路上还没进战场的攻方部队不计入。对应标签页的按钮上如果带着倒计时，表示这一页已有人领命，点该按钮这些兵才出发。</span>
+                    <span>点非己方城池的核心格，确认按钮是「出征」。目标必须和本势力任意一座城接壤。领主、内阁成员和附庸算同一势力。没有正在被攻击的己方城池不能选中。己方标签页的出征只派自己的城池兵和野外驻军，抵达后加入攻方。附庸、内阁标签页的出征只派该页已经就绪的征召部队。这座城已经在交战时，其他势力仍可以出征攻打，抵达后作为新的一方加入这场交战。对应标签页的按钮上如果带着倒计时，表示这一页已有人领命，点该按钮这些兵才出发。</span>
                     <b>驰援</b>
                     <span>己方势力的主城或副城正在被攻击时，点选这座城的核心格，确认按钮从「出征」变为「驰援」。没有被攻击时，不能选中己方势力的城池。目标仍须和本势力接壤。勾选出兵来源和数量后，派出的部队抵达核心格加入守方。守军不多于攻方时也可以驰援。</span>
                     <b>助战</b>
@@ -768,7 +785,7 @@
                 <div id="shopPremiumNav" class="gaze-currency shop-premium-nav" hidden>
                   <span class="gaze-coin" aria-hidden="true"></span>
                   <b id="shopNavPremium">0</b>
-                  <button id="shopPremiumPlus" type="button" aria-label="购买氪金">+</button>
+                  <button id="shopPremiumPlus" type="button" aria-label="购买元宝">+</button>
                 </div>
                 <div id="hallPageBackWrap" class="room-nav-actions" hidden>
                   <button id="hallPageBack" class="hall-back-btn" type="button">返回</button>
@@ -838,13 +855,15 @@
               </section>
               <section id="shopPage" class="hall-page" hidden>
                 <div class="shop-hall-body">
-                  <div id="shopSideTabs" class="shop-side-tabs" role="tablist" aria-label="当前分类"></div>
+                  <div id="shopHallTabs" class="shop-hall-tabs" role="tablist" aria-label="商城分类">
+                    <button class="shop-hall-tab is-on" type="button" role="tab" data-shop-tab="ingot" aria-selected="true">元宝</button>
+                    <button class="shop-hall-tab" type="button" role="tab" data-shop-tab="item" aria-selected="false">道具</button>
+                    <button class="shop-hall-tab" type="button" role="tab" data-shop-tab="lord" aria-selected="false">主公</button>
+                    <button class="shop-hall-tab" type="button" role="tab" data-shop-tab="frame" aria-selected="false">头像框</button>
+                    <button class="shop-hall-tab" type="button" role="tab" data-shop-tab="city" aria-selected="false">主城</button>
+                    <button class="shop-hall-tab" type="button" role="tab" data-shop-tab="troop" aria-selected="false">部队</button>
+                  </div>
                   <div id="shopHallGoods" class="shop-hall-goods"></div>
-                </div>
-                <div id="shopHallTabs" class="shop-hall-tabs" role="tablist" aria-label="商城分类">
-                  <button class="shop-hall-tab nav-ribbon is-on" type="button" role="tab" data-shop-tab="item" aria-selected="true">道具</button>
-                  <button class="shop-hall-tab nav-ribbon" type="button" role="tab" data-shop-tab="lord" aria-selected="false">主公</button>
-                  <button class="shop-hall-tab nav-ribbon" type="button" role="tab" data-shop-tab="skin" aria-selected="false">皮肤</button>
                 </div>
               </section>
               <section id="generalPage" class="hall-page lord-hall" hidden>
@@ -872,7 +891,7 @@
                       <b id="stargazeDisks">0</b>
                       <span class="gaze-currency-name">星盘</span>
                     </div>
-                    <div class="gaze-currency" title="氪金">
+                    <div class="gaze-currency" title="元宝">
                       <span class="gaze-coin" aria-hidden="true"></span>
                       <b id="stargazePremium">0</b>
                     </div>
@@ -900,11 +919,11 @@
                   <div class="gaze-dock-main">
                     <div class="gaze-draws">
                       <div class="gaze-draw-col">
-                        <span class="gaze-price" id="drawOnePrice"><i class="gaze-coin" aria-hidden="true"></i><b>80氪金</b></span>
+                        <span class="gaze-price" id="drawOnePrice"><i class="gaze-coin" aria-hidden="true"></i><b>80元宝</b></span>
                         <button id="drawOneBtn" class="gaze-draw" type="button"><span>观星一次</span></button>
                       </div>
                       <div class="gaze-draw-col">
-                        <span class="gaze-price" id="drawFivePrice"><i class="gaze-coin" aria-hidden="true"></i><b>390氪金</b></span>
+                        <span class="gaze-price" id="drawFivePrice"><i class="gaze-coin" aria-hidden="true"></i><b>390元宝</b></span>
                         <button id="drawFiveBtn" class="gaze-draw gaze-draw-five" type="button"><span>观星五次</span></button>
                       </div>
                     </div>
@@ -1000,6 +1019,25 @@
       </div>
     </section>
 
+    <div id="passwordLock" class="modal-mask password-lock hidden" role="dialog" aria-modal="true" aria-labelledby="passwordLockTitle">
+      <div class="modal-card">
+        <h2 id="passwordLockTitle">设置登录密码</h2>
+        <p id="passwordLockHint" class="profile-note">这个账号还没有登录密码。设置完成前不能进行其他操作。设置成功后会回到登录界面，请用新密码重新登录。</p>
+        <div class="profile-field">
+          <label class="profile-label" for="passwordLockInput">新密码</label>
+          <input id="passwordLockInput" type="password" maxlength="64" placeholder="4–64 个字符" autocomplete="new-password" />
+        </div>
+        <div class="profile-field">
+          <label class="profile-label" for="passwordLockInput2">再输入一次</label>
+          <input id="passwordLockInput2" type="password" maxlength="64" placeholder="再输入一次新密码" autocomplete="new-password" />
+        </div>
+        <p id="passwordLockError" class="profile-hint error" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button id="passwordLockSave" class="primary" type="button">确认修改</button>
+        </div>
+      </div>
+    </div>
+
     <div id="nicknameLock" class="modal-mask nickname-lock hidden" role="dialog" aria-modal="true" aria-labelledby="nicknameLockTitle">
       <div class="modal-card">
         <h2 id="nicknameLockTitle">修改昵称</h2>
@@ -1041,14 +1079,6 @@
           <label class="profile-label" for="profileNameInput">昵称</label>
           <input id="profileNameInput" maxlength="6" placeholder="2–6 个字符" autocomplete="off" />
           <span class="profile-note">2–6 个字符，只能使用中文、英文、数字和下划线</span>
-        </div>
-        <div class="profile-field">
-          <label class="profile-label" for="profileGender">性别</label>
-          <select id="profileGender">
-            <option value="">未设置</option>
-            <option value="male">男</option>
-            <option value="female">女</option>
-          </select>
         </div>
         <div class="profile-field" id="profileRankBlock">
           <div class="profile-rank-head">

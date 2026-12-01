@@ -24,6 +24,15 @@ function resolveStarterId(raw) {
   return GENERALS[0] ? GENERALS[0].id : '';
 }
 
+function catalogGeneral(id) {
+  const general = generalById(id);
+  if (!general) return null;
+  const list = api.lordCatalog;
+  if (!Array.isArray(list)) return general;
+  const lord = list.find((row) => row && row.portrait === general.id && row.name);
+  return lord ? { ...general, name: lord.name } : general;
+}
+
 let starterGeneralId = resolveStarterId(loadStarterGeneralId());
 if (loadStarterGeneralId() !== starterGeneralId) saveStarterGeneralId(starterGeneralId);
 
@@ -67,11 +76,11 @@ function viewOf(uid) {
     starDisks: typeof api.starDisksOfUid === 'function' ? api.starDisksOfUid(uid) : 0,
     activeId: active ? active.id : '',
     generals: record.owned.map((row) => {
-      const general = generalById(row.id);
+      const general = catalogGeneral(row.id);
       return general ? publicGeneral(general, { active: row.active }) : null;
     }).filter(Boolean),
     tokens: record.tokens.map((row) => {
-      const general = generalById(row.id);
+      const general = catalogGeneral(row.id);
       if (!general) return null;
       return publicGeneral(general, { count: row.count, tokenName: `${general.name}信物` });
     }).filter(Boolean),
@@ -116,7 +125,7 @@ function configuredStarPools(rates) {
   };
 }
 
-const PRIZE_NAMES = { voucher: '代金券', premium: '氪金', disk: '星盘' };
+const PRIZE_NAMES = { voucher: '代金券', premium: '元宝', disk: '星盘' };
 
 function prizeAmount(entry) {
   return Math.max(1, Math.round(Number(entry && entry.amount) || 1));
@@ -125,12 +134,12 @@ function prizeAmount(entry) {
 function rollEntry(entry, rarity) {
   if (entry == null) return null;
   if (typeof entry === 'string' || !entry.type || entry.type === 'general') {
-    const general = generalById(typeof entry === 'string' ? entry : (entry.targetId || entry.id));
+    const general = catalogGeneral(typeof entry === 'string' ? entry : (entry.targetId || entry.id));
     return general ? { ...general, rarity, type: 'general', amount: prizeAmount(entry) } : null;
   }
   const amount = prizeAmount(entry);
   if (entry.type === 'token') {
-    const general = generalById(entry.targetId);
+    const general = catalogGeneral(entry.targetId);
     if (!general) return null;
     return { type: 'token', targetId: general.id, targetName: general.name, amount, rarity, id: general.id, name: `${general.name}信物` };
   }
@@ -225,7 +234,7 @@ function drawFor(acc, count) {
   const pay = drawPayment(count, disks, costs);
   const balance = api.premiumOfUser(hit.user);
   if (balance < pay.premium) {
-    return { ok: false, status: 400, error: `氪金不足：还需要 ${pay.premium}，当前 ${balance}` };
+    return { ok: false, status: 400, error: `元宝不足：还需要 ${pay.premium}，当前 ${balance}` };
   }
 
   const before = viewOf(acc.uid);
@@ -249,7 +258,7 @@ function drawFor(acc, count) {
   for (const prize of rolled.results) {
     const amount = prizeAmount(prize);
     if (!prize.type || prize.type === 'general') {
-      const general = generalById(prize.id);
+      const general = catalogGeneral(prize.id);
       if (!general) continue;
       let duplicate = owned.has(general.id);
       for (let i = 0; i < amount; i += 1) {
@@ -357,7 +366,7 @@ export function handleHttp(req, res, url) {
           sendJson(res, 400, { ok: false, error: '准备后不能更换主公' });
           return;
         }
-        const general = generalById(String((body && body.generalId) || ''));
+        const general = catalogGeneral(String((body && body.generalId) || ''));
         if (!general || !setActiveGeneral(acc.uid, general.id)) {
           sendJson(res, 400, { ok: false, error: '还没有这个主公' });
           return;

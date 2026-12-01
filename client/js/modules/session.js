@@ -12,7 +12,7 @@ import { revealGameRoom, renderMatchLordPlayers, holdMatchPartyPage, showRoomPic
 import { abandonMatchPartyView, resumeMatchParty } from './matchmaking.js';
 import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRechargeOrder } from './shopPanel.js';
 import { avatarElement, avatarOf } from './avatar.js';
-import { enforceNicknameLock } from './profilePanel.js';
+import { enforceNicknameLock, enforcePasswordLock } from './profilePanel.js';
 import { loadTerrainImages } from '../terrain.js';
 import { loadDecorImages } from '../decor.js';
 import {
@@ -21,6 +21,7 @@ import {
   hasEnteredGame,
   inGameView,
   lobby,
+  marchView,
   me,
   myBuildingCount,
   myBuildings,
@@ -50,7 +51,7 @@ import { renderBuildPanel } from './buildPanel.js';
 import { renderTroopPanel } from './troopPanel.js';
 import { cityTroopTone } from './march.js';
 
-/** 对局操作区：钱 / 粮 / 兵 + 每日总产出。荣誉和氪金在人物面板。 */
+/** 对局操作区：钱 / 粮 / 兵 + 每日总产出。荣誉和元宝在人物面板。 */
 let shieldTimer = 0;
 function scheduleShieldExpiry() {
   if (shieldTimer) clearTimeout(shieldTimer);
@@ -111,9 +112,47 @@ function renderGameResources() {
   set('resDailyMoney', myTotalDailyOutput.money);
   set('resDailyFood', myTotalDailyOutput.food);
   renderDayCountdown();
+  paintStockTip();
 }
 
 const RES_TIP_MARGIN = 8;
+let paintStockTip = () => {};
+
+/** 总库存某一项的城池来源。兵把从该城派出、尚未回城的部队算回这座城。 */
+function stockSourceRows(key) {
+  const field = new Map();
+  if (key === 'troops') {
+    for (const march of marchView.marches || []) {
+      if (!march || march.abandoned || march.isOwn !== true) continue;
+      const count = Math.max(0, Math.floor(Number(march.troops) || 0));
+      if (!count) continue;
+      const name = String(march.homeCityName || '').trim() || '在外';
+      field.set(name, (field.get(name) || 0) + count);
+    }
+  }
+  const used = new Set();
+  const rows = [];
+  for (const city of myCities.list || []) {
+    if (!city) continue;
+    const stock = city.resources && typeof city.resources === 'object' ? city.resources : {};
+    let amount = Math.max(0, Math.floor(Number(stock[key]) || 0));
+    const name = city.name || '城池';
+    if (field.has(name)) {
+      amount += field.get(name);
+      used.add(name);
+    }
+    rows.push({
+      name,
+      role: city.isMain === true ? '主城' : '副城',
+      amount,
+    });
+  }
+  for (const [name, amount] of field) {
+    if (used.has(name)) continue;
+    rows.push({ name: name === '在外' ? '在外部队' : name, role: '在外', amount });
+  }
+  return rows;
+}
 
 /** 图标说明贴着窗口边缘时改到另一侧，并收进可视范围。 */
 function placeResKindTip(tip, anchor) {
@@ -165,32 +204,74 @@ function bindResKindTips() {
   tip.hidden = true;
   document.body.append(tip);
   let current = null;
-  const show = (kind) => {
+  const showLabel = (kind) => {
     const label = kind && kind.dataset ? kind.dataset.label : '';
     if (!label) return;
     current = kind;
+    tip.classList.remove('is-stock');
+    tip.replaceChildren();
     tip.textContent = label;
     tip.hidden = false;
     placeResKindTip(tip, kind);
+  };
+  const showStock = (anchor) => {
+    const key = anchor && anchor.dataset ? anchor.dataset.stock : '';
+    if (!key) return;
+    current = anchor;
+    tip.classList.add('is-stock');
+    tip.replaceChildren();
+    const rows = stockSourceRows(key);
+    if (!rows.length) {
+      tip.textContent = '暂无城池';
+    } else {
+      for (const row of rows) {
+        const line = document.createElement('div');
+        line.className = 'res-stock-row';
+        const name = document.createElement('span');
+        name.textContent = row.name;
+        const role = document.createElement('em');
+        role.textContent = row.role;
+        const amount = document.createElement('b');
+        amount.textContent = String(row.amount);
+        line.append(name, role, amount);
+        tip.append(line);
+      }
+    }
+    tip.hidden = false;
+    placeResKindTip(tip, anchor);
+  };
+  paintStockTip = () => {
+    if (current && current.dataset && current.dataset.stock) showStock(current);
   };
   const hide = () => {
     current = null;
     tip.hidden = true;
   };
+  const staysOpen = (next) => next instanceof Node && (current.contains(next) || tip.contains(next));
   document.addEventListener('pointerover', (event) => {
-    const kind = event.target instanceof Element ? event.target.closest('.res-kind') : null;
-    if (kind) show(kind);
-    else if (current && !current.contains(event.target)) hide();
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('.res-shop-plus')) {
+      hide();
+      return;
+    }
+    const kind = target.closest('.res-kind');
+    if (kind) {
+      showLabel(kind);
+      return;
+    }
+    const stock = target.closest('[data-stock]');
+    if (stock) showStock(stock);
+    else if (current && !current.contains(target) && !tip.contains(target)) hide();
   });
   document.addEventListener('pointerout', (event) => {
     if (!current) return;
-    const next = event.relatedTarget;
-    if (next instanceof Node && current.contains(next)) return;
+    if (staysOpen(event.relatedTarget)) return;
     hide();
   });
   document.addEventListener('focusin', (event) => {
     const kind = event.target instanceof Element ? event.target.closest('.res-kind') : null;
-    if (kind) show(kind);
+    if (kind) showLabel(kind);
   });
   document.addEventListener('focusout', (event) => {
     const kind = event.target instanceof Element ? event.target.closest('.res-kind') : null;
@@ -556,7 +637,7 @@ function rosterVisualKey() {
     if (!player) return '';
     const ids = Array.isArray(player.cities) ? player.cities.map((city) => (city && city.id) || '').join(',') : '';
     const lord = player.lord || {};
-    return `${player.id}:${player.avatar || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
+    return `${player.id}:${player.avatar || ''}:${player.avatarFrame || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
   }).join('|');
 }
 
@@ -608,6 +689,7 @@ function applyMyResources(players, patch = false) {
     if (p.avatar) row.avatar = p.avatar;
     if ('cityIcon' in p) row.cityIcon = p.cityIcon || '';
     if ('troopIcon' in p) row.troopIcon = p.troopIcon || '';
+    if ('avatarFrame' in p) row.avatarFrame = p.avatarFrame || '';
     if (p.name) row.name = p.name;
     if (p.color) row.color = p.color;
     if (typeof p.online === 'boolean') row.online = p.online;
@@ -685,7 +767,7 @@ function applyMyResources(players, patch = false) {
   if (rosterVisualKey() !== visualBefore) invalidateStaticMap();
 }
 
-/** 商店、建造队列、迁都和氪金只出现在本人的补丁里。 */
+/** 商店、建造队列、迁都和元宝只出现在本人的补丁里。 */
 function applySelfResources(self) {
   if (!self || typeof self !== 'object') return;
   if (Number.isFinite(Number(self.premium))) myPremium.value = Math.max(0, Number(self.premium) || 0);
@@ -1052,7 +1134,7 @@ export function initSession() {
         const cityName = assignedCity && (assignedCity.name || assignedCity.id);
         showGameToast(cityName ? `已回到对局，你的主城是「${cityName}」` : '已回到对局');
       } else {
-        showCityAssignment(assignedCity ? [assignedCity] : [], { gender: msg.gender });
+        showCityAssignment(assignedCity ? [assignedCity] : []);
       }
       // 按服务端下发的玩家 city 字段，把自己分到的城池做一次开局呼吸灯
       const myCity = roundRoster.players.find((p) => p.id === me.id && p.city)?.city || null;
@@ -1182,7 +1264,7 @@ export function initSession() {
     renderBuildPanel();
   });
 
-  // 氪金：订单提交回执（等服务端落库后返回订单信息）
+  // 元宝：订单提交回执（等服务端落库后返回订单信息）
   net.on('recharge-order-created', (msg) => {
     const order = msg.order || {};
     resolveRechargeOrder();
@@ -1201,15 +1283,15 @@ export function initSession() {
     resolveShopPurchase(msg.id, msg.ok !== false);
   });
 
-  // 氪金：后台通过订单后，服务端把新的余额推给本人；购买商品成功也会推一次余额
+  // 元宝：后台通过订单后，服务端把新的余额推给本人；购买商品成功也会推一次余额
   net.on('premium', (msg) => {
     myPremium.value = Math.max(0, Number(msg.premium) || 0);
-    if (msg.order && msg.order.amount) addChat({ sys: true, text: `氪金到账 ${msg.order.amount}，当前氪金 ${myPremium.value}` });
-    if (msg.text) addChat({ sys: true, text: `${msg.text}，当前氪金 ${myPremium.value}` });
+    if (msg.order && msg.order.amount) addChat({ sys: true, text: `元宝到账 ${msg.order.amount}，当前元宝 ${myPremium.value}` });
+    if (msg.text) addChat({ sys: true, text: `${msg.text}，当前元宝 ${myPremium.value}` });
     if (refs.shopRechargeHint) {
       refs.shopRechargeHint.textContent = msg.order && msg.order.amount
-        ? `订单 ${msg.order.id || ''} 已通过，到账 ${msg.order.amount}，当前氪金 ${myPremium.value}`
-        : `当前氪金 ${myPremium.value}`;
+        ? `订单 ${msg.order.id || ''} 已通过，到账 ${msg.order.amount}，当前元宝 ${myPremium.value}`
+        : `当前元宝 ${myPremium.value}`;
     }
     renderShopPanel();
     renderPlayerPanel();
@@ -1290,6 +1372,7 @@ async function loadHeadAccount() {
     me.avatar = data.avatar || me.avatar;
     renderHeadProfile();
     enforceNicknameLock();
+    enforcePasswordLock(data.passwordSet);
   } catch {
     /* 离线/网络异常时保持默认头像 */
   }

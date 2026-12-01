@@ -20,7 +20,7 @@ export function isConscriptMarch(march) {
   return false;
 }
 
-/** 城破提示已经弹出时，还在赶往这座城的己方部队和征召部队不再另开一场城破，都从当前格子原路返回。已经抵达并留在城下的部队不在此列。 */
+/** 认出还在赶往这座城、属于胜利方的部队。占领窗口开着时不返程；窗口关闭后这些部队才原路返回。已经留在城下的部队不在此列。 */
 export function shouldRecallOnCityBreak(march, attackerUid) {
   if (!march || march.status !== 'marching') return false;
   if (march.seizeHold || march.battleId) return false;
@@ -233,7 +233,7 @@ export function returnSpeedMode(reason) {
   return 'attack';
 }
 
-/** 这一步是否用城内速度。返程和召回整段都用；进攻只在指定城的领地内用。 */
+/** 这一步是否用城内速度。返程和召回整段都用；进攻在自己的城、内阁成员的城，或内阁成员所在领主的城里用。 */
 export function hopUsesInsideSpeed(mode, inZone) {
   if (mode === 'inside') return true;
   if (mode === 'attack' || mode === 'occupied') return inZone === true;

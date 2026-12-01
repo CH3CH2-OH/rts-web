@@ -36,9 +36,11 @@ import { net } from './net.js';
 import { accountUid, readStoredToken, readUrlAuth, writeHallQuery } from './accountUrl.js';
 import { initHallSmoke, syncHallBackground } from './modules/hallSmoke.js';
 import { initAchievements } from './modules/achievements.js';
+import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
 
 initView();
+initRoomBroadcast();
 initHallSmoke();
 initChat();
 initLobbyActions();

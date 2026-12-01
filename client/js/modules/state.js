@@ -47,8 +47,7 @@ export const refs = {
   minePanel: document.getElementById('minePanel'),
   mineTraitList: document.getElementById('mineTraitList'),
   mineTraitHint: document.getElementById('mineTraitHint'),
-  mineSkillBtn: document.getElementById('mineSkillBtn'),
-  mineSkillTip: document.getElementById('mineSkillTip'),
+  mineSkillUseBtn: document.getElementById('mineSkillUseBtn'),
   mineFamilyCount: document.getElementById('mineFamilyCount'),
   mineFamilyHelp: document.getElementById('mineFamilyHelp'),
   mineFamilyPager: document.getElementById('mineFamilyPager'),
@@ -361,7 +360,7 @@ export const myCities = { list: [] };
 /** 中立城已建成建筑清单（随 game-start / resources 更新；用于放火指定建筑） */
 export const neutralCities = { list: [] };
 
-/** 自己的氪金余额（账号级，登录下发 / 后台通过订单后推送；跨对局保留） */
+/** 自己的元宝余额（账号级，登录下发 / 后台通过订单后推送；跨对局保留） */
 export const myPremium = { value: 0 };
 
 /** 自己本局各商品已购数量（商品 id -> 已购数，服务端随 resources 下发；商店「购买上限」按它算剩余） */
@@ -399,7 +398,7 @@ export const marchView = {
   offsetAim: 0,
   offsetTick: 0,
   clockReady: false,
-  /** 路线形状、颜色或显隐变了才加一。画布用这个数判断要不要重画虚线，不用每帧把路径拼成字符串。 */
+  /** 路线形状、颜色或显隐变了才加一。画布用这个数判断要不要重画路线，不用每帧把路径拼成字符串。 */
   routeVersion: 0,
   routeSignature: 0,
 };
@@ -470,6 +469,7 @@ export function hasEnteredGame() {
 
 export function enterGame() {
   enteredGame = true;
+  document.dispatchEvent(new CustomEvent('rts-enter-game'));
 }
 
 /** 更新后台下发的附庸事务消耗：新格式为五项对象，兼容旧版单个 money 标量 */

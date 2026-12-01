@@ -23,16 +23,16 @@ function numberOrZero(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** 购买类型 → 显示名：钱 / 粮 / 兵 / 氪金 / 荣誉 */
-const PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '氪金', honor: '荣誉' };
+/** 购买类型 → 显示名：钱 / 粮 / 兵 / 元宝 / 荣誉 */
+const PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '元宝', honor: '荣誉' };
 
-/** 价格文案：单位数量 / 单位价格（例：100 钱 / 10 氪金） */
+/** 价格文案：单位数量 / 单位价格（例：100 钱 / 10 元宝） */
 function priceTextOf(item) {
-  const pay = PAY_LABELS[item.payKind] || '氪金';
+  const pay = PAY_LABELS[item.payKind] || '元宝';
   return `${amountOf(item)} ${item.name || item.id} / ${priceOf(item)} ${pay}`;
 }
 
-/** 玩家在某购买类型下的余额：氪金看账号余额，其余看本局资源 */
+/** 玩家在某购买类型下的余额：元宝看账号余额，其余看本局资源 */
 function balanceOf(payType) {
   if ((payType || 'premium') === 'premium') return numberOrZero(myPremium.value);
   return numberOrZero(myResources[payType]);
@@ -111,7 +111,7 @@ function productCard(item) {
   qty.dataset.productId = item.id || '';
   qty.value = quantities.get(item.id) || '1';
   qty.inputMode = 'numeric';
-  qty.title = `买几份；一份 ${priceOf(item)} ${PAY_LABELS[item.payKind] || '氪金'} 换 ${amountOf(item)} ${item.name || item.id}`;
+  qty.title = `买几份；一份 ${priceOf(item)} ${PAY_LABELS[item.payKind] || '元宝'} 换 ${amountOf(item)} ${item.name || item.id}`;
   qty.placeholder = '份数';
   qty.addEventListener('input', () => quantities.set(item.id, qty.value));
   card.append(qty);
@@ -136,7 +136,7 @@ function buy(item, qtyInput, btn) {
     if (refs.shopHint) refs.shopHint.textContent = '请填写有效的购买份数';
     return;
   }
-  const payLabel = PAY_LABELS[item.payKind] || '氪金';
+  const payLabel = PAY_LABELS[item.payKind] || '元宝';
   const need = count * priceOf(item);
   const gain = count * amountOf(item);
   const balance = balanceOf(item.payKind);
@@ -165,7 +165,7 @@ export function resolveShopPurchase(id, ok) {
   if (!ok && refs.shopHint) refs.shopHint.textContent = '购买未完成，可修改数量后重试';
 }
 
-/** 氪金订单已提交，恢复「购买」按钮；后续到账仍由后台审核触发 */
+/** 元宝订单已提交，恢复「购买」按钮；后续到账仍由后台审核触发 */
 export function resolveRechargeOrder() {
   rechargeToken++;
   rechargePending = false;
@@ -181,7 +181,7 @@ function updateRechargeButton() {
   btn.setAttribute('aria-busy', rechargePending ? 'true' : 'false');
 }
 
-/** 氪金商品：和资源商品共用同一套正方形卡片，提交后由管理员审核到账 */
+/** 元宝商品：和资源商品共用同一套正方形卡片，提交后由管理员审核到账 */
 function premiumCard() {
   const card = document.createElement('div');
   card.className = `shop-card${shop.open ? '' : ' closed'}`;
@@ -193,7 +193,7 @@ function premiumCard() {
 
   const name = document.createElement('div');
   name.className = 'shop-card-name';
-  name.textContent = '氪金';
+  name.textContent = '元宝';
   card.append(name);
 
   const price = document.createElement('div');
@@ -286,7 +286,7 @@ export function renderShopPanel() {
 
   if (refs.shopHint) {
     refs.shopHint.textContent = shop.open
-      ? '每件商品按后台设置的「单位价格 + 单位数量」结算：买 n 份就扣 n×单位价格 的该货币，得到 n×单位数量 资源（例：单位价格 10 氪金、单位数量 100 钱，买 2 份就是花 20 氪金得 200 钱）。输入框里填份数，购买份数不限。「兵」不在商店出售：请到「城池」面板对本城招兵。荣誉由幕府技能「宣传」在冷却结束后获得。氪金充值在下方「充值」分区单独提交。'
+      ? '每件商品按后台设置的「单位价格 + 单位数量」结算：买 n 份就扣 n×单位价格 的该货币，得到 n×单位数量 资源（例：单位价格 10 元宝、单位数量 100 钱，买 2 份就是花 20 元宝得 200 钱）。输入框里填份数，购买份数不限。「兵」不在商店出售：请到「城池」面板对本城招兵。荣誉由幕府技能「宣传」在冷却结束后获得。元宝充值在下方「充值」分区单独提交。'
       : '商店当前已关闭，等待管理员开启（可按后台设定定时开启）。';
   }
 }
@@ -319,7 +319,7 @@ export function closeShopPanel() {
   setPanelOpen(false);
 }
 
-// 购买氪金：创建待审核订单；订单落库回执后恢复按钮
+// 购买元宝：创建待审核订单；订单落库回执后恢复按钮
 function submitRecharge() {
   if (!shop.open || rechargePending) return;
   const raw = refs.shopRechargeAmount ? refs.shopRechargeAmount.value : '';
@@ -331,7 +331,7 @@ function submitRecharge() {
   rechargePending = true;
   const token = ++rechargeToken;
   updateRechargeButton();
-  showGameToast(`正在提交氪金订单（${amount}）…`);
+  showGameToast(`正在提交元宝订单（${amount}）…`);
   net.send({ t: 'recharge', amount });
   // 服务端可能因限流/校验只回 toast，这里兜底恢复按钮
   setTimeout(() => {

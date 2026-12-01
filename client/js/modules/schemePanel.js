@@ -2,7 +2,7 @@
  * 「计谋」子视图（城池面板内）+ 幕府技能
  *
  * 已建成的每座幕府单独一页，标题右侧用数字按钮切换。每座幕府的技能冷却各自计算。
- * 宣传点击后开始读条，冷却结束获得游戏规则里配置的荣誉。
+ * 情报、盗窃、策反、放火、宣传的冷却都按真实毫秒计算。宣传结束时获得游戏规则里配置的荣誉。
  *
  * 技能执行统一由服务端校验和结算；客户端只负责目标选择、冷却扇形和结果弹窗。
  */
@@ -30,7 +30,7 @@ const COST_LABELS = {
   money: '钱',
   food: '粮',
   troops: '兵',
-  premium: '氪金',
+  premium: '元宝',
   honor: '荣誉',
 };
 
@@ -127,10 +127,12 @@ function panelSkills() {
   }
   const publicity = skills.find((skill) => skill.key === 'publicity');
   const conf = configOf('publicity');
-  if (publicity && conf && (conf.cooldownDays !== undefined || conf.honor !== undefined)) {
+  if (publicity && conf && (conf.cooldownMs !== undefined || conf.cooldownDays !== undefined || conf.honor !== undefined)) {
     const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
-    const days = Math.max(0, Math.round(Number(conf.cooldownDays) || 0));
-    publicity.desc = days > 0 ? `读条 ${days} 天后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+    const ms = publicityConfiguredMs(conf);
+    const gain = ms > 0 ? `结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+    const pay = costText(costOf('publicity'));
+    publicity.desc = pay === '免费' ? gain : `消耗 ${pay}，${gain}`;
   }
   return skills;
 }
@@ -195,6 +197,24 @@ function cooldownDays(kind) {
   return Math.max(0, Number(configOf(kind).cooldownDays) || 0);
 }
 
+function publicityConfiguredMs(conf) {
+  const row = conf && typeof conf === 'object' ? conf : configOf('publicity');
+  if (row.cooldownMs !== undefined && row.cooldownMs !== null && row.cooldownMs !== '') {
+    return Math.max(0, Math.round(Number(row.cooldownMs) || 0));
+  }
+  const days = Math.max(0, Math.round(Number(row.cooldownDays) || 0));
+  const dayMs = Math.max(1000, (Number(roundClock.daySeconds) || 10) * 1000);
+  return days * dayMs;
+}
+
+function cooldownLeftMs(kind) {
+  const item = officeCooldowns()[kind];
+  if (!item) return 0;
+  const readyAt = Number(item.readyAt) || 0;
+  if (readyAt > 0) return Math.max(0, readyAt - serverNow());
+  return Math.max(0, Math.round(Number(item.remainingMs) || 0));
+}
+
 function currentDay() {
   const fromClock = Number(roundClock.day);
   if (Number.isFinite(fromClock) && fromClock > 0) return fromClock;
@@ -251,14 +271,14 @@ function cooldownFraction(kind) {
   return Math.max(0, Math.min(1, (leftDays - progress) / total));
 }
 
-function formatDays(days) {
-  return `${Math.max(1, Math.ceil(days))} 天`;
+function formatCooldown(kind) {
+  return `${Math.max(1, Math.ceil(cooldownLeftMs(kind)))} 毫秒`;
 }
 
 function remainingText(kind) {
   if (kind === 'block') return officeBlockActive() ? '已开启' : '可使用';
-  const left = cooldownLeft(kind);
-  return left > 0 ? `冷却 ${formatDays(left)}` : '可使用';
+  const left = cooldownLeftMs(kind);
+  return left > 0 ? `冷却 ${formatCooldown(kind)}` : '可使用';
 }
 
 /** 把服务端的计谋运行态合并到本地 */
@@ -285,8 +305,7 @@ function applySchemeState(msg) {
 
 function statusText(kind) {
   if (kind === 'block') return officeBlockActive() ? '阻断中' : '可使用';
-  const left = cooldownLeft(kind);
-  return left > 0 ? `冷却 ${Math.ceil(left)} 天` : '可使用';
+  return cooldownLeftMs(kind) > 0 ? '冷却中' : '可使用';
 }
 
 function renderSkillCards(skills) {
@@ -534,8 +553,8 @@ function openTargetModal(skill) {
     showNotice('只有建造了幕府才能使用幕府技能');
     return;
   }
-  if (skill.key !== 'block' && cooldownLeft(skill.key) > 0) {
-    showNotice(`${skill.name}冷却中，还需 ${formatDays(cooldownLeft(skill.key))}`);
+  if (skill.key !== 'block' && cooldownLeftMs(skill.key) > 0) {
+    showNotice(`${skill.name}冷却中，还需 ${Math.ceil(cooldownLeftMs(skill.key))} 毫秒`);
     return;
   }
   const targets = targetCities();
@@ -813,14 +832,14 @@ function openPublicityModal() {
     showNotice('只有建造了幕府才能使用幕府技能');
     return;
   }
-  if (cooldownLeft('publicity') > 0) {
-    showNotice(`宣传冷却中，还需 ${formatDays(cooldownLeft('publicity'))}`);
+  if (cooldownLeftMs('publicity') > 0) {
+    showNotice(`宣传冷却中，还需 ${Math.ceil(cooldownLeftMs('publicity'))} 毫秒`);
     return;
   }
   const conf = configOf('publicity');
-  const known = conf && (conf.cooldownDays !== undefined || conf.honor !== undefined);
+  const known = conf && (conf.cooldownMs !== undefined || conf.cooldownDays !== undefined || conf.honor !== undefined);
   const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
-  const days = Math.max(0, Math.round(Number(conf.cooldownDays) || 0));
+  const ms = publicityConfiguredMs(conf);
   const body = document.createElement('div');
   const intro = document.createElement('p');
   intro.className = 'scheme-modal-tip';
@@ -829,7 +848,7 @@ function openPublicityModal() {
   costLine.className = 'scheme-modal-cost';
   costLine.textContent = !known
     ? '冷却结束后获得荣誉'
-    : days > 0 ? `读条 ${days} 天，结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+    : ms > 0 ? `读条 ${ms} 毫秒，结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
   body.append(intro, costLine);
   const pay = costText(costOf('publicity'));
   if (pay !== '免费') {

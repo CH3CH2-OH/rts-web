@@ -36,6 +36,7 @@ import {
   normalizeDecorGrid,
 } from '../js/decor.js';
 import { troopMarkerCatalog } from '../js/troopMarkers.js';
+import { avatarFrameCatalog } from '../js/avatarFrames.js';
 
 // 地图格子只分两种：某座城的领地格 / 空地。城下标用双位十六进制编码（00-ff），空地 ".."
 // 每座城的颜色由后台调色板自选（不限数量、不预设 12 色），每城只能有一个核心点（画实心五角星）
@@ -235,6 +236,8 @@ const refs = {
   fCooldownSteal: el('fCooldownSteal'),
   fCooldownIncite: el('fCooldownIncite'),
   fCooldownFire: el('fCooldownFire'),
+  fPublicityPayKind: el('fPublicityPayKind'),
+  fPublicityCostAmount: el('fPublicityCostAmount'),
   fCooldownPublicity: el('fCooldownPublicity'),
   fPublicityHonor: el('fPublicityHonor'),
   fDepriveCost: {
@@ -310,6 +313,7 @@ const refs = {
   fTradeHonor: el('fTradeHonor'),
   fTradePremium: el('fTradePremium'),
   fTradeCaptive: el('fTradeCaptive'),
+  fTradeDelivery: el('fTradeDelivery'),
   fVassalTaxMoneyMin: el('fVassalTaxMoneyMin'),
   fVassalTaxMoneyMax: el('fVassalTaxMoneyMax'),
   fVassalTaxFoodMin: el('fVassalTaxFoodMin'),
@@ -572,7 +576,8 @@ function renderRoom(state) {
     ['城外移动速度', `${marchMsShown(applied)} 毫秒/格`],
     ['城内移动速度', `${marchInsideMsShown(applied)} 毫秒/格`],
     ['折损速度', `${battleLossMsShown(applied)} 毫秒/人`],
-    ['计谋冷却', `情报 ${applied.scheme?.intel?.cooldownDays ?? 0} / 盗窃 ${applied.scheme?.steal?.cooldownDays ?? 0} / 策反 ${applied.scheme?.incite?.cooldownDays ?? 0} / 放火 ${applied.scheme?.fire?.cooldownDays ?? 0} / 宣传 ${applied.scheme?.publicity?.cooldownDays ?? 0} 天，宣传荣誉 ${applied.scheme?.publicity?.honor ?? 5}`],
+    ['计谋冷却', `情报 ${schemeCooldownMsShown(applied.scheme?.intel, applied.daySeconds, 20000)} / 盗窃 ${schemeCooldownMsShown(applied.scheme?.steal, applied.daySeconds, 20000)} / 策反 ${schemeCooldownMsShown(applied.scheme?.incite, applied.daySeconds, 30000)} / 放火 ${schemeCooldownMsShown(applied.scheme?.fire, applied.daySeconds, 30000)} 毫秒`],
+    ['宣传', publicityRuleText(applied.scheme, applied.daySeconds)],
     ['内阁人数上限', `${applied.cabinetMax ?? 3} 人`],
     ['申请内阁冷却', `${applied.cabinetApplyCooldownSeconds ?? 30} 秒`],
     ['征召倒计时', `${applied.vassalDecisionSeconds ?? 15} 秒`],
@@ -600,7 +605,7 @@ function renderRoom(state) {
     ['繁衍次数', `${applied.npcBreedLimit ?? 1} 次`],
     ['成长天数', `${applied.npcGrowthDays ?? 5} 天`],
     ['抽卡消耗', costSummary(applied.npcDrawCost)],
-    ['交易类型', Object.entries(applied.tradeKinds || {}).filter(([, on]) => on).map(([key]) => ({ money: '钱', food: '粮', troops: '兵', honor: '荣誉', premium: '氪金', captive: '俘虏' }[key] || key)).join(' / ') || '全部关闭'],
+    ['交易类型', Object.entries(applied.tradeKinds || {}).filter(([, on]) => on).map(([key]) => ({ money: '钱', food: '粮', troops: '兵', honor: '荣誉', premium: '元宝', captive: '俘虏' }[key] || key)).join(' / ') || '全部关闭'],
     ['胜利条件', victoryText(applied)],
     ['规则来源', sourceRule.name || r.ruleLabel || '未记录'],
     ['说明', '当前对局使用创建房间时的快照；如需更换规则，在右上「选择规则 → 更新规则」排程，下一局开局生效'],
@@ -1117,7 +1122,7 @@ let rankStarMax = RANK_PROMOTION_DEFAULTS.map((row) => (row.starCap == null ? 99
 const RANK_REWARD_TYPES = [
   { id: 'ticket', label: '抽卡券' },
   { id: 'disk', label: '星盘' },
-  { id: 'premium', label: '氪金' },
+  { id: 'premium', label: '元宝' },
   { id: 'general', label: '主公' },
   { id: 'token', label: '主公信物' },
   { id: 'avatar', label: '头像' },
@@ -2150,7 +2155,7 @@ function ruleBriefText(brief) {
         ? '时间结算'
         : '血战到底';
   const cooldowns = brief.cooldowns && typeof brief.cooldowns === 'object'
-    ? `冷却 情报${brief.cooldowns.intel}天 / 盗窃${brief.cooldowns.steal}天 / 策反${brief.cooldowns.incite}天 / 放火${brief.cooldowns.fire}天 / 宣传${brief.cooldowns.publicity || 0}天`
+    ? `冷却 情报${brief.cooldowns.intel}毫秒 / 盗窃${brief.cooldowns.steal}毫秒 / 策反${brief.cooldowns.incite}毫秒 / 放火${brief.cooldowns.fire}毫秒 / 宣传${brief.cooldowns.publicityMs || 0}毫秒`
     : '';
   return [
     `一天 ${brief.daySeconds || '—'} 秒`,
@@ -2535,12 +2540,12 @@ async function kickPlayer(p) {
 /* 游戏规则                                                            */
 /* ------------------------------------------------------------------ */
 
-/* 五项消耗（钱 / 粮 / 兵 / 氪金 / 荣誉）：填写与读取都按对象处理，0 = 不消耗 */
+/* 五项消耗（钱 / 粮 / 兵 / 元宝 / 荣誉）：填写与读取都按对象处理，0 = 不消耗 */
 const COST_KEYS = [
   ['money', '钱'],
   ['food', '粮'],
   ['troops', '兵'],
-  ['premium', '氪金'],
+  ['premium', '元宝'],
   ['honor', '荣誉'],
 ];
 
@@ -2751,6 +2756,54 @@ function costSummary(cost) {
   if (!cost || typeof cost !== 'object') return '免费';
   const parts = COST_KEYS.filter(([key]) => Number(cost[key]) > 0).map(([key, name]) => `${name} ${Number(cost[key])}`);
   return parts.length ? parts.join(' / ') : '免费';
+}
+
+const PUBLICITY_PAY_KINDS = ['money', 'food', 'troops', 'honor', 'premium'];
+
+/** 宣传只扣一种资源。旧规则若写了多项，打开时取第一项有数量的。 */
+function publicityPayOf(cost) {
+  const src = cost && typeof cost === 'object' ? cost : {};
+  for (const key of PUBLICITY_PAY_KINDS) {
+    const amount = Math.round(Number(src[key]) || 0);
+    if (amount > 0) return { kind: key, amount: Math.max(0, Math.min(9999, amount)) };
+  }
+  return { kind: 'money', amount: 0 };
+}
+
+function publicityCostOf(kind, amount) {
+  const pay = PUBLICITY_PAY_KINDS.includes(kind) ? kind : 'money';
+  const cost = {};
+  for (const key of PUBLICITY_PAY_KINDS) cost[key] = 0;
+  cost[pay] = Math.max(0, Math.min(9999, Math.round(Number(amount) || 0)));
+  return cost;
+}
+
+function schemeCooldownMsShown(row, daySeconds, fallbackMs) {
+  const src = row && typeof row === 'object' ? row : {};
+  if (src.cooldownMs !== undefined && src.cooldownMs !== null && src.cooldownMs !== '') {
+    return Math.max(0, Math.min(219000000, Math.round(Number(src.cooldownMs) || 0)));
+  }
+  const dayMs = Math.max(1, Number(daySeconds) || 10) * 1000;
+  if (src.cooldownDays !== undefined && src.cooldownDays !== null && src.cooldownDays !== '') {
+    return Math.max(0, Math.min(219000000, Math.round(Number(src.cooldownDays) * dayMs)));
+  }
+  if (src.cooldownSeconds !== undefined && src.cooldownSeconds !== null && src.cooldownSeconds !== '') {
+    return Math.max(0, Math.min(219000000, Math.round(Number(src.cooldownSeconds) * 1000)));
+  }
+  return Math.max(0, Math.min(219000000, Math.round(Number(fallbackMs) || 0)));
+}
+
+function publicityCooldownMsShown(scheme, daySeconds) {
+  const row = scheme && scheme.publicity && typeof scheme.publicity === 'object' ? scheme.publicity : {};
+  return schemeCooldownMsShown(row, daySeconds, 20000);
+}
+
+function publicityRuleText(scheme, daySeconds) {
+  const row = scheme && scheme.publicity && typeof scheme.publicity === 'object' ? scheme.publicity : {};
+  const pay = publicityPayOf(row.cost);
+  const label = COST_KEYS.find(([key]) => key === pay.kind)?.[1] || '钱';
+  const honor = row.honor !== undefined && row.honor !== null ? row.honor : 5;
+  return `消耗 ${pay.amount > 0 ? `${label} ${pay.amount}` : '免费'}，冷却 ${publicityCooldownMsShown(scheme, daySeconds)} 毫秒，获得荣誉 ${honor}`;
 }
 
 function rebelPriceRuleSummary(max, levels, legacy) {
@@ -3157,11 +3210,6 @@ function fillRulesValues(d) {
     ? 10
     : Math.max(1, Number(d.recruitAmount) || 1);
   const dayLen = Math.max(1, Number(d.daySeconds) || 10);
-  const legacyDays = (days, seconds, fallback) => {
-    if (days !== undefined && days !== null) return Math.max(0, Number(days) || 0);
-    if (seconds !== undefined && seconds !== null) return Math.max(0, Math.ceil((Number(seconds) || 0) / dayLen));
-    return fallback;
-  };
   refs.fRecruitCooldown.value = recruitCooldownMsOf(d, dayLen);
   refs.fTransportCooldown.value = transportCooldownMsShown(d, dayLen);
   refs.fCapitalMoveCooldown.value = Math.max(0, Math.min(219000000, Math.round(Number(d.capitalMoveCooldownMs ?? 10000) || 0)));
@@ -3175,16 +3223,14 @@ function fillRulesValues(d) {
   refs.fBattleSeconds.value = battleLossMsShown(d);
   fillCityDefense(d.cityDefense);
   const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
-  const schemeDays = (key, fallback) => legacyDays(
-    scheme[key] && scheme[key].cooldownDays,
-    scheme[key] && scheme[key].cooldownSeconds,
-    fallback,
-  );
-  refs.fCooldownIntel.value = schemeDays('intel', 2);
-  refs.fCooldownSteal.value = schemeDays('steal', 2);
-  refs.fCooldownIncite.value = schemeDays('incite', 3);
-  refs.fCooldownFire.value = schemeDays('fire', 3);
-  refs.fCooldownPublicity.value = schemeDays('publicity', 2);
+  refs.fCooldownIntel.value = schemeCooldownMsShown(scheme.intel, dayLen, 20000);
+  refs.fCooldownSteal.value = schemeCooldownMsShown(scheme.steal, dayLen, 20000);
+  refs.fCooldownIncite.value = schemeCooldownMsShown(scheme.incite, dayLen, 30000);
+  refs.fCooldownFire.value = schemeCooldownMsShown(scheme.fire, dayLen, 30000);
+  const publicityPay = publicityPayOf(scheme.publicity && scheme.publicity.cost);
+  refs.fPublicityPayKind.value = publicityPay.kind;
+  refs.fPublicityCostAmount.value = publicityPay.amount;
+  refs.fCooldownPublicity.value = publicityCooldownMsShown(scheme, dayLen);
   refs.fPublicityHonor.value = scheme.publicity && scheme.publicity.honor !== undefined ? scheme.publicity.honor : 5;
   fillSchemeConfig(scheme);
   fillCost(refs.fDepriveCost, d.depriveCost, d.depriveCostMoney);
@@ -3239,6 +3285,9 @@ function fillRulesValues(d) {
   refs.fTradeHonor.checked = trade.honor !== false;
   refs.fTradePremium.checked = trade.premium !== false;
   if (refs.fTradeCaptive) refs.fTradeCaptive.checked = trade.captive !== false;
+  if (refs.fTradeDelivery) {
+    refs.fTradeDelivery.value = d.tradeDeliveryMs === undefined || d.tradeDeliveryMs === null ? 10000 : d.tradeDeliveryMs;
+  }
   ruleVictoryMode = d.victoryMode || 'honor';
   ruleVictoryHonor = Math.max(1, Number(d.victoryHonor) || 100);
   // 附庸税率范围：钱 / 粮 两个税种各自回填；旧规则只有单一区间时两边都用它
@@ -3681,12 +3730,15 @@ function readRulesForm() {
     ['steal', refs.fCooldownSteal],
     ['incite', refs.fCooldownIncite],
     ['fire', refs.fCooldownFire],
-    ['publicity', refs.fCooldownPublicity],
   ]) {
     if (!scheme[key] || typeof scheme[key] !== 'object') scheme[key] = {};
-    scheme[key].cooldownDays = Number(input && input.value) || 0;
+    scheme[key].cooldownMs = Math.max(0, Math.min(219000000, Math.round(Number(input && input.value) || 0)));
+    delete scheme[key].cooldownDays;
+    delete scheme[key].cooldownSeconds;
   }
   if (!scheme.publicity || typeof scheme.publicity !== 'object') scheme.publicity = {};
+  scheme.publicity.cost = publicityCostOf(refs.fPublicityPayKind && refs.fPublicityPayKind.value, refs.fPublicityCostAmount && refs.fPublicityCostAmount.value);
+  scheme.publicity.cooldownMs = Math.max(0, Math.min(219000000, Math.round(Number(refs.fCooldownPublicity && refs.fCooldownPublicity.value) || 0)));
   scheme.publicity.honor = Math.max(0, Math.min(9999, Math.round(Number(refs.fPublicityHonor && refs.fPublicityHonor.value) || 0)));
   return {
     countdownSeconds: Number(refs.fCountdown.value),
@@ -3709,6 +3761,10 @@ function readRulesForm() {
     recruitCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fRecruitCooldown.value) || 0))),
     transportCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fTransportCooldown.value) || 0))),
     capitalMoveCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fCapitalMoveCooldown.value) || 0))),
+    tradeDeliveryMs: (() => {
+      const raw = refs.fTradeDelivery ? Number(refs.fTradeDelivery.value) : 10000;
+      return Number.isFinite(raw) ? Math.max(0, Math.min(219000000, Math.round(raw))) : 10000;
+    })(),
     buildingLimit: Number(refs.fBuildingLimit.value),
     familyMax: Math.max(1, Math.min(99, Math.round(Number(refs.fFamilyMax.value) || 12))),
     npcPostLimit: Math.max(0, Math.min(99, Math.round(Number(refs.fNpcPostLimit.value) || 0))),
@@ -3807,12 +3863,17 @@ function renderRuleSets(state) {
     edit.type = 'button';
     edit.textContent = '编辑';
     edit.addEventListener('click', () => showRuleEdit(rule));
+    const copy = document.createElement('button');
+    copy.className = 'btn ghost small';
+    copy.type = 'button';
+    copy.textContent = '复制';
+    copy.addEventListener('click', () => copyRuleSet(rule).catch((e) => toast(e.message, 'error')));
     const del = document.createElement('button');
     del.className = 'btn danger small';
     del.type = 'button';
     del.textContent = '删除';
     del.addEventListener('click', () => deleteRuleSet(rule));
-    actions.append(view, edit, del);
+    actions.append(view, edit, copy, del);
     card.append(name, actions);
     refs.ruleSetsList.append(card);
   }
@@ -3939,8 +4000,7 @@ function renderRuleView(rule) {
 
   const sections = [];
   const sec = (title, rows) => { if (rows.length) sections.push({ title, rows }); };
-  const cd = (k) => Number(scheme[k] && scheme[k].cooldownDays) || 0;
-  const tradeLabels = [['money', '钱'], ['food', '粮'], ['troops', '兵'], ['honor', '荣誉'], ['premium', '氪金'], ['captive', '俘虏']]
+  const tradeLabels = [['money', '钱'], ['food', '粮'], ['troops', '兵'], ['honor', '荣誉'], ['premium', '元宝'], ['captive', '俘虏']]
     .filter(([k]) => (d.tradeKinds || {})[k] !== false)
     .map(([, label]) => label);
   const buildingText = (buildings) => (buildings || [])
@@ -4009,7 +4069,11 @@ function renderRuleView(rule) {
   // 计谋参数：消耗 / 冷却 / 成功率等，全部随规则固定
   const schemeRows = SCHEME_ADMIN_SPEC.map((item) => {
     const conf = scheme[item.key] && typeof scheme[item.key] === 'object' ? scheme[item.key] : {};
-    const parts = [`消耗 ${costSummary(conf.cost)}`, `冷却 ${Number(conf.cooldownDays) || 0} 天`];
+    const parts = [`消耗 ${costSummary(conf.cost)}`];
+    if (item.key !== 'block') {
+      const fallbackMs = item.key === 'incite' || item.key === 'fire' ? 30000 : 20000;
+      parts.push(`冷却 ${schemeCooldownMsShown(conf, d.daySeconds, fallbackMs)} 毫秒`);
+    }
     if (item.rate) parts.push(`成功率 ${Number(conf.successRate) || 0}%`);
     if (item.amount) parts.push(`${item.key === 'incite' ? '策反兵数' : '偷取数量'} ${Number(conf.amount) || 0}`);
     if (item.percent) parts.push(`偷取比例 ${Number(conf.percent) || 0}%`);
@@ -4019,6 +4083,7 @@ function renderRuleView(rule) {
     }
     return [item.name, parts.join(' · ')];
   });
+  schemeRows.push(['宣传', publicityRuleText(scheme, d.daySeconds)]);
   sec('计谋参数', schemeRows);
 
   sec('操作消耗', [
@@ -4139,6 +4204,24 @@ async function saveRuleSet() {
       : `已保存规则「${name}」，地图与各等级默认兵数、建筑一并写入；创建新房间时选择这套规则即可。`;
   }
   toast(wasEditing ? `已更新规则：${name}` : `已保存规则：${name}`);
+}
+
+let copyingRuleId = '';
+
+async function copyRuleSet(rule) {
+  if (!rule || copyingRuleId) return;
+  copyingRuleId = rule.id;
+  try {
+    const data = await api(`/rule-sets/${encodeURIComponent(rule.id)}/copy`, { method: 'POST', body: '{}' });
+    snapshot = data;
+    renderRuleSets(data);
+    const created = Array.isArray(data.ruleSets)
+      ? data.ruleSets.find((item) => item.id === data.ruleSetId)
+      : null;
+    toast(`已复制规则：${created ? created.name : rule.name}`);
+  } finally {
+    copyingRuleId = '';
+  }
 }
 
 async function deleteRuleSet(rule) {
@@ -6467,7 +6550,7 @@ function readRuleBuildings() {
 /* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
-/* 氪金管理                                                            */
+/* 元宝管理                                                            */
 /* ------------------------------------------------------------------ */
 
 const ORDER_STATUS = { pending: '待确认', approved: '已通过', rejected: '已拒绝' };
@@ -6524,7 +6607,7 @@ function renderOrders(state) {
   if (rows.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'order-empty';
-    empty.textContent = filter === 'pending' ? '暂无待确认的氪金订单' : '暂无订单';
+    empty.textContent = filter === 'pending' ? '暂无待确认的元宝订单' : '暂无订单';
     refs.orderTable.append(empty);
   } else {
     for (const order of pageRows) {
@@ -6537,7 +6620,7 @@ function renderOrders(state) {
       name.textContent = `${order.playerName || '未知玩家'} · ${order.playerId || order.uid}`;
       const amount = document.createElement('span');
       amount.className = 'order-amount';
-      amount.textContent = `购买 ${order.amount} 氪金`;
+      amount.textContent = `购买 ${order.amount} 元宝`;
       main.append(name, amount);
 
       const meta = document.createElement('div');
@@ -6586,7 +6669,7 @@ function renderOrders(state) {
 }
 
 async function decideOrder(id, action, btn) {
-  const label = action === 'approve' ? '同意该氪金订单并发放氪金？' : '拒绝该氪金订单？';
+  const label = action === 'approve' ? '同意该元宝订单并发放元宝？' : '拒绝该元宝订单？';
   if (!window.confirm(label)) return;
   if (btn) btn.disabled = true;
   try {
@@ -6594,7 +6677,7 @@ async function decideOrder(id, action, btn) {
     if (data.state) applySnapshot(data.state);
     const order = data.order || {};
     if (action === 'approve') {
-      toast(data.premium !== undefined ? `已通过，玩家当前氪金 ${data.premium}` : '已通过');
+      toast(data.premium !== undefined ? `已通过，玩家当前元宝 ${data.premium}` : '已通过');
     } else {
       toast('已拒绝该订单');
     }
@@ -6611,15 +6694,15 @@ async function decideOrder(id, action, btn) {
 
 let shopFormInited = false;
 let shopFormDirty = false;
-// 购买类型选项：钱 / 粮 / 兵 / 氪金 / 荣誉（服务端 adminState().shopPayKinds 下发，兜底用这份）
+// 购买类型选项：钱 / 粮 / 兵 / 元宝 / 荣誉（服务端 adminState().shopPayKinds 下发，兜底用这份）
 let shopPayKinds = [
   { id: 'money', name: '钱' },
   { id: 'food', name: '粮' },
   { id: 'troops', name: '兵' },
   { id: 'honor', name: '荣誉' },
-  { id: 'premium', name: '氪金' },
+  { id: 'premium', name: '元宝' },
 ];
-// 后台下拉希望按「钱、粮、兵、荣誉、氪金」这个顺序展示
+// 后台下拉希望按「钱、粮、兵、荣誉、元宝」这个顺序展示
 const SHOP_PAY_ORDER = ['money', 'food', 'troops', 'honor', 'premium'];
 
 function orderedShopPayKinds() {
@@ -6691,7 +6774,7 @@ function renderShopProductInputs(products) {
     priceInput.min = '1';
     priceInput.max = '99999';
     priceInput.step = '1';
-    priceInput.title = '买一份要花多少「购买类型」货币（例：单位价格 10、数量 100，就是 10 氪金换 100 钱）';
+    priceInput.title = '买一份要花多少「购买类型」货币（例：单位价格 10、数量 100，就是 10 元宝换 100 钱）';
     priceInput.value = String(Math.max(1, Number(item.price) || 1));
     priceInput.dataset.field = 'price';
     priceField.append(priceInput);
@@ -6706,7 +6789,7 @@ function renderShopProductInputs(products) {
     amountInput.min = '1';
     amountInput.max = '99999';
     amountInput.step = '1';
-    amountInput.title = '一份商品给多少资源（例：单位价格 10、单位数量 100，就是 10 氪金换 100 钱）';
+    amountInput.title = '一份商品给多少资源（例：单位价格 10、单位数量 100，就是 10 元宝换 100 钱）';
     amountInput.value = String(Math.max(1, Number(item.amount) || 1));
     amountInput.dataset.field = 'amount';
     amountField.append(amountInput);
@@ -6932,11 +7015,13 @@ function readHallMallForm() {
   }
   const iconEdits = readMallIconEdits('[data-city-code]', 'cityCode');
   const troopEdits = readMallIconEdits('[data-troop-code]', 'troopCode');
+  const frameEdits = readMallIconEdits('[data-frame-code]', 'frameCode');
   return hallMallGoods.map((item) => {
     const next = edited.get(item.id);
     const merged = next ? { ...item, ...next } : { ...item };
     if (item.link === 'city-icon' && iconEdits.rows.length) merged.icons = keptIconEdits(iconEdits, 'cityCode');
     if (item.link === 'troop-icon' && troopEdits.rows.length) merged.icons = keptIconEdits(troopEdits, 'troopCode');
+    if (item.link === 'avatar-frame' && frameEdits.rows.length) merged.icons = keptIconEdits(frameEdits, 'frameCode');
     return merged;
   });
 }
@@ -6953,7 +7038,9 @@ function readMallIconEdits(selector, codeKey) {
 }
 
 function keptIconEdits(bundle, codeKey) {
-  const attr = codeKey === 'troopCode' ? 'data-troop-code' : 'data-city-code';
+  const attr = codeKey === 'troopCode'
+    ? 'data-troop-code'
+    : (codeKey === 'frameCode' ? 'data-frame-code' : 'data-city-code');
   return bundle.edits.filter((row) => {
     const node = el('hallMallList').querySelector(`[${attr}="${row.code}"]`);
     return node && node.dataset.inherit !== '1';
@@ -7028,13 +7115,13 @@ function renderHallMall() {
     const expired = item.timed && item.offAt > 0 && item.offAt <= Date.now();
     note.textContent = expired
       ? '已到下架时间，玩家不能购买'
-      : (item.link === 'city-icon' || item.link === 'troop-icon' ? '未单独设置的图标沿用这里的价格和限时' : '');
+      : (item.link === 'city-icon' || item.link === 'troop-icon' || item.link === 'avatar-frame' ? '未单独设置的图标沿用这里的价格和限时' : '');
     row.append(name, price, timed, off, del, note);
     list.append(row);
-    if (item.link === 'city-icon' || item.link === 'troop-icon') {
+    if (item.link === 'city-icon' || item.link === 'troop-icon' || item.link === 'avatar-frame') {
       const icons = item.link === 'troop-icon'
         ? renderHallTroopIcons(item)
-        : renderHallCityIcons(item);
+        : (item.link === 'avatar-frame' ? renderHallAvatarFrames(item) : renderHallCityIcons(item));
       list.append(icons);
       const syncInherited = () => {
         for (const iconRow of icons.querySelectorAll('[data-inherit="1"]')) {
@@ -7056,6 +7143,19 @@ function renderHallMall() {
 function cityIconSaleOf(parent, code) {
   const saved = Array.isArray(parent.icons) ? parent.icons.find((row) => row.code === code) : null;
   return saved || { price: parent.price, timed: !!parent.timed, offAt: parent.offAt || 0 };
+}
+
+function renderHallAvatarFrames(parent) {
+  const wrap = document.createElement('div');
+  wrap.className = 'hall-city-icons';
+  const catalog = avatarFrameCatalog();
+  const title = document.createElement('h3');
+  title.textContent = `现有头像框 ${catalog.length}`;
+  wrap.append(title);
+  for (const icon of catalog) {
+    wrap.append(mallIconSaleRow(parent, icon, 'frameCode'));
+  }
+  return wrap;
 }
 
 function renderHallTroopIcons(parent) {
@@ -7608,6 +7708,7 @@ for (const id of [
   'fRecruitCooldown',
   'fTransportCooldown',
   'fCapitalMoveCooldown',
+  'fTradeDelivery',
   'fBuildingLimit',
   'fFamilyMax',
   'fNpcPostLimit',
@@ -7639,6 +7740,10 @@ for (const id of [
   'fCabinetApplyCooldownSeconds',
 ]) {
   el(id).addEventListener('input', markRuleDirty);
+}
+for (const id of ['fPublicityPayKind', 'fPublicityCostAmount', 'fCooldownPublicity', 'fPublicityHonor']) {
+  el(id).addEventListener('input', markRuleDirty);
+  el(id).addEventListener('change', markRuleDirty);
 }
 el('fDefenseLevels').addEventListener('input', markRuleDirty);
 el('fRebelPriceLevels').addEventListener('input', markRuleDirty);
@@ -8577,6 +8682,7 @@ let drawAdminTab = 'npc';
 let drawLoaded = false;
 let starterGeneralId = '';
 let starterGeneralOptions = [];
+let poolLordOptions = [];
 
 function drawPercent(weights) {
   const total = Object.values(weights).reduce((sum, n) => sum + (Number(n) || 0), 0);
@@ -8629,7 +8735,7 @@ function generalPreviewText() {
   const pools = drawRates.starPools || {};
     const pieces = (key) => (pools[key] || []).length;
     const counts = `五星 ${pieces('star5')} 件，四星 ${pieces('star4')} 件，三星 ${pieces('star3')} 件`;
-  return `当前星级概率：${drawPercent(named)}。${counts}。四星保底 ${drawRates.pityStar4 ?? 5} 抽，五星保底 ${drawRates.pityMax} 抽。观星一次 ${price.single} 氪金，观星五次 ${price.five} 氪金。`;
+  return `当前星级概率：${drawPercent(named)}。${counts}。四星保底 ${drawRates.pityStar4 ?? 5} 抽，五星保底 ${drawRates.pityMax} 抽。观星一次 ${price.single} 元宝，观星五次 ${price.five} 元宝。`;
 }
 
 function refreshPoolPreview() {
@@ -8698,7 +8804,7 @@ const POOL_REWARD_TYPES = [
   { id: 'general', label: '主公' },
   { id: 'token', label: '主公信物' },
   { id: 'voucher', label: '代金券' },
-  { id: 'premium', label: '氪金' },
+  { id: 'premium', label: '元宝' },
   { id: 'skin', label: '皮肤' },
   { id: 'frame', label: '头像框' },
   { id: 'disk', label: '星盘' },
@@ -8722,7 +8828,7 @@ function poolPrize(raw) {
   const type = POOL_REWARD_TYPES.some((row) => row.id === raw.type) ? raw.type : 'general';
   const amount = Math.max(1, Math.min(999999, Math.round(Number(raw.amount || raw.count) || 1)));
   const targetId = String(raw.targetId || (type === 'general' || type === 'token' ? raw.id || '' : raw.targetName || ''));
-  const named = starterGeneralOptions.find((row) => row.id === targetId);
+  const named = poolLordChoices().find((row) => row.id === targetId) || starterGeneralOptions.find((row) => row.id === targetId);
   const targetName = type === 'general' || type === 'token'
     ? (named ? named.name : String(raw.targetName || targetId))
     : String(raw.targetName || '');
@@ -8755,8 +8861,32 @@ function currentStarPools() {
 }
 
 function generalInPool(id) {
+  return Boolean(prizeTier('general', id));
+}
+
+function poolLordChoices() {
+  return poolLordOptions.length ? poolLordOptions : starterGeneralOptions;
+}
+
+const POOL_TIER_LABEL = { star5: '一等好礼', star4: '二等好礼', star3: '三等好礼' };
+
+function prizeTier(type, id) {
   const pools = currentStarPools();
-  return ['star5', 'star4', 'star3'].some((key) => poolEntries(pools[key]).some((row) => row.type === 'general' && row.targetId === id));
+  for (const key of ['star5', 'star4', 'star3']) {
+    if (poolEntries(pools[key]).some((row) => row.type === type && row.targetId === id)) return key;
+  }
+  return '';
+}
+
+function lordsFromCatalog(lords) {
+  const byId = new Map();
+  for (const row of lords || []) {
+    const id = String(row && row.portrait || '').trim();
+    const name = String(row && row.name || '').trim();
+    if (!id || !name || byId.has(id)) continue;
+    byId.set(id, { id, name });
+  }
+  return [...byId.values()];
 }
 
 function writeStarPools(next) {
@@ -8806,7 +8936,7 @@ function collectStarPools() {
 
 function renderStarPools() {
   const box = document.getElementById('drawStarPools');
-  if (!box || !starterGeneralOptions.length) return;
+  if (!box || !poolLordChoices().length) return;
   const activeCount = document.activeElement && document.activeElement.dataset
     ? document.activeElement.dataset.poolCount
     : '';
@@ -8856,7 +8986,7 @@ function renderStarPools() {
       }
       for (const entry of entries) list.append(poolItemRow(value, entry));
     } else {
-      const outside = starterGeneralOptions.filter((row) => !generalInPool(row.id));
+      const outside = poolLordChoices().filter((row) => !generalInPool(row.id));
       if (!outside.length) {
         const empty = document.createElement('p');
         empty.className = 'draw-pool-empty';
@@ -8955,9 +9085,7 @@ function poolAddForm(tier) {
     const targetLabel = document.createElement('label');
     targetLabel.textContent = '主公';
     const target = document.createElement('select');
-    const available = poolAddType === 'general'
-      ? starterGeneralOptions.filter((row) => !generalInPool(row.id))
-      : starterGeneralOptions;
+    const available = poolLordChoices();
     const blank = document.createElement('option');
     blank.value = '';
     blank.textContent = available.length ? '选择主公' : '没有可加入的主公';
@@ -9003,9 +9131,16 @@ function poolAddForm(tier) {
     const n = Math.min(999999, Math.max(1, Math.round(Number(poolAddCount) || 1)));
     let prize = null;
     if (needsGeneral) {
-      const general = starterGeneralOptions.find((row) => row.id === poolAddId);
+      const general = poolLordChoices().find((row) => row.id === poolAddId);
       if (!general) return;
-      prize = { type: poolAddType, targetId: general.id, targetName: general.name, amount: n };
+      const placed = prizeTier(poolAddType, general.id);
+      if (placed && placed !== tier) {
+        toast(`这名主公已经在${POOL_TIER_LABEL[placed] || '其他档位'}`);
+        return;
+      }
+      const existing = poolEntries(currentStarPools()[tier]).find((row) => row.type === poolAddType && row.targetId === general.id);
+      const amount = existing ? Math.min(999999, existing.amount + n) : n;
+      prize = { type: poolAddType, targetId: general.id, targetName: existing ? existing.targetName : general.name, amount };
     } else if (needsName) {
       const targetName = poolAddName.trim().slice(0, 24);
       if (!targetName) return;
@@ -9013,7 +9148,7 @@ function poolAddForm(tier) {
     } else {
       prize = { type: poolAddType, targetId: '', targetName: '', amount: n };
     }
-    setPoolPrize(tier, prize, n);
+    setPoolPrize(tier, prize, prize.amount || n);
     poolAddTier = '';
     poolAddType = 'general';
     poolAddId = '';
@@ -9047,11 +9182,15 @@ function renderStarterGeneral() {
 async function loadDrawAdmin() {
   setDrawAdminTab(drawAdminTab);
   if (!drawLoaded) {
-    const [data, starter] = await Promise.all([api('/draw-rates'), api('/starter-general')]);
+    const [data, starter, lords] = await Promise.all([api('/draw-rates'), api('/starter-general'), api('/lords')]);
     drawRates = data.rates;
     starterGeneralId = starter.id || '';
     starterGeneralOptions = Array.isArray(starter.generals) ? starter.generals : [];
+    poolLordOptions = lordsFromCatalog(lords.lords);
     drawLoaded = true;
+  } else {
+    const lords = await api('/lords');
+    poolLordOptions = lordsFromCatalog(lords.lords);
   }
   renderDrawInputs();
   renderStarterGeneral();

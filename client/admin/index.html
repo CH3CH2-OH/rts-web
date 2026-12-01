@@ -57,7 +57,7 @@
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
     <button class="rail-btn" data-view="matchQueue">匹配管理</button>
-    <button class="rail-btn" data-view="orders">氪金管理<span class="order-badge" id="railOrders" hidden></span></button>
+    <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
     <div class="rail-label">账号</div>
     <button class="rail-btn" data-view="admins">管理员</button>
   </nav>
@@ -379,7 +379,7 @@
             <label class="check-line"><input id="fRecruitEnabled" type="checkbox" /> 开放</label>
             <span class="res"><em>结算货币</em>
               <select id="fRecruitPayKind">
-                <option value="premium">氪金</option>
+                <option value="premium">元宝</option>
                 <option value="money" selected>钱</option>
                 <option value="food">粮</option>
                 <option value="troops">兵</option>
@@ -498,7 +498,7 @@
         <div class="rule-sub-section">
           <div class="rule-sub-head">
             <h3>计谋参数</h3>
-            <span class="hint">每张卡是一种计谋：消耗按钱 / 粮 / 兵 / 氪金 / 荣誉分别填写，0 = 不消耗；阻断开启时扣一次，之后每天自动续扣，资源不足自动关闭。参数随本套规则保存，创建房间时写入房间快照；幕府建筑的「幕府技能」从这里勾选可用计谋。</span>
+            <span class="hint">每张卡是一种计谋：消耗按钱 / 粮 / 兵 / 元宝 / 荣誉分别填写，0 = 不消耗；阻断开启时扣一次，之后每天自动续扣，资源不足自动关闭。参数随本套规则保存，创建房间时写入房间快照；幕府建筑的「幕府技能」从这里勾选可用计谋。</span>
           </div>
           <div id="ruleSchemeFields" class="scheme-config-fields"></div>
         </div>
@@ -506,20 +506,31 @@
         <div class="field field-wide">
           <label>计谋冷却</label>
           <div class="res-row">
-            <span class="res"><em>情报</em><input id="fCooldownIntel" type="number" min="0" max="365" step="1" /><span class="cooldown-unit">天</span></span>
-            <span class="res"><em>盗窃</em><input id="fCooldownSteal" type="number" min="0" max="365" step="1" /><span class="cooldown-unit">天</span></span>
-            <span class="res"><em>策反</em><input id="fCooldownIncite" type="number" min="0" max="365" step="1" /><span class="cooldown-unit">天</span></span>
-            <span class="res"><em>放火</em><input id="fCooldownFire" type="number" min="0" max="365" step="1" /><span class="cooldown-unit">天</span></span>
-            <span class="res"><em>宣传</em><input id="fCooldownPublicity" type="number" min="0" max="365" step="1" /><span class="cooldown-unit">天</span></span>
+            <span class="res"><em>情报</em><input id="fCooldownIntel" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>盗窃</em><input id="fCooldownSteal" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>策反</em><input id="fCooldownIncite" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>放火</em><input id="fCooldownFire" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
           </div>
-          <p class="field-tip">计谋释放后的冷却时长，按游戏内天数计算（0 表示不冷却），随本套规则保存，创建房间时写入快照；和上方计谋参数卡片里的消耗、成功率一起生效。结果也会在冷却结束的那一天送达。宣传的冷却按每座幕府单独计算。</p>
+          <p class="field-tip">计谋释放后的冷却时长，按真实毫秒计算，不跟游戏内天数走。0 表示不冷却。随本套规则保存，创建房间时写入快照；和上方计谋参数卡片里的消耗、成功率一起生效。结果在这段冷却结束时送达。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。默认情报、盗窃 20000 毫秒，策反、放火 30000 毫秒。</p>
         </div>
 
-        <div class="field">
-          <label for="fPublicityHonor">宣传荣誉</label>
-          <input id="fPublicityHonor" type="number" min="0" max="9999" step="1" />
-          <span class="unit">荣誉</span>
-          <p class="field-tip">幕府技能「宣传」冷却结束后获得的荣誉。0 表示这次宣传不给荣誉。默认 5。保存后，正在使用这套规则的房间立刻按新数量发放。</p>
+        <div class="field field-wide">
+          <label>宣传</label>
+          <div class="res-row">
+            <span class="res"><em>消耗类型</em>
+              <select id="fPublicityPayKind">
+                <option value="money" selected>钱</option>
+                <option value="food">粮</option>
+                <option value="troops">兵</option>
+                <option value="honor">荣誉</option>
+                <option value="premium">元宝</option>
+              </select>
+            </span>
+            <span class="res"><em>消耗数量</em><input id="fPublicityCostAmount" type="number" min="0" max="9999" step="1" /></span>
+            <span class="res"><em>冷却时间</em><input id="fCooldownPublicity" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>获得荣誉</em><input id="fPublicityHonor" type="number" min="0" max="9999" step="1" /></span>
+          </div>
+          <p class="field-tip">幕府技能「宣传」使用时只扣所选的这一种资源。消耗数量填 0 表示这次不消耗。冷却按真实毫秒计算，不跟游戏内天数走，0 表示不冷却，并且按每座幕府单独计算。冷却结束后获得「获得荣誉」里的数量，0 表示不给荣誉。默认不消耗、冷却 20000 毫秒、获得荣誉 5。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
         </div>
 
         <div class="field">
@@ -614,7 +625,7 @@
             <span class="cost-cell"><em>钱</em><input id="fDepriveCostMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fDepriveCostFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fDepriveCostTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fDepriveCostPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fDepriveCostPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fDepriveCostHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
           <p class="field-tip">宗主在「附属」面板点击「剥夺」时需要支付的资源；每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法剥夺。</p>
@@ -626,7 +637,7 @@
             <span class="cost-cell"><em>钱</em><input id="fDefyCostMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fDefyCostFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fDefyCostTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fDefyCostPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fDefyCostPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fDefyCostHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
           <p class="field-tip">附庸收到宗主征调后选择「抗命」、不出兵驰援时需要支付的资源；每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法抗命。</p>
@@ -660,10 +671,10 @@
             <span class="cost-cell"><em>钱</em><input id="fEnfeoffRewardMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fEnfeoffRewardFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fEnfeoffRewardTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fEnfeoffRewardPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fEnfeoffRewardPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fEnfeoffRewardHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
-          <p class="field-tip">发起分封的领主在分封成功后获得这些资源。钱、粮、兵进入领主主城，荣誉计入本局荣誉，氪金计入账号。每项填 0 表示不奖励该项，五项全 0 即没有奖励。默认全 0。保存后，正在使用这套规则的房间立刻按新奖励发放。</p>
+          <p class="field-tip">发起分封的领主在分封成功后获得这些资源。钱、粮、兵进入领主主城，荣誉计入本局荣誉，元宝计入账号。每项填 0 表示不奖励该项，五项全 0 即没有奖励。默认全 0。保存后，正在使用这套规则的房间立刻按新奖励发放。</p>
         </div>
 
         <div class="field">
@@ -707,7 +718,7 @@
             <span class="cost-cell"><em>钱</em><input id="fNpcMarryCostMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fNpcMarryCostFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fNpcMarryCostTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fNpcMarryCostPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fNpcMarryCostPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fNpcMarryCostHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
           <p class="field-tip">所有 NPC 结婚共用这一份消耗，不按单个 NPC 区分。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法结婚。随本套规则保存，创建房间时写入快照。</p>
@@ -719,7 +730,7 @@
             <span class="cost-cell"><em>钱</em><input id="fNpcDivorceCostMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fNpcDivorceCostFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fNpcDivorceCostTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fNpcDivorceCostPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fNpcDivorceCostPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fNpcDivorceCostHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
           <p class="field-tip">所有 NPC 离婚共用这一份消耗。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法离婚。随本套规则保存，创建房间时写入快照。</p>
@@ -731,7 +742,7 @@
             <span class="cost-cell"><em>钱</em><input id="fNpcBreedCostMoney" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fNpcBreedCostFood" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fNpcBreedCostTroops" type="number" min="0" max="9999" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fNpcBreedCostPremium" type="number" min="0" max="9999" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fNpcBreedCostPremium" type="number" min="0" max="9999" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fNpcBreedCostHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
           <p class="field-tip">所有 NPC 繁衍共用这一份消耗。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法开始繁衍。随本套规则保存，创建房间时写入快照。</p>
@@ -764,7 +775,7 @@
             <span class="cost-cell"><em>钱</em><input id="fNpcDrawCostMoney" type="number" min="0" max="1000000" step="1" /></span>
             <span class="cost-cell"><em>粮</em><input id="fNpcDrawCostFood" type="number" min="0" max="1000000" step="1" /></span>
             <span class="cost-cell"><em>兵</em><input id="fNpcDrawCostTroops" type="number" min="0" max="1000000" step="1" /></span>
-            <span class="cost-cell"><em>氪金</em><input id="fNpcDrawCostPremium" type="number" min="0" max="1000000" step="1" /></span>
+            <span class="cost-cell"><em>元宝</em><input id="fNpcDrawCostPremium" type="number" min="0" max="1000000" step="1" /></span>
             <span class="cost-cell"><em>荣誉</em><input id="fNpcDrawCostHonor" type="number" min="0" max="1000000" step="1" /></span>
           </div>
           <p class="field-tip">玩家点击「获取NPC」后先支付这些资源。全部足够才进入抽卡，任一项不足不能抽卡。0 表示不消耗该项。随本套规则保存，创建房间时写入快照。</p>
@@ -776,9 +787,11 @@
           <div class="check-line"><input type="checkbox" id="fTradeFood" /> 允许交易「粮」</div>
           <div class="check-line"><input type="checkbox" id="fTradeTroops" /> 允许交易「兵」</div>
           <div class="check-line"><input type="checkbox" id="fTradeHonor" /> 允许交易「荣誉」</div>
-          <div class="check-line"><input type="checkbox" id="fTradePremium" /> 允许交易「氪金」</div>
+          <div class="check-line"><input type="checkbox" id="fTradePremium" /> 允许交易「元宝」</div>
           <div class="check-line"><input type="checkbox" id="fTradeCaptive" /> 允许交易「俘虏」</div>
-          <p class="field-tip">控制聊天「房间」玩家操作面板里交易可选资源，默认全部开启；关闭的类型不会出现在交易弹窗中。</p>
+          <label for="fTradeDelivery">交易获取时长</label>
+          <div class="inline-num"><input id="fTradeDelivery" type="number" min="0" max="219000000" step="1000" /> <span>毫秒</span></div>
+          <p class="field-tip">双方谈妥之前不限时。谈妥后服务器先扣下双方提供物并保管，到这个时长再交给对方。0 表示谈妥后立即交付。进行中的交易双方都不能取消。</p>
         </div>
         </div>
         <div class="rule-tab-pane" data-rule-tab-pane="match" hidden>
@@ -878,12 +891,12 @@
       </div>
     </section>
 
-    <!-- 氪金管理 -->
+    <!-- 元宝管理 -->
     <section class="view" id="view-orders" hidden>
       <div class="panel-head">
         <div>
-          <h2>氪金管理</h2>
-          <p class="hint">玩家在商店提交的氪金订单都会落库到这里。同意后订单状态改为已通过，并立即给该玩家的账号发放氪金；拒绝不发放。每 2 秒自动刷新。</p>
+          <h2>元宝管理</h2>
+          <p class="hint">玩家在商店提交的元宝订单都会落库到这里。同意后订单状态改为已通过，并立即给该玩家的账号发放元宝；拒绝不发放。每 2 秒自动刷新。</p>
         </div>
         <div class="head-actions">
           <select id="orderFilter" class="select">
@@ -915,7 +928,7 @@
       <div class="panel-head">
         <div>
           <h2>商店管理</h2>
-          <p class="hint">设置全房间商店每件商品的购买类型（钱 / 粮 / 兵 / 荣誉 / 氪金，下拉单选）、单位价格、单位数量与是否上架，以及商店开关与定时开关。保存后立即对所有房间生效，不结束对局、不用重启。若各房间以前的商店不一致，打开页面时先显示当前对局房间的配置，点保存后才会覆盖其他房间。</p>
+          <p class="hint">设置全房间商店每件商品的购买类型（钱 / 粮 / 兵 / 荣誉 / 元宝，下拉单选）、单位价格、单位数量与是否上架，以及商店开关与定时开关。保存后立即对所有房间生效，不结束对局、不用重启。若各房间以前的商店不一致，打开页面时先显示当前对局房间的配置，点保存后才会覆盖其他房间。</p>
         </div>
         <div class="head-actions">
           <button class="btn primary small" id="saveShopBtn">保存商店配置</button>
@@ -944,7 +957,7 @@
       <div class="panel">
         <h3>商品</h3>
         <div class="shop-admin-grid" id="shopAdminGrid"></div>
-        <p class="hint">「购买类型」每件商品单选一种货币（钱 / 粮 / 兵 / 荣誉 / 氪金）；「单位价格」是买一份要花多少该货币，「单位数量」是一份给多少本商品资源（例：购买类型氪金、单位价格 10、单位数量 100，就是 10 氪金换 100 钱）。客户端显示「10 氪金 = 100 钱」，玩家输入框里填份数，按 份数 × 单位价格 扣款、份数 × 单位数量 到账。本商品不设购买上限，单个玩家想买多少份买多少份，只受自己余额限制。<strong>「招兵」不在商店出售</strong>：它只决定「城池」面板里按城招兵的兑换率与是否开放，招到的兵直接进入该城自己的库存账本；「上架」= 本局允许招兵。招兵的兑换率按「单位价格 ÷ 单位数量」折算成「1 兵 / X 货币」显示（例：单位价格 1、单位数量 10 → 客户端显示「1 兵 / 0.1 钱」），想调每兵价格就改这两个数。</p>
+        <p class="hint">「购买类型」每件商品单选一种货币（钱 / 粮 / 兵 / 荣誉 / 元宝）；「单位价格」是买一份要花多少该货币，「单位数量」是一份给多少本商品资源（例：购买类型元宝、单位价格 10、单位数量 100，就是 10 元宝换 100 钱）。客户端显示「10 元宝 = 100 钱」，玩家输入框里填份数，按 份数 × 单位价格 扣款、份数 × 单位数量 到账。本商品不设购买上限，单个玩家想买多少份买多少份，只受自己余额限制。<strong>「招兵」不在商店出售</strong>：它只决定「城池」面板里按城招兵的兑换率与是否开放，招到的兵直接进入该城自己的库存账本；「上架」= 本局允许招兵。招兵的兑换率按「单位价格 ÷ 单位数量」折算成「1 兵 / X 货币」显示（例：单位价格 1、单位数量 10 → 客户端显示「1 兵 / 0.1 钱」），想调每兵价格就改这两个数。</p>
       </div>
 
       <p class="status-line" id="shopStatus"></p>
@@ -995,7 +1008,7 @@
             <button class="admin-tab" type="button" data-draw-tab="generals">主公</button>
           </div>
           <p class="hint" id="drawNpcHint">先按品质权重决定抽到 N、R、SR 还是 SSR，再在这个品质里平均抽一名还在卡池中的 NPC。权重是相对值，不必加起来等于 100。某一品质抽空后，它的权重会分给还剩的品质。默认四项都是 1，各占 25%。保存后，正在进行的对局下一次抽卡就按新权重。</p>
-          <p class="hint" id="drawGeneralHint" hidden>观星先按三星、四星、五星的权重抽档位，再在这个档位的物品里平均抽一件。权重是相对值，不必加起来等于 100。默认三星 62、四星 30、五星 8。卡池分一等好礼、二等好礼、三等好礼，分别对应五星、四星、三星。点档位标题后的 +，类型可以是主公、主公信物、代金券、氪金、皮肤、头像框、星盘。主公和主公信物再选择是哪一位，皮肤和头像框填写名称。数量是抽到后获得的数量。移出后，主公回到不进卡池。没进卡池的主公不会被抽到。四星保底走完仍没出四星或五星，下一抽必出四星。五星保底走完仍没出五星，下一抽必出五星，出五星后两个计数都重新开始。查看概率说明按行填写，一行一条，保存后原样显示在观星的查看概率里。观星一次和观星五次的价格在这里填写，单位是氪金。新用户注册后进入游戏大厅时，赠送下面选中的这一名主公，并设为上阵。已经拥有主公的账号不会再送。</p>
+          <p class="hint" id="drawGeneralHint" hidden>观星先按三星、四星、五星的权重抽档位，再在这个档位的物品里平均抽一件。权重是相对值，不必加起来等于 100。默认三星 62、四星 30、五星 8。卡池分一等好礼、二等好礼、三等好礼，分别对应五星、四星、三星。点档位标题后的 +，类型可以是主公、主公信物、代金券、元宝、皮肤、头像框、星盘。主公和主公信物再选择是哪一位，主公名单里的每一位都可以选，已经在卡池里的也能再选，同一档位会把数量加上去。皮肤和头像框填写名称。数量是抽到后获得的数量。移出后，主公回到不进卡池。没进卡池的主公不会被抽到。四星保底走完仍没出四星或五星，下一抽必出四星。五星保底走完仍没出五星，下一抽必出五星，出五星后两个计数都重新开始。查看概率说明按行填写，一行一条，保存后原样显示在观星的查看概率里。观星一次和观星五次的价格在这里填写，单位是元宝。新用户注册后进入游戏大厅时，赠送下面选中的这一名主公，并设为上阵。已经拥有主公的账号不会再送。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="drawResetBtn" type="button">恢复默认</button>
@@ -1020,10 +1033,10 @@
           </label>
         </div>
         <div class="draw-cost-row">
-          <label class="draw-pity">观星一次（氪金）
+          <label class="draw-pity">观星一次（元宝）
             <input id="drawCostSingle" type="number" min="0" max="999999" step="1" />
           </label>
-          <label class="draw-pity">观星五次（氪金）
+          <label class="draw-pity">观星五次（元宝）
             <input id="drawCostFive" type="number" min="0" max="999999" step="1" />
           </label>
         </div>
@@ -1072,7 +1085,7 @@
             <button class="admin-tab" type="button" data-mall-tab="lord">主公</button>
             <button class="admin-tab" type="button" data-mall-tab="skin">皮肤</button>
           </div>
-          <p class="hint">按道具、主公、皮肤管理大厅商城。价格单位是氪金，填 0 时客户端显示免费。勾选限时销售后才使用下架时间，到点后玩家不能购买，售卖中客户端显示剩余天数。皮肤里的主城图标和部队图标下列出每一枚图标，可单独设价格和限时；还没单独保存过的图标，沿用对应入口的价格和限时。</p>
+          <p class="hint">按道具、主公、皮肤管理大厅商城。价格单位是元宝，填 0 时客户端显示免费。勾选限时销售后才使用下架时间，到点后玩家不能购买，售卖中客户端显示剩余天数。皮肤里的主城图标、部队图标和头像框下列出每一件，可单独设价格和限时；还没单独保存过的，沿用对应入口的价格和限时。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="addHallMallBtn" type="button">增加商品</button>
@@ -1094,7 +1107,7 @@
             <button class="admin-tab" type="button" data-ranked-tab="rewards">奖励</button>
           </div>
           <p class="hint" id="rankedSettingsHint">排位设置先列出方案，勾选正在使用的一套。查看只能浏览，编辑才能修改。增加方案后设置开房人数、段位保护、比赛积分和段位晋级条件。队列凑满所选方案的开房人数后才创建排位房间。每个段位从第 0 星开始，分别填写升到下一星所需的积分。帝皇不再晋级，每颗星使用同一个积分。保护等级及以下失败不掉段。失败按所在段位扣分，胜利按权重分配总分。附庸随宗主获胜时不加分，失败仍扣分。</p>
-          <p class="hint" id="rankedRewardsHint" hidden>段位奖励先列出奖励方案，勾选正在使用的一套。查看只能浏览，编辑才能修改。进入方案后按庶民、男爵、子爵、伯爵、侯爵、公爵、王爵、帝皇配置。奖励类型可以是抽卡券、氪金、主公、主公信物、头像、背景框、皮肤。星数填 0 表示刚升到该段位即可领取。</p>
+          <p class="hint" id="rankedRewardsHint" hidden>段位奖励先列出奖励方案，勾选正在使用的一套。查看只能浏览，编辑才能修改。进入方案后按庶民、男爵、子爵、伯爵、侯爵、公爵、王爵、帝皇配置。奖励类型可以是抽卡券、元宝、主公、主公信物、头像、背景框、皮肤。星数填 0 表示刚升到该段位即可领取。</p>
         </div>
         <div class="head-actions" id="rankedSettingsActions">
           <button class="btn ghost small" id="addRankSettingBtn" type="button">增加方案</button>

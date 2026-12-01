@@ -53,7 +53,7 @@ export const TRADE_KINDS = [
   { key: 'food', name: '粮' },
   { key: 'troops', name: '兵' },
   { key: 'honor', name: '荣誉' },
-  { key: 'premium', name: '氪金' },
+  { key: 'premium', name: '元宝' },
   { key: 'captive', name: '俘虏' },
 ];
 
@@ -66,12 +66,12 @@ const DEFAULT_TRADE_KINDS = Object.freeze({
   captive: true,
 });
 
-// 附庸事务消耗可用货币：钱 / 粮 / 兵 / 氪金 / 荣誉（每项独立填数量，0 = 不消耗该项）
+// 附庸事务消耗可用货币：钱 / 粮 / 兵 / 元宝 / 荣誉（每项独立填数量，0 = 不消耗该项）
 export const COST_KINDS = Object.freeze([
   Object.freeze({ key: 'money', name: '钱' }),
   Object.freeze({ key: 'food', name: '粮' }),
   Object.freeze({ key: 'troops', name: '兵' }),
-  Object.freeze({ key: 'premium', name: '氪金' }),
+  Object.freeze({ key: 'premium', name: '元宝' }),
   Object.freeze({ key: 'honor', name: '荣誉' }),
 ]);
 
@@ -101,29 +101,29 @@ export const DEFAULT_SCHEME_CONFIG = Object.freeze({
   }),
   intel: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 10 }),
-    cooldownDays: 2, // 冷却按游戏内天数计：0 = 不冷却
+    cooldownMs: 20000, // 真实毫秒。0 = 不冷却。默认相当于旧规则 2 天且一天 10 秒
   }),
   steal: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 30 }),
-    cooldownDays: 2,
+    cooldownMs: 20000,
     successRate: 65,
     percent: 20, // 偷取目标当前钱 / 粮的百分比（0-100，后台可改）
     kinds: Object.freeze(['money', 'food']),
   }),
   incite: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 40 }),
-    cooldownDays: 3,
+    cooldownMs: 30000, // 默认相当于旧规则 3 天且一天 10 秒
     successRate: 50,
     amount: 5,
   }),
   fire: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
-    cooldownDays: 3,
+    cooldownMs: 30000,
     successRate: 60,
   }),
   publicity: Object.freeze({
     cost: Object.freeze(emptyVassalCost()),
-    cooldownDays: 2, // 宣传读条，按游戏内天数
+    cooldownMs: 20000, // 宣传读条，真实毫秒。0 = 不冷却。默认相当于旧规则 2 天且一天 10 秒
     honor: 5, // 冷却结束后获得的荣誉
   }),
 });
@@ -143,7 +143,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   captiveMax: 12, // 每位玩家同时关押的俘虏上限（0 = 不能俘虏，最长 99）
   maxConcurrentBuilds: 2, // 最大施工量：每人最多同时施工的建筑数（1-20）
   marchMsPerTile: 1000, // 城外移动速度：进攻时不在出发城领地内的格子，每格毫秒（1-60000）
-  marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在出发城内、交战后返程、召回，以及改打新城时仍在新占领副城内，每格毫秒（1-60000）
+  marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在自己的主城、副城、内阁成员的主城、副城，以及内阁成员所在领主的主城、副城内；交战后返程、召回整段也用，每格毫秒（1-60000）
   ownCityMarchBonusPercent: 0, // 旧的己方城池移速加成。新规则改用城内移动速度；缺城内速度时仍按这个百分比折算，避免旧房间突然变慢
   battleLossMs: 1000, // 交战折损速度：双方每隔这么多毫秒各减 1 兵，直到一方归零（1-60000，默认 1000）
   // 城防默认 1 级，后台可加到 10 级。升级消耗和该级可抵消的攻方兵力由规则配置。0 级没有城防。
@@ -169,6 +169,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   recruitCooldownMs: 10000, // 每个兵的倒计时（毫秒，0 = 马上入账）。默认 10000，相当于旧规则「1 天」且一天 10 秒
   transportCooldownMs: 10000, // 运输冷却：同一座源城两次运输之间的最小间隔（真实毫秒，0 = 不冷却）。默认 10000，相当于旧规则「1 天」且一天 10 秒
   capitalMoveCooldownMs: 10000, // 迁都耗时（真实毫秒，0 = 马上完成）。进行中不能再次迁都
+  tradeDeliveryMs: 10000, // 玩家交易达成后，服务器保管双方提供物、再交给对方的真实毫秒。0 = 达成后立即交付。协商本身不限时
   cityDecayPercent: 0, // 副城收益衰减：每多一座副城，所有副城的衰减再加这个百分比（0-100，0 = 不衰减）
   // 附庸税率范围：按「对钱 / 对粮」两个税种各自配置区间（0-100）
   vassalTaxMoneyMin: 0, // 对钱税率下限
@@ -401,6 +402,48 @@ function battleLossMsOf(src, base) {
 const RECRUIT_COOLDOWN_MS_MAX = 365 * 600 * 1000;
 
 /**
+ * 计谋冷却毫秒。已保存的毫秒优先；旧规则只有游戏天数或秒数时，按这一天多少秒换算。
+ * 0 = 不冷却。
+ */
+export function schemeCooldownMsOf(src, base, daySeconds, defaultMs) {
+  const dayLen = Math.max(1, Number(daySeconds) || DEFAULT_CONFIG.daySeconds);
+  const fallback = clampInt(defaultMs, 0, RECRUIT_COOLDOWN_MS_MAX, 0);
+  const read = (row) => {
+    if (!row || typeof row !== 'object') return null;
+    if (row.cooldownMs !== undefined && row.cooldownMs !== null && row.cooldownMs !== '') {
+      return clampInt(row.cooldownMs, 0, RECRUIT_COOLDOWN_MS_MAX, fallback);
+    }
+    if (row.cooldownDays !== undefined && row.cooldownDays !== null && row.cooldownDays !== '') {
+      return clampInt(
+        Math.round(Number(row.cooldownDays) * dayLen * 1000),
+        0,
+        RECRUIT_COOLDOWN_MS_MAX,
+        fallback,
+      );
+    }
+    if (row.cooldownSeconds !== undefined && row.cooldownSeconds !== null && row.cooldownSeconds !== '') {
+      return clampInt(
+        Math.round(Number(row.cooldownSeconds) * 1000),
+        0,
+        RECRUIT_COOLDOWN_MS_MAX,
+        fallback,
+      );
+    }
+    return null;
+  };
+  const fromSrc = read(src);
+  if (fromSrc !== null) return fromSrc;
+  const fromBase = read(base);
+  if (fromBase !== null) return fromBase;
+  return fallback;
+}
+
+/** 宣传冷却毫秒。规则与其他计谋相同，缺省 20000。 */
+export function publicityCooldownMsOf(src, base, daySeconds) {
+  return schemeCooldownMsOf(src, base, daySeconds, DEFAULT_SCHEME_CONFIG.publicity.cooldownMs);
+}
+
+/**
  * 每个兵的倒计时毫秒。已保存的毫秒优先；旧的「游戏天数 / 秒」按这一天多少秒换算。
  * 0 = 马上入账。
  */
@@ -484,27 +527,7 @@ function capitalMoveCooldownMsOf(src, base) {
   return DEFAULT_CONFIG.capitalMoveCooldownMs;
 }
 
-/**
- * 冷却天数归一化：新字段 cooldownDays 优先；旧配置的 cooldownSeconds 按「当前一天多少秒」换算成天数。
- * 0 = 不冷却，最多 365 天。
- */
-function cooldownDaysOf(srcDays, srcSeconds, baseDays, baseSeconds, defaultDays, daySeconds) {
-  const dayLen = Math.max(1, Number(daySeconds) || DEFAULT_CONFIG.daySeconds);
-  const pick = (days, seconds) => {
-    if (days !== undefined && days !== null && days !== '') return clampInt(days, 0, 365, defaultDays);
-    if (seconds !== undefined && seconds !== null && seconds !== '') {
-      return clampInt(Math.ceil((Number(seconds) || 0) / dayLen), 0, 365, defaultDays);
-    }
-    return null;
-  };
-  const fromSrc = pick(srcDays, srcSeconds);
-  if (fromSrc !== null) return fromSrc;
-  const fromBase = pick(baseDays, baseSeconds);
-  if (fromBase !== null) return fromBase;
-  return clampInt(defaultDays, 0, 365, defaultDays);
-}
-
-/** 归一化幕府五技能配置：始终输出完整对象，未知技能字段忽略 */
+/** 归一化幕府五技能配置：始终输出完整对象，未知技能字段忽略。冷却一律写成毫秒。 */
 export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.daySeconds) {
   const src = input && typeof input === 'object' ? input : {};
   const baseRaw = base && typeof base === 'object' ? base : {};
@@ -535,25 +558,11 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
     },
     intel: {
       cost: normalizeVassalCost(intelSrc.cost, undefined, fbIntel.cost, DEFAULT_SCHEME_CONFIG.intel.cost),
-      cooldownDays: cooldownDaysOf(
-        intelSrc.cooldownDays,
-        intelSrc.cooldownSeconds,
-        baseIntel.cooldownDays,
-        baseIntel.cooldownSeconds,
-        DEFAULT_SCHEME_CONFIG.intel.cooldownDays,
-        daySeconds,
-      ),
+      cooldownMs: schemeCooldownMsOf(intelSrc, baseIntel, daySeconds, DEFAULT_SCHEME_CONFIG.intel.cooldownMs),
     },
     steal: {
       cost: normalizeVassalCost(stealSrc.cost, undefined, fbSteal.cost, DEFAULT_SCHEME_CONFIG.steal.cost),
-      cooldownDays: cooldownDaysOf(
-        stealSrc.cooldownDays,
-        stealSrc.cooldownSeconds,
-        baseSteal.cooldownDays,
-        baseSteal.cooldownSeconds,
-        DEFAULT_SCHEME_CONFIG.steal.cooldownDays,
-        daySeconds,
-      ),
+      cooldownMs: schemeCooldownMsOf(stealSrc, baseSteal, daySeconds, DEFAULT_SCHEME_CONFIG.steal.cooldownMs),
       successRate: clampInt(stealSrc.successRate ?? fbSteal.successRate, 0, 100, fbSteal.successRate),
       // 旧配置里的 amount 是固定数量，迁移时按同名百分比读取，避免丢配置
       percent: clampInt(stealSrc.percent ?? stealSrc.amount ?? fbSteal.percent, 0, 100, fbSteal.percent),
@@ -561,39 +570,18 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
     },
     incite: {
       cost: normalizeVassalCost(inciteSrc.cost, undefined, fbIncite.cost, DEFAULT_SCHEME_CONFIG.incite.cost),
-      cooldownDays: cooldownDaysOf(
-        inciteSrc.cooldownDays,
-        inciteSrc.cooldownSeconds,
-        baseIncite.cooldownDays,
-        baseIncite.cooldownSeconds,
-        DEFAULT_SCHEME_CONFIG.incite.cooldownDays,
-        daySeconds,
-      ),
+      cooldownMs: schemeCooldownMsOf(inciteSrc, baseIncite, daySeconds, DEFAULT_SCHEME_CONFIG.incite.cooldownMs),
       successRate: clampInt(inciteSrc.successRate ?? fbIncite.successRate, 0, 100, fbIncite.successRate),
       amount: clampInt(inciteSrc.amount ?? fbIncite.amount, 0, 9999, fbIncite.amount),
     },
     fire: {
       cost: normalizeVassalCost(fireSrc.cost, undefined, fbFire.cost, DEFAULT_SCHEME_CONFIG.fire.cost),
-      cooldownDays: cooldownDaysOf(
-        fireSrc.cooldownDays,
-        fireSrc.cooldownSeconds,
-        baseFire.cooldownDays,
-        baseFire.cooldownSeconds,
-        DEFAULT_SCHEME_CONFIG.fire.cooldownDays,
-        daySeconds,
-      ),
+      cooldownMs: schemeCooldownMsOf(fireSrc, baseFire, daySeconds, DEFAULT_SCHEME_CONFIG.fire.cooldownMs),
       successRate: clampInt(fireSrc.successRate ?? fbFire.successRate, 0, 100, fbFire.successRate),
     },
     publicity: {
       cost: normalizeVassalCost(publicitySrc.cost, undefined, fbPublicity.cost, DEFAULT_SCHEME_CONFIG.publicity.cost),
-      cooldownDays: cooldownDaysOf(
-        publicitySrc.cooldownDays,
-        publicitySrc.cooldownSeconds,
-        basePublicity.cooldownDays,
-        basePublicity.cooldownSeconds,
-        DEFAULT_SCHEME_CONFIG.publicity.cooldownDays,
-        daySeconds,
-      ),
+      cooldownMs: publicityCooldownMsOf(publicitySrc, basePublicity, daySeconds),
       honor: clampInt(publicitySrc.honor ?? fbPublicity.honor, 0, 9999, DEFAULT_SCHEME_CONFIG.publicity.honor),
     },
   };
@@ -820,6 +808,7 @@ export function normalizeConfig(input, base) {
     // 运输冷却毫秒。旧规则里的游戏天数按「一天多少秒」换算，避免已有规则突然变成 1 毫秒
     transportCooldownMs: transportCooldownMsOf(src, baseConfig, daySeconds),
     capitalMoveCooldownMs: capitalMoveCooldownMsOf(src, baseConfig),
+    tradeDeliveryMs: clampInt(src.tradeDeliveryMs ?? fallback.tradeDeliveryMs, 0, 219000000, DEFAULT_CONFIG.tradeDeliveryMs),
     depriveCost,
     defyCost,
     rebelCost,
@@ -960,12 +949,12 @@ export const SHOP_PRODUCT_KINDS = Object.freeze([
   Object.freeze({ id: 'food', name: '粮', channel: 'shop' }),
 ]);
 
-// 购买类型：钱 / 粮 / 兵 / 氪金 / 荣誉。一件商品可同时要求多种货币（填 0 的货币不参与结算）
+// 购买类型：钱 / 粮 / 兵 / 元宝 / 荣誉。一件商品可同时要求多种货币（填 0 的货币不参与结算）
 export const SHOP_PAY_KINDS = Object.freeze([
   Object.freeze({ id: 'money', name: '钱' }),
   Object.freeze({ id: 'food', name: '粮' }),
   Object.freeze({ id: 'troops', name: '兵' }),
-  Object.freeze({ id: 'premium', name: '氪金' }),
+  Object.freeze({ id: 'premium', name: '元宝' }),
   Object.freeze({ id: 'honor', name: '荣誉' }),
 ]);
 
@@ -1007,7 +996,7 @@ export function normalizeShop(input, base) {
     const baseItem = baseProducts.find((item) => item && item.id === kind.id) || {};
     const fallback = DEFAULT_SHOP.products.find((item) => item.id === kind.id) || DEFAULT_SHOP.products[0];
 
-    // 购买类型：单选一种货币（钱 / 粮 / 兵 / 氪金 / 荣誉）
+    // 购买类型：单选一种货币（钱 / 粮 / 兵 / 元宝 / 荣誉）
     const rawPayKind = srcItem.payKind ?? legacyPayKindOf(srcItem) ?? baseItem.payKind ?? fallback.payKind;
     const payKind = SHOP_PAY_KINDS.some((pay) => pay.id === rawPayKind) ? rawPayKind : DEFAULT_PAY_KIND;
 

@@ -1,7 +1,8 @@
 /** 局内目标面板。条件和对局奖励由管理后台配置，达成后由服务端发放。 */
 
 import { net } from '../net.js';
-import { inGameView, onExitGame } from './state.js';
+import { highlightCity, panToCity } from './view.js';
+import { getGameMap, inGameView, lobby, me, onExitGame, relations, roundRoster } from './state.js';
 
 const STOCK = { money: 'resMoney', food: 'resFood', troops: 'resTroops', honor: 'resHonor', premium: 'shopPremium' };
 
@@ -13,6 +14,7 @@ const seen = new Set();
 const celebrating = new Set();
 const queue = [];
 let pumping = false;
+let victoryKey = '';
 
 function el(id) {
   return document.getElementById(id);
@@ -82,17 +84,112 @@ function renderList() {
     if (celebrating.has(row.id)) li.classList.add('is-complete');
   }
   for (const node of [...list.children]) {
+    if (node.dataset.victoryCity) continue;
     if (!keep.has(node.dataset.goalId)) node.remove();
   }
+}
+
+function factionRootId(playerId) {
+  let cursor = String(playerId || '');
+  const seen = new Set();
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const rel = (relations.list || []).find((row) => row && String(row.vassalId) === cursor);
+    const lordId = rel && rel.lordId ? String(rel.lordId) : '';
+    if (!lordId) break;
+    cursor = lordId;
+  }
+  return cursor;
+}
+
+function ownerOfCity(cityId) {
+  const id = String(cityId || '');
+  for (const player of roundRoster.players || []) {
+    if (!player || !player.id) continue;
+    if (Array.isArray(player.cities) && player.cities.some((city) => city && String(city.id) === id)) return player;
+    if (player.city && String(player.city.id) === id) return player;
+  }
+  return null;
+}
+
+function victoryCities() {
+  if (!inGameView() || !lobby.config || lobby.config.roomMode !== 'hegemony') return [];
+  const map = getGameMap();
+  const cities = map && Array.isArray(map.cities) ? map.cities : [];
+  if (!cities.length) return [];
+  const level = Math.max(...cities.map((city) => Math.max(1, Math.round(Number(city && city.level) || 1))));
+  return cities
+    .filter((city) => city && Math.max(1, Math.round(Number(city.level) || 1)) === level)
+    .slice()
+    .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), 'zh'));
+}
+
+function victorySide(owner) {
+  if (!owner) return 'none';
+  return factionRootId(owner.id) === factionRootId(me.id) ? 'ally' : 'enemy';
+}
+
+function renderVictoryTask() {
+  const list = el('goalPanelList');
+  const cities = victoryCities();
+  if (!list) return false;
+  if (!cities.length) {
+    victoryKey = '';
+    for (const node of [...list.querySelectorAll('[data-victory-city]')]) node.remove();
+    return false;
+  }
+  const level = Math.max(...cities.map((city) => Math.round(Number(city.level) || 1)));
+  const mine = factionRootId(me.id);
+  const key = `${level}|${cities.map((city) => {
+    const owner = ownerOfCity(city.id);
+    const side = victorySide(owner);
+    return `${city.id}|${city.name || ''}|${side}|${owner ? owner.name || owner.id : ''}`;
+  }).join(';')}`;
+  let li = list.querySelector('[data-victory-city]');
+  for (const node of [...list.querySelectorAll('[data-victory-city]')]) {
+    if (node !== li) node.remove();
+  }
+  if (key === victoryKey && li) return true;
+  victoryKey = key;
+  if (!li) li = document.createElement('li');
+  li.className = 'goal-card goal-victory';
+  li.dataset.victoryCity = '1';
+  const title = document.createElement('strong');
+  title.className = 'goal-victory-title';
+  title.textContent = '取得胜利';
+  const wrap = document.createElement('div');
+  wrap.className = 'goal-victory-cities';
+  for (const city of cities) {
+    const owner = ownerOfCity(city.id);
+    const side = victorySide(owner);
+    const item = document.createElement('div');
+    item.className = 'goal-victory-item';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ghost small';
+    button.dataset.cityId = city.id;
+    button.textContent = city.name || '城池';
+    const who = document.createElement('span');
+    who.className = `goal-victory-owner is-${side}`;
+    who.textContent = owner ? (owner.name || '玩家') : '无';
+    item.append(button, who);
+    wrap.append(item);
+  }
+  li.replaceChildren(title, wrap);
+  const anchor = [...list.children].find((node) => node !== li && !node.dataset.victoryCity) || null;
+  list.insertBefore(li, anchor);
+  return true;
 }
 
 function syncGoalPanel() {
   const node = el('goalPanel');
   if (!node) return;
+  const victory = renderVictoryTask();
   const pending = rows.some((row) => row && !row.done) || celebrating.size > 0;
-  const show = inGameView() && rows.length > 0 && pending;
+  const show = inGameView() && ((rows.length > 0 && pending) || victory);
   node.hidden = !show;
   node.classList.toggle('is-collapsed', collapsed);
+  document.dispatchEvent(new CustomEvent('rts-goal-layout'));
   if (show && !collapsed) document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
   const toggle = el('goalPanelToggle');
   if (toggle) {
@@ -230,6 +327,7 @@ function resetGoals() {
   seen.clear();
   celebrating.clear();
   queue.length = 0;
+  victoryKey = '';
   document.querySelectorAll('.goal-reward-fly').forEach((node) => node.remove());
   document.dispatchEvent(new CustomEvent('rts-reward-hold-clear'));
   syncGoalPanel();
@@ -251,6 +349,12 @@ async function refreshGoals() {
 }
 
 export function initAchievements() {
+  el('goalPanelList')?.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-city-id]');
+    if (!button || !button.closest('[data-victory-city]')) return;
+    highlightCity(button.dataset.cityId, 2000);
+    panToCity({ id: button.dataset.cityId });
+  });
   el('goalPanelToggle')?.addEventListener('click', () => {
     collapsed = !collapsed;
     if (!collapsed) document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
@@ -263,12 +367,21 @@ export function initAchievements() {
     }
     syncGoalPanel();
   });
+  document.addEventListener('rts-collapse-goal', () => {
+    const panel = el('goalPanel');
+    if (!panel || panel.hidden || collapsed) return;
+    collapsed = true;
+    syncGoalPanel();
+  });
   net.on('goals', (msg) => {
     applyGoals(msg && msg.goals, false);
   });
   net.on('game-start', () => {
     window.setTimeout(refreshGoals, 0);
   });
+  net.on('resources', () => { if (inGameView()) syncGoalPanel(); });
+  net.on('relations', () => { if (inGameView()) syncGoalPanel(); });
+  document.addEventListener('rts-enter-game', () => syncGoalPanel());
   onExitGame(resetGoals);
   window.setInterval(refreshGoals, 1500);
 }

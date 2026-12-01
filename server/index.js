@@ -141,6 +141,7 @@ import * as achievements from './features/achievements.js';
 import * as friends from './features/friends.js';
 import * as cityIcons from './features/cityIcons.js';
 import * as troopIcons from './features/troopIcons.js';
+import * as avatarFrames from './features/avatarFrames.js';
 import * as admin from './features/admin.js';
 import {
   api, state, rooms, roomDrafts, ruleSets, sessions, roomContext, gate,
@@ -166,6 +167,7 @@ export const httpClaims = mergeHttpClaims([
   achievements.httpClaims,
   cityIcons.httpClaims,
   troopIcons.httpClaims,
+  avatarFrames.httpClaims,
   shop.httpClaims,
   admin.httpClaims,
   [{ method: 'GET', pathname: '/api/health' }],
@@ -376,7 +378,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 /** 归一化后的配置总会带上默认值，所以只在原始存档缺字段时，才用 NPC 名单里的旧值覆盖。 */
 
-// 全服广播（跨房间）：账号氪金到账这类全局消息用
+// 全服广播（跨房间）：账号元宝到账这类全局消息用
 
 
 /** 房间正在使用的商店。后台保存前各房间可以不同；保存后会被写成同一份。 */
@@ -428,7 +430,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 
 /* ------------------------------------------------------------------ */
-/* 氪金（账号级余额，跨对局保留）                                        */
+/* 元宝（账号级余额，跨对局保留）                                        */
 /* ------------------------------------------------------------------ */
 
 
@@ -1040,7 +1042,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 /** 发起分封的领主奖励。旧房间快照没有这项时按全 0，不发放。 */
 
 
-/** 把分封奖励发给领主：钱粮兵进主城，荣誉进本局，氪金进账号。 */
+/** 把分封奖励发给领主：钱粮兵进主城，荣誉进本局，元宝进账号。 */
 
 
 // 玩家持有 count 座城（count-1 座副城）时的收益系数：
@@ -1352,7 +1354,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 
 
-/** 别人需要的那一部分。商店、建造队列、迁都和氪金不在这里。partial 时只序列化这次带来的城。 */
+/** 别人需要的那一部分。商店、建造队列、迁都和元宝不在这里。partial 时只序列化这次带来的城。 */
 
 
 
@@ -1543,7 +1545,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 
 
-/** 扣整数货币。数量为 0 视为成功。氪金成功返回 'premium'。 */
+/** 扣整数货币。数量为 0 视为成功。元宝成功返回 'premium'。 */
 
 
 
@@ -1637,14 +1639,14 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
  */
 
 
-/** 这一格是不是这支部队出发的那座城，并且这座城仍归该玩家。别人的城、附庸的城、自己的其他城都不算。 */
+/** 这一格是不是自己的主城、副城，自己内阁成员的主城、副城，或自己作为内阁时领主的主城、副城。普通附庸和外人的城不算。 */
 
 
 /**
  * 整条路线的耗时。
- * attack：城外用城外速度，落在出发城领地内的那一步用城内速度。
+ * attack：城外用城外速度，落在自己的城、内阁成员的城，或内阁成员所在领主的城里用城内速度。
  * inside：交战后返程和召回整段都用城内速度。
- * occupied：改打其他城时，仍在新占领副城领地内用城内速度，出了领地用城外速度。
+ * occupied：改打其他城时，仍在自己的城、内阁成员的城，或内阁成员所在领主的城里用城内速度。
  * baseMs 是这一次实际使用的城外基础速度，还没算兵营加成；追击会把它按比例缩短，城内速度跟着同一比例缩短。
  * 兵营加成按玩家已建成兵营数量，把城外、城内和返程耗时一起缩短。
  */
@@ -1761,7 +1763,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 /** 动作描述里的支付短语：免费时不要写成「支付 免费」 */
 
 
-/** 当前玩家是否付得起这笔消耗（氪金看账号余额） */
+/** 当前玩家是否付得起这笔消耗（元宝看账号余额） */
 
 
 /** 扣掉一笔消耗；调用前请先用 canAffordCost 校验 */
@@ -1922,6 +1924,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
  * 攻占成功后整理城里的 NPC。
  * 丢掉的是副城，并且城已归新主人时：
  * 守方派在城里的非俘虏变成新主人的俘虏，人留在这座城。
+ * 留在这座城的俘虏，以及已经离开的任职者，官职都解除。
  * 属于新主人家族的俘虏脱离俘虏，仍派在这座副城，属性照常生效。
  * 第三方俘虏留在这座城，持有者改为新主人。
  * 城仍归守方（劫掠，或附庸后留下的主城）时，原有俘虏改关到新持有者的主城。
@@ -2032,7 +2035,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 /**
  * 剥夺 / 退出时统计附庸各城库存合计（钱粮兵已随城转移，不再二次搬账）。
- * 荣誉与账号氪金余额不参与转移。
+ * 荣誉与账号元宝余额不参与转移。
  */
 
 
@@ -2248,9 +2251,8 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 
 
 /**
- * 正在交战的城可以再出征、改派、征调，但守方当前兵力必须多于这场交战里的攻方。
- * 只比较已经进入交战的兵力，路上的攻方部队不算。
- * 允许时返回空字符串，不允许时返回提示。
+ * 正在交战的城，其他势力仍可以出征、改派和征调。
+ * 抵达后不并入原攻方或守方，作为新的一方加入这场交战。
  */
 
 
@@ -2630,6 +2632,7 @@ const server = http.createServer((req, res) => {
   if (achievements.handleHttp(req, res, url)) return;
   if (cityIcons.handleHttp(req, res, url)) return;
   if (troopIcons.handleHttp(req, res, url)) return;
+  if (avatarFrames.handleHttp(req, res, url)) return;
   if (shop.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
 
@@ -2701,7 +2704,7 @@ function start() {
     `  存储：SQLite ${path.relative(process.cwd(), summary.file)}（账号 ${summary.users} / 凭证 ${summary.tokens} / 地图 ` +
       `${summary.maps} / 建筑 ${summary.buildings}）；JSON 仅作迁移备份，不再写入`,
   );
-  console.log(`  账号：账号名 + 昵称（免密码），同一账号只保留最新一张凭证（后登录顶掉前一个）`);
+  console.log(`  账号：账号名或昵称 + 登录密码；没有密码的旧账号进大厅后必须设置。同一账号只保留最新一张凭证`);
   console.log(`  规则：座位/倒计时/单局时长/初始资源/计谋冷却，存于 game_rules 表`);
   console.log('');
 });

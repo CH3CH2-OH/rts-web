@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hegemonyWinnerFromOwners } from './hegemony.js';
+import { hegemonyCitiesLeft, hegemonyWinnerFromOwners, occupationBroadcastText } from './hegemony.js';
 
 function lordOf(links) {
   return (uid) => links[uid] || '';
@@ -34,4 +34,28 @@ test('下级附庸占领的最高等级城算到最上层宗主', () => {
 test('最高等级城里仍有无主城时不结算', () => {
   const winner = hegemonyWinnerFromOwners(['B', ''], lordOf({ A: 'B' }));
   assert.equal(winner, '');
+});
+
+test('附庸占领最高等级城后，宗主势力按剩余座数计胜利', () => {
+  const left = hegemonyCitiesLeft(['A', 'B', ''], 'A', lordOf({ A: 'B' }));
+  assert.equal(left, 1);
+});
+
+test('占领者自己的最高等级城计入还差的座数', () => {
+  const left = hegemonyCitiesLeft(['A', '', 'C'], 'A', lordOf({}));
+  assert.equal(left, 2);
+});
+
+test('非一级城占领广播写明城池、占领者和剩余座数', () => {
+  assert.equal(
+    occupationBroadcastText('洛阳', '曹操', 3),
+    '【洛阳】被曹操占领，再占有3座即可取得胜利',
+  );
+});
+
+test('最高等级城已经占满时广播改为宣布凑齐', () => {
+  assert.equal(
+    occupationBroadcastText('长安', '刘备', 0),
+    '【长安】被刘备占领，已占有全部最高等级城池',
+  );
 });

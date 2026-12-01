@@ -281,22 +281,6 @@ function ownerOfCity(cityId) {
   return roundRoster.players.find((p) => playerCitiesOf(p).some((city) => city.id === cityId)) || null;
 }
 
-function battleAllowsMoreTroops(cityId) {
-  const id = String(cityId || '');
-  const battle = (marchView.battles || []).find((item) => item && !item.field && String(item.cityId || '') === id);
-  if (!battle) return true;
-  return Math.max(0, Math.floor(numberOrZero(battle.defenderTroops)))
-    > Math.max(0, Math.floor(numberOrZero(battle.attackerTroops)));
-}
-
-function battleTroopBlockText(city) {
-  const id = String(city && city.id || '');
-  const battle = (marchView.battles || []).find((item) => item && !item.field && String(item.cityId || '') === id);
-  const defender = battle ? Math.max(0, Math.floor(numberOrZero(battle.defenderTroops))) : 0;
-  const attacker = battle ? Math.max(0, Math.floor(numberOrZero(battle.attackerTroops))) : 0;
-  return `「${(city && city.name) || '该城'}」守军 ${defender} 兵不大于交战中的攻方 ${attacker} 兵，不能再派兵`;
-}
-
 /** 自己已经是攻方、并且这场交战的守方就是这座城的主人。 */
 function alreadyAttackingOwner(owner) {
   if (!owner || !owner.id) return false;
@@ -500,56 +484,150 @@ function cityCoreOf(city) {
   return null;
 }
 
+function cellExistsOnMap(map, x, y) {
+  if (!map || !Number.isInteger(x) || !Number.isInteger(y)) return false;
+  if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
+  const row = map.grid && map.grid[y];
+  if (typeof row !== 'string' || x * 2 + 2 > row.length) return false;
+  const code = tileCodeAt(row, x);
+  if (code === '..' || code === '.') return true;
+  return tileIndexOfCode(code) >= 0;
+}
+
+function coreBlockOnMap(map) {
+  const blocked = new Uint8Array(map.width * map.height);
+  const cities = Array.isArray(map.cities) ? map.cities : [];
+  for (let i = 0; i < cities.length; i += 1) {
+    const core = cityCoreOf(cities[i]);
+    if (!core) continue;
+    if (core.x < 0 || core.y < 0 || core.x >= map.width || core.y >= map.height) continue;
+    blocked[core.y * map.width + core.x] = 1;
+  }
+  return blocked;
+}
+
+function insideMsPerTile() {
+  const cfg = lobby.config || {};
+  const n = Math.round(Number(cfg.marchInsideMsPerTile));
+  if (Number.isFinite(n) && n > 0) return Math.min(60000, Math.max(1, n));
+  const outside = stepMsPerTile();
+  return outside > 0 ? outside : 1;
+}
+
+/** 城内速度覆盖的城：自己的主城、副城，自己内阁成员的主城、副城，以及自己作为内阁时领主的主城、副城。 */
+function insideSpeedCityIds() {
+  const ids = new Set();
+  const addCities = (player) => {
+    for (const city of playerCitiesOf(player)) {
+      if (city && city.id) ids.add(String(city.id));
+    }
+  };
+  addCities(roundRoster.players.find((item) => item && item.id === me.id));
+  for (const row of relations.list || []) {
+    if (!row || row.cabinet !== true) continue;
+    if (String(row.lordId) === String(me.id)) {
+      addCities(roundRoster.players.find((item) => item && String(item.id) === String(row.vassalId)));
+    } else if (String(row.vassalId) === String(me.id)) {
+      addCities(roundRoster.players.find((item) => item && String(item.id) === String(row.lordId)));
+    }
+  }
+  return ids;
+}
+
+function insideSpeedFastMask(map) {
+  const fast = new Uint8Array(map.width * map.height);
+  const ids = insideSpeedCityIds();
+  if (!ids.size) return fast;
+  for (let y = 0; y < map.height; y += 1) {
+    for (let x = 0; x < map.width; x += 1) {
+      const city = cityAtCell(map, x, y);
+      if (city && ids.has(String(city.id))) fast[y * map.width + x] = 1;
+    }
+  }
+  return fast;
+}
+
+function routeHeapPush(heap, item) {
+  heap.push(item);
+  let node = heap.length - 1;
+  while (node > 0) {
+    const parent = (node - 1) >> 1;
+    const a = heap[node];
+    const b = heap[parent];
+    if (!(a.c < b.c || (a.c === b.c && a.h < b.h))) break;
+    heap[node] = b;
+    heap[parent] = a;
+    node = parent;
+  }
+}
+
+function routeHeapPop(heap) {
+  const top = heap[0];
+  const last = heap.pop();
+  if (!heap.length) return top;
+  heap[0] = last;
+  let node = 0;
+  for (;;) {
+    const left = node * 2 + 1;
+    const right = left + 1;
+    let best = node;
+    const before = (a, b) => a.c < b.c || (a.c === b.c && a.h < b.h);
+    if (left < heap.length && before(heap[left], heap[best])) best = left;
+    if (right < heap.length && before(heap[right], heap[best])) best = right;
+    if (best === node) break;
+    const swap = heap[node];
+    heap[node] = heap[best];
+    heap[best] = swap;
+    node = best;
+  }
+  return top;
+}
+
 /**
- * 与服务端 shortestPath 同口径的步数。途中的非城池格不计入，路线在城池格之间跳转。
- * 仅用于面板里展示「多少格 / 大约多久」，真正路线仍由服务端计算。
+ * 与服务端最短耗时路线同口径。自己的城、内阁成员的城，以及内阁成员所在领主的城里用城内速度。
+ * 面板只用这个估算格数和天数，真正路线仍由服务端计算。
  */
-function mapStepCount(map, from, to) {
+function mapRoutePlan(map, from, to) {
   if (!map || !from || !to || !Array.isArray(map.grid)) return null;
   const { width, height } = map;
-  if (from.x < 0 || from.y < 0 || to.x < 0 || to.y < 0) return null;
-  if (from.x >= width || from.y >= height || to.x >= width || to.y >= height) return null;
+  if (!cellExistsOnMap(map, from.x, from.y) || !cellExistsOnMap(map, to.x, to.y)) return null;
   const startIdx = from.y * width + from.x;
   const goalIdx = to.y * width + to.x;
-  if (startIdx === goalIdx) return 0;
-  const prev = new Int32Array(width * height).fill(-1);
-  const queue = [startIdx];
-  prev[startIdx] = startIdx;
-  let found = false;
-  for (let head = 0; head < queue.length; head += 1) {
-    const cur = queue[head];
-    if (cur === goalIdx) {
-      found = true;
-      break;
-    }
+  if (startIdx === goalIdx) return { steps: 0, ms: 0 };
+  const outside = Math.max(1, stepMsPerTile() || 1);
+  const inside = Math.max(1, insideMsPerTile());
+  const fast = insideSpeedFastMask(map);
+  const blocked = coreBlockOnMap(map);
+  const dist = new Float64Array(width * height);
+  const hops = new Int32Array(width * height);
+  dist.fill(Number.POSITIVE_INFINITY);
+  hops.fill(0x7fffffff);
+  dist[startIdx] = 0;
+  hops[startIdx] = 0;
+  const heap = [];
+  routeHeapPush(heap, { c: 0, h: 0, i: startIdx });
+  while (heap.length) {
+    const item = routeHeapPop(heap);
+    const cur = item.i;
+    if (item.c > dist[cur] || (item.c === dist[cur] && item.h > hops[cur])) continue;
+    if (cur === goalIdx) break;
     const cx = cur % width;
     const cy = Math.floor(cur / width);
+    const step = fast[cur] ? inside : outside;
     for (const n of hexNeighbors(cx, cy, width, height)) {
+      if (!cellExistsOnMap(map, n.x, n.y)) continue;
       const idx = n.y * width + n.x;
-      if (prev[idx] !== -1) continue;
-      prev[idx] = cur;
-      queue.push(idx);
+      if (idx !== goalIdx && blocked[idx]) continue;
+      const nextCost = dist[cur] + step;
+      const nextHops = hops[cur] + 1;
+      if (nextCost > dist[idx] || (nextCost === dist[idx] && nextHops >= hops[idx])) continue;
+      dist[idx] = nextCost;
+      hops[idx] = nextHops;
+      routeHeapPush(heap, { c: nextCost, h: nextHops, i: idx });
     }
   }
-  if (!found) return null;
-  const cells = [];
-  let cur = goalIdx;
-  while (cur !== startIdx) {
-    cells.push(cur);
-    cur = prev[cur];
-    if (cur < 0) return null;
-  }
-  cells.push(startIdx);
-  cells.reverse();
-  let kept = 0;
-  for (let i = 0; i < cells.length; i += 1) {
-    const x = cells[i] % width;
-    const y = Math.floor(cells[i] / width);
-    const endpoint = i === 0 || i === cells.length - 1;
-    const row = map.grid[y] || '';
-    if (endpoint || tileIndexOfCode(tileCodeAt(row, x)) >= 0) kept += 1;
-  }
-  return Math.max(0, kept - 1);
+  if (!Number.isFinite(dist[goalIdx])) return null;
+  return { steps: hops[goalIdx], ms: dist[goalIdx] };
 }
 
 /** 单城库存兵力；game-start / resources 都会下发每城的 resources */
@@ -612,7 +690,7 @@ function setConscriptReserve(cities) {
  * 本次出兵可选的来源：自己的城池（带可用兵力、行军格数），
  * 攻打核心时再加上自己的野外驻军。攻打要接壤；行军驻扎不要求接壤。
  */
-function collectMarchSources(map, city, hit, marching, stepMs) {
+function collectMarchSources(map, city, hit, marching) {
   const list = [];
   if (!map) return list;
   const occupied = new Set(
@@ -629,8 +707,8 @@ function collectMarchSources(map, city, hit, marching, stepMs) {
     if (!marching && !factionTouches) continue;
     const core = cityCoreOf(origin);
     if (!core) continue;
-    const steps = mapStepCount(map, core, hit);
-    if (steps === null || steps < 1) continue;
+    const plan = mapRoutePlan(map, core, hit);
+    if (!plan || plan.steps < 1) continue;
     list.push({
       type: 'city',
       cityId: origin.id,
@@ -641,8 +719,8 @@ function collectMarchSources(map, city, hit, marching, stepMs) {
       isMain: origin.isMain === true,
       troops,
       reserved,
-      steps,
-      ms: stepMs ? steps * stepMs : 0,
+      steps: plan.steps,
+      ms: plan.ms,
     });
   }
   if (!marching) {
@@ -653,8 +731,9 @@ function collectMarchSources(map, city, hit, marching, stepMs) {
       const onCore = isCityCoreCellClient(cell);
       const troops = Math.max(0, Math.floor(numberOrZero(march.troops)));
       if (troops <= 0) continue;
-      const steps = onCore ? 0 : mapStepCount(map, cell, hit);
-      if (!onCore && (steps === null || steps < 1)) continue;
+      const homeCity = cityAtCell(map, (march.home || cell).x, (march.home || cell).y);
+      const plan = onCore ? { steps: 0, ms: 0 } : mapRoutePlan(map, cell, hit);
+      if (!onCore && (!plan || plan.steps < 1)) continue;
       const home = cityAtCell(map, cell.x, cell.y);
       list.push({
         type: 'garrison',
@@ -664,8 +743,8 @@ function collectMarchSources(map, city, hit, marching, stepMs) {
         troopKind: '驻军',
         conscripting: !!(march && march.conscripting),
         troops,
-        steps,
-        ms: stepMs ? steps * stepMs : 0,
+        steps: plan.steps,
+        ms: plan.ms,
       });
     }
   }
@@ -762,14 +841,13 @@ function collectOwnedMarchSources() {
 }
 
 /**
- * 征调面板（附庸侧）用：列出自己能出兵的城池 —— 有兵、未交战、能沿城池格走到宗主指定城池的核心。
+ * 征调面板（附庸侧）用：列出自己能出兵的城池 —— 有兵、未交战、能按城内城外速度走到宗主指定城池的核心。
  * 征调不要求与目标接壤，只要路线可达（与服务端 resolveVassalOrder 的口径一致）。
  */
 export function collectMobilizeSources(city) {
   const map = getGameMap();
   const core = city ? cityCoreOf(city) : null;
   if (!map || !core) return [];
-  const stepMs = stepMsPerTile();
   const occupied = new Set(
     marchView.battles.filter((b) => b && b.cityId).map((b) => String(b.cityId)),
   );
@@ -781,19 +859,19 @@ export function collectMobilizeSources(city) {
     if (occupied.has(String(origin.id))) continue;
     const from = cityCoreOf(origin);
     if (!from) continue;
-    const steps = mapStepCount(map, from, core);
-    if (steps === null || steps < 1) continue;
+    const plan = mapRoutePlan(map, from, core);
+    if (!plan || plan.steps < 1) continue;
     list.push({
       type: 'city',
       cityId: origin.id,
       name: origin.name || '城池',
       isMain: origin.isMain === true,
       troops,
-      steps,
-      ms: stepMs ? steps * stepMs : 0,
+      steps: plan.steps,
+      ms: plan.ms,
     });
   }
-  list.sort((a, b) => a.steps - b.steps);
+  list.sort((a, b) => a.ms - b.ms || a.steps - b.steps);
   return list;
 }
 
@@ -906,10 +984,6 @@ export function handleRetargetPickClick(hit) {
     const factionIds = factionPlayerIds();
     if (owner && factionIds.has(owner.id)) {
       showNotice(owner.id === me.id ? '不能把己方城池设为新目标' : '不能攻打同一势力的城池');
-      return true;
-    }
-    if (!battleAllowsMoreTroops(city.id)) {
-      showNotice(battleTroopBlockText(city));
       return true;
     }
     if (alreadyAttackingOwner(owner) && !cityInBattle(city.id)) {
@@ -1214,7 +1288,6 @@ function attackCoreBlockReason(city, owner) {
   }
   const shield = shieldedAttackText(city);
   if (shield) return shield;
-  if (cityInBattle(city.id) && !battleAllowsMoreTroops(city.id)) return battleTroopBlockText(city);
   if (alreadyAttackingOwner(owner) && !cityInBattle(city.id)) return '交战期间不能继续向该守方派兵';
   if (!attackTargetTouches(map, city)) {
     return `「${city.name}」与你的势力都不接壤：不能攻打核心，只能驻军到它的空格子`;
@@ -2095,22 +2168,72 @@ function sourceStartCell(src) {
   return cityCoreOf(city);
 }
 
+/** 当前这一天有多长。对局时钟优先，还没同步时用本局规则。 */
+function currentDayMs() {
+  const clock = Number(roundClock.daySeconds);
+  const configured = Number(lobby.config && lobby.config.daySeconds);
+  const seconds = clock > 0 ? clock : configured;
+  return Math.max(1000, (Number.isFinite(seconds) && seconds > 0 ? seconds : 10) * 1000);
+}
+
+/** 当前这一天还剩多少毫秒。时钟越过整日时按一天长度取余，避免卡在结算前。 */
+function dayRemainMs() {
+  const dayMs = currentDayMs();
+  const startedAt = Number(roundClock.dayStartedAt) || 0;
+  if (!startedAt) return dayMs;
+  const now = Date.now() + (Number(roundClock.serverOffsetMs) || 0);
+  const elapsed = now - startedAt;
+  if (!Number.isFinite(elapsed) || elapsed <= 0) return dayMs;
+  return dayMs - (elapsed % dayMs);
+}
+
+/**
+ * 路程颜色按到达时刻相对当前这一天：
+ * 今天剩余时间内能到为绿色，要跨到下一天为原色，下一天也到不了为红色。
+ */
+function routeTone(ms) {
+  const travel = Math.max(0, Number(ms) || 0);
+  const dayMs = currentDayMs();
+  const remain = dayRemainMs();
+  if (travel <= remain) return 'ready';
+  if (travel <= remain + dayMs) return '';
+  return 'spent';
+}
+
 function routeDayParts(src) {
   const target = attackPanelState.target;
   if (!target || !target.hit) return null;
-  const steps = mapStepCount(getGameMap(), sourceStartCell(src), target.hit);
-  if (steps === null) return { value: '—', unit: '' };
-  const dayMs = Math.max(1000, (Number(roundClock.daySeconds) || 10) * 1000);
-  const days = (Math.max(0, steps) * stepMsPerTile()) / dayMs;
+  const originId = src.type === 'city'
+    ? src.cityId
+    : (() => {
+      const march = (marchView.marches || []).find((item) => item && String(item.id) === String(src.marchId));
+      const home = march && (march.home || march.from);
+      const city = home ? cityAtCell(getGameMap(), home.x, home.y) : null;
+      return city && city.id;
+    })();
+  const plan = mapRoutePlan(getGameMap(), sourceStartCell(src), target.hit);
+  if (!plan) return { value: '—', unit: '', ms: null, tone: '' };
+  const dayMs = currentDayMs();
+  const days = plan.ms / dayMs;
   const rounded = Math.round((Number.isFinite(days) ? days : 0) * 10) / 10;
   const value = rounded > 0 && !Number.isInteger(rounded) ? rounded.toFixed(1) : String(Math.max(0, rounded));
-  return { value, unit: '天' };
+  return { value, unit: '天', ms: plan.ms, tone: routeTone(plan.ms) };
+}
+
+function refreshAttackRouteColors() {
+  const list = refs.apSources;
+  if (!list) return;
+  for (const num of list.querySelectorAll('.ap-source-num[data-route-ms]')) {
+    const tone = routeTone(Number(num.dataset.routeMs));
+    num.classList.toggle('is-ready', tone === 'ready');
+    num.classList.toggle('is-spent', tone === 'spent');
+  }
 }
 
 function sourceBlockReason(src) {
   if (sourceCanSend(src)) return '';
   if (src && src.awayText) return src.awayText;
-  if (src && src.blocked) return '交战中，不能出兵';
+  if (src && src.blocked) return '交战中，不能派出守军';
   if (src && src.reserved) return `已征召 ${src.reserved}，不能再出征`;
   if (!src || src.troops < 1) return '没有可出的兵';
   return '当前不能派出';
@@ -2155,22 +2278,11 @@ function conscriptOwned(march) {
   return !!(march.claimUid && String(march.claimUid) !== String(march.uid));
 }
 
-/** 当前玩家能不能指挥这支部队。被征调时只有征调方可以。 */
-function viewerCommandsMarch(march) {
-  if (!conscriptOwned(march)) return true;
-  return !!(me.uid && march.claimUid && String(march.claimUid) === String(me.uid));
-}
-
-/** 没有指挥权的征调部队，行军和交战都始终显示征调中。 */
-function withheldConscript(march) {
-  return !!(march && conscriptOwned(march) && !viewerCommandsMarch(march));
-}
-
-/** 攻打面板部队格子的状态：空闲中为绿，其余为红。返程单独标成返程中。 */
+/** 攻打面板部队格子的状态：空闲中为绿，其余为红。征调没结束前一律是征调中。 */
 export function attackTroopStatus(march) {
   if (march && march.cityStock) return { text: '守军', tone: 'ready' };
+  if (conscriptOwned(march)) return { text: '征调中', tone: 'spent' };
   if (march && march.status === 'returning') return { text: '返程中', tone: 'spent' };
-  if (withheldConscript(march)) return { text: '征调中', tone: 'spent' };
   const fighting = !!(march && (march.status === 'fighting' || march.battleId));
   if (fighting && marchDefendingCity(march)) return { text: '守城中', tone: 'spent' };
   if (fighting) return { text: '交战中', tone: 'spent' };
@@ -2178,7 +2290,6 @@ export function attackTroopStatus(march) {
   if (march && march.status !== 'garrison' && (march.status === 'marching' || march.status === 'returning' || march.role === 'chase')) {
     return { text: '行军中', tone: 'spent' };
   }
-  if (march && march.conscripting) return { text: '征调中', tone: 'spent' };
   return { text: '空闲中', tone: 'ready' };
 }
 
@@ -2202,13 +2313,14 @@ function attackSourceCardKey(src, detail) {
     status.tone,
     detail.troops,
     route,
+    detail.route && detail.route.tone || '',
     src && src.stationName || '—',
     conscriptLocked(src) ? '1' : '0',
     detail.extra || '',
   ].join('\u0001');
 }
 
-function sourceStatCard(label, value, valueClass) {
+function sourceStatCard(label, value, valueClass, routeMs) {
   const card = document.createElement('span');
   card.className = 'ap-source-card';
   const title = document.createElement('em');
@@ -2216,6 +2328,7 @@ function sourceStatCard(label, value, valueClass) {
   const num = document.createElement('b');
   num.className = 'ap-source-num';
   if (valueClass) num.classList.add(valueClass);
+  if (label === '路程' && Number.isFinite(routeMs)) num.dataset.routeMs = String(Math.round(routeMs));
   if (label === '驻地') num.classList.add('is-wrap');
   num.textContent = value;
   card.append(title, num);
@@ -2296,7 +2409,9 @@ function paintAttackSourceCards(stock, src, detail) {
   if (stock.dataset.card === key && stock.querySelector('.ap-source-card')) return false;
   stock.dataset.card = key;
   stock.replaceChildren();
-  const routeText = detail.route ? `${detail.route.value}${detail.route.unit}` : '—';
+  const route = detail.route;
+  const routeText = route ? `${route.value}${route.unit}` : '—';
+  const routeClass = route && route.tone === 'ready' ? 'is-ready' : (route && route.tone === 'spent' ? 'is-spent' : '');
   const operate = document.createElement('button');
   operate.type = 'button';
   operate.className = 'ap-source-op';
@@ -2317,7 +2432,7 @@ function paintAttackSourceCards(stock, src, detail) {
   stock.append(
     sourceStatCard('状态', status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent'),
     sourceStatCard('数量', `${detail.troops}兵`),
-    sourceStatCard('路程', routeText),
+    sourceStatCard('路程', routeText, routeClass, route && route.ms),
     sourceStatCard('驻地', src.stationName || '—'),
     operate,
   );
@@ -2768,10 +2883,6 @@ function submitAttackPanel() {
     net.send({ t: 'march-to', x: t.hit.x, y: t.hit.y, troops: total, sources: chosen });
     clearAttackPickFlash();
   } else {
-    if (t.mode === 'attack' && !battleAllowsMoreTroops(t.city && t.city.id)) {
-      setAttackPanelError(battleTroopBlockText(t.city));
-      return;
-    }
     if (t.mode !== 'move' && alreadyAttackingOwner(t.owner) && !cityInBattle(t.city && t.city.id)) {
       setAttackPanelError('交战期间不能继续向该守方派兵。');
       return;
@@ -2797,10 +2908,6 @@ function submitGroupMarch(kind) {
   }
   if (!pledgedConscriptForTarget(t.city && t.city.id, kind)) {
     setAttackPanelError(`没有已就绪的${noun}征召部队。`);
-    return;
-  }
-  if (!battleAllowsMoreTroops(t.city && t.city.id)) {
-    setAttackPanelError(battleTroopBlockText(t.city));
     return;
   }
   if (alreadyAttackingOwner(t.owner) && !cityInBattle(t.city && t.city.id)) {
@@ -2829,6 +2936,7 @@ function initAttackPanel() {
   if (!attackPanelState.conscriptClock) {
     attackPanelState.conscriptClock = setInterval(() => {
       if (!attackPanelState.open) return;
+      refreshAttackRouteColors();
       updateAttackConfirmButton();
       if (attackPanelState.tab === 'vassal' || attackPanelState.tab === 'cabinet') {
         renderAttackGroup(attackPanelState.tab);

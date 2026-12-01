@@ -286,13 +286,14 @@ function watchBagFit() {
 }
 
 function isMapCosmetic(token) {
-  return !!token && (token.kind === 'city-icon' || token.kind === 'troop-icon');
+  return !!token && (token.kind === 'city-icon' || token.kind === 'troop-icon' || token.kind === 'avatar-frame');
 }
 
 function cosmeticImageUrl(token) {
   if (!token || !token.file) return '';
   if (token.kind === 'city-icon') return `/img/decor/${token.file}`;
   if (token.kind === 'troop-icon') return `/img/troops/${token.file}`;
+  if (token.kind === 'avatar-frame') return `/img/frames/${token.file}?v=2`;
   return '';
 }
 
@@ -304,6 +305,12 @@ function bagIntro(token) {
   if (token.kind === 'troop-icon') {
     const using = token.equipped ? '当前正在使用。取消使用后，对局部队恢复默认圆点。' : '尚未使用。使用后，对局里你的部队标记换成这个图标，其他玩家看到的是他们自己的选择。';
     return `${token.name}。对局地图上的部队标记。${using}`;
+  }
+  if (token.kind === 'avatar-frame') {
+    const using = token.equipped
+      ? '当前正在使用。取消使用后，对局地图上的头像恢复原来的样子。'
+      : '尚未使用。使用后，对局地图上你的头像换成这个头像框，其他玩家仍是原来的头像。';
+    return `${token.name}。${using}`;
   }
   const name = token.tokenName || `${token.name}信物`;
   const rarity = token.rarityLabel || '未知';
@@ -372,7 +379,7 @@ function renderBag(data) {
     const picture = cosmeticImageUrl(token);
     if (picture) {
       card.style.backgroundImage = `url("${picture}")`;
-      if (token.kind === 'troop-icon') {
+      if (token.kind === 'troop-icon' || token.kind === 'avatar-frame') {
         card.style.backgroundSize = 'contain';
         card.style.backgroundPosition = 'center';
         card.style.backgroundRepeat = 'no-repeat';
@@ -500,7 +507,7 @@ function drawPriceNumber(value, fallback) {
 
 function drawPriceLabel(value, fallback) {
   const n = drawPriceNumber(value, fallback);
-  return n > 0 ? `${n}氪金` : '免费';
+  return n > 0 ? `${n}元宝` : '免费';
 }
 
 function paintDrawOnePrice(node, disks, costs) {
@@ -561,18 +568,19 @@ function renderStargaze(data, results) {
 }
 
 const PREMIUM_PACKS = [
-  { amount: 60, name: '60氪金' },
-  { amount: 300, name: '300氪金' },
-  { amount: 680, name: '680氪金' },
-  { amount: 1280, name: '1280氪金' },
+  { amount: 60, name: '60元宝' },
+  { amount: 300, name: '300元宝' },
+  { amount: 680, name: '680元宝' },
+  { amount: 1280, name: '1280元宝' },
 ];
 
-const SHOP_KIND = { item: '道具', lord: '主公', skin: '皮肤' };
+const SHOP_TABS = ['ingot', 'item', 'lord', 'frame', 'city', 'troop'];
+const SHOP_KIND = { item: '道具', lord: '主公', frame: '头像框', skin: '皮肤' };
 const SHOP_GOODS = {
   item: [{ id: 'enhance-card', name: '强化卡', price: 50, link: '' }],
   lord: [{ id: 'lord', name: '主公', price: 100, link: '' }],
   skin: [
-    { id: 'avatar-frame', name: '头像框', price: 80, link: '' },
+    { id: 'avatar-frame', name: '头像框', price: 80, link: 'avatar-frame' },
     { id: 'city-icon', name: '主城图标', price: 100, link: 'city-icon' },
     { id: 'troop-icon', name: '部队图标', price: 80, link: 'troop-icon' },
   ],
@@ -580,8 +588,7 @@ const SHOP_GOODS = {
 
 let shopCityIcons = null;
 let hallMallGoods = null;
-let shopMainTab = 'item';
-let shopSideId = 'premium';
+let shopMainTab = 'ingot';
 let shopRenderGen = 0;
 
 function premiumPackCard(pack) {
@@ -591,11 +598,11 @@ function premiumPackCard(pack) {
   card.dataset.premiumAmount = String(pack.amount);
   const mark = document.createElement('span');
   mark.className = 'shop-hall-mark';
-  mark.textContent = '氪';
+  mark.textContent = '元';
   const name = document.createElement('strong');
   name.textContent = pack.name;
   const kind = document.createElement('span');
-  kind.textContent = '氪金';
+  kind.textContent = '元宝';
   const price = document.createElement('em');
   price.textContent = '提交后等待审核到账';
   card.append(mark, name, kind, price);
@@ -608,7 +615,7 @@ function mallOnSale(item, now = Date.now()) {
 }
 
 function mallPriceLabel(price) {
-  return Number(price) > 0 ? `${Number(price)} 氪金` : '免费';
+  return Number(price) > 0 ? `${Number(price)} 元宝` : '免费';
 }
 
 function mallLimitLabel(item, now = Date.now()) {
@@ -621,41 +628,6 @@ function shopGoods(tab) {
   return hallMallGoods
     ? hallMallGoods.filter((row) => row.category === tab)
     : (SHOP_GOODS[tab] || []);
-}
-
-function shopSideTabs(tab, goods) {
-  if (tab === 'skin') {
-    return [
-      { id: 'avatar', label: '头像' },
-      { id: 'city', label: '主城' },
-      { id: 'troop', label: '部队' },
-    ];
-  }
-  if (tab === 'item') {
-    return [{ id: 'premium', label: '氪金' }].concat(goods.map((item) => ({
-      id: item.id,
-      label: item.name || '道具',
-    })));
-  }
-  if (!goods.length) return [{ id: 'lord', label: '主公' }];
-  return goods.map((item) => ({ id: item.id, label: item.name || '主公' }));
-}
-
-function paintShopSideTabs(tabs) {
-  const bar = el('shopSideTabs');
-  if (!bar) return;
-  if (!tabs.some((tab) => tab.id === shopSideId)) shopSideId = tabs[0] ? tabs[0].id : '';
-  bar.replaceChildren();
-  for (const tab of tabs) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `shop-side-tab${tab.id === shopSideId ? ' is-on' : ''}`;
-    btn.dataset.shopSide = tab.id;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', tab.id === shopSideId ? 'true' : 'false');
-    btn.textContent = tab.label;
-    bar.append(btn);
-  }
 }
 
 function appendMallCard(board, item, tab) {
@@ -689,36 +661,46 @@ function renderShopGoods(tab) {
   if (!board) return;
   shopCityIcons = null;
   shopRenderGen += 1;
-  const goods = shopGoods(tab);
-  const tabs = shopSideTabs(tab, goods);
-  paintShopSideTabs(tabs);
+  const gen = shopRenderGen;
   board.replaceChildren();
-  if (tab === 'item' && shopSideId === 'premium') {
+  if (tab === 'ingot') {
     for (const pack of PREMIUM_PACKS) board.append(premiumPackCard(pack));
     return;
   }
-  if (tab === 'skin' && (shopSideId === 'city' || shopSideId === 'troop')) {
-    const gen = shopRenderGen;
-    const load = shopSideId === 'city' ? loadCityIcons : loadTroopIcons;
-    const paint = shopSideId === 'city' ? renderCityIconShop : renderTroopIconShop;
-    const fail = shopSideId === 'city' ? '主城图标加载失败' : '部队图标加载失败';
+  if (tab === 'city' || tab === 'troop') {
+    const load = tab === 'city' ? loadCityIcons : loadTroopIcons;
+    const paint = tab === 'city' ? appendCityIconCards : appendTroopIconCards;
+    const fail = tab === 'city' ? '主城图标加载失败' : '部队图标加载失败';
+    const empty = tab === 'city' ? '还没有主城图标' : '还没有部队图标';
     load().then((data) => {
-      if (gen !== shopRenderGen) return;
-      paint(data);
+      if (gen !== shopRenderGen || !board) return;
+      if (tab === 'city') shopCityIcons = data;
+      paint(board, data);
+      if (!board.querySelector('.shop-hall-card')) board.append(emptyLine(empty));
     }).catch((err) => {
       if (gen !== shopRenderGen || !board) return;
       board.textContent = err.message || fail;
     });
     return;
   }
-  const shown = tab === 'skin'
-    ? goods.filter((item) => item.link !== 'city-icon' && item.link !== 'troop-icon')
-    : goods.filter((item) => item.id === shopSideId);
-  if (!shown.length) {
-    board.append(emptyLine(tab === 'lord' ? '还没有主公商品' : '这个分类还没有商品'));
+  if (tab === 'frame') {
+    loadAvatarFrames().then((data) => {
+      if (gen !== shopRenderGen || !board) return;
+      appendAvatarFrameCards(board, data);
+      if (!board.querySelector('.shop-hall-card')) board.append(emptyLine('还没有头像框'));
+    }).catch((err) => {
+      if (gen !== shopRenderGen || !board) return;
+      board.textContent = err.message || '头像框加载失败';
+    });
     return;
   }
-  for (const item of shown) appendMallCard(board, item, tab);
+  const goods = shopGoods(tab);
+  if (!goods.length) {
+    const empty = tab === 'lord' ? '还没有主公商品' : (tab === 'frame' ? '还没有头像框' : '这个分类还没有商品');
+    board.append(emptyLine(empty));
+    return;
+  }
+  for (const item of goods) appendMallCard(board, item, tab === 'frame' ? 'frame' : tab);
 }
 
 async function loadHallMall() {
@@ -734,11 +716,7 @@ async function loadCityIcons() {
   return data;
 }
 
-function renderCityIconShop(data) {
-  const board = el('shopHallGoods');
-  if (!board) return;
-  shopCityIcons = data;
-  board.replaceChildren();
+function appendCityIconCards(board, data) {
   for (const item of data.icons || []) {
     const card = document.createElement('article');
     card.className = 'shop-hall-card';
@@ -768,6 +746,14 @@ function renderCityIconShop(data) {
   }
 }
 
+function renderCityIconShop(data) {
+  const board = el('shopHallGoods');
+  if (!board) return;
+  shopCityIcons = data;
+  board.replaceChildren();
+  appendCityIconCards(board, data);
+}
+
 async function openCityIconShop() {
   const board = el('shopHallGoods');
   if (board) board.replaceChildren();
@@ -789,6 +775,54 @@ async function buyCityIcon(code) {
   return data;
 }
 
+async function loadAvatarFrames() {
+  const res = await fetch(`/api/avatar-frames?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '头像框加载失败');
+  return data;
+}
+
+function appendAvatarFrameCards(board, data) {
+  for (const item of data.frames || []) {
+    const card = document.createElement('article');
+    card.className = 'shop-hall-card';
+    const img = document.createElement('img');
+    img.className = 'shop-hall-icon is-frame';
+    img.alt = '';
+    img.src = `/img/frames/${item.file}?v=2`;
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const kind = document.createElement('span');
+    const onSale = item.listed !== false && mallOnSale(item);
+    kind.textContent = item.owned ? '已拥有' : (onSale ? mallPriceLabel(item.price) : '已下架');
+    const buy = document.createElement('button');
+    buy.type = 'button';
+    buy.className = 'hall-menu-btn';
+    buy.dataset.frameBuy = item.code;
+    buy.textContent = item.owned ? '已拥有' : (onSale ? '购买' : '已下架');
+    buy.disabled = !!item.owned || !onSale;
+    card.append(img, name, kind, buy);
+    const limit = onSale ? mallLimitLabel(item) : '';
+    if (limit) {
+      const left = document.createElement('em');
+      left.textContent = limit;
+      card.append(left);
+    }
+    board.append(card);
+  }
+}
+
+async function buyAvatarFrame(code) {
+  const res = await fetch('/api/avatar-frames/buy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: net.token, code }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '购买失败');
+  return data;
+}
+
 async function loadTroopIcons() {
   const res = await fetch(`/api/troop-icons?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
   const data = await res.json().catch(() => null);
@@ -796,10 +830,7 @@ async function loadTroopIcons() {
   return data;
 }
 
-function renderTroopIconShop(data) {
-  const board = el('shopHallGoods');
-  if (!board) return;
-  board.replaceChildren();
+function appendTroopIconCards(board, data) {
   for (const item of data.icons || []) {
     const card = document.createElement('article');
     card.className = 'shop-hall-card';
@@ -829,6 +860,13 @@ function renderTroopIconShop(data) {
   }
 }
 
+function renderTroopIconShop(data) {
+  const board = el('shopHallGoods');
+  if (!board) return;
+  board.replaceChildren();
+  appendTroopIconCards(board, data);
+}
+
 async function openTroopIconShop() {
   const board = el('shopHallGoods');
   if (board) board.replaceChildren();
@@ -850,9 +888,8 @@ async function buyTroopIcon(code) {
   return data;
 }
 
-function setShopTab(tab, sideId) {
-  shopMainTab = tab === 'lord' || tab === 'skin' ? tab : 'item';
-  if (sideId) shopSideId = sideId;
+function setShopTab(tab) {
+  shopMainTab = SHOP_TABS.includes(tab) ? tab : 'ingot';
   const bar = el('shopHallTabs');
   if (bar) {
     for (const btn of bar.querySelectorAll('[data-shop-tab]')) {
@@ -866,7 +903,7 @@ function setShopTab(tab, sideId) {
 
 function openShop() {
   loadHallMall().finally(() => {
-    setShopTab('item');
+    setShopTab('ingot');
     openPage('shopPage');
     loadState().then((data) => paintShopPremium(data.premium)).catch(() => {});
   });
@@ -1591,14 +1628,28 @@ function troopIconBagRows(data) {
     }));
 }
 
+function avatarFrameBagRows(data) {
+  return (data.frames || [])
+    .filter((item) => item && item.owned && item.code)
+    .map((item) => ({
+      id: `frame:${item.code}`,
+      kind: 'avatar-frame',
+      code: item.code,
+      name: item.name,
+      file: item.file,
+      equipped: item.code === data.equipped,
+    }));
+}
+
 async function loadBagTokens() {
-  const [state, icons, troops] = await Promise.all([loadState(), loadCityIcons(), loadTroopIcons()]);
+  const [state, icons, troops, frames] = await Promise.all([loadState(), loadCityIcons(), loadTroopIcons(), loadAvatarFrames()]);
   const cityOwned = (icons.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === icons.equipped }));
   const troopOwned = (troops.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === troops.equipped }));
   return [
     ...(state.tokens || []),
     ...cityIconBagRows({ owned: cityOwned, equipped: icons.equipped }),
     ...troopIconBagRows({ owned: troopOwned, equipped: troops.equipped }),
+    ...avatarFrameBagRows(frames),
   ];
 }
 
@@ -1884,17 +1935,11 @@ export function initGenerals() {
     const btn = event.target.closest('[data-shop-tab]');
     if (!btn) return;
     const next = btn.dataset.shopTab;
-    if (next !== 'item' && next !== 'lord' && next !== 'skin') return;
+    if (!SHOP_TABS.includes(next)) return;
     setShopTab(next);
   });
   el('shopPremiumPlus')?.addEventListener('click', () => {
-    setShopTab('item', 'premium');
-  });
-  el('shopSideTabs')?.addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-shop-side]');
-    if (!btn) return;
-    shopSideId = btn.dataset.shopSide;
-    renderShopGoods(shopMainTab);
+    setShopTab('ingot');
   });
   el('shopHallGoods')?.addEventListener('click', async (event) => {
     const premiumBuy = event.target.closest('[data-premium-amount]');
@@ -1908,7 +1953,7 @@ export function initGenerals() {
         });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '提交失败');
-        showGameToast(`氪金订单已提交：${premiumBuy.dataset.premiumAmount}，等待管理员确认后到账`);
+        showGameToast(`元宝订单已提交：${premiumBuy.dataset.premiumAmount}，等待管理员确认后到账`);
       } catch (err) {
         showGameToast(err.message || '提交失败', 'danger');
       } finally {
@@ -1918,7 +1963,7 @@ export function initGenerals() {
     }
     const back = event.target.closest('[data-shop-back]');
     if (back) {
-      setShopTab('skin');
+      setShopTab('frame');
       return;
     }
     const open = event.target.closest('[data-shop-open]');
@@ -1935,10 +1980,25 @@ export function initGenerals() {
       if (troopBuy.disabled) return;
       troopBuy.disabled = true;
       try {
-        renderTroopIconShop(await buyTroopIcon(troopBuy.dataset.troopBuy));
+        await buyTroopIcon(troopBuy.dataset.troopBuy);
+        renderShopGoods('troop');
         showGameToast('已购买部队图标');
       } catch (err) {
         troopBuy.disabled = false;
+        showGameToast(err.message || '购买失败', 'danger');
+      }
+      return;
+    }
+    const frameBuy = event.target.closest('[data-frame-buy]');
+    if (frameBuy) {
+      if (frameBuy.disabled) return;
+      frameBuy.disabled = true;
+      try {
+        await buyAvatarFrame(frameBuy.dataset.frameBuy);
+        renderShopGoods('frame');
+        showGameToast('已购买头像框');
+      } catch (err) {
+        frameBuy.disabled = false;
         showGameToast(err.message || '购买失败', 'danger');
       }
       return;
@@ -1947,8 +2007,8 @@ export function initGenerals() {
     if (!buy || buy.disabled) return;
     buy.disabled = true;
     try {
-      const data = await buyCityIcon(buy.dataset.cityBuy);
-      renderCityIconShop(data);
+      await buyCityIcon(buy.dataset.cityBuy);
+      renderShopGoods('city');
       showGameToast('已购买主城图标');
     } catch (err) {
       buy.disabled = false;
@@ -1971,7 +2031,9 @@ export function initGenerals() {
       bagClosed();
       return;
     }
-    const equipUrl = token.kind === 'troop-icon' ? '/api/troop-icons/equip' : '/api/city-icons/equip';
+    const equipUrl = token.kind === 'troop-icon'
+      ? '/api/troop-icons/equip'
+      : (token.kind === 'avatar-frame' ? '/api/avatar-frames/equip' : '/api/city-icons/equip');
     const wasEquipped = !!token.equipped;
     try {
       const res = await fetch(equipUrl, {
@@ -1984,7 +2046,8 @@ export function initGenerals() {
       bagSelectedId = token.id;
       renderBag({ tokens: await loadBagTokens() });
       if (hint) {
-        if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? '已恢复默认部队标记' : '已使用这个部队图标';
+        if (token.kind === 'avatar-frame') hint.textContent = wasEquipped ? '已恢复原来的头像' : '已使用这个头像框';
+        else if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? '已恢复默认部队标记' : '已使用这个部队图标';
         else hint.textContent = wasEquipped ? '已恢复默认主城图标' : '已使用这个主城图标';
       }
     } catch (err) {

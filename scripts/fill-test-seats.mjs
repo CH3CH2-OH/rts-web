@@ -34,14 +34,14 @@ async function account(i) {
   const reg = await fetch(`${base}/api/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, name }),
+    body: JSON.stringify({ username, name, password: 'test1234', password2: 'test1234' }),
   });
   const created = await reg.json();
   if (created.ok) return { username, name, token: created.token };
   const login = await fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ account: username }),
+    body: JSON.stringify({ account: username, password: 'test1234' }),
   });
   const signed = await login.json();
   if (!signed.ok) throw new Error(`${username} 登录失败：${signed.error || login.status}`);

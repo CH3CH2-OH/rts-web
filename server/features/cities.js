@@ -50,7 +50,7 @@ import {
   adminFromSession,
   revokeAdminSession,
 } from '../db/index.js';
-import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { hegemonyCitiesLeft, occupationBroadcastText } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -293,9 +293,29 @@ function captureNeutralCity(cityId, attackerUid, options = {}) {
     city: payload,
     text: `${p.name} 占领「${city.name}」，这是其第 ${order + 1} 座城（第 ${order} 座副城），本城收益系数 ${Math.round(multiplier * 100)}%（所有副城统一衰减 ${decayText}%，每多一座副城衰减再加 ${api.cityDecayPercent()}%），城里留下 ${lootText}${stayText}`,
   });
+  announceOccupiedCity(city, p);
   api.saveRoundSnapshotNow();
   api.checkHegemonyVictory();
   return payload;
+}
+
+/** 争霸局里非一级城被占领后，按本势力还差的最高等级城座数向房间广播。 */
+function announceOccupiedCity(city, player) {
+  if (!city || !player || cityLevelOf(city) <= 1) return;
+  if (typeof api.roomMode === 'function' && api.roomMode() !== 'hegemony') return;
+  const { cities } = highestLevelCities();
+  const lordOf = typeof api.vassalLordOf === 'function' ? api.vassalLordOf : () => '';
+  const remain = hegemonyCitiesLeft(
+    cities.map((item) => state.cityOwners.get(item.id) || ''),
+    player.uid,
+    lordOf,
+  );
+  api.sendTo(api.roundPlayerList(), {
+    t: 'room-broadcast',
+    text: occupationBroadcastText(city.name, player.name, remain),
+    cityId: city.id,
+    remain,
+  });
 }
 
 function syncRoundProfileCities(uid, cityIds) {
@@ -1017,6 +1037,7 @@ function startRecruitTicker() {
   state.recruitTimer = setInterval(() => {
     settleRecruitJobs();
     api.settleTransportTasks();
+    if (typeof api.settleTradeTasks === 'function') api.settleTradeTasks();
     settleCapitalMoves();
   }, 250);
 }
@@ -1357,39 +1378,44 @@ function cityInCombat(cityId) {
   return false;
 }
 
+function replyDefense(p, ok, action, text) {
+  send(p.ws, { t: 'toast', text });
+  send(p.ws, { t: 'city-defense-result', ok, action, text });
+}
+
 function upgradeCityDefense(p, msg) {
-  if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
+  if (state.phase !== 'playing') return replyDefense(p, false, 'upgrade', '对局未在进行中');
   const cityId = String(msg.cityId || '');
   const city = api.playerCities(p).find((item) => item && item.id === cityId);
-  if (!city) return send(p.ws, { t: 'toast', text: '这不是你的城池' });
-  if (cityInCombat(cityId)) return send(p.ws, { t: 'toast', text: '这座城正在交战，不能升级城防' });
+  if (!city) return replyDefense(p, false, 'upgrade', '这不是你的城池');
+  if (cityInCombat(cityId)) return replyDefense(p, false, 'upgrade', '这座城正在交战，不能升级城防');
   const cur = cityDefenseState(cityId);
   const next = (defenseRules().levels || []).find((row) => Number(row.level) === cur.level + 1);
-  if (!next) return send(p.ws, { t: 'toast', text: '城防已经满级' });
+  if (!next) return replyDefense(p, false, 'upgrade', '城防已经满级');
   const cost = api.costObjectOf(next.cost);
-  if (!api.canAffordCost(p.uid, cost)) return send(p.ws, { t: 'toast', text: '资源不足，不能升级城防' });
+  if (!api.canAffordCost(p.uid, cost)) return replyDefense(p, false, 'upgrade', '资源不足，不能升级城防');
   api.payCost(p.uid, cost);
   const absorb = Math.max(0, Math.round(Number(next.absorb) || 0));
   writeCityDefense(cityId, next.level, absorb);
-  send(p.ws, { t: 'toast', text: `「${city.name || '城池'}」城防升到 ${next.level} 级，可抵消 ${absorb} 兵力` });
+  replyDefense(p, true, 'upgrade', `「${city.name || '城池'}」城防升到 ${next.level} 级，可抵消 ${absorb} 兵力`);
   api.broadcastResources();
   api.saveRoundSnapshotNow();
 }
 
 function repairCityDefense(p, msg) {
-  if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
+  if (state.phase !== 'playing') return replyDefense(p, false, 'repair', '对局未在进行中');
   const cityId = String(msg.cityId || '');
   const city = api.playerCities(p).find((item) => item && item.id === cityId);
-  if (!city) return send(p.ws, { t: 'toast', text: '这不是你的城池' });
-  if (cityInCombat(cityId)) return send(p.ws, { t: 'toast', text: '交战中不能修复城防' });
+  if (!city) return replyDefense(p, false, 'repair', '这不是你的城池');
+  if (cityInCombat(cityId)) return replyDefense(p, false, 'repair', '交战中不能修复城防');
   const cur = cityDefenseState(cityId);
-  if (cur.level <= 0 || cur.max <= 0) return send(p.ws, { t: 'toast', text: '这座城还没有城防' });
-  if (cur.hp >= cur.max) return send(p.ws, { t: 'toast', text: '城防是完好的，不用修复' });
+  if (cur.level <= 0 || cur.max <= 0) return replyDefense(p, false, 'repair', '这座城还没有城防');
+  if (cur.hp >= cur.max) return replyDefense(p, false, 'repair', '城防是完好的，不用修复');
   const cost = defenseRepairCost(cur);
-  if (!api.canAffordCost(p.uid, cost)) return send(p.ws, { t: 'toast', text: '资源不足，不能修复城防' });
+  if (!api.canAffordCost(p.uid, cost)) return replyDefense(p, false, 'repair', '资源不足，不能修复城防');
   api.payCost(p.uid, cost);
   writeCityDefense(cityId, cur.level, cur.max);
-  send(p.ws, { t: 'toast', text: `「${city.name || '城池'}」城防已修复，可抵消 ${cur.max} 兵力` });
+  replyDefense(p, true, 'repair', `「${city.name || '城池'}」城防已修复，可抵消 ${cur.max} 兵力`);
   api.broadcastResources();
   api.saveRoundSnapshotNow();
 }
@@ -1468,6 +1494,7 @@ Object.assign(api, {
   neutralCitiesPayload,
   neutralCityTroops,
   captureNeutralCity,
+  announceOccupiedCity,
   syncRoundProfileCities,
   highestLevelCities,
   distributePlayerLedgerToCities,

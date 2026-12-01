@@ -106,6 +106,7 @@ function roomSeat(p) {
     id: p.id,
     name: p.name,
     avatar: p.avatar,
+    avatarFrame: p.avatarFrame || '',
     lordName: p.lordName || '',
     lordAvatar: p.lordAvatar || '',
     mine: p.id === me.id,
@@ -210,7 +211,11 @@ function renderActions() {
   const back = document.getElementById('switchRoomBtn');
   const inRoom = document.getElementById('lobbyBody') && !document.getElementById('lobbyBody').hidden;
   if (back && inRoom) {
-    back.hidden = !isHost && !!me.ready && (lobby.phase === 'lobby' || counting);
+    back.hidden = assembly || (!isHost && !!me.ready && (lobby.phase === 'lobby' || counting));
+  }
+  if (assembly && inRoom) {
+    const pageBack = document.getElementById('hallPageBackWrap');
+    if (pageBack) pageBack.hidden = true;
   }
 }
 

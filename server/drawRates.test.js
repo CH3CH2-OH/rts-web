@@ -121,6 +121,20 @@ test('a pool amount above 999999 is rejected', () => {
   assert.match(parsed.error, /1–999999/);
 });
 
+test('any lord in the roster can be a pool general', () => {
+  const rates = defaultDrawRates();
+  rates.starPools = {
+    star5: [{ type: 'general', targetId: 'guan-yu', amount: 1 }],
+    star4: [{ type: 'token', targetId: 'yi-yin', amount: 2 }],
+    star3: [],
+  };
+  const parsed = normalizeDrawRates(rates);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.rates.starPools.star5[0].targetId, 'guan-yu');
+  assert.equal(parsed.rates.starPools.star5[0].targetName, '关羽');
+  assert.equal(parsed.rates.starPools.star4[0].targetName, '伊尹');
+});
+
 test('a custom star pool is kept', () => {
   const rates = defaultDrawRates();
   rates.starPools = { star5: ['sun-wu'], star4: ['deng-ai'], star3: [] };

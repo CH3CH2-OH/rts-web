@@ -101,7 +101,7 @@ db.exec(`
     pos     INTEGER NOT NULL
   );
 
-  -- 氪金订单：玩家提交 → 后台确认 → 通过后给该玩家账号加氪金
+  -- 元宝订单：玩家提交 → 后台确认 → 通过后给该玩家账号加元宝
   -- 管理后台账号：与玩家账号分开。密码只存 scrypt 摘要。
   CREATE TABLE IF NOT EXISTS admins (
     username      TEXT PRIMARY KEY,
@@ -183,6 +183,11 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS player_troop_icons (
+    uid  INTEGER PRIMARY KEY,
+    code TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS player_avatar_frames (
     uid  INTEGER PRIMARY KEY,
     code TEXT NOT NULL DEFAULT ''
   );
@@ -282,7 +287,7 @@ db.exec(`
   }
 }
 
-// 兼容旧库：users 表补上 premium 列（氪金余额，账号级、跨对局保留）
+// 兼容旧库：users 表补上 premium 列（元宝余额，账号级、跨对局保留）
 {
   const columns = db
     .prepare('PRAGMA table_info(users)')
@@ -315,6 +320,10 @@ db.exec(`
   if (!columns.includes('avatar')) {
     db.exec(`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] users 表已补 avatar 列');
+  }
+  if (!columns.includes('password_hash')) {
+    db.exec(`ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`);
+    console.log('[存储] users 表已补 password_hash 列');
   }
 }
 
@@ -415,6 +424,7 @@ export function loadAccounts() {
       premium: Number(row.premium) || 0,
       starDisks: Number(row.star_disks) || 0,
       avatar: row.avatar || '',
+      passwordHash: row.password_hash || '',
     };
   }
 
@@ -437,8 +447,8 @@ export function saveAccounts(accounts) {
     db.exec('DELETE FROM tokens');
 
     const insertUser = db.prepare(`
-      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar, password_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -454,6 +464,7 @@ export function saveAccounts(accounts) {
         Math.max(0, Number(user.premium) || 0),
         Math.max(0, Math.round(Number(user.starDisks) || 0)),
         String(user.avatar || ''),
+        String(user.passwordHash || ''),
       );
     }
 
@@ -637,7 +648,7 @@ const HALL_MALL_CATEGORIES = new Set(['item', 'lord', 'skin']);
 const HALL_MALL_DEFAULTS = [
   { id: 'enhance-card', category: 'item', name: '强化卡', price: 50, offAt: 0, link: '' },
   { id: 'lord', category: 'lord', name: '主公', price: 100, offAt: 0, link: '' },
-  { id: 'avatar-frame', category: 'skin', name: '头像框', price: 80, offAt: 0, link: '' },
+  { id: 'avatar-frame', category: 'skin', name: '头像框', price: 80, offAt: 0, link: 'avatar-frame' },
   { id: 'city-icon', category: 'skin', name: '主城图标', price: 100, offAt: 0, link: 'city-icon' },
   { id: 'troop-icon', category: 'skin', name: '部队图标', price: 80, offAt: 0, link: 'troop-icon' },
 ];
@@ -658,10 +669,10 @@ export function normalizeHallMall(raw) {
     const price = Math.min(999999, Math.max(0, Math.round(Number(row.price) || 0)));
     const offAt = Math.max(0, Math.round(Number(row.offAt) || 0));
     const timed = !!row.timed;
-    const knownLink = row.link === 'city-icon' || row.link === 'troop-icon' ? row.link : '';
-    const link = knownLink || (id === 'city-icon' || id === 'troop-icon' ? id : '');
+    const knownLink = row.link === 'city-icon' || row.link === 'troop-icon' || row.link === 'avatar-frame' ? row.link : '';
+    const link = knownLink || (id === 'city-icon' || id === 'troop-icon' || id === 'avatar-frame' ? id : '');
     const good = { id, category, name, price, offAt, timed, link };
-    if (link === 'city-icon' || link === 'troop-icon') good.icons = normalizeCityIconSales(row.icons);
+    if (link === 'city-icon' || link === 'troop-icon' || link === 'avatar-frame') good.icons = normalizeCityIconSales(row.icons);
     goods.push(good);
   }
   return goods;
@@ -943,7 +954,7 @@ export function saveBuildings(list) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 氪金订单                                                            */
+/* 元宝订单                                                            */
 /* ------------------------------------------------------------------ */
 
 function rowToOrder(row) {
@@ -962,7 +973,7 @@ function rowToOrder(row) {
   };
 }
 
-/** 最近的氪金订单（新→旧），status 传 'pending' 只看待确认的 */
+/** 最近的元宝订单（新→旧），status 传 'pending' 只看待确认的 */
 export function loadRechargeOrders(limit = 100, status = '') {
   const n = Math.min(500, Math.max(1, Number(limit) || 100));
   const rows = status
@@ -1004,7 +1015,7 @@ export function getRechargeOrder(id) {
 
 /**
  * 确认/拒绝订单：只在 pending 状态可改，返回 { order, changed }
- * 并发/重复点击时 changed=false，调用方据此决定要不要发氪金
+ * 并发/重复点击时 changed=false，调用方据此决定要不要发元宝
  */
 export function decideRechargeOrder(id, status, decidedBy = '') {
   if (status !== 'approved' && status !== 'rejected') {
@@ -1107,6 +1118,14 @@ function adminPasswordMatches(password, stored) {
 export function normalizeAdminName(raw) {
   const name = String(raw || '').trim().toLowerCase();
   return ADMIN_NAME.test(name) ? name : '';
+}
+
+export function hashPassword(password) {
+  return hashAdminPassword(password);
+}
+
+export function passwordMatches(password, stored) {
+  return adminPasswordMatches(password, stored);
 }
 
 export function normalizeAdminPassword(raw) {
@@ -1699,6 +1718,26 @@ export function setEquippedCityIcon(uid, code) {
   }
   db.prepare(`
     INSERT INTO player_city_icons (uid, code) VALUES (?, ?)
+    ON CONFLICT(uid) DO UPDATE SET code = excluded.code
+  `).run(id, next);
+  return next;
+}
+
+export function equippedAvatarFrame(uid) {
+  const row = db.prepare('SELECT code FROM player_avatar_frames WHERE uid = ?').get(Number(uid));
+  return row && row.code ? String(row.code) : '';
+}
+
+export function setEquippedAvatarFrame(uid, code) {
+  const id = Number(uid);
+  const next = String(code || '');
+  if (!id) return '';
+  if (!next) {
+    db.prepare('DELETE FROM player_avatar_frames WHERE uid = ?').run(id);
+    return '';
+  }
+  db.prepare(`
+    INSERT INTO player_avatar_frames (uid, code) VALUES (?, ?)
     ON CONFLICT(uid) DO UPDATE SET code = excluded.code
   `).run(id, next);
   return next;

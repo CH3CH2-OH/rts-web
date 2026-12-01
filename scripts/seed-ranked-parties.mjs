@@ -33,9 +33,9 @@ async function post(path, body) {
 }
 
 async function ensureUser(name) {
-  let data = await post('/api/login', { username: name });
+  let data = await post('/api/login', { username: name, password: 'test1234' });
   if (data && data.token) return data;
-  data = await post('/api/register', { username: name, name });
+  data = await post('/api/register', { username: name, name, password: 'test1234', password2: 'test1234' });
   if (!data || !data.token) throw new Error(`${name} 登录失败：${(data && data.error) || '未知错误'}`);
   return data;
 }

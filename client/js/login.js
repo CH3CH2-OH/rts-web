@@ -1,8 +1,8 @@
 /**
  * 登录页
  *   1) 本机已有可用 token → 直接进大厅
- *   2) 账号名或昵称 → POST /api/login 换 token，写进 localStorage 后进 /hall（不需要密码）
- *   3) 账号名 + 昵称 → POST /api/register 注册新账号（登录后可在头像面板修改昵称/头像）
+ *   2) 账号名或昵称 + 密码 → POST /api/login 换 token，写进 localStorage 后进 /hall
+ *   3) 账号名 + 昵称 + 密码 → POST /api/register 注册新账号（登录后可在头像面板修改昵称/头像）
  *   4) /login?switch=1 → 清掉本机账号，用另一个账号登录
  */
 
@@ -11,6 +11,7 @@ import { accountUid, hallPath, readStoredToken } from './accountUrl.js';
 const refs = {
   form: document.getElementById('loginForm'),
   account: document.getElementById('account'),
+  password: document.getElementById('password'),
   newname: document.getElementById('newname'),
   avatarInput: document.getElementById('avatarInput'),
   avatarPreview: document.getElementById('avatarPreview'),
@@ -29,6 +30,13 @@ let avatarBusy = false;
 const params = new URLSearchParams(location.search);
 const forceSwitch = params.get('switch') === '1';
 const wasRevoked = params.get('revoked') === '1';
+const passwordReady = params.get('password') === '1';
+
+function passwordError(value) {
+  const password = String(value ?? '');
+  if (password.length < 4 || password.length > 64) return '密码需要 4–64 个字符';
+  return '';
+}
 
 function clearToken() {
   try {
@@ -108,6 +116,13 @@ async function postJson(url, body) {
 }
 
 async function boot() {
+  if (passwordReady) {
+    clearToken();
+    refs.sub.textContent = '密码已设置，请用新密码重新登录。';
+    refs.account.focus();
+    return;
+  }
+
   if (wasRevoked) {
     // 被其他窗口顶下线：凭证已作废，清掉后重新登录（会把那个窗口顶下线）
     clearToken();
@@ -119,7 +134,7 @@ async function boot() {
 
   if (forceSwitch) {
     clearToken();
-    refs.sub.textContent = '旧的账号已从本机清除，用账号名或昵称登录另一个账号。';
+    refs.sub.textContent = '旧的账号已从本机清除。用账号名或昵称，加上密码登录另一个账号。';
     refs.account.focus();
     return;
   }
@@ -166,7 +181,7 @@ refs.form.addEventListener('submit', async (event) => {
   busy(true);
   setError('');
   try {
-    const data = await postJson('/api/login', { account });
+    const data = await postJson('/api/login', { account, password: refs.password.value });
     finish(data);
   } catch (err) {
     setError(err.message || '登录失败，请重试');
@@ -217,11 +232,24 @@ refs.registerBtn.addEventListener('click', async () => {
     refs.newname.focus();
     return;
   }
+  const password = refs.password.value;
+  const invalidPassword = passwordError(password);
+  if (invalidPassword) {
+    setError(invalidPassword);
+    refs.password.focus();
+    return;
+  }
 
   busy(true);
   setError('');
   try {
-    const data = await postJson('/api/register', { username, name, avatar: avatarData });
+    const data = await postJson('/api/register', {
+      username,
+      name,
+      avatar: avatarData,
+      password,
+      password2: password,
+    });
     finish(data, `账号 ${data.username}（昵称 ${data.name}）已创建，正在进入大厅…`);
   } catch (err) {
     setError(err.message || '注册失败，请重试');

@@ -60,11 +60,10 @@ export function closeCityAssignment() {
   document.getElementById('cityAssignmentMask')?.remove();
 }
 
-export function showCityAssignment(cities = [], options = {}) {
+export function showCityAssignment(cities = []) {
   closeCityAssignment();
   const list = Array.isArray(cities) ? cities : [];
-  const genderLabel = options.gender === 'male' ? '男' : options.gender === 'female' ? '女' : '';
-  if (!list.length && !genderLabel) return;
+  if (!list.length) return;
 
   const mask = document.createElement('div');
   mask.id = 'cityAssignmentMask';
@@ -77,10 +76,7 @@ export function showCityAssignment(cities = [], options = {}) {
   title.textContent = '城池分配';
 
   const desc = document.createElement('p');
-  const genderLine = genderLabel ? `账号性别：${genderLabel}。` : '';
-  desc.textContent = list.length
-    ? `你已进入对局，以下是你开局分配的主城。${genderLine}`
-    : `你已进入对局。${genderLine}`;
+  desc.textContent = '你已进入对局，以下是你开局分配的主城。';
 
   const rows = document.createElement('div');
   rows.className = 'city-assignment-list';
@@ -452,6 +448,25 @@ export function showMatchReconnectPrompt(info = {}, actions = {}) {
 }
 
 let gameToastTimer = null;
+
+/** 管理弹窗表头右侧的结果提示。成功为绿色，失败为红色。 */
+export function manageModalNote() {
+  const note = document.createElement('span');
+  note.className = 'manage-modal-note';
+  note.dataset.manageNote = '';
+  note.hidden = true;
+  return note;
+}
+
+export function setManageModalNote(root, text, ok = true) {
+  const note = root && root.querySelector('[data-manage-note]');
+  if (!note) return;
+  const value = String(text || '');
+  note.textContent = value;
+  note.hidden = !value;
+  note.classList.toggle('is-fail', !!value && ok === false);
+  note.classList.toggle('is-ok', !!value && ok !== false);
+}
 
 /** 游戏内轻提示。对局中新的从下面出现，旧的向上让，最多同时 3 条。 */
 export function showGameToast(text, tone = '', category = '') {

@@ -1027,7 +1027,7 @@ input[type="number"] { font-family: var(--mono); }
   .field { grid-template-columns: 76px 1fr auto; }
 }
 
-/* 氪金管理 */
+/* 元宝管理 */
 .order-badge {
   margin-left: 6px;
   padding: 0 5px;
@@ -1169,10 +1169,17 @@ input[type="number"] { font-family: var(--mono); }
   flex: none;
   align-self: stretch;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--border-dim);
+}
+
+.rule-card .order-actions .btn.small {
+  padding: 5px 8px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .rule-view-list { display: flex; flex-direction: column; gap: 18px; }

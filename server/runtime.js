@@ -140,6 +140,9 @@ export function createRoomState() {
     // 运输任务：id -> { id, uid, sourceCityId, targetCityId, loads, periodic, status, cycleMs, startedAt, finishAt }
     transportTasks: new Map(),
     nextTransportTaskId: 1,
+    // 已达成、尚未交付的玩家交易。服务器扣下双方提供物后保管，到点再交给对方
+    tradeTasks: new Map(),
+    nextTradeTaskId: 1,
     // 迁都：uid -> { cityId, cityName, startedAt, finishAt }。进行中时不能再发起
     capitalMoves: new Map(),
     // 本局玩家已完成的建筑（uid -> [{id, name, completedAt}]）：每日产出只按这里算

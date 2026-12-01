@@ -268,7 +268,8 @@ function sendTransportTasks(uid) {
   const tasks = [...state.transportTasks.values()]
     .filter((task) => task && task.uid === uid && !(task.status === 'done' && task.periodic !== true))
     .map(transportTaskPublic);
-  send(player.ws, { t: 'transport-tasks', tasks });
+  const trades = typeof api.tradeTasksFor === 'function' ? api.tradeTasksFor(uid) : [];
+  send(player.ws, { t: 'transport-tasks', tasks: [...tasks, ...trades] });
 }
 
 function broadcastTransportTasks() {

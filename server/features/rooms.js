@@ -54,7 +54,9 @@ import {
   adminFromSession,
   revokeAdminSession,
   areFriends,
+  equippedAvatarFrame,
 } from '../db/index.js';
+import { isAvatarFrame } from '../../client/js/avatarFrames.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
@@ -92,6 +94,8 @@ import {
   normalizeBuilding as normalizeBuildingParams,
   normalizeConfig,
   normalizeSchemeConfig,
+  publicityCooldownMsOf,
+  schemeCooldownMsOf,
   normalizeShop,
   DEFENSE_LEVEL_CAP,
   rebelPriceLevelCost,
@@ -580,11 +584,15 @@ function ruleFixedBrief(fixed, mapName = '') {
     victoryHonor: fixed ? fixed.victoryHonor : 0,
     buildingLimit: fixed ? fixed.buildingLimit : 0,
     cooldowns: {
-      intel: Number(fixed && fixed.scheme && fixed.scheme.intel && fixed.scheme.intel.cooldownDays) || 0,
-      steal: Number(fixed && fixed.scheme && fixed.scheme.steal && fixed.scheme.steal.cooldownDays) || 0,
-      incite: Number(fixed && fixed.scheme && fixed.scheme.incite && fixed.scheme.incite.cooldownDays) || 0,
-      fire: Number(fixed && fixed.scheme && fixed.scheme.fire && fixed.scheme.fire.cooldownDays) || 0,
-      publicity: Number(fixed && fixed.scheme && fixed.scheme.publicity && fixed.scheme.publicity.cooldownDays) || 0,
+      intel: schemeCooldownMsOf(fixed && fixed.scheme && fixed.scheme.intel, { cooldownMs: 0 }, fixed && fixed.daySeconds, 0),
+      steal: schemeCooldownMsOf(fixed && fixed.scheme && fixed.scheme.steal, { cooldownMs: 0 }, fixed && fixed.daySeconds, 0),
+      incite: schemeCooldownMsOf(fixed && fixed.scheme && fixed.scheme.incite, { cooldownMs: 0 }, fixed && fixed.daySeconds, 0),
+      fire: schemeCooldownMsOf(fixed && fixed.scheme && fixed.scheme.fire, { cooldownMs: 0 }, fixed && fixed.daySeconds, 0),
+      publicityMs: publicityCooldownMsOf(
+        fixed && fixed.scheme && fixed.scheme.publicity,
+        null,
+        fixed && fixed.daySeconds,
+      ),
     },
     mapName: mapName || '',
   };
@@ -1200,6 +1208,10 @@ function playerRow(p) {
     ready: p.ready,
     color: p.color || '',
     avatar: p.avatar || '',
+    avatarFrame: (() => {
+      const code = equippedAvatarFrame(p.uid);
+      return isAvatarFrame(code) ? code : '';
+    })(),
     lordId: Number(p.lordId) || 0,
     lordPortrait: typeof api.lordPortraitUrlOf === 'function' ? api.lordPortraitUrlOf(p.lordId) : '',
     lordName: lord && lord.name ? lord.name : '',
@@ -2209,6 +2221,8 @@ function buildRoundSnapshot() {
     transportCooldowns: [...state.transportCooldowns.entries()],
     transportTasks: [...state.transportTasks.values()],
     nextTransportTaskId: state.nextTransportTaskId,
+    tradeTasks: [...state.tradeTasks.values()],
+    nextTradeTaskId: state.nextTradeTaskId,
     capitalMoves: [...state.capitalMoves.entries()],
     occupationShields: [...state.occupationShields.entries()],
     vassalRequestCooldowns: [...state.vassalRequestCooldowns.entries()],
@@ -2382,6 +2396,16 @@ function restoreRoundSnapshotFromDisk() {
       Number(snap.nextTransportTaskId) || 1,
       ...[...state.transportTasks.keys()].map((id) => Number(String(id).replace(/\D/g, '')) || 0),
     );
+    state.tradeTasks = new Map(
+      (Array.isArray(snap.tradeTasks) ? snap.tradeTasks : [])
+        .filter((task) => task && task.id)
+        .map((task) => [task.id, task]),
+    );
+    state.nextTradeTaskId = Math.max(
+      1,
+      Number(snap.nextTradeTaskId) || 1,
+      ...[...state.tradeTasks.keys()].map((id) => Number(String(id).replace(/\D/g, '')) || 0),
+    );
     state.capitalMoves = new Map(
       (Array.isArray(snap.capitalMoves) ? snap.capitalMoves : []).filter((row) => row && row[1] && row[1].cityId),
     );
@@ -2553,6 +2577,12 @@ function cancelCountdown(reason) {
   broadcast({ t: 'sys', text: reason || '倒计时已取消' });
 }
 
+function releasePlayerRoomLords() {
+  const room = currentRoom();
+  if (!room || room.playerCreated !== true) return;
+  for (const p of allPlayers()) p.lordId = 0;
+}
+
 function backToLobby() {
   stopLoadGate();
   stopCountdownTimer();
@@ -2570,6 +2600,7 @@ function backToLobby() {
   state.roundResult = null;
   state.hegemonySoloPromptUid = '';
   clearRoundSnapshot(currentRoomId());
+  releasePlayerRoomLords();
   for (const p of seatedPlayers()) {
     p.ready = false;
     p.color = '';
@@ -2605,6 +2636,7 @@ function resetRoomToIdle(message = '本局已结束，房间恢复空闲', optio
   state.cityDefense.clear();
   state.neutralCities.clear();
   clearRoundSnapshot(currentRoomId());
+  releasePlayerRoomLords();
   for (const p of allPlayers()) {
     p.ready = false;
     p.inGame = false;

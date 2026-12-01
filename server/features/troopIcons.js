@@ -123,7 +123,7 @@ export function handleHttp(req, res, url) {
         }
         const balance = typeof api.premiumOfUser === 'function' ? api.premiumOfUser(user) : (Number(user.premium) || 0);
         if (balance < offer.price) {
-          sendJson(res, 400, { ok: false, error: `氪金不足：需要 ${offer.price}，当前 ${balance}` });
+          sendJson(res, 400, { ok: false, error: `元宝不足：需要 ${offer.price}，当前 ${balance}` });
           return;
         }
         user.premium = balance - offer.price;

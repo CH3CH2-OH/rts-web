@@ -264,7 +264,7 @@ function adminState(roomId = '') {
       analytics: room ? adminAnalytics() : null,
       // 地图格子编码：城下标用双位十六进制（00-ff），空地 ".."
       tileChars: { encoding: 'hex2', empty: api.EMPTY_CODE, maxCities: api.MAX_CITIES },
-      // 氪金订单：概览 + 最近 50 条（后台「氪金管理」每页 10 条翻页用）
+      // 元宝订单：概览 + 最近 50 条（后台「元宝管理」每页 10 条翻页用）
       orders: {
         stats: rechargeOrderStats(),
         list: loadRechargeOrders(50),
@@ -348,6 +348,22 @@ function noteAdminLoginFail(ip) {
   }
   adminLoginFails.set(ip, row);
   return row;
+}
+
+function applyCatalogLordNames(rates) {
+  const byPortrait = new Map();
+  for (const lord of api.lordCatalog || []) {
+    if (lord && lord.portrait && lord.name && !byPortrait.has(lord.portrait)) byPortrait.set(lord.portrait, lord.name);
+  }
+  const starPools = rates.starPools || {};
+  for (const key of ['star5', 'star4', 'star3']) {
+    for (const prize of starPools[key] || []) {
+      if (!prize || (prize.type !== 'general' && prize.type !== 'token')) continue;
+      const name = byPortrait.get(prize.targetId);
+      if (name) prize.targetName = name;
+    }
+  }
+  return rates;
 }
 
 function starterGeneralPayload() {
@@ -692,6 +708,40 @@ async function handleAdminApi(req, res, url) {
       ruleSets.push(ruleSet);
       api.saveRuleSetsConfig();
       console.log(`[后台] 已保存游戏规则「${ruleSet.name}」（${ruleSet.id}）`);
+      return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
+    }
+
+    const ruleSetCopy = p.match(/^\/rule-sets\/([^/]+)\/copy$/);
+    if (ruleSetCopy && method === 'POST') {
+      const source = ruleSets.find((item) => item.id === decodeURIComponent(ruleSetCopy[1]));
+      if (!source) return sendJson(res, 404, { error: '规则配置不存在' });
+      const taken = new Set(ruleSets.map((item) => item.name));
+      const base = String(source.name || '').trim() || '规则';
+      const suffixes = ['副本'];
+      for (let n = 2; n <= 99; n += 1) suffixes.push(`副本${n}`);
+      let name = '';
+      for (const suffix of suffixes) {
+        if (suffix.length >= 12) continue;
+        const candidate = `${base.slice(0, 12 - suffix.length)}${suffix}`;
+        if (!taken.has(candidate)) {
+          name = candidate;
+          break;
+        }
+      }
+      if (!name) return sendJson(res, 409, { error: '已有规则太多，无法再生成不重复的名称' });
+      const ruleSet = {
+        id: `rule-set-${gate.nextRuleSetSeq++}`,
+        name,
+        createdAt: Date.now(),
+        fixed: source.fixed ? api.cloneConfig(source.fixed) : null,
+        mapId: source.mapId || '',
+        cityLevels: api.cloneConfig(source.cityLevels || []),
+        buildings: api.cloneConfig(source.buildings || []),
+        match: source.match ? api.cloneConfig(source.match) : null,
+      };
+      ruleSets.push(ruleSet);
+      api.saveRuleSetsConfig();
+      console.log(`[后台] 已复制游戏规则「${source.name}」为「${ruleSet.name}」（${ruleSet.id}）`);
       return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
     }
 
@@ -1335,7 +1385,7 @@ async function handleAdminApi(req, res, url) {
       const body = await readJsonBody(req, 64 * 1024);
       const parsed = normalizeDrawRates(body.rates ?? body);
       if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
-      api.drawRates = parsed.rates;
+      api.drawRates = applyCatalogLordNames(parsed.rates);
       dbSaveDrawRates(api.drawRates);
       console.log('[后台] 抽卡概率已保存');
       return sendJson(res, 200, { rates: api.drawRates });

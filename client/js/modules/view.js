@@ -9,6 +9,7 @@ import { drawTerrainSprite, loadTerrainImages, terrainCodeAt, terrainImage, terr
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { defenseBarBlocks } from '../defenseBar.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
+import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget } from './march.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
@@ -37,6 +38,7 @@ import {
 loadTerrainImages().catch(() => {});
 loadDecorImages().catch(() => {});
 loadTroopMarkerImages().then(() => { sceneDirty = true; }).catch(() => {});
+loadAvatarFrameImages().then(() => { sceneDirty = true; }).catch(() => {});
 
 let g = null;
 let dpr = 1;
@@ -52,7 +54,7 @@ const cityPulse = { index: -1, active: false, pending: false, startedAt: 0 };
 /** 部队面板点击某支部队后，对应的地图标记与路线闪烁 3 次 */
 const MARCH_HIGHLIGHT_MS = 1600;
 const marchHighlight = { id: '', startedAt: 0 };
-const cityHighlight = { id: '', startedAt: 0 };
+const cityHighlight = { id: '', startedAt: 0, duration: MARCH_HIGHLIGHT_MS };
 const giftFlash = { active: false, ids: new Set(), selectedId: '' };
 
 export function setGiftCityFlash(ids, selectedId = '') {
@@ -70,10 +72,33 @@ export function highlightMarch(id) {
   sceneDirty = true;
 }
 
-export function highlightCity(id) {
+export function highlightCity(id, durationMs) {
   cityHighlight.id = String(id || '');
   cityHighlight.startedAt = performance.now();
+  const duration = Math.round(Number(durationMs));
+  cityHighlight.duration = Number.isFinite(duration) && duration > 0 ? duration : MARCH_HIGHLIGHT_MS;
   sceneDirty = true;
+}
+
+/** 保持当前缩放，把镜头移到这座城，方便看见随后的高亮。 */
+export function panToCity(city) {
+  const canvas = refs.canvas;
+  const gameMap = getGameMap();
+  if (!canvas || !gameMap) return;
+  const found = resolveFocusCity(city, gameMap);
+  if (!found) return;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (w < 2 || h < 2) return;
+  const layout = mapLayout(w, h, gameMap);
+  const scale = camera.scale || 1;
+  const cx = layout.ox + layout.hex.centerX(found.x, found.y);
+  const cy = layout.oy + layout.hex.centerY(found.y);
+  const raw = clampCamera(w / 2 - cx * scale, h / 2 - cy * scale, scale, w, h, layout);
+  camera.targetScale = scale;
+  camera.targetPanX = raw.panX;
+  camera.targetPanY = raw.panY;
+  startCameraTicker();
 }
 
 window.addEventListener('rts:highlight-source', (event) => {
@@ -179,16 +204,6 @@ const traveledScratch = [];
 /** 行军采样共用的坐标和结果，画完当前部队再采下一点。 */
 const marchPoint = { x: 0, y: 0 };
 const marchSample = { point: marchPoint, traveled: null, index: 0, dist: 0 };
-const dashSupport = [4, 5];
-const dashMarch = [7, 5];
-
-function marchDash(support) {
-  const dash = support ? dashSupport : dashMarch;
-  const scale = camera.scale || 1;
-  dash[0] = (support ? 4 : 7) / scale;
-  dash[1] = 5 / scale;
-  return dash;
-}
 /** 窗口和地图尺寸没变时复用同一份布局，避免每帧新建六边形度量。 */
 let layoutCache = null;
 
@@ -1082,6 +1097,7 @@ function battleInvolvesMyFaction(battle) {
   push(battle && battle.defender);
   for (const row of (battle && battle.attackerPlayers) || []) push(row);
   for (const row of (battle && battle.defenderPlayers) || []) push(row);
+  for (const row of (battle && battle.parties) || []) push(row);
   return ids.some((id) => ownerInMyFaction({ id }));
 }
 
@@ -1103,6 +1119,10 @@ function battleSideRows(battle, side) {
   return [{ id: who.id, name: who.name, troops }];
 }
 
+function battlePartyRows(battle) {
+  return ((battle && battle.parties) || []).filter((row) => row && (Number(row.troops) || 0) > 0);
+}
+
 function battleCountColor(row) {
   const person = playerById(row && row.id);
   const main = mainCityOf(person);
@@ -1116,7 +1136,7 @@ function drawBattleRoleBadge(cx, cy, size, text) {
   g.save();
   g.beginPath();
   g.arc(x, y, badge / 2, 0, Math.PI * 2);
-  g.fillStyle = text === '守' ? '#1d6b62' : '#9a3412';
+  g.fillStyle = text === '守' ? '#1d6b62' : text === '战' ? '#5b3d8a' : '#9a3412';
   g.fill();
   g.lineWidth = 1 / camera.scale;
   g.strokeStyle = 'rgba(255, 248, 230, 0.85)';
@@ -1294,7 +1314,7 @@ function drawBattleSwords(cx, cy, radius, now) {
   g.restore();
 }
 
-/** 己方势力参与的交战用攻守头像。城池交战指向城主标记，空地交战指向这一格。非己方只画交叉剑。 */
+/** 己方势力参与的交战用头像。第三方加入后也算参与，不再画非己方交叉剑。城池交战指向城主标记，空地交战指向这一格。 */
 function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   if (!battle) return false;
   const field = battle.field === true;
@@ -1311,8 +1331,9 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   }
   const attackers = battleSideRows(battle, 'attacker');
   const defenders = battleSideRows(battle, 'defender');
+  const parties = battlePartyRows(battle);
   pruneBattleLossFlash();
-  const count = attackers.length + defenders.length;
+  const count = attackers.length + defenders.length + parties.length;
   if (!count) return true;
   const base = avatarLayoutSize();
   const size = count > 2 ? base * 0.7 : count > 1 ? base * 0.78 : base;
@@ -1328,6 +1349,10 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   let x = cx - total / 2 + size / 2;
   for (const row of attackers) {
     drawBattlePlayerAvatar(row, x, 0, size, '攻', tailTipY, battleTroopFlashing(battle, row, 'attacker'));
+    x += size + gap;
+  }
+  for (const row of parties) {
+    drawBattlePlayerAvatar(row, x, 0, size, '战', tailTipY, battleTroopFlashing(battle, row, 'party'));
     x += size + gap;
   }
   for (const row of defenders) {
@@ -1407,28 +1432,96 @@ function strokePolyline(points, color, width, dash) {
   g.restore();
 }
 
-/** 只画相邻城池格之间的路线，空地和跨空地的连线不画。 */
-function strokeCityRoute(path, points, color, width, dash) {
+function routeCellExists(map, cell) {
+  if (!map || !cell || !Number.isInteger(cell.x) || !Number.isInteger(cell.y)) return false;
+  if (cell.x < 0 || cell.y < 0 || cell.x >= map.width || cell.y >= map.height) return false;
+  const row = map.grid && map.grid[cell.y];
+  if (typeof row !== 'string' || cell.x * 2 + 2 > row.length) return false;
+  const code = tileCodeAt(row, cell.x);
+  return code === EMPTY_CODE || code === '.' || tileIndexOfCode(code) >= 0;
+}
+
+/** 按相邻格子拆路线。不存在的格子断开，空地和城池格都保留。 */
+function eachRouteRun(path, points, draw) {
   if (!path || !points || points.length < 2) return;
   const map = getGameMap();
   let run = [];
   const flush = () => {
-    if (run.length > 1) strokePolyline(run, color, width, dash);
+    if (run.length > 1) draw(run);
     run = [];
   };
   for (let i = 0; i < points.length; i += 1) {
     const cell = path[i];
     const prev = i > 0 ? path[i - 1] : null;
-    const onCity = !!(cell && cellCityIndex(map, cell.x, cell.y) >= 0);
+    const exists = routeCellExists(map, cell);
     const linked = !prev || axialDistance(prev, cell) <= 1;
-    if (!onCity || !linked) {
+    if (!exists || !linked) {
       flush();
-      if (onCity) run.push(points[i]);
+      if (exists) run.push(points[i]);
       continue;
     }
     run.push(points[i]);
   }
   flush();
+}
+
+/** 按相邻格子画路线。不存在的格子断开，空地和城池格都画。 */
+function strokeCityRoute(path, points, color, width, dash) {
+  eachRouteRun(path, points, (run) => strokePolyline(run, color, width, dash));
+}
+
+/** 行军路线画成一串三角箭头，尖头顺着点列指向前进方向。 */
+function strokeArrowRoute(path, points, color, alpha = 1) {
+  eachRouteRun(path, points, (run) => drawArrowRun(run, color, alpha));
+}
+
+function drawArrowRun(points, color, alpha) {
+  const scale = camera.scale || 1;
+  const spacing = 18 / scale;
+  const len = 13 / scale;
+  const halfW = 5.2 / scale;
+  g.save();
+  g.globalAlpha *= alpha;
+  g.setLineDash([]);
+  g.beginPath();
+  let count = 0;
+  let cursor = spacing * 0.55;
+  for (let i = 1; i < points.length; i += 1) {
+    const ax = points[i - 1].x;
+    const ay = points[i - 1].y;
+    const dx = points[i].x - ax;
+    const dy = points[i].y - ay;
+    const seg = Math.hypot(dx, dy);
+    if (seg < 0.001) continue;
+    const ux = dx / seg;
+    const uy = dy / seg;
+    const px = -uy;
+    const py = ux;
+    while (cursor <= seg) {
+      const x = ax + ux * cursor;
+      const y = ay + uy * cursor;
+      const tipX = x + ux * len * 0.62;
+      const tipY = y + uy * len * 0.62;
+      const bx = x - ux * len * 0.38;
+      const by = y - uy * len * 0.38;
+      g.moveTo(tipX, tipY);
+      g.lineTo(bx + px * halfW, by + py * halfW);
+      g.lineTo(bx - px * halfW, by - py * halfW);
+      g.closePath();
+      count += 1;
+      cursor += spacing;
+    }
+    cursor -= seg;
+  }
+  if (count) {
+    g.fillStyle = color;
+    g.fill();
+    g.lineJoin = 'round';
+    g.lineWidth = 1.6 / scale;
+    g.strokeStyle = 'rgba(4, 10, 11, 0.92)';
+    g.stroke();
+  }
+  g.restore();
 }
 
 /** 该玩家正在使用的部队图标。空字符串表示画默认圆点。 */
@@ -1488,7 +1581,7 @@ function drawTroopMarker(item, layout, dotRadius) {
 /**
  * 所有对局玩家都能看到：行军路线、移动中的部队、交战城池。
  * routesOnly 只画不随时间移动的路线。
- * skipRoutes 跳过计划路线，只画已走进度、部队标记和交战。
+ * skipRoutes 跳过计划路线，只画部队标记和交战。
  */
 function drawMarchLayer(layout, gameMap, now, mode = {}) {
   const routesOnly = mode.routesOnly === true;
@@ -1517,7 +1610,6 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
     if (!points.length) continue;
 
     const color = marchCityColor(march);
-    const dash = marchDash(march.role === 'support');
     const highlightAge = now - marchHighlight.startedAt;
     const highlighted =
       march.id === marchHighlight.id && highlightAge >= 0 && highlightAge < MARCH_HIGHLIGHT_MS;
@@ -1527,26 +1619,19 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
       : 0;
 
     // 完整历史路线：中途交战 / 变更目标后续行时，已经走过的旧路线仍保留。
-    // 部队已停下（驻军）时不再画历史路线，否则地图上会留下一条看起来还在走的残留虚线。
+    // 部队已停下（驻军）时不再画历史路线，否则地图上会留下一串看起来还在走的箭头。
     const trailPath = moving && Array.isArray(march.trail) ? march.trail : [];
     const trailGeom = trailPath.length ? marchPathGeom(trailPath, layout) : null;
     const trail = trailGeom ? trailGeom.points : [];
     if (!routesOnly && clip && !geomHitsClip(movingGeom, clip) && !geomHitsClip(trailGeom, clip)) continue;
-    if (!skipRoutes && trail.length > 1) {
-      strokeCityRoute(trailPath, trail, 'rgba(4, 10, 11, 0.78)', baseWidth + 1.8, dash);
-      strokeCityRoute(trailPath, trail, `${color}88`, baseWidth * 0.9, dash);
-    }
+    if (!skipRoutes && trail.length > 1) strokeArrowRoute(trailPath, trail, color, 0.55);
     if (!routesOnly && blink > 0.05 && trail.length > 1) {
-      strokeCityRoute(trailPath, trail, `rgba(255, 214, 90, ${0.55 * blink})`, baseWidth + 2.8, dash);
+      strokeCityRoute(trailPath, trail, `rgba(255, 214, 90, ${0.55 * blink})`, baseWidth + 2.8, null);
     }
 
-    if (!skipRoutes && points.length > 1) {
-      // 先压一层深色描边，保证路线在任何城池底色上都清楚可见
-      strokeCityRoute(path, points, 'rgba(4, 10, 11, 0.9)', baseWidth + 2.6, dash);
-      strokeCityRoute(path, points, `${color}cc`, baseWidth, dash);
-    }
+    if (!skipRoutes && points.length > 1) strokeArrowRoute(path, points, color, 1);
     if (!routesOnly && blink > 0.05 && points.length > 1) {
-      strokeCityRoute(path, points, `rgba(255, 226, 120, ${0.85 * blink})`, baseWidth + 5.5, dash);
+      strokeCityRoute(path, points, `rgba(255, 226, 120, ${0.85 * blink})`, baseWidth + 5.5, null);
     }
 
     if (!skipRoutes && !parked && points.length > 1) {
@@ -1567,12 +1652,6 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
       mode.skipTraveled ? undefined : traveledScratch,
     );
     const marker = placeMarchMarker(layout, getGameMap(), march, movingGeom, along, parked);
-    const walked = along ? Math.min(path.length, (along.index || 0) + 1) : 0;
-    if (!mode.skipTraveled && walked > 1) {
-      strokeCityRoute(path.slice(0, walked), points.slice(0, walked), 'rgba(4, 10, 11, 0.9)', baseWidth + 2.6, dash);
-      strokeCityRoute(path.slice(0, walked), points.slice(0, walked), color, baseWidth, dash);
-    }
-
     if (marker && !(parked && march.battleId && battles.some((battle) => battle && battle.id === march.battleId))) {
       pendingMarkers.push({
         march,
@@ -1586,7 +1665,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
     }
   }
 
-  // 路线先画完，部队标记盖在上面，虚线不会从图标中间穿过去。
+  // 路线先画完，部队标记盖在上面，箭头不会从图标中间穿过去。
   for (const item of pendingMarkers) {
     drawTroopMarker(item, layout, dotRadius);
   }
@@ -1681,13 +1760,63 @@ function roundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/** 截图里的样式：方形描边头像框 + 底部小尖角。frameColor 决定外框和尖角色。 */
+function drawCoverImage(img, x, y, w, h) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  const side = Math.min(iw, ih);
+  const sx = (iw - side) / 2;
+  const sy = (ih - side) / 2;
+  g.drawImage(img, sx, sy, side, side, x, y, w, h);
+}
+
+/** 方形头像。戴上头像框时，外框保持这个尺寸，头像画在框中间的透明窗里。 */
 function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e6e9df', showTail = true) {
   if (!person) return;
+  const frameArt = isAvatarFrame(person.avatarFrame) ? avatarFrameImage(person.avatarFrame) : null;
+  const portrait = avatarImage(avatarOf(person));
+  if (frameArt) {
+    const opening = avatarFrameOpening(person.avatarFrame);
+    const frameSize = size;
+    const x = cx - frameSize / 2;
+    const y = cy - frameSize / 2;
+    const bleed = frameSize * 0.02;
+    const ox = x + frameSize * opening.x - bleed;
+    const oy = y + frameSize * opening.y - bleed;
+    const ow = frameSize * opening.w + bleed * 2;
+    const oh = frameSize * opening.h + bleed * 2;
+    g.save();
+    g.beginPath();
+    g.rect(ox, oy, ow, oh);
+    g.clip();
+    if (portrait) drawCoverImage(portrait, ox, oy, ow, oh);
+    else {
+      g.fillStyle = '#1c302c';
+      g.fillRect(ox, oy, ow, oh);
+    }
+    g.restore();
+    g.save();
+    g.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    g.shadowBlur = 6 / camera.scale;
+    g.shadowOffsetY = 2 / camera.scale;
+    g.drawImage(frameArt, x, y, frameSize, frameSize);
+    g.restore();
+    if (!showTail) return;
+    const tailLength = size * 0.17;
+    const tipY = Number.isFinite(tailTipY) ? tailTipY : y + frameSize + tailLength;
+    const stroke = frameColor || '#e6e9df';
+    g.beginPath();
+    g.moveTo(cx - size * 0.12, oy + oh - 1);
+    g.lineTo(cx + size * 0.12, oy + oh - 1);
+    g.lineTo(cx, tipY);
+    g.closePath();
+    g.fillStyle = stroke;
+    g.fill();
+    return;
+  }
   const half = size / 2;
   const x = cx - half;
   const y = cy - half;
-  const img = avatarImage(avatarOf(person));
+  const img = portrait;
   const stroke = frameColor || '#e6e9df';
 
   g.save();
@@ -1701,14 +1830,9 @@ function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e
 
   g.save();
   if (img) {
-    const iw = img.naturalWidth || img.width;
-    const ih = img.naturalHeight || img.height;
-    const side = Math.min(iw, ih);
-    const sx = (iw - side) / 2;
-    const sy = (ih - side) / 2;
     roundedRectPath(g, x + 1, y + 1, size - 2, size - 2, size * 0.13);
     g.clip();
-    g.drawImage(img, sx, sy, side, side, x + 1, y + 1, size - 2, size - 2);
+    drawCoverImage(img, x + 1, y + 1, size - 2, size - 2);
   } else {
     roundedRectPath(g, x + 1, y + 1, size - 2, size - 2, size * 0.13);
     g.fillStyle = '#1c302c';
@@ -1822,7 +1946,10 @@ function chosenLordFace(player) {
 
 /** 核心点上画的脸：有主公就画主公，否则画玩家头像。 */
 function coreFaceOf(player) {
-  return chosenLordFace(player) || player;
+  const face = chosenLordFace(player);
+  if (!face) return player;
+  if (player && player.avatarFrame) face.avatarFrame = player.avatarFrame;
+  return face;
 }
 
 /** 名牌字号跟屏幕走，放大地图时不再被最小字号撑大。 */
@@ -2531,7 +2658,8 @@ function drawGiftCityFlash(gameMap, radius, ox, oy, hex, now) {
 function drawCityHighlight(gameMap, radius, ox, oy, hex, now) {
   if (!cityHighlight.id) return;
   const age = now - cityHighlight.startedAt;
-  if (age < 0 || age >= MARCH_HIGHLIGHT_MS) return;
+  const duration = cityHighlight.duration || MARCH_HIGHLIGHT_MS;
+  if (age < 0 || age >= duration) return;
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
   const city = cities.find((item) => item && String(item.id) === cityHighlight.id);
   const core = city && city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y)
@@ -2539,7 +2667,7 @@ function drawCityHighlight(gameMap, radius, ox, oy, hex, now) {
     : city;
   if (!core || !Number.isFinite(core.x) || !Number.isFinite(core.y)) return;
   if (core.x < 0 || core.y < 0 || core.x >= gameMap.width || core.y >= gameMap.height) return;
-  const blink = 0.5 - 0.5 * Math.cos((age / MARCH_HIGHLIGHT_MS) * Math.PI * 6);
+  const blink = 0.5 - 0.5 * Math.cos((age / duration) * Math.PI * 6);
   const fillAlpha = 0.16 + 0.5 * blink;
   const strokeAlpha = 0.35 + 0.65 * blink;
   const cx = ox + hex.centerX(core.x, core.y);
@@ -2710,7 +2838,7 @@ function sceneMoving(now) {
   if (cameraAnimating || drag) return true;
   if (cityPulse.active || cityPulse.pending) return true;
   if (marchHighlight.id && now - marchHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
-  if (cityHighlight.id && now - cityHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
+  if (cityHighlight.id && now - cityHighlight.startedAt < (cityHighlight.duration || MARCH_HIGHLIGHT_MS)) return true;
   if (giftFlash.active && giftFlash.selectedId) return true;
   if (attackFlashCells().length) return true;
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];

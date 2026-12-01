@@ -200,18 +200,6 @@ function assignPlayerTraits(uid) {
   return traits;
 }
 
-function accountOfUid(uid) {
-  const users = api.accounts && api.accounts.users;
-  if (!users) return null;
-  const id = Number(uid);
-  return Object.values(users).find((user) => user && Number(user.uid) === id) || null;
-}
-
-function accountGender(uid) {
-  const gender = accountOfUid(uid) && accountOfUid(uid).gender;
-  return gender === 'male' || gender === 'female' ? gender : '';
-}
-
 function applyAccountGender(uid, gender) {
   const id = Number(uid);
   const clean = gender === 'male' || gender === 'female' ? gender : '';
@@ -223,11 +211,8 @@ function applyAccountGender(uid, gender) {
 }
 
 function ensurePlayerGenders() {
-  let changed = false;
-  for (const uid of state.roundPlayers) {
-    if (applyAccountGender(uid, accountGender(uid))) changed = true;
-  }
-  return changed;
+  // 玩家账号不再使用性别，对局不再从账号同步。
+  return false;
 }
 
 function clearNpcRound() {

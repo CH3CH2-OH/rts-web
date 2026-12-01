@@ -17,6 +17,7 @@ test('account routes are claimed once', async () => {
   assert.deepEqual(keys.sort(), [
     'GET /api/account',
     'POST /api/account',
+    'POST /api/account/password',
     'POST /api/login',
     'POST /api/register',
   ]);

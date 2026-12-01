@@ -1,8 +1,9 @@
 /**
  * 「人物」面板：点击操作区头像和昵称打开。
- * 显示人物属性、主公技能、获取NPC、家族、俘虏，不显示城池。
+ * 显示人物属性、主公技能、获取NPC。人才和俘虏分两个标签页，不显示城池。
  */
 
+import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
 import { avatarOf } from './avatar.js';
 import { net } from '../net.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
@@ -11,9 +12,9 @@ import { mountMapModal, showGameToast } from './modals.js';
 import { hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
 
 const TRAITS = [
-  { key: 'politics', name: '政治能力', effect: '粮产出', configKey: 'traitPoliticsPercent' },
-  { key: 'commerce', name: '商业能力', effect: '钱产出', configKey: 'traitCommercePercent' },
-  { key: 'military', name: '军事能力', effect: '粮耗 / 招兵时间', configKey: 'traitMilitaryPercent' },
+  { key: 'politics', name: '政治', effect: '粮产出', configKey: 'traitPoliticsPercent' },
+  { key: 'commerce', name: '商业', effect: '钱产出', configKey: 'traitCommercePercent' },
+  { key: 'military', name: '军事', effect: '粮耗 / 招兵时间', configKey: 'traitMilitaryPercent' },
 ];
 
 const NPC_PAGE_SIZE = 4;
@@ -94,15 +95,44 @@ function traitItem(def, stat) {
   tip.className = 'mine-trait-effect';
   tip.setAttribute('role', 'tooltip');
   tip.textContent = bonusText(def, stat);
-  li.append(value, name, tip);
+  li.append(name, value, tip);
   return li;
 }
 
 let mineTraitSignature = '';
 
+function myRoundPlayer() {
+  return (roundRoster.players || []).find((item) => item && item.id === me.id) || null;
+}
+
 function myLord() {
-  const row = roundRoster.players.find((item) => item && item.id === me.id);
+  const row = myRoundPlayer();
   return row && row.lord && row.lord.name ? row.lord : null;
+}
+
+function paintLordFrame(code) {
+  const box = document.querySelector('#mineLord .mine-lord-portrait');
+  const frame = document.getElementById('mineLordFrame');
+  if (!box || !frame) return;
+  const item = isAvatarFrame(code) ? avatarFrameCatalog().find((row) => row.code === code) : null;
+  if (!item) {
+    box.classList.remove('has-frame');
+    box.style.removeProperty('--open-x');
+    box.style.removeProperty('--open-y');
+    box.style.removeProperty('--open-w');
+    box.style.removeProperty('--open-h');
+    frame.hidden = true;
+    frame.removeAttribute('src');
+    return;
+  }
+  const opening = avatarFrameOpening(code);
+  box.classList.add('has-frame');
+  box.style.setProperty('--open-x', `${opening.x * 100}%`);
+  box.style.setProperty('--open-y', `${opening.y * 100}%`);
+  box.style.setProperty('--open-w', `${opening.w * 100}%`);
+  box.style.setProperty('--open-h', `${opening.h * 100}%`);
+  frame.hidden = false;
+  frame.src = `/img/frames/${item.file}?v=2`;
 }
 
 function lordSkillKind(lord) {
@@ -135,49 +165,51 @@ function skillCoolingText(lord) {
   return '';
 }
 
-function skillDescription(lord) {
-  if (!lord || !lord.skillName) return lord ? '这位主公还没有技能' : '还没有主公';
-  const kind = lordSkillKind(lord);
-  const lines = [`${lord.skillName} · ${kind.label}`];
-  if (lord.skillEffect) lines.push(lord.skillEffect);
-  if (lord.skillCostText) lines.push(`消耗 ${lord.skillCostText}`);
-  if (lord.skillCondition) lines.push(lord.skillCondition);
-  if (lord.skillCooldownText && lord.skillCooldownText !== '无') lines.push(`冷却 ${lord.skillCooldownText}`);
-  if (kind.key === 'passive') lines.push('被动技能不能手动使用');
-  else if (kind.key === 'toggle') lines.push('使用后在两种收支之间切换');
-  if (lord.skillStatus) lines.push(lord.skillStatus);
-  return lines.join('\n');
+function genderMark(gender) {
+  const text = String(gender || '');
+  if (text.includes('女') || text === 'female') return '♀';
+  if (text.includes('男') || text === 'male') return '♂';
+  return '';
 }
 
 function syncSkillButton() {
-  const btn = refs.mineSkillBtn;
-  const tip = refs.mineSkillTip;
-  if (!btn) return;
+  const use = refs.mineSkillUseBtn;
+  const icon = document.getElementById('mineSkillIcon');
+  const title = document.getElementById('mineSkillName');
+  const cool = document.getElementById('mineSkillCool');
+  const cond = document.getElementById('mineSkillCond');
+  const desc = document.getElementById('mineSkillDesc');
   const lord = myLord();
   const kind = lord && lord.skillName ? lordSkillKind(lord) : null;
   const cooling = skillCoolingText(lord);
-  const passive = !kind || kind.key === 'passive';
-  btn.disabled = passive || !!cooling;
-  btn.replaceChildren();
-  if (lord && lord.skillIconUrl) {
-    const icon = document.createElement('img');
-    icon.className = 'mine-skill-icon';
-    icon.src = lord.skillIconUrl;
-    icon.alt = '';
-    btn.append(icon);
+  const passive = !!(kind && kind.key === 'passive');
+  if (use) {
+    use.textContent = passive ? '被动' : '使用';
+    use.disabled = !kind || passive || !!cooling;
   }
-  const label = document.createElement('span');
-  label.textContent = kind ? `技能 · ${kind.label}` : '技能';
-  btn.append(label);
-  if (cooling) {
-    const cool = document.createElement('span');
-    cool.className = 'mine-skill-cool';
-    cool.textContent = cooling;
-    btn.append(cool);
+  if (icon) {
+    if (lord && lord.skillIconUrl) {
+      icon.hidden = false;
+      icon.src = lord.skillIconUrl;
+    } else icon.hidden = true;
   }
-  if (tip) {
-    const detail = skillDescription(lord);
-    tip.textContent = cooling ? `${detail}\n${cooling}` : detail;
+  if (title) title.textContent = kind ? lord.skillName : (lord ? '这位主公还没有技能' : '还没有技能');
+  if (cool) {
+    const lines = [];
+    if (cooling) lines.push(cooling);
+    if (lord && lord.skillCooldownText && lord.skillCooldownText !== '无') lines.push(`冷却 ${lord.skillCooldownText}`);
+    const text = lines.join(' · ');
+    cool.hidden = !text;
+    cool.textContent = text;
+  }
+  if (cond) {
+    const text = lord && lord.skillCondition ? `触发条件 ${lord.skillCondition}` : '';
+    cond.hidden = !text;
+    cond.textContent = text;
+  }
+  if (desc) {
+    desc.textContent = lord && lord.skillEffect ? lord.skillEffect : '';
+    desc.hidden = !desc.textContent;
   }
   watchSkillCool();
 }
@@ -404,18 +436,30 @@ function renderLordCard() {
   if (!lord) {
     box.hidden = true;
     if (empty) empty.hidden = false;
+    const gender = document.getElementById('mineLordGender');
+    if (gender) gender.hidden = true;
     return;
   }
   box.hidden = false;
   if (empty) empty.hidden = true;
-  if (name) name.textContent = lord.name;
+  if (name) name.textContent = `主公：${lord.name}`;
+  const gender = document.getElementById('mineLordGender');
+  if (gender) {
+    const mark = genderMark(lord.gender);
+    gender.hidden = !mark;
+    gender.textContent = mark;
+    gender.classList.toggle('is-male', mark === '♂');
+    gender.classList.toggle('is-female', mark === '♀');
+  }
   if (portrait) {
-    if (lord.portraitUrl) {
+    const src = lord.avatarUrl || '';
+    if (src) {
       portrait.hidden = false;
-      portrait.src = lord.portraitUrl;
+      portrait.src = src;
       portrait.alt = lord.name;
     } else portrait.hidden = true;
   }
+  paintLordFrame(myRoundPlayer() && myRoundPlayer().avatarFrame);
 }
 
 export function renderMinePanel() {
@@ -1071,7 +1115,7 @@ const PAY_KINDS = [
   ['food', '粮'],
   ['troops', '兵'],
   ['honor', '荣誉'],
-  ['premium', '氪金'],
+  ['premium', '元宝'],
 ];
 
 function haveResource(key) {
@@ -1394,6 +1438,24 @@ function interactPanel(entry) {
   panel.append(head, status, place, times, actions);
   if (captured && ransomForId === entry.id) panel.append(ransomForm(entry));
   return panel;
+}
+
+function setMineRosterTab(tab) {
+  const family = tab !== 'captive';
+  const familyPane = document.getElementById('mineFamilySection');
+  const captivePane = document.getElementById('mineCaptiveSection');
+  const familyTab = document.getElementById('mineTabFamily');
+  const captiveTab = document.getElementById('mineTabCaptive');
+  if (familyPane) familyPane.hidden = !family;
+  if (captivePane) captivePane.hidden = family;
+  if (familyTab) {
+    familyTab.classList.toggle('is-active', family);
+    familyTab.setAttribute('aria-selected', String(family));
+  }
+  if (captiveTab) {
+    captiveTab.classList.toggle('is-active', !family);
+    captiveTab.setAttribute('aria-selected', String(!family));
+  }
 }
 
 function renderFamily() {
@@ -1748,7 +1810,13 @@ function syncDrawBoard() {
   }
 }
 
+function closeOverlaysForDraw() {
+  document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
+  document.dispatchEvent(new CustomEvent('rts-collapse-goal'));
+}
+
 function showDrawStage() {
+  closeOverlaysForDraw();
   recycleArrival = false;
   setPanelOpen(true);
   setDrawOpen(true);
@@ -1785,6 +1853,7 @@ function abandonUnclaimed() {
 }
 
 function requestDraw() {
+  closeOverlaysForDraw();
   const pending = Array.isArray(npcState.pending) ? npcState.pending : [];
   if (!drawOpen && pending.length) {
     showDrawStage();
@@ -2117,9 +2186,9 @@ export function initMinePanel() {
     refs.mineFamilyHelp.dataset.bound = '1';
     refs.mineFamilyHelp.append(npcHelp());
   }
-  if (refs.mineSkillBtn && refs.mineSkillBtn.dataset.bound !== '1') {
-    refs.mineSkillBtn.dataset.bound = '1';
-    refs.mineSkillBtn.addEventListener('click', openLordSkillModal);
+  if (refs.mineSkillUseBtn && refs.mineSkillUseBtn.dataset.bound !== '1') {
+    refs.mineSkillUseBtn.dataset.bound = '1';
+    refs.mineSkillUseBtn.addEventListener('click', openLordSkillModal);
   }
   net.on('lord-skill-result', (msg) => {
     const text = msg && msg.text ? String(msg.text) : '';
@@ -2147,6 +2216,11 @@ export function initMinePanel() {
   if (refs.npcDrawClose && refs.npcDrawClose.dataset.bound !== '1') {
     refs.npcDrawClose.dataset.bound = '1';
     refs.npcDrawClose.addEventListener('click', closeDrawStage);
+  }
+  for (const button of document.querySelectorAll('#mineRosterSection [data-mine-tab]')) {
+    if (button.dataset.bound === '1') continue;
+    button.dataset.bound = '1';
+    button.addEventListener('click', () => setMineRosterTab(button.dataset.mineTab));
   }
   if (refs.mineFamilyPrev && refs.mineFamilyPrev.dataset.bound !== '1') {
     refs.mineFamilyPrev.dataset.bound = '1';

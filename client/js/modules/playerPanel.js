@@ -9,7 +9,7 @@
  */
 
 import { net } from '../net.js';
-import { mountMapModal } from './modals.js';
+import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
 import { closeBuildModal, openBuildModal } from './buildPanel.js';
 import {
   hasEnteredGame,
@@ -635,7 +635,15 @@ function syncCityView(selected) {
 let manageModalCityId = '';
 let manageModalKind = '';
 let retainManageKind = false;
-const MANAGE_MODAL_IDS = ['abandonCityMask', 'transportTaskMask', 'cityDefenseMask', 'recruitModalMask', 'buildModalMask'];
+const MANAGE_MODAL_IDS = ['abandonCityMask', 'moveCapitalMask', 'transportTaskMask', 'cityDefenseMask', 'recruitModalMask', 'buildModalMask'];
+const MANAGE_TAB_IDS = {
+  transport: 'ppOpenTransportBtn',
+  recruit: 'ppOpenRecruitBtn',
+  build: 'ppOpenBuildBtn',
+  defense: 'ppOpenDefenseBtn',
+  capital: 'ppMoveCapitalBtn',
+  abandon: 'ppAbandonCityBtn',
+};
 
 /**
  * 管理页弹窗栈。运输、招兵、建造、城防、弃城都从这里打开。
@@ -647,6 +655,36 @@ function hideManageModal(mask) {
   mask.hidden = true;
   mask.style.display = 'none';
   mask.setAttribute('aria-hidden', 'true');
+}
+
+function restoreManagePane() {
+  const pane = document.getElementById('ppManagePane');
+  if (!pane || pane.querySelector('.pp-manage-embedded')) return;
+  if (pane.querySelector('#ppManageEmpty')) return;
+  const empty = document.createElement('p');
+  empty.id = 'ppManageEmpty';
+  empty.className = 'pp-empty';
+  empty.textContent = '选择左侧操作';
+  pane.replaceChildren(empty);
+}
+
+function syncManageTab() {
+  for (const [kind, id] of Object.entries(MANAGE_TAB_IDS)) {
+    const button = document.getElementById(id);
+    if (!button) continue;
+    const on = manageModalKind === kind;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+}
+
+function stripEmbeddedDismiss(mask) {
+  const actions = mask.querySelector('.modal-actions');
+  if (!actions) return;
+  for (const button of [...actions.querySelectorAll('button')]) {
+    const label = button.textContent.trim();
+    if (label === '关闭' || label === '取消') button.remove();
+  }
 }
 
 function revealManageModal(mask) {
@@ -673,36 +711,39 @@ function closeManageModals() {
   closeBuildModal();
   retainManageKind = keep;
   if (!keep) manageModalKind = '';
+  restoreManagePane();
+  syncManageTab();
 }
 
-/** 把管理页弹窗压入栈。已有弹窗留在栈里但不显示，画面上始终只有一个。 */
+/** 管理页内容放进左侧标签对应的区域，不再盖在地图上。 */
 export function presentManageModal(mask, kind) {
-  if (!mask || manageModalStack.includes(mask)) return;
+  const pane = document.getElementById('ppManagePane');
+  if (!mask || !pane) return;
+  if (manageModalStack.includes(mask)) return;
+  retainManageKind = true;
+  closeManageModals();
+  retainManageKind = false;
   if (kind) {
     mask.dataset.manageKind = kind;
     manageModalKind = kind;
   }
-  const current = manageModalStack[manageModalStack.length - 1];
-  if (current) hideManageModal(current);
+  mask.classList.add('pp-manage-embedded');
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) event.stopPropagation();
+  }, true);
+  pane.replaceChildren(mask);
+  manageModalStack.push(mask);
   const nativeRemove = mask.remove.bind(mask);
   mask.remove = () => {
     const index = manageModalStack.indexOf(mask);
-    if (index < 0) {
-      nativeRemove();
-      return;
-    }
-    const wasTop = index === manageModalStack.length - 1;
-    manageModalStack.splice(index, 1);
+    if (index >= 0) manageModalStack.splice(index, 1);
     nativeRemove();
-    if (wasTop) revealManageTop();
     if (!manageModalStack.length && !retainManageKind) manageModalKind = '';
-    else if (wasTop && !retainManageKind) {
-      const top = manageModalStack[manageModalStack.length - 1];
-      manageModalKind = (top && top.dataset.manageKind) || '';
-    }
+    restoreManagePane();
+    syncManageTab();
   };
-  manageModalStack.push(mask);
-  mountMapModal(mask);
+  stripEmbeddedDismiss(mask);
+  syncManageTab();
 }
 
 function retargetManageModal(kind) {
@@ -715,8 +756,19 @@ function retargetManageModal(kind) {
   else if (kind === 'recruit') openRecruitModal();
   else if (kind === 'transport') openTransportTaskModal();
   else if (kind === 'defense') openDefenseModal(city);
+  else if (kind === 'capital') openMoveCapitalPane();
   else if (kind === 'abandon') confirmAbandonCity();
   if (!manageModalStack.length) manageModalKind = '';
+}
+
+/** 进入管理页时还没选过子页，就打开建造。 */
+function ensureDefaultManagePane(selected) {
+  if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+  if (activeView !== 'detail') return;
+  if (!selected || selected.isVassal === true || me.deprived === true) return;
+  if (manageModalKind || manageModalStack.length) return;
+  if (!refs.ppCityDetail || refs.ppCityDetail.classList.contains('hidden')) return;
+  openBuildModal();
 }
 
 /** 点击 tab / 外部请求切视图 */
@@ -989,15 +1041,15 @@ function renderManageActions(selected) {
   if (refs.ppMoveCapitalBtn) {
     const onTarget = moving && selected && selected.id === me.capitalMove.cityId;
     refs.ppMoveCapitalBtn.disabled = locked || !selected || selected.isMain === true || moving || mainBattle;
+    refs.ppMoveCapitalBtn.textContent = '迁都';
     if (onTarget) {
       const remain = Math.max(0, Number(me.capitalMove.finishAt) - serverNowMs());
-      refs.ppMoveCapitalBtn.textContent = `迁都 ${Math.max(1, Math.ceil(remain / 1000))}秒`;
+      refs.ppMoveCapitalBtn.title = `迁都还剩 ${Math.max(1, Math.ceil(remain / 1000))} 秒`;
     } else {
-      refs.ppMoveCapitalBtn.textContent = '迁都';
+      refs.ppMoveCapitalBtn.title = mainBattle
+        ? `「${mainName}」正在交战，不能迁都`
+        : (moving ? '迁都尚未完成，完成前不能再次迁都' : '');
     }
-    refs.ppMoveCapitalBtn.title = mainBattle
-      ? `「${mainName}」正在交战，不能迁都`
-      : (moving ? '迁都尚未完成，完成前不能再次迁都' : '');
   }
 }
 
@@ -1011,11 +1063,14 @@ function confirmAbandonCity() {
   mask.className = 'modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('div');
-  card.className = 'modal-card';
+  card.className = 'modal-card manage-action-modal';
   const title = document.createElement('h2');
   title.textContent = '弃城';
+  const body = document.createElement('div');
+  body.className = 'manage-modal-body';
   const text = document.createElement('p');
   text.textContent = `确定放弃「${current.name || '这座城'}」？放弃后这座城变为无主城市，城里的钱、粮、兵和已建成建筑留在城中。`;
+  body.append(text);
   const actions = document.createElement('div');
   actions.className = 'modal-actions';
   const cancel = document.createElement('button');
@@ -1032,12 +1087,46 @@ function confirmAbandonCity() {
     mask.remove();
   });
   actions.append(cancel, ok);
-  card.append(title, text, actions);
+  card.append(title, body, actions);
   mask.append(card);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) mask.remove();
   });
   presentManageModal(mask, 'abandon');
+}
+
+function openMoveCapitalPane() {
+  const current = cityList().find((city) => city.id === selectedCityId) || null;
+  if (!current || current.isVassal === true || current.isMain === true || me.deprived === true) return;
+  if (me.capitalMove && me.capitalMove.cityId) return;
+  if (ownMainInBattle()) return;
+  document.getElementById('moveCapitalMask')?.remove();
+  const mask = document.createElement('div');
+  mask.id = 'moveCapitalMask';
+  mask.className = 'modal-mask';
+  const card = document.createElement('div');
+  card.className = 'modal-card manage-action-modal';
+  const title = document.createElement('h2');
+  title.textContent = '迁都';
+  const body = document.createElement('div');
+  body.className = 'manage-modal-body';
+  const text = document.createElement('p');
+  const mainName = (ownMainCity() && ownMainCity().name) || '主城';
+  text.textContent = `确定把主城从「${mainName}」迁到「${current.name || '这座城'}」？迁都完成前不能再次迁都。`;
+  body.append(text);
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = '确定';
+  ok.addEventListener('click', () => {
+    ok.disabled = true;
+    net.send({ t: 'move-capital', cityId: current.id });
+  });
+  actions.append(ok);
+  card.append(title, body, actions);
+  mask.append(card);
+  presentManageModal(mask, 'capital');
 }
 
 function fillTransportCitySelect(select, cities, selectedId) {
@@ -1085,7 +1174,7 @@ function openTransportTaskModal() {
   mask.className = 'modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('div');
-  card.className = 'modal-card transport-task-card';
+  card.className = 'modal-card transport-task-card manage-action-modal';
   const head = document.createElement('div');
   head.className = 'transport-task-head';
   const title = document.createElement('h2');
@@ -1098,9 +1187,9 @@ function openTransportTaskModal() {
   helpBtn.setAttribute('aria-label', '运输任务说明');
   helpBtn.textContent = '?';
   help.append(helpBtn, transportHelpTip(transportCooldownMs()));
-  head.append(title, help);
+  head.append(title, help, manageModalNote());
   const form = document.createElement('div');
-  form.className = 'transport-task-form';
+  form.className = 'transport-task-form manage-modal-body';
 
   const route = document.createElement('div');
   route.className = 'transport-task-route';
@@ -1186,25 +1275,26 @@ function openTransportTaskModal() {
       const amount = Math.floor(Number(amountEl.value));
       const label = TRANSPORT_KIND_LABELS[amountEl.dataset.kind] || '资源';
       if (!Number.isFinite(amount) || amount < 0) {
-        error.textContent = `${label}的数量不能小于 0。`;
+        setManageModalNote(mask, `${label}的数量不能小于 0。`, false);
         return;
       }
       if (amount > 999999) {
-        error.textContent = `${label}的数量不能超过 999999。`;
+        setManageModalNote(mask, `${label}的数量不能超过 999999。`, false);
         return;
       }
       if (amount === 0) continue;
       loads.push({ kind: amountEl.dataset.kind, amount });
     }
     if (!loads.length) {
-      error.textContent = '请至少填写一种大于 0 的资源。';
+      setManageModalNote(mask, '请至少填写一种大于 0 的资源。', false);
       return;
     }
     if (!targetSelect.value) {
-      error.textContent = targets.length ? '请选择目的地。' : '没有可运到的目的地。';
+      setManageModalNote(mask, targets.length ? '请选择目的地。' : '没有可运到的目的地。', false);
       return;
     }
     error.textContent = '';
+    setManageModalNote(mask, '', true);
     ok.disabled = true;
     net.send({
       t: 'transport-task-create',
@@ -1233,25 +1323,31 @@ function openRecruitModal() {
     setTaskPanelOpen(true);
     return;
   }
+  setTaskPanelOpen(false);
   const product = recruitRule();
   closeRecruitModal();
   const mask = document.createElement('div');
   mask.className = 'modal-mask';
   mask.id = 'recruitModalMask';
   const card = document.createElement('form');
-  card.className = 'modal-card transport-task-form';
+  card.className = 'modal-card transport-task-form manage-action-modal';
   card.addEventListener('submit', (event) => event.preventDefault());
+  const head = document.createElement('div');
+  head.className = 'manage-modal-head';
   const title = document.createElement('h3');
   title.textContent = `在「${current.name || '城池'}」招兵`;
+  head.append(title, manageModalNote());
+  const body = document.createElement('div');
+  body.className = 'manage-modal-body recruit-body';
   const modeBox = document.createElement('div');
-  modeBox.className = 'transport-task-kinds';
+  modeBox.className = 'recruit-modes';
   const continuousLabel = document.createElement('label');
   continuousLabel.className = 'recruit-mode';
   const continuous = document.createElement('input');
   continuous.type = 'radio';
   continuous.name = 'recruitMode';
   continuous.value = 'continuous';
-  continuous.checked = !periodic;
+  continuous.checked = true;
   continuousLabel.append(continuous, document.createTextNode('持续招兵'));
   const onceLabel = document.createElement('label');
   onceLabel.className = 'recruit-mode';
@@ -1259,33 +1355,26 @@ function openRecruitModal() {
   once.type = 'radio';
   once.name = 'recruitMode';
   once.value = 'once';
-  once.checked = periodic;
   onceLabel.append(once, document.createTextNode('单次招兵'));
-  if (periodic) modeBox.append(onceLabel);
-  else modeBox.append(continuousLabel, onceLabel);
+  modeBox.append(continuousLabel, onceLabel);
   const amountLabel = document.createElement('label');
+  amountLabel.className = 'recruit-amount';
   amountLabel.append(document.createTextNode('招兵数量'));
   const amount = document.createElement('input');
   amount.type = 'number';
   amount.min = '1';
   amount.step = '1';
   amount.value = '1';
-  amount.disabled = !periodic;
   amountLabel.append(amount);
-  const syncMode = () => {
-    amount.disabled = continuous.checked;
-  };
-  continuous.addEventListener('change', syncMode);
-  once.addEventListener('change', syncMode);
   const rate = document.createElement('p');
-  rate.className = 'pp-task-note';
+  rate.className = 'pp-task-note recruit-rate';
   if (!product || product.enabled === false) {
     rate.textContent = '本局招兵暂未开放。';
   } else {
     const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '货币';
     const perTroop = Math.round((product.price / product.amount) * 1000) / 1000;
     rate.textContent = periodic
-      ? `这座城正在持续招兵。可以取消持续招兵，或改为单次招兵。单次招兵每次招 1 兵，招满设定数量后停止。1 兵 / ${perTroop} ${payLabel}。`
+      ? `这座城正在持续招兵。确定即取消持续招兵。改为单次招兵时再填写数量，招满后停止。1 兵 / ${perTroop} ${payLabel}。`
       : `持续招兵不设数量，完成 1 兵后继续下一个。单次招兵每次招 1 兵，招满设定数量后停止。1 兵 / ${perTroop} ${payLabel}。费用不够时暂停。`;
   }
   const error = document.createElement('p');
@@ -1294,30 +1383,42 @@ function openRecruitModal() {
   actions.className = 'modal-actions';
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.textContent = periodic ? '取消持续招兵' : '关闭';
-  cancel.addEventListener('click', () => {
-    if (!periodic) {
-      closeRecruitModal();
-      return;
-    }
-    cancel.disabled = true;
-    net.send({ t: 'cancel-recruit', cityId: current.id });
-    closeRecruitModal();
-  });
+  cancel.textContent = '关闭';
+  cancel.addEventListener('click', () => closeRecruitModal());
   const ok = document.createElement('button');
   ok.type = 'button';
   ok.dataset.recruitOk = '1';
-  ok.textContent = periodic ? '单次招兵' : '确定';
+  ok.dataset.recruitCancel = periodic ? '1' : '0';
   ok.disabled = !product || product.enabled === false;
+  const syncMode = () => {
+    const oneShot = once.checked;
+    amountLabel.hidden = !oneShot;
+    ok.textContent = ok.dataset.recruitCancel === '1' && !oneShot ? '取消持续招兵' : '确定';
+  };
+  continuous.addEventListener('change', syncMode);
+  once.addEventListener('change', syncMode);
+  syncMode();
   ok.addEventListener('click', () => {
+    if (ok.dataset.recruitCancel === '1' && continuous.checked) {
+      error.textContent = '';
+      setManageModalNote(mask, '', true);
+      ok.disabled = true;
+      net.send({ t: 'cancel-recruit', cityId: current.id });
+      return;
+    }
     const oneShot = once.checked;
     const qty = Math.floor(Number(amount.value));
     if (oneShot && (!Number.isFinite(qty) || qty < 1)) {
-      error.textContent = '招兵数量至少为 1。';
+      setManageModalNote(mask, '招兵数量至少为 1。', false);
       return;
     }
     error.textContent = '';
+    setManageModalNote(mask, '', true);
     ok.disabled = true;
+    if (!oneShot) {
+      ok.dataset.recruitCancel = '1';
+      syncMode();
+    }
     net.send({
       t: 'recruit-troops',
       cityId: current.id,
@@ -1326,7 +1427,8 @@ function openRecruitModal() {
     });
   });
   actions.append(cancel, ok);
-  card.append(title, modeBox, amountLabel, rate, error, actions);
+  body.append(modeBox, amountLabel, rate, error);
+  card.append(head, body, actions);
   mask.append(card);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) closeRecruitModal();
@@ -1365,6 +1467,11 @@ function transportTaskSignature(tasks) {
     task.targetCityName || '',
     transportTaskLoadsText(task),
     task.note || '',
+    task.trade ? 'trade' : '',
+    task.fromName || '',
+    task.toName || '',
+    task.giveText || '',
+    task.wantText || '',
   ].join('\u0001')).join('\u0002');
 }
 
@@ -1530,6 +1637,11 @@ function paintTaskProgress(list) {
     const ratio = transportTaskRatio(task);
     if (fill) fill.style.width = `${Math.round(ratio * 100)}%`;
     if (!meta) continue;
+    if (task.trade) {
+      const remain = Math.max(0, Math.ceil((Number(task.finishAt) - serverNowMs()) / 1000));
+      meta.textContent = `${task.fromName} 交易给 ${task.toName}：${task.giveText}；${task.toName} 交易给 ${task.fromName}：${task.wantText} · 剩余 ${remain} 秒`;
+      continue;
+    }
     const status = task.status === 'paused'
       ? '已暂停'
       : task.status === 'waiting'
@@ -1604,7 +1716,7 @@ function renderTransportTasks(announce = true) {
   if (!list) return;
   syncTaskFilters();
   const recruits = recruitTaskList().filter((job) => taskKindMatch('recruit') && taskCityMatch([job.cityId]));
-  const transports = transportTasks.filter((task) => taskKindMatch('transport') && taskCityMatch([task.sourceCityId, task.targetCityId]));
+  const transports = transportTasks.filter((task) => taskKindMatch('transport') && (task.trade || taskCityMatch([task.sourceCityId, task.targetCityId])));
   const builds = buildTaskList().filter((item) => taskKindMatch('build') && taskCityMatch([item.cityId]));
   const capitals = capitalTaskList().filter((item) => taskKindMatch('capital') && taskCityMatch([item.cityId]));
   const kindCount = {
@@ -1633,7 +1745,9 @@ function renderTransportTasks(announce = true) {
     card.dataset.kind = 'transport';
     card.dataset.id = task.id;
     const title = document.createElement('strong');
-    title.textContent = `${task.sourceCityName || '出发地'} → ${task.targetCityName || '目的地'}`;
+    title.textContent = task.trade
+      ? '交易'
+      : `${task.sourceCityName || '出发地'} → ${task.targetCityName || '目的地'}`;
     const meta = document.createElement('div');
     meta.className = 'pp-task-meta';
     const bar = document.createElement('div');
@@ -1646,6 +1760,10 @@ function renderTransportTasks(announce = true) {
       note.className = 'pp-task-note';
       note.textContent = task.note;
       card.append(note);
+    }
+    if (task.trade) {
+      list.append(card);
+      continue;
     }
     const actions = document.createElement('div');
     actions.className = 'pp-task-actions';
@@ -1740,7 +1858,7 @@ function renderTransportTasks(announce = true) {
 }
 
 /** 招兵支付类型的显示名 */
-const RECRUIT_PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '氪金', honor: '荣誉' };
+const RECRUIT_PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '元宝', honor: '荣誉' };
 
 /** 招兵配置：来自游戏规则（后台「游戏规则」的「招兵配置」），不再是商店商品 */
 function recruitRule() {
@@ -1911,7 +2029,7 @@ function renderRecruit(selected) {
   const price = Math.max(1, Math.round(numberOrZero(product.price) || 1));
   const amountCount = Math.max(1, Math.round(numberOrZero(product.amount) || 1));
   const payKind = product.payKind || 'premium';
-  const payLabel = RECRUIT_PAY_LABELS[payKind] || '氪金';
+  const payLabel = RECRUIT_PAY_LABELS[payKind] || '元宝';
   // 后台按「一份 = 单价 / 一份 = 若干兵」配置，面板兑换率统一按「1 兵 / 多少货币」展示
   const perTroop = Math.round((price / amountCount) * 1000) / 1000;
   if (rateEl) rateEl.textContent = `1 兵 / ${perTroop} ${payLabel}`;
@@ -2128,6 +2246,7 @@ export function renderPlayerPanel() {
   });
 
   syncCityView(selected);
+  ensureDefaultManagePane(selected);
 }
 
 function setPanelOpen(open) {
@@ -2372,7 +2491,7 @@ function officeModalSignature(city, office) {
   const holder = officeHolder(city.id, office.id);
   const rows = officeCandidates().map((entry) => {
     const held = entryOffice(entry);
-    return `${entry.id}:${held ? held.cityId : ''}:${held ? held.office : ''}:${entry.name || ''}`;
+    return `${entry.id}:${held ? held.cityId : ''}:${held ? held.office : ''}:${entry.name || ''}:${npcIsCaptive(entry) ? 1 : 0}`;
   }).join('|');
   return `${city.id}|${city.name || ''}|${office.id}|${holder ? holder.id : ''}|${rows}`;
 }
@@ -2493,7 +2612,8 @@ function paintOfficeModal(office, city) {
     const here = held && held.cityId === city.id && held.office === office.id;
     if (here) button.classList.add('is-current');
     if (entry.id === officeModalPickId) button.classList.add('is-picked');
-    if (npcIsCaptive(entry)) button.classList.add('is-captive');
+    const captive = npcIsCaptive(entry);
+    if (captive) button.classList.add('is-captive');
     const portrait = String(entry.portrait || '');
     if (portrait.startsWith('/img/npc/')) {
       const img = document.createElement('img');
@@ -2506,6 +2626,7 @@ function paintOfficeModal(office, city) {
       mark.textContent = String(entry.name || 'NPC').slice(0, 1);
       button.append(mark);
     }
+    if (captive) button.append(officeCaptiveTag());
     const quality = document.createElement('b');
     quality.className = 'npc-quality';
     quality.textContent = entry.quality || 'N';
@@ -2532,6 +2653,13 @@ function paintOfficeModal(office, city) {
   card.append(head, body, actions);
   officeModalMask.replaceChildren(card);
   mountMapModal(officeModalMask);
+}
+
+function officeCaptiveTag() {
+  const tag = document.createElement('span');
+  tag.className = 'pp-office-captive';
+  tag.textContent = '俘虏';
+  return tag;
 }
 
 function npcIsCaptive(entry) {
@@ -2583,6 +2711,7 @@ function fillOfficeInfo(panel, entry, office) {
   } else {
     portrait.textContent = String(entry.name || 'NPC').slice(0, 1);
   }
+  if (captive) portrait.append(officeCaptiveTag());
   const copy = document.createElement('div');
   copy.className = 'office-modal-id-copy';
   const name = document.createElement('strong');
@@ -2677,7 +2806,7 @@ function defenseCostText(cost) {
     ['food', '粮'],
     ['troops', '兵'],
     ['honor', '荣誉'],
-    ['premium', '氪金'],
+    ['premium', '元宝'],
   ].filter(([key]) => Math.round(Number(cost[key]) || 0) > 0)
     .map(([key, label]) => `${label} ${Math.round(Number(cost[key]) || 0)}`);
   return parts.length ? parts.join(' · ') : '不消耗';
@@ -2706,14 +2835,21 @@ function openDefenseModal(city) {
   mask.className = 'modal-mask';
   mask.dataset.cityId = city.id || '';
   const card = document.createElement('div');
-  card.className = 'modal-card';
-  card.append(
-    Object.assign(document.createElement('h2'), { textContent: '城防' }),
+  card.className = 'modal-card manage-action-modal';
+  const head = document.createElement('div');
+  head.className = 'manage-modal-head';
+  const title = document.createElement('h3');
+  title.textContent = '城防';
+  head.append(title, manageModalNote());
+  const body = document.createElement('div');
+  body.className = 'manage-modal-body';
+  body.append(
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCurrent' }),
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseNext' }),
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCost' }),
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseRepair' }),
   );
+  card.append(head, body);
   const actions = document.createElement('div');
   actions.className = 'modal-actions';
   const closeBtn = document.createElement('button');
@@ -2867,13 +3003,7 @@ export function initPlayerPanel() {
   }
   if (refs.ppMoveCapitalBtn && refs.ppMoveCapitalBtn.dataset.bound !== '1') {
     refs.ppMoveCapitalBtn.dataset.bound = '1';
-    refs.ppMoveCapitalBtn.addEventListener('click', () => {
-      const current = cityList().find((city) => city.id === selectedCityId) || null;
-      if (!current || current.isVassal === true || current.isMain === true || me.deprived === true) return;
-      if (ownMainInBattle()) return;
-      if (me.capitalMove && me.capitalMove.cityId) return;
-      net.send({ t: 'move-capital', cityId: current.id });
-    });
+    refs.ppMoveCapitalBtn.addEventListener('click', () => openMoveCapitalPane());
   }
   if (refs.ppRecruitAmount) {
     refs.ppRecruitAmount.addEventListener('input', () => {
@@ -2908,17 +3038,48 @@ export function initPlayerPanel() {
           }
           : null;
       }
-      if (msg.cancelled !== true) {
-        const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
-        if (ok) ok.disabled = false;
+      if (msg.cancelled === true) {
+        renderPlayerPanel();
+        if (recruitModalMask) openRecruitModal();
+        renderTransportTasks();
+        return;
+      }
+      setManageModalNote(recruitModalMask, '已成功创建招兵', true);
+      const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
+      if (ok) {
+        ok.disabled = false;
+        if (msg.continuous === true) {
+          ok.dataset.recruitCancel = '1';
+          const once = recruitModalMask.querySelector('input[name="recruitMode"][value="once"]');
+          ok.textContent = once && once.checked ? '确定' : '取消持续招兵';
+        }
       }
       renderTransportTasks();
       return;
     }
-    const error = recruitModalMask && recruitModalMask.querySelector('.transport-task-error');
-    if (error) error.textContent = msg && msg.text ? String(msg.text) : '招兵未开始';
+    setManageModalNote(recruitModalMask, msg && msg.text ? String(msg.text) : '招兵未开始', false);
     const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
-    if (ok) ok.disabled = false;
+    if (ok) {
+      ok.disabled = false;
+      if (ok.dataset.recruitCancel === '1') {
+        const city = msg && msg.cityId ? myCities.list.find((item) => item && item.id === msg.cityId) : null;
+        const still = city && city.recruit && city.recruit.continuous === true;
+        if (!still) {
+          ok.dataset.recruitCancel = '0';
+          ok.textContent = '确定';
+        }
+      }
+    }
+  });
+  net.on('city-defense-result', (msg) => {
+    const mask = document.getElementById('cityDefenseMask');
+    const repair = msg && msg.action === 'repair';
+    const ok = !!(msg && msg.ok);
+    const text = ok
+      ? (repair ? '已成功修复城防' : '已成功提升城防')
+      : String((msg && msg.text) || (repair ? '城防没有修复' : '城防没有提升'));
+    setManageModalNote(mask, text, ok);
+    refreshDefenseModal(selectedCity());
   });
   net.on('transport-tasks', (msg) => {
     const rows = Array.isArray(msg && msg.tasks) ? msg.tasks : [];
@@ -2930,12 +3091,13 @@ export function initPlayerPanel() {
     const error = mask && mask.querySelector('.transport-task-error');
     const ok = mask && mask.querySelector('.modal-actions button:last-child');
     if (msg && msg.ok === false) {
-      if (error) error.textContent = String(msg.text || '运输任务没有创建');
+      if (error) error.textContent = '';
+      setManageModalNote(mask, String(msg.text || '运输任务没有创建'), false);
       if (ok) ok.disabled = false;
       return;
     }
     if (ok) ok.disabled = false;
-    showGameToast((msg && msg.text) || '已创建运输任务');
+    setManageModalNote(mask, '已成功创建运输任务', true);
   });
   const meBtns = refs.gameOps ? refs.gameOps.querySelectorAll('[data-action="me"]') : [];
   for (const meBtn of meBtns) {

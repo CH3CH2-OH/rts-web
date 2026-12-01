@@ -121,7 +121,8 @@ function partySelf(data = partyView) {
 function syncPartyBack() {
   const back = el('switchRoomBtn');
   if (!back) return;
-  back.hidden = false;
+  const found = !!(partyView && partyView.found && partyView.found.roomId);
+  back.hidden = found;
 }
 
 function showMatchChrome() {
@@ -207,8 +208,8 @@ function rewardAmountOf(row) {
   return Number(row.tickets) || 0;
 }
 
-const REWARD_MARKS = { ticket: '券', disk: '盘', premium: '氪', general: '主', token: '信', avatar: '像', frame: '框', skin: '肤' };
-const REWARD_KINDS = { ticket: '张', disk: '个', premium: '氪金', general: '名', token: '个', avatar: '个', frame: '个', skin: '个' };
+const REWARD_MARKS = { ticket: '券', disk: '盘', premium: '元', general: '主', token: '信', avatar: '像', frame: '框', skin: '肤' };
+const REWARD_KINDS = { ticket: '张', disk: '个', premium: '元宝', general: '名', token: '个', avatar: '个', frame: '个', skin: '个' };
 
 function paintRankedHall(data) {
   const tierName = rankTitle(data.tierName || '庶民');
@@ -554,6 +555,8 @@ export function holdMatchAssembly(origin) {
   showPage('match');
   const hint = el('matchHint');
   if (hint && !hint.textContent) hint.textContent = '匹配成功，正在进入服务器房间';
+  const back = el('switchRoomBtn');
+  if (back) back.hidden = true;
 }
 
 function renderMatchFriends() {

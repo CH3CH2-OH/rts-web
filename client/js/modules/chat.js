@@ -181,11 +181,11 @@ function lordNameOf(player) {
   return '';
 }
 
-/** 局内房间频道：主公名（玩家名）。还没有主公时只显示玩家名。 */
+/** 局内房间频道：玩家名(主公名)。还没有主公时只显示玩家名。 */
 function roomSpeakerLabel(player, fallbackName = '') {
   const name = (player && (player.name || player.id)) || fallbackName || '玩家';
   const lord = lordNameOf(player);
-  return lord ? `${lord}（${name}）` : name;
+  return lord ? `${name}(${lord})` : name;
 }
 
 function playerRowById(id) {

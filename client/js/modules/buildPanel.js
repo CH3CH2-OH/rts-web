@@ -6,7 +6,7 @@
 
 import { lobby, myBuildings, myCities, myResources, refs } from './state.js';
 import { buildingInstanceName, presentManageModal, registerCityView, selectedCity, selectedCityForBuild } from './playerPanel.js';
-import { showGameToast } from './modals.js';
+import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
 
 const KIND_LABELS = { money: '钱', food: '粮', troops: '兵', honor: '荣誉' };
@@ -192,7 +192,37 @@ function cancelLossOf(item) {
 
 let buildModalMask = null;
 
+let buildNoteHoldTimer = 0;
+let buildNoteFadeTimer = 0;
+
+function clearBuildNoteTimers() {
+  window.clearTimeout(buildNoteHoldTimer);
+  window.clearTimeout(buildNoteFadeTimer);
+  buildNoteHoldTimer = 0;
+  buildNoteFadeTimer = 0;
+}
+
+/** 成功提示先停 1.5 秒，再淡出。失败提示留着，直到下一次结果盖掉。 */
+function showBuildSuccessNote() {
+  setManageModalNote(buildModalMask, '已成功创建建造', true);
+  const note = buildModalMask && buildModalMask.querySelector('[data-manage-note]');
+  if (!note) return;
+  note.classList.remove('is-fading');
+  clearBuildNoteTimers();
+  buildNoteHoldTimer = window.setTimeout(() => {
+    if (!note.isConnected) return;
+    note.classList.add('is-fading');
+    buildNoteFadeTimer = window.setTimeout(() => {
+      if (!note.isConnected || note.classList.contains('is-fail')) return;
+      note.classList.remove('is-fading');
+      note.hidden = true;
+      note.textContent = '';
+    }, 400);
+  }, 1500);
+}
+
 export function closeBuildModal() {
+  clearBuildNoteTimers();
   if (buildModalMask) buildModalMask.remove();
   buildModalMask = null;
 }
@@ -210,7 +240,7 @@ export function openBuildModal(options = {}) {
   mask.className = 'modal-mask map-modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('form');
-  card.className = 'modal-card transport-task-form build-modal';
+  card.className = 'modal-card transport-task-form build-modal manage-action-modal';
   card.addEventListener('submit', (event) => event.preventDefault());
   const slots = buildSlots(current);
   const hintText = slots.maxBuilds > 0
@@ -248,9 +278,9 @@ export function openBuildModal(options = {}) {
   }
   help.append(helpBtn, tip);
   titleBox.append(title, block);
-  head.append(titleBox, help);
+  head.append(titleBox, help, manageModalNote());
   const list = document.createElement('div');
-  list.className = 'build-modal-list';
+  list.className = 'build-modal-list manage-modal-body';
   const inputs = [];
   if (!catalog.length) {
     const empty = document.createElement('p');
@@ -381,16 +411,17 @@ export function openBuildModal(options = {}) {
       const qty = Math.floor(Number(row.amount.value));
       if (!Number.isFinite(qty) || qty < 1) continue;
       if (qty > 99) {
-        error.textContent = `${row.building.name || '建筑'}的同时建造数量不能超过 99。`;
+        setManageModalNote(mask, `${row.building.name || '建筑'}的同时建造数量不能超过 99。`, false);
         return;
       }
       orders.push({ id: row.building.id, qty });
     }
     if (!orders.length) {
-      error.textContent = '请至少填写一种建筑的建造数量。';
+      setManageModalNote(mask, '请至少填写一种建筑的建造数量。', false);
       return;
     }
     error.textContent = '';
+    setManageModalNote(mask, '', true);
     ok.disabled = true;
     net.send({ t: 'build', cityId: current.id, orders });
     setTimeout(() => {
@@ -544,8 +575,17 @@ export function initBuildPanel() {
     lobby.buildings = msg.buildings;
     if (viewVisible()) renderBuildPanel();
   });
-  net.on('build-started', (msg) => {
-    if (msg && msg.text) showGameToast(msg.text);
+  net.on('build-started', () => {
+    showBuildSuccessNote();
+    const button = buildModalMask && buildModalMask.querySelector('[data-build-ok]');
+    if (button) button.disabled = false;
+  });
+  net.on('build-result', (msg) => {
+    if (msg && msg.ok !== false) return;
+    clearBuildNoteTimers();
+    const note = buildModalMask && buildModalMask.querySelector('[data-manage-note]');
+    if (note) note.classList.remove('is-fading');
+    setManageModalNote(buildModalMask, (msg && msg.text) || '建造没有开始', false);
     const button = buildModalMask && buildModalMask.querySelector('[data-build-ok]');
     if (button) button.disabled = false;
   });

@@ -388,7 +388,10 @@ function demolishBuilding(p, buildingId, cityId = '') {
 }
 
 function startBuild(p, msg) {
-  const fail = (text) => send(p.ws, { t: 'toast', text });
+  const fail = (text) => {
+    send(p.ws, { t: 'toast', text });
+    send(p.ws, { t: 'build-result', ok: false, text });
+  };
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return fail('不在本局对局中，不能建造');
   }

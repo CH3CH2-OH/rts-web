@@ -211,7 +211,7 @@ function approveRechargeOrder(orderId, actor = '管理员') {
     ? { key: order.usernameKey, user: api.accounts.users[order.usernameKey] }
     : api.findUserByUid(order.uid);
   if (!hit || !hit.user) {
-    return { order, changed: true, error: '订单对应的账号已不存在，氪金未发放', status: 200 };
+    return { order, changed: true, error: '订单对应的账号已不存在，元宝未发放', status: 200 };
   }
 
   hit.user.premium = api.premiumOfUser(hit.user) + order.amount;
@@ -219,7 +219,7 @@ function approveRechargeOrder(orderId, actor = '管理员') {
 
   const online = sessions.get(String(order.uid))?.ws;
   if (online) {
-    const arrived = `氪金到账 ${order.amount}，当前氪金 ${hit.user.premium}`;
+    const arrived = `元宝到账 ${order.amount}，当前元宝 ${hit.user.premium}`;
     send(online.ws, {
       t: 'premium',
       premium: hit.user.premium,
@@ -228,7 +228,7 @@ function approveRechargeOrder(orderId, actor = '管理员') {
     send(online.ws, {
       t: 'toast',
       category: 'resource',
-      text: `氪金订单 ${order.id} 已通过，到账 ${order.amount}，当前氪金 ${hit.user.premium}`,
+      text: `元宝订单 ${order.id} 已通过，到账 ${order.amount}，当前元宝 ${hit.user.premium}`,
     });
     send(online.ws, {
       t: 'player-notice',
@@ -237,7 +237,7 @@ function approveRechargeOrder(orderId, actor = '管理员') {
     });
   }
   console.log(
-    `[氪金] 订单 ${order.id} 通过（${actor}）：${order.playerName} +${order.amount}，余额 ${hit.user.premium}`,
+    `[元宝] 订单 ${order.id} 通过（${actor}）：${order.playerName} +${order.amount}，余额 ${hit.user.premium}`,
   );
   return { order, changed: true, premium: hit.user.premium };
 }
@@ -247,9 +247,9 @@ function rejectRechargeOrder(orderId, actor = '管理员') {
   if (!order) return { error: '订单不存在', status: 404 };
   const online = sessions.get(String(order.uid))?.ws;
   if (changed && online) {
-    send(online, { t: 'toast', text: `氪金订单 ${order.id} 未通过审核，未发放氪金` });
+    send(online, { t: 'toast', text: `元宝订单 ${order.id} 未通过审核，未发放元宝` });
   }
-  if (changed) console.log(`[氪金] 订单 ${order.id} 拒绝（${actor}）：${order.playerName}`);
+  if (changed) console.log(`[元宝] 订单 ${order.id} 拒绝（${actor}）：${order.playerName}`);
   return { order, changed };
 }
 
@@ -260,7 +260,7 @@ publishBinding('shopUsesStoredGlobal', () => shopUsesStoredGlobal, (value) => { 
 function onRecharge(p, msg) {
   const amount = Math.round(Number(msg.amount));
   if (!Number.isFinite(amount) || amount < 1) {
-    return send(p.ws, { t: 'toast', text: '请填写有效的氪金数量（1-999999）' });
+    return send(p.ws, { t: 'toast', text: '请填写有效的元宝数量（1-999999）' });
   }
   const finalAmount = Math.min(999999, amount);
   const hit = api.findUserByUid(p.uid);
@@ -274,8 +274,8 @@ function onRecharge(p, msg) {
     createdAt: Date.now(),
   });
   send(p.ws, { t: 'recharge-order-created', order });
-  send(p.ws, { t: 'toast', text: `氪金订单已提交：${finalAmount}，等待管理员确认后到账` });
-  console.log(`[氪金] ${p.name}（${p.id}）提交订单 ${order.id}：${finalAmount}`);
+  send(p.ws, { t: 'toast', text: `元宝订单已提交：${finalAmount}，等待管理员确认后到账` });
+  console.log(`[元宝] ${p.name}（${p.id}）提交订单 ${order.id}：${finalAmount}`);
 }
 
 function onBuy(p, msg) {
@@ -419,7 +419,7 @@ export function handleHttp(req, res, url) {
       }
       const amount = Math.round(Number(body && body.amount));
       if (!PREMIUM_PACKS.has(amount)) {
-        sendJson(res, 400, { ok: false, error: '没有这个氪金商品' });
+        sendJson(res, 400, { ok: false, error: '没有这个元宝商品' });
         return;
       }
       const hit = api.findUserByUid(acc.uid);

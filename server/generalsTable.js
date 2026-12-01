@@ -1,6 +1,6 @@
 /** 观星卡池。编号与主公立绘文件一致，抽卡界面直接用这些立绘。 */
 
-import { lordPortraitUrl } from './lords.js';
+import { defaultLordCatalog, lordPortraitUrl } from './lords.js';
 
 export const PITY_MAX = 20;
 export const DRAW_COST = { 1: 80, 5: 390 };
@@ -42,8 +42,28 @@ export const GENERALS = [
 
 const BY_ID = new Map(GENERALS.map((general) => [general.id, general]));
 
+const STAR_RARITY = { 0: 'white', 1: 'white', 2: 'green', 3: 'blue', 4: 'purple', 5: 'orange' };
+
+let lordsByPortrait = null;
+
+function lordGeneral(id) {
+  if (!lordPortraitUrl(id)) return null;
+  if (!lordsByPortrait) {
+    lordsByPortrait = new Map();
+    for (const lord of defaultLordCatalog()) {
+      if (!lord.portrait || lordsByPortrait.has(lord.portrait)) continue;
+      lordsByPortrait.set(lord.portrait, {
+        id: lord.portrait,
+        name: lord.name,
+        rarity: STAR_RARITY[lord.star] || 'blue',
+      });
+    }
+  }
+  return lordsByPortrait.get(id) || { id, name: id, rarity: 'blue' };
+}
+
 export function generalById(id) {
-  return BY_ID.get(id) || null;
+  return BY_ID.get(id) || lordGeneral(id);
 }
 
 export function publicGeneral(general, extra = {}) {

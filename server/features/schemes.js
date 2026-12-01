@@ -87,6 +87,7 @@ import {
   normalizeBuilding as normalizeBuildingParams,
   normalizeConfig,
   normalizeSchemeConfig,
+  schemeCooldownMsOf,
   normalizeShop,
   DEFENSE_LEVEL_CAP,
   rebelPriceLevelCost,
@@ -154,7 +155,13 @@ function lockSchemeCooldowns(scheme, base) {
   const from = base && typeof base === 'object' ? base : {};
   for (const key of SCHEME_COOLDOWN_KEYS) {
     if (next[key] && typeof next[key] === 'object' && from[key]) {
-      next[key].cooldownDays = Math.max(0, Math.round(Number(from[key].cooldownDays) || 0));
+      const src = from[key];
+      if (src.cooldownMs !== undefined && src.cooldownMs !== null && src.cooldownMs !== '') {
+        next[key].cooldownMs = Math.max(0, Math.round(Number(src.cooldownMs) || 0));
+      } else {
+        delete next[key].cooldownMs;
+        next[key].cooldownDays = Math.max(0, Math.round(Number(src.cooldownDays) || 0));
+      }
     }
   }
   return next;
@@ -300,8 +307,8 @@ function schemeDayMs() {
 }
 
 function cooldownDurationMs(key) {
-  const days = Math.max(0, Math.round(Number(schemeConfigOf(key).cooldownDays) || 0));
-  return days * schemeDayMs();
+  const defaults = { intel: 20000, steal: 20000, incite: 30000, fire: 30000, publicity: 20000 };
+  return schemeCooldownMsOf(schemeConfigOf(key), null, api.cfg().daySeconds, defaults[key] || 0);
 }
 
 /** 每座幕府、每种技能一条自己的结束时刻。旧数据只有「冷却到第几天」时，按那天换算一次 */
@@ -406,13 +413,14 @@ function schemeStatePayload(p) {
     };
     for (const key of SCHEME_COOLDOWN_KEYS) {
       const record = readCooldown(bucket, key);
-      const cooldownDays = Math.max(0, Math.round(Number(schemeConfigOf(key).cooldownDays) || 0));
+      const configuredMs = cooldownDurationMs(key);
       const remainingMs = record ? Math.max(0, record.readyAt - Date.now()) : 0;
       cooldowns[office.key][key] = {
-        cooldownDays,
+        cooldownMs: configuredMs,
         remainingDays: remainingMs > 0 ? Math.max(1, Math.ceil(remainingMs / dayMs)) : 0,
+        remainingMs,
         readyAt: record ? record.readyAt : 0,
-        totalMs: record ? record.totalMs : cooldownDays * dayMs,
+        totalMs: record ? record.totalMs : configuredMs,
         startedAt: record ? record.startedAt : 0,
       };
     }
@@ -739,9 +747,9 @@ function runSchemeAction(p, kind, msg) {
     if (!hasShogunate(p)) return schemeFailToast(p, '需要先建造谋略府');
   } else if (schemeDenySkill(p, kind, office.cityId)) return false;
   if (!lordFree) {
-    const leftDays = schemeCooldownDaysLeft(p.uid, kind, office.key);
-    if (leftDays > 0) {
-      return schemeFailToast(p, `${schemeSkillLabel(kind)}冷却中，还需 ${leftDays} 天`);
+    const leftMs = schemeCooldownMsLeft(p.uid, kind, office.key);
+    if (leftMs > 0) {
+      return schemeFailToast(p, `${schemeSkillLabel(kind)}冷却中，还需 ${leftMs} 毫秒`);
     }
   }
   const targetRef = schemeTargetByCity(p, String(msg.cityId || msg.targetCityId || ''));
@@ -1028,8 +1036,8 @@ function runPublicity(p, msg) {
   }
   const office = officeOf(p, msg && msg.buildingKey);
   if (!office) return schemeFailToast(p, '这座幕府不存在');
-  const leftDays = schemeCooldownDaysLeft(p.uid, 'publicity', office.key);
-  if (leftDays > 0) return schemeFailToast(p, `宣传冷却中，还需 ${leftDays} 天`);
+  const leftMs = schemeCooldownMsLeft(p.uid, 'publicity', office.key);
+  if (leftMs > 0) return schemeFailToast(p, `宣传冷却中，还需 ${leftMs} 毫秒`);
   const cost = schemeCostOf('publicity');
   if (!api.canAffordCost(p.uid, cost)) {
     return schemeFailToast(p, `资源不足，宣传需要 ${api.costTextOf(cost)}`);

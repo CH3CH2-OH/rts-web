@@ -1,6 +1,7 @@
 /** 房间和匹配组队共用的座位卡片。 */
 
 import { avatarOf } from './avatar.js';
+import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
 
 const flipped = new Map();
 
@@ -173,16 +174,42 @@ function wrapRoomSeat(card, host) {
   return slot;
 }
 
+function roomSeatAvatar(seat, src, alt) {
+  const avatar = document.createElement('img');
+  avatar.className = 'room-seat-avatar';
+  avatar.src = src;
+  avatar.alt = alt;
+  avatar.draggable = false;
+  const code = String(seat.avatarFrame || '');
+  const item = isAvatarFrame(code) ? avatarFrameCatalog().find((row) => row.code === code) : null;
+  if (!item) return avatar;
+  const opening = avatarFrameOpening(code);
+  const wrap = document.createElement('span');
+  wrap.className = 'room-seat-avatar-wrap has-frame';
+  wrap.style.setProperty('--open-x', `${opening.x * 100}%`);
+  wrap.style.setProperty('--open-y', `${opening.y * 100}%`);
+  wrap.style.setProperty('--open-w', `${opening.w * 100}%`);
+  wrap.style.setProperty('--open-h', `${opening.h * 100}%`);
+  const frame = document.createElement('img');
+  frame.className = 'room-seat-frame';
+  frame.src = `/img/frames/${item.file}?v=2`;
+  frame.alt = '';
+  frame.draggable = false;
+  wrap.append(avatar, frame);
+  return wrap;
+}
+
 export function createRoomSeatCard(seat) {
   const card = document.createElement('div');
   const picked = !!(seat.lordName);
+  const showLord = picked && !!seat.lordAvatar;
   card.className = `room-seat${seat.mine ? ' me' : ''}${seat.isHost ? ' is-host' : ''}${picked ? ' has-lord' : ''}`;
   const playerName = seat.name || seat.id;
-  const avatar = document.createElement('img');
-  avatar.className = 'room-seat-avatar';
-  avatar.src = picked && seat.lordAvatar ? seat.lordAvatar : avatarOf(seat);
-  avatar.alt = picked ? `${seat.lordName} 的头像` : `${playerName} 的头像`;
-  avatar.draggable = false;
+  const avatar = roomSeatAvatar(
+    showLord ? { ...seat, avatarFrame: '' } : seat,
+    showLord ? seat.lordAvatar : avatarOf(seat),
+    showLord ? `${seat.lordName} 的头像` : `${playerName} 的头像`,
+  );
   const ready = document.createElement('span');
   ready.className = `room-seat-ready${seat.ready ? ' is-on' : ''}`;
   ready.textContent = seat.ready ? '准备' : '未准备';

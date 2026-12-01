@@ -29,12 +29,10 @@ function syncFields(preserveName = false) {
   const display = el('profileDisplayName');
   const username = el('profileUsername');
   const nameInput = el('profileNameInput');
-  const genderInput = el('profileGender');
   if (avatar) avatar.src = pendingAvatar || avatarOf(me);
   if (display) display.textContent = me.name || me.id || '—';
   if (username) username.textContent = me.username ? `账号：${me.username}` : '';
   if (nameInput && !preserveName) nameInput.value = me.name || '';
-  if (genderInput) genderInput.value = me.gender === 'male' || me.gender === 'female' ? me.gender : '';
 }
 
 async function refreshFromAccount() {
@@ -47,7 +45,6 @@ async function refreshFromAccount() {
     if (data.name) me.name = data.name;
     if (data.username) me.username = data.username;
     if (typeof data.avatar === 'string') me.avatar = data.avatar;
-    me.gender = data.gender === 'male' || data.gender === 'female' ? data.gender : '';
     setRank(data.rank || null);
     syncFields(true);
     const nameInput = el('profileNameInput');
@@ -55,6 +52,7 @@ async function refreshFromAccount() {
     if (refs.lobbyHeadAvatar) refs.lobbyHeadAvatar.src = avatarOf(me);
     if (refs.lobbyHeadName) refs.lobbyHeadName.textContent = me.name || me.id || '—';
     enforceNicknameLock();
+    enforcePasswordLock(data.passwordSet);
   } catch {
     /* 账号接口暂不可用时保留当前页面数据 */
   }
@@ -76,6 +74,15 @@ export function closeProfile() {
 }
 
 let nicknameLocked = false;
+let passwordLocked = false;
+
+export function enforcePasswordLock(passwordSet) {
+  const mask = el('passwordLock');
+  if (!mask || passwordSet === undefined) return;
+  passwordLocked = passwordSet === false;
+  mask.classList.toggle('hidden', !passwordLocked);
+  if (passwordLocked) el('passwordLockInput')?.focus();
+}
 
 export function enforceNicknameLock() {
   const mask = el('nicknameLock');
@@ -89,9 +96,54 @@ export function enforceNicknameLock() {
       ? `当前昵称「${me.name || '未设置'}」不符合规则。${invalid}。修改完成前不能进行其他操作。`
       : '';
   }
-  if (invalid) {
+  if (invalid && !passwordLocked) {
     const input = el('nicknameLockInput');
     input?.focus();
+  }
+}
+
+function passwordError(value) {
+  const password = String(value ?? '');
+  if (password.length < 4 || password.length > 64) return '密码需要 4–64 个字符';
+  return '';
+}
+
+async function saveForcedPassword() {
+  if (busy || !passwordLocked) return;
+  const input = el('passwordLockInput');
+  const again = el('passwordLockInput2');
+  const error = el('passwordLockError');
+  const password = input ? input.value : '';
+  const invalid = passwordError(password);
+  if (invalid) {
+    if (error) error.textContent = invalid;
+    input?.focus();
+    return;
+  }
+  if ((again ? again.value : '') !== password) {
+    if (error) error.textContent = '两次输入的密码不一致';
+    again?.focus();
+    return;
+  }
+  const saveBtn = el('passwordLockSave');
+  busy = true;
+  if (saveBtn) saveBtn.disabled = true;
+  if (error) error.textContent = '';
+  try {
+    const res = await fetch('/api/account/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: net.token, password, password2: again ? again.value : '' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || '保存失败，请重试');
+    net.close();
+    net.forgetToken();
+    location.replace('/login?password=1');
+  } catch (err) {
+    if (error) error.textContent = err.message || '保存失败，请重试';
+    busy = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
@@ -190,9 +242,7 @@ async function saveProfile() {
   if (logoutBtn) logoutBtn.disabled = true;
   setHint('保存中…');
   try {
-    const genderInput = el('profileGender');
-    const gender = genderInput ? genderInput.value : '';
-    const body = { token: net.token, name, gender };
+    const body = { token: net.token, name };
     if (pendingAvatar) body.avatar = pendingAvatar;
     const chosen = selectedTitle();
     if (chosen) {
@@ -215,7 +265,6 @@ async function saveProfile() {
     if (!res.ok || !data.ok) throw new Error(data.error || '保存失败，请重试');
 
     me.name = data.name || name;
-    me.gender = data.gender === 'male' || data.gender === 'female' ? data.gender : '';
     me.avatar = data.avatar || me.avatar || '';
     if (data.username) me.username = data.username;
     if (data.rank) setRank(data.rank);
@@ -375,6 +424,17 @@ export function initProfilePanel() {
 
   const lockSave = el('nicknameLockSave');
   if (lockSave) lockSave.addEventListener('click', saveForcedNickname);
+  const passwordSave = el('passwordLockSave');
+  if (passwordSave) passwordSave.addEventListener('click', saveForcedPassword);
+  const passwordInput = el('passwordLockInput2');
+  if (passwordInput) {
+    passwordInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveForcedPassword();
+      }
+    });
+  }
   const lockInput = el('nicknameLockInput');
   if (lockInput) {
     lockInput.addEventListener('keydown', (event) => {
@@ -395,6 +455,15 @@ export function initProfilePanel() {
   }
 
   document.addEventListener('keydown', (event) => {
+    if (passwordLocked) {
+      const mask = el('passwordLock');
+      const inside = mask && mask.contains(event.target);
+      if (!inside || event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (nicknameLocked) {
       const mask = el('nicknameLock');
       const inside = mask && mask.contains(event.target);
@@ -408,9 +477,9 @@ export function initProfilePanel() {
   }, true);
 
   const blockLockedPointer = (event) => {
-    if (!nicknameLocked) return;
-    const mask = el('nicknameLock');
-    if (mask && mask.contains(event.target)) return;
+    const mask = passwordLocked ? el('passwordLock') : nicknameLocked ? el('nicknameLock') : null;
+    if (!mask) return;
+    if (mask.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
   };

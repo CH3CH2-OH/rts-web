@@ -67,7 +67,12 @@ function setLobbyBodyVisible(visible) {
   const body = el('lobbyBody');
   if (body) body.hidden = !visible;
   const switchBtn = el('switchRoomBtn');
-  if (switchBtn) switchBtn.hidden = !visible;
+  const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
+  if (switchBtn) switchBtn.hidden = !visible || assembly;
+  if (assembly && visible) {
+    const pageBack = el('hallPageBackWrap');
+    if (pageBack) pageBack.hidden = true;
+  }
   const seatActions = el('roomSeatActions');
   if (seatActions) seatActions.hidden = !visible;
   const settingsBtn = el('roomSettingsBtn');
@@ -273,7 +278,8 @@ function hideMatchLordScreen() {
     btn.textContent = '选择主公';
   }
   const back = el('switchRoomBtn');
-  if (back) back.hidden = false;
+  const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
+  if (back) back.hidden = assembly;
   setHallPageTitle('');
   closeRoomGeneralBoard();
 }

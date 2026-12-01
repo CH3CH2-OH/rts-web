@@ -49,6 +49,8 @@ import {
   createAdminSession,
   adminFromSession,
   revokeAdminSession,
+  hashPassword,
+  passwordMatches,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
@@ -132,16 +134,28 @@ function loadAccounts() {
   }
 }
 
+function writeAccounts() {
+  try {
+    dbSaveAccounts(accounts);
+  } catch (err) {
+    console.warn(`[账号] 写库失败：${err.message}`);
+  }
+}
+
 function saveAccounts() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    try {
-      dbSaveAccounts(accounts);
-    } catch (err) {
-      console.warn(`[账号] 写库失败：${err.message}`);
-    }
+    writeAccounts();
   }, 300);
+}
+
+function flushAccounts() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  writeAccounts();
 }
 
 function playerId(uid) {
@@ -243,7 +257,20 @@ function revokeTokensOfUser(key, keepToken = '') {
   return count;
 }
 
-function createUser(username, name, avatar = '', avatarDefault = false) {
+const PASSWORD_HINT = '密码需要 4–64 个字符';
+
+function passwordOf(raw) {
+  const password = String(raw ?? '');
+  if (password.length < 4 || password.length > 64) return { error: PASSWORD_HINT };
+  if (/[\u0000-\u001f\u007f]/.test(password)) return { error: PASSWORD_HINT };
+  return { password };
+}
+
+function hasPassword(user) {
+  return !!(user && user.passwordHash);
+}
+
+function createUser(username, name, avatar = '', avatarDefault = false, passwordHash = '') {
   const key = usernameKey(username);
   const uid = accounts.nextUid++;
   const user = {
@@ -259,16 +286,12 @@ function createUser(username, name, avatar = '', avatarDefault = false) {
     starDisks: 0,
     avatar: String(avatar || ''),
     avatarDefault: !!avatarDefault,
+    passwordHash: String(passwordHash || ''),
   };
   accounts.users[key] = user;
   saveAccounts();
   console.log(`[账号] 注册新账号 ${user.id}「${username}」（昵称 ${name}）`);
   return user;
-}
-
-function genderOf(user) {
-  const gender = user && user.gender;
-  return gender === 'male' || gender === 'female' ? gender : '';
 }
 
 function sanitizeText(raw, maxLen) {
@@ -342,9 +365,6 @@ function refreshAccountProfile(user) {
       }
       api.broadcastLobby();
       if (state.phase === 'playing' || state.phase === 'result') {
-        if (typeof api.applyAccountGender === 'function' && api.applyAccountGender(user.uid, user.gender)) {
-          if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
-        }
         api.broadcastResources();
         api.broadcastRelations();
         if (typeof api.broadcastNpcState === 'function') api.broadcastNpcState();
@@ -369,7 +389,7 @@ async function handleLoginApi(req, res, url) {
       nameOk: nicknameOk(acc.name),
       username: acc.username,
       avatar: acc.avatar || '',
-      gender: genderOf(acc),
+      passwordSet: hasPassword(acc),
       premium: premiumOfUser(acc),
       starDisks: starDisksOfUser(acc),
       rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
@@ -414,13 +434,7 @@ async function handleLoginApi(req, res, url) {
       acc.name = name;
       acc.avatar = avatar;
       acc.avatarDefault = avatarDefault;
-      if (Object.prototype.hasOwnProperty.call(body, 'gender')) {
-        const gender = String(body.gender ?? '').trim();
-        if (gender && gender !== 'male' && gender !== 'female') {
-          return sendJson(res, 400, { ok: false, error: '性别只能选男或女' });
-        }
-        acc.gender = gender === 'male' || gender === 'female' ? gender : '';
-      }
+      delete acc.gender;
       acc.lastSeen = Date.now();
       acc.lastIp = ip;
       saveAccounts();
@@ -432,7 +446,7 @@ async function handleLoginApi(req, res, url) {
         username: acc.username,
         name: acc.name,
         avatar: acc.avatar || '',
-        gender: genderOf(acc),
+        passwordSet: hasPassword(acc),
         rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
       });
     } catch (err) {
@@ -447,28 +461,33 @@ async function handleLoginApi(req, res, url) {
     }
   }
 
-  // 注册：只需要账号名 + 昵称（不要密码）
+  // 注册：账号名 + 昵称 + 登录密码
   if (url.pathname === '/api/register' && req.method === 'POST') {
     if (!allowLogin()) return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
     try {
       const body = await readJsonBody(req, 96 * 1024);
       const username = String(body.username ?? '').trim();
       const parsed = nicknameOf(body.name);
+      const password = passwordOf(body.password);
       const avatar = sanitizeAvatar(body.avatar);
       if (!USERNAME_PATTERN.test(username)) {
         return sendJson(res, 400, { ok: false, error: '账号名需要 2–16 位中文、字母、数字、下划线或短横线' });
       }
       if (parsed.error) return sendJson(res, 400, { ok: false, error: parsed.error });
+      if (password.error) return sendJson(res, 400, { ok: false, error: password.error });
+      if (Object.prototype.hasOwnProperty.call(body, 'password2') && String(body.password2) !== password.password) {
+        return sendJson(res, 400, { ok: false, error: '两次输入的密码不一致' });
+      }
       const name = parsed.name;
       if (findUserByUsername(username)) {
         return sendJson(res, 409, { ok: false, error: '这个账号名已经有人用了，换一个' });
       }
       const generatedAvatar = avatar ? '' : defaultAvatarForName(name);
-      const user = createUser(username, name, avatar || generatedAvatar, !avatar);
+      const user = createUser(username, name, avatar || generatedAvatar, !avatar, hashPassword(password.password));
       user.lastIp = ip;
       if (typeof api.ensureStarterGeneral === 'function') api.ensureStarterGeneral(user.uid);
       const token = issueToken(usernameKey(username));
-      saveAccounts();
+      flushAccounts();
       return sendJson(res, 200, {
         ok: true,
         token,
@@ -477,7 +496,7 @@ async function handleLoginApi(req, res, url) {
         username: user.username,
         name: user.name,
         avatar: user.avatar,
-        gender: genderOf(user),
+        passwordSet: true,
       });
     } catch (err) {
       if (err.message === 'avatar-too-large') {
@@ -491,8 +510,35 @@ async function handleLoginApi(req, res, url) {
     }
   }
 
-  // 登录：账号名或昵称都能登录（不需要密码）；成功后作废该账号此前所有凭证，
-  // 并踢掉在线旧会话 —— 一个账号只保留最新一个会话（后登录顶掉前一个）
+  // 无密码的旧账号：设置登录密码。成功后作废全部凭证，客户端回到登录页用新密码再登。
+  if (url.pathname === '/api/account/password' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req, 16 * 1024);
+      const token = String(body.token || '').trim();
+      const acc = findAccount(token);
+      if (!acc) return sendJson(res, 401, { ok: false, error: '账号无效或不存在，请重新登录' });
+      if (hasPassword(acc)) return sendJson(res, 400, { ok: false, error: '这个账号已经有登录密码' });
+      const password = passwordOf(body.password);
+      if (password.error) return sendJson(res, 400, { ok: false, error: password.error });
+      if (String(body.password2 ?? '') !== password.password) {
+        return sendJson(res, 400, { ok: false, error: '两次输入的密码不一致' });
+      }
+      const key = usernameKey(acc.username);
+      acc.passwordHash = hashPassword(password.password);
+      acc.lastSeen = Date.now();
+      recentLogins.delete(key);
+      revokeTokensOfUser(key);
+      flushAccounts();
+      console.log(`[账号] ${acc.id}「${acc.username}」已设置登录密码`);
+      return sendJson(res, 200, { ok: true });
+    } catch (err) {
+      const code = err.message === 'too-large' ? 413 : 400;
+      return sendJson(res, code, { ok: false, error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '保存失败' });
+    }
+  }
+
+  // 登录：账号名或昵称，加上密码。没有密码的旧账号仍可先进入大厅，随后必须设置密码。
+  // 成功后作废该账号此前所有凭证，并踢掉在线旧会话 —— 一个账号只保留最新一个会话。
   if (url.pathname === '/api/login' && req.method === 'POST') {
     if (!allowLogin()) return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
 
@@ -510,6 +556,13 @@ async function handleLoginApi(req, res, url) {
         });
       }
       const { key, user } = found;
+      const password = String(body.password ?? '');
+      if (hasPassword(user)) {
+        if (!password) return sendJson(res, 401, { ok: false, error: '请填写登录密码', reason: 'bad-password' });
+        if (!passwordMatches(password, user.passwordHash)) {
+          return sendJson(res, 401, { ok: false, error: '密码不正确', reason: 'bad-password' });
+        }
+      }
 
       user.lastSeen = Date.now();
       user.lastIp = ip;
@@ -534,7 +587,7 @@ async function handleLoginApi(req, res, url) {
       }
       const revoked = revokeTokensOfUser(key);
       const token = issueToken(key);
-      saveAccounts();
+      flushAccounts();
       console.log(`[账号] ${user.id}「${user.username}」登录成功${revoked ? `，作废旧凭证 ${revoked} 张` : ''}`);
 
       const payload = {
@@ -545,7 +598,7 @@ async function handleLoginApi(req, res, url) {
         username: user.username,
         name: user.name,
         avatar: user.avatar || '',
-        gender: genderOf(user),
+        passwordSet: hasPassword(user),
       };
       recentLogins.set(key, { token, at: Date.now(), payload });
       return sendJson(res, 200, payload);
@@ -610,10 +663,16 @@ export const httpClaims = [
   { method: 'POST', pathname: '/api/register' },
   { method: 'GET', pathname: '/api/account' },
   { method: 'POST', pathname: '/api/account' },
+  { method: 'POST', pathname: '/api/account/password' },
 ];
 
 export function handleHttp(req, res, url) {
-  if (url.pathname === '/api/login' || url.pathname === '/api/register' || url.pathname === '/api/account') {
+  if (
+    url.pathname === '/api/login'
+    || url.pathname === '/api/register'
+    || url.pathname === '/api/account'
+    || url.pathname === '/api/account/password'
+  ) {
     handleLoginApi(req, res, url);
     return true;
   }
