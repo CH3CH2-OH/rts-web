@@ -26,7 +26,7 @@ test('chat messages are registered once', async () => {
   const chat = await import('./features/chat.js');
   const handlers = mergeWsHandlers([chat.wsHandlers]);
   assert.deepEqual(Object.keys(handlers).sort(), [
-    'chat', 'gchat', 'group-create', 'group-dissolve', 'group-invite', 'group-join', 'group-leave', 'pm', 'room-chat',
+    'chat', 'faction-chat', 'pm', 'room-chat',
   ]);
 });
 
@@ -156,7 +156,7 @@ const MESSAGE_NAMES = [
   'transport-resource', 'transport-task-create', 'transport-task-pause', 'transport-task-resume', 'transport-task-cancel',
   'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'move-capital', 'recruit-troops', 'cancel-recruit',
   'trade-create', 'trade-captives', 'trade-accept', 'trade-reject', 'trade-ignore', 'trade-counter',
-  'chat', 'room-chat', 'pm', 'group-create', 'group-invite', 'group-join', 'group-leave', 'group-dissolve', 'gchat',
+  'chat', 'room-chat', 'pm', 'faction-chat',
   'friend-add', 'friend-accept', 'friend-reject', 'friend-remove',
   'recharge', 'buy',
   'gender-set', 'kinship-propose', 'kinship-reject', 'kinship-accept',

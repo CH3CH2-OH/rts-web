@@ -96,31 +96,6 @@ import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityD
 
 const MAX_CHAT_LEN = 120;
 
-function groupRow(g) {
-  return {
-    id: g.id,
-    name: g.name,
-    ownerId: g.ownerId,
-    memberCount: g.members.size,
-    memberIds: [...g.members].map((uid) => state.players.get(uid)?.id).filter(Boolean),
-  };
-}
-
-function groupsPayload(uid) {
-  return {
-    t: 'groups',
-    groups: [...state.groups.values()]
-      .filter((g) => g.members.has(uid))
-      .map(groupRow),
-  };
-}
-
-function broadcastGroups() {
-  for (const p of state.players.values()) {
-    send(p.ws, groupsPayload(p.uid));
-  }
-}
-
 const PUBLIC_LOG_LIMIT = 60;
 const publicLog = [];
 const hallClients = new Set();
@@ -292,17 +267,9 @@ function eachOnlineClient(fn) {
 
 /* BEGIN API */
 Object.assign(api, {
-  groupRow,
-  groupsPayload,
-  broadcastGroups,
   onChat,
   onPm,
-  onGroupCreate,
-  onGroupInvite,
-  onGroupJoin,
-  onGroupLeave,
-  onGroupDissolve,
-  onGchat,
+  pushFactionChannels,
   handleHallConnection,
   publicChatHistory,
   eachOnlineClient,
@@ -347,85 +314,105 @@ function onPm(p, msg) {
   send(p.ws, payload);
 }
 
-function onGroupCreate(p, msg) {
-  const name = api.sanitizeText(msg.name, 12);
-  if (!name) return send(p.ws, { t: 'toast', text: '群组名称不能为空' });
-  if (state.groups.size >= 20) return send(p.ws, { t: 'toast', text: '群组数量已达上限' });
-  const id = `G-${String(state.nextGroupId++).padStart(2, '0')}`;
-  state.groups.set(id, {
-    id,
-    name,
-    ownerId: p.id,
-    members: new Set([p.uid]),
-    createdAt: Date.now(),
-  });
-  broadcastGroups();
-  send(p.ws, { t: 'toast', text: `已创建群组「${name}」` });
+function personByUid(uid) {
+  return state.players.get(uid)
+    || state.players.get(Number(uid))
+    || state.roundProfiles.get(uid)
+    || state.roundProfiles.get(Number(uid))
+    || null;
 }
 
-function onGroupInvite(p, msg) {
-  const g = state.groups.get(String(msg.groupId || msg.id || ''));
-  if (!g) return send(p.ws, { t: 'toast', text: '群组不存在' });
-  if (g.ownerId !== p.id) return send(p.ws, { t: 'toast', text: '只有群主可以发起群组邀请' });
-  const target = api.allPlayers().find((x) => x.id === String(msg.to || msg.playerId || ''));
-  if (!target) return send(p.ws, { t: 'toast', text: '对方不在线' });
-  if (target.uid === p.uid) return send(p.ws, { t: 'toast', text: '不能邀请自己' });
-  if (g.members.has(target.uid)) return send(p.ws, { t: 'toast', text: '对方已在该群组中' });
-  send(target.ws, {
-    t: 'group-invite',
-    groupId: g.id,
-    groupName: g.name,
-    from: { id: p.id, name: p.name },
-    at: Date.now(),
-  });
-  send(p.ws, { t: 'toast', text: `已向 ${target.name} 发送「${g.name}」群组邀请` });
+function memberKey(uid) {
+  const person = personByUid(uid);
+  if (person && person.uid !== undefined && person.uid !== null) return person.uid;
+  return uid;
 }
 
-function onGroupJoin(p, msg) {
-  const g = state.groups.get(String(msg.id || ''));
-  if (!g) return send(p.ws, { t: 'toast', text: '群组不存在' });
-  g.members.add(p.uid);
-  broadcastGroups();
+function sameUid(a, b) {
+  return Number(a) === Number(b);
 }
 
-function onGroupLeave(p, msg) {
-  const g = state.groups.get(String(msg.id || ''));
-  if (!g) return;
-  g.members.delete(p.uid);
-  if (g.members.size === 0) state.groups.delete(g.id);
-  broadcastGroups();
+function factionRootUidOf(uid) {
+  if (typeof api.factionRootUid === 'function') return api.factionRootUid(uid);
+  return uid;
 }
 
-function onGroupDissolve(p, msg) {
-  const g = state.groups.get(String(msg.id || ''));
-  if (!g) return send(p.ws, { t: 'toast', text: '群组不存在' });
-  if (g.ownerId !== p.id) return send(p.ws, { t: 'toast', text: '只有群主可以解散群组' });
-  const members = [...g.members];
-  const name = g.name;
-  state.groups.delete(g.id);
-  for (const uid of members) {
-    const member = state.players.get(uid);
-    if (member) send(member.ws, { t: 'sys', text: `群组「${name}」已被群主解散` });
+/** 附庸频道是势力里的非内阁附庸；内阁频道是势力里的内阁。领主两边有人时都在。 */
+function factionChannelAccess(uid) {
+  const root = factionRootUidOf(uid);
+  let hasVassal = false;
+  let hasCabinet = false;
+  if (state.vassalInfo) {
+    for (const [vassalUid, info] of state.vassalInfo) {
+      if (!info || !sameUid(factionRootUidOf(vassalUid), root)) continue;
+      if (info.cabinet === true) hasCabinet = true;
+      else hasVassal = true;
+    }
   }
-  broadcastGroups();
+  const info = state.vassalInfo && (state.vassalInfo.get(uid) || state.vassalInfo.get(Number(uid)));
+  if (sameUid(root, uid)) return { root, vassal: hasVassal, cabinet: hasCabinet };
+  if (info && info.cabinet === true) return { root, vassal: false, cabinet: true };
+  if (info) return { root, vassal: true, cabinet: false };
+  return { root, vassal: false, cabinet: false };
 }
 
-function onGchat(p, msg) {
-  const g = state.groups.get(String(msg.groupId || ''));
-  if (!g) return send(p.ws, { t: 'toast', text: '群组不存在' });
-  if (!g.members.has(p.uid)) return send(p.ws, { t: 'toast', text: '你还没有加入这个群组' });
+function factionChannelPayload(uid) {
+  const access = factionChannelAccess(uid);
+  const root = personByUid(access.root);
+  return {
+    t: 'faction-channels',
+    vassal: access.vassal === true,
+    cabinet: access.cabinet === true,
+    rootId: root && root.id ? root.id : '',
+    rootName: root && root.name ? root.name : '',
+  };
+}
+
+function factionChannelMemberUids(rootUid, kind) {
+  const members = new Set();
+  if (!state.vassalInfo) return members;
+  for (const [vassalUid, info] of state.vassalInfo) {
+    if (!info || !sameUid(factionRootUidOf(vassalUid), rootUid)) continue;
+    const cabinet = info.cabinet === true;
+    if (kind === 'cabinet' ? cabinet : !cabinet) members.add(memberKey(vassalUid));
+  }
+  if (members.size) members.add(memberKey(rootUid));
+  return members;
+}
+
+function pushFactionChannels(onlyUid) {
+  const players = onlyUid !== undefined && onlyUid !== null && onlyUid !== ''
+    ? [personByUid(onlyUid)].filter((player) => player && player.ws)
+    : (typeof api.roundPlayerList === 'function' ? api.roundPlayerList() : [...state.players.values()]);
+  for (const player of players) {
+    if (!player || !player.ws) continue;
+    send(player.ws, factionChannelPayload(player.uid));
+  }
+}
+
+function onFactionChat(p, msg) {
+  const kind = msg.kind === 'cabinet' ? 'cabinet' : msg.kind === 'vassal' ? 'vassal' : '';
+  if (!kind) return;
   const text = api.sanitizeText(msg.text, MAX_CHAT_LEN);
   if (!text) return;
+  const access = factionChannelAccess(p.uid);
+  if (kind === 'cabinet' ? !access.cabinet : !access.vassal) {
+    return send(p.ws, { t: 'toast', text: kind === 'cabinet' ? '你不在内阁频道' : '你不在附庸频道' });
+  }
+  const root = personByUid(access.root);
   const payload = {
-    t: 'gchat',
-    groupId: g.id,
-    groupName: g.name,
-    from: { id: p.id, name: p.name, color: p.color || '' },
+    t: 'faction-chat',
+    kind,
+    rootId: root && root.id ? root.id : '',
+    id: p.id,
+    name: p.name,
+    avatar: chatAvatar(p),
     text,
     at: Date.now(),
   };
-  for (const member of state.players.values()) {
-    if (g.members.has(member.uid)) send(member.ws, payload);
+  for (const uid of factionChannelMemberUids(access.root, kind)) {
+    const member = personByUid(uid);
+    if (member && member.ws) send(member.ws, payload);
   }
 }
 
@@ -433,12 +420,7 @@ export const wsHandlers = {
   chat: onChat,
   'room-chat': onRoomChat,
   pm: onPm,
-  'group-create': onGroupCreate,
-  'group-invite': onGroupInvite,
-  'group-join': onGroupJoin,
-  'group-leave': onGroupLeave,
-  'group-dissolve': onGroupDissolve,
-  gchat: onGchat,
+  'faction-chat': onFactionChat,
 };
 export const httpClaims = [];
 export function handleHttp(_req, _res, _url) {

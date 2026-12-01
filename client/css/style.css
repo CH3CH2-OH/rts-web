@@ -7466,7 +7466,8 @@ button.room-seat-invite:disabled {
 }
 
 #inChatPanel.is-open .chat-sheet {
-  max-height: calc(100vh - 130px);
+  /* 展开后的顶边停在目标面板底部下方 20px，由 --in-chat-sheet-max 按实测高度写入 */
+  max-height: var(--in-chat-sheet-max, calc(100vh - 130px));
   opacity: 1;
   transform: translateY(0);
   padding: 10px;
@@ -7696,8 +7697,6 @@ button.room-seat-invite:disabled {
 }
 
 .pm-player-list[hidden],
-.group-list[hidden],
-.group-create-btn[hidden],
 .chat-log[hidden],
 .chat-input-row[hidden],
 .chat-tools[hidden] {
@@ -7835,9 +7834,8 @@ button.room-seat-invite:disabled {
   border-bottom: 1px solid rgba(64, 102, 100, 0.2);
 }
 
-/* 玩家 / 群组 cell 右侧圆形「!」操作按钮 */
-.pm-player-info,
-.group-info {
+/* 玩家 cell 右侧圆形操作按钮 */
+.pm-player-info {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -7865,14 +7863,12 @@ button.room-seat-invite:disabled {
   stroke-linejoin: round;
 }
 
-.pm-player-info:hover,
-.group-info:hover {
+.pm-player-info:hover {
   color: #041311;
   background: var(--accent);
 }
 
-.pm-unread-dot,
-.group-unread-dot {
+.pm-unread-dot {
   flex: 0 0 auto;
   width: 7px;
   height: 7px;
@@ -7881,100 +7877,8 @@ button.room-seat-invite:disabled {
   background: #ff5b5b;
 }
 
-.pm-unread-dot[hidden],
-.group-unread-dot[hidden] {
+.pm-unread-dot[hidden] {
   display: none;
-}
-
-/* 群组频道：只列自己已加入的群组 */
-.group-list {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-  margin: 0;
-  padding: 6px;
-  overflow-y: auto;
-  list-style: none;
-  background: rgba(5, 12, 13, 0.9);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
-.group-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  padding: 8px 10px;
-  background: rgba(6, 13, 14, 0.72);
-  border: 1px solid rgba(63, 224, 200, 0.16);
-  border-radius: 4px;
-}
-
-.group-item:hover {
-  border-color: rgba(63, 224, 200, 0.5);
-}
-
-.group-item.active {
-  border-color: rgba(63, 224, 200, 0.65);
-  background: rgba(63, 224, 200, 0.08);
-}
-
-.group-main {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 0;
-  color: var(--text);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  font: inherit;
-  cursor: pointer;
-}
-
-.group-name {
-  overflow: hidden;
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.group-meta {
-  flex: 0 0 auto;
-  color: var(--dim);
-  font-size: 10.5px;
-}
-
-.group-empty {
-  padding: 12px 8px;
-  color: rgba(111, 143, 140, 0.7);
-  text-align: center;
-  font-size: 12px;
-}
-
-.group-create-btn {
-  flex: 0 0 auto;
-  padding: 8px 10px;
-  color: var(--dim);
-  background: rgba(5, 12, 13, 0.7);
-  border: 1px dashed rgba(63, 224, 200, 0.35);
-  border-radius: 4px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.group-create-btn:hover {
-  color: var(--accent);
-  border-color: rgba(63, 224, 200, 0.7);
 }
 
 /* 聊天区弹出的操作面板 */
@@ -8180,6 +8084,47 @@ button.tiny {
   border-radius: 6px;
   object-fit: cover;
   background: #13211f;
+}
+
+.chat-avatar-wrap {
+  position: relative;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+}
+
+.chat-avatar-wrap .chat-avatar {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.chat-role-mark {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  left: -2px;
+  padding: 0 1px;
+  color: #041311;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
+  background: #3fe0c8;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.chat-role-mark.is-lord {
+  background: #e8b45a;
+}
+
+.chat-role-mark.is-cabinet {
+  background: #d7c4ff;
 }
 
 .chat-avatar.is-action {

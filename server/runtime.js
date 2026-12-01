@@ -88,8 +88,6 @@ export function createRoomState() {
     round: 0,
     roundTimer: null,
     roundStartedAt: 0,
-    groups: new Map(), // gid -> { id, name, ownerId, members:Set<uid>, createdAt }
-    nextGroupId: 1,
     // 出征部队：mid -> { id, uid, playerId, playerName, role, targetCityId, targetCityName,
     //   target, from, path, speedMs, startAt, arriveAt, troops, initialTroops, status, battleId }
     marches: new Map(),

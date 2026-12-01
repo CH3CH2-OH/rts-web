@@ -2796,8 +2796,7 @@ const MAX_MESSAGE_BYTES = 8 * 1024;
 const MAX_MESSAGE_RATE = 80;
 
 const SETTLE_COUNTDOWN_ALLOWED = new Set([
-  'chat', 'room-chat', 'pm', 'gchat',
-  'group-create', 'group-invite', 'group-join', 'group-leave', 'group-dissolve',
+  'chat', 'room-chat', 'pm',
   'ping', 'leave-round', 'stop', 'round-return',
 ]);
 
@@ -3230,7 +3229,7 @@ function handleRoomConnection(ws, req) {
     send(ws, api.marchStatePayload(client.uid));
     send(ws, api.npcViewFor(client.uid));
   }
-  send(ws, api.groupsPayload(client.uid));
+  if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels(client.uid);
   send(ws, api.marchesPayload(client.uid));
   send(ws, api.marchStatePayload(client.uid));
 

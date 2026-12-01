@@ -9,7 +9,7 @@
  *   state.js   共享状态 + DOM 引用（不渲染）
  *   session.js 网络事件、登录身份、大厅/对局数据下发、退出本局/退出登录
  *   lobby.js   大厅座位、势力颜色、准备按钮
- *   chat.js    公共 / 个人 / 群组三频道
+ *   chat.js    公共 / 房间 / 附庸 / 内阁 / 系统
  *   schemePanel.js 计谋子视图（幕府技能，按后台配置显示，入口在城池面板内）
  *   view.js    canvas 渲染与动画
  *   modals.js  提示弹窗（房间已满等）

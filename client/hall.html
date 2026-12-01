@@ -42,12 +42,13 @@
       </div>
     </aside>
 
-    <!-- 局内聊天区：对局开始后。房间、群组和系统，和对局前的公共频道分开。 -->
+    <!-- 局内聊天区：对局开始后。房间、附庸、内阁和系统，和对局前的公共频道分开。 -->
     <aside class="chat-panel" id="inChatPanel" aria-label="局内聊天区" hidden>
       <div class="chat-sheet" id="inChatSheet" hidden>
         <div class="chat-tabs" id="inChatTabs">
           <button type="button" class="chat-tab active" data-channel="pm">房间</button>
-          <button type="button" class="chat-tab" data-channel="group">群组</button>
+          <button type="button" class="chat-tab" data-channel="vassal" hidden>附庸</button>
+          <button type="button" class="chat-tab" data-channel="cabinet" hidden>内阁</button>
           <button type="button" class="chat-tab" data-channel="system" hidden>系统</button>
         </div>
         <div class="chat-tools pm-tools" id="pmTools" hidden>
@@ -63,11 +64,6 @@
           <button type="button" id="pmBackBtn" class="ghost tiny pm-back-btn" hidden>← 返回房间玩家</button>
         </div>
         <ul id="pmPlayerList" class="pm-player-list" hidden></ul>
-        <div class="chat-tools" id="groupTools" hidden>
-          <button type="button" id="groupBackBtn" class="ghost tiny pm-back-btn">← 返回群组列表</button>
-        </div>
-        <button type="button" id="groupCreateBtn" class="group-create-btn" hidden>＋ 创建群组</button>
-        <ul id="groupList" class="group-list" hidden></ul>
         <ul id="inChatLog" class="chat-log"></ul>
         <div class="chat-input-row" id="inChatInputRow">
           <input id="inChatInput" maxlength="120" placeholder="选择一位房间玩家开始私聊" autocomplete="off" />

@@ -253,10 +253,6 @@ export const refs = {
   pmListLabel: document.getElementById('pmListLabel'),
   pmMembersBtn: document.getElementById('pmMembersBtn'),
   pmPlayerList: document.getElementById('pmPlayerList'),
-  groupTools: document.getElementById('groupTools'),
-  groupBackBtn: document.getElementById('groupBackBtn'),
-  groupCreateBtn: document.getElementById('groupCreateBtn'),
-  groupList: document.getElementById('groupList'),
 };
 
 /** 自己的身份（服务端 login 下发） */

@@ -1,6 +1,6 @@
 /**
  * 聊天分成两块：局外聊天区只在对局开始前出现，只有公共频道；
- * 局内聊天区只在对局开始后出现，只有房间和群组。
+ * 局内聊天区只在对局开始后出现，有房间，以及按势力分开的附庸和内阁。
  * 公共频道只收玩家发言，系统频道只收非玩家（服务器/客户端）提示。
  */
 
@@ -12,40 +12,39 @@ import { openTradePanel } from './trade.js';
 import { openKinshipPropose } from './kinship.js';
 import { showNotice } from './march.js';
 import { showGameToast } from './modals.js';
-import { dropInvitePrefix, holdMask } from './inviteStack.js';
+import { holdMask } from './inviteStack.js';
 
 const chat = {
-  channel: 'public', // public | pm | group | system
+  channel: 'public', // public | pm | vassal | cabinet | system
   pmView: 'list', // list：房间玩家列表；chat：单人聊天
   membersOpen: false, // 局内房间频道默认只显示发言，点成员图标才展开对局人员
-  groupView: 'list', // list：群组列表；chat：群聊
   publicLog: [],
   systemLog: [],
   roomLog: [],
   pmLogs: new Map(), // peerId -> [entry]
-  groupLogs: new Map(), // gid -> [entry]
   pmTarget: '',
-  groupId: '',
-  groups: [],
+  faction: { vassal: false, cabinet: false, rootId: '', rootName: '' },
+  vassalLog: [],
+  cabinetLog: [],
 };
-const unread = { public: 0, system: 0, room: 0 };
+const unread = { public: 0, system: 0, room: 0, vassal: 0, cabinet: 0 };
 const lordBubbles = new Map();
 let lordBubbleSerial = 0;
 const pmUnread = new Map(); // peerId -> 未读条数
-const groupUnread = new Map(); // gid -> 未读条数
 const friends = [];
 const outgoingFriendIds = new Set();
 const friendPromptIds = new Set();
-let pendingGroupOpen = ''; // 同意邀请后，待 groups 推送到达再进入群聊频道
 
-const CHAT_TAB_LABELS = { public: '公共', room: '房间', pm: '房间', group: '群组', system: '系统' };
+const CHAT_TAB_LABELS = {
+  public: '公共', room: '房间', pm: '房间', vassal: '附庸', cabinet: '内阁', system: '系统',
+};
 
 /** 游戏大厅和房间里，系统页签改成段位排行榜。对局开始后恢复系统消息。 */
 function rankTabMode() {
   return lobby.phase !== 'playing' && lobby.phase !== 'result';
 }
 
-/** 还在游戏大厅、没有进入房间时，群组页签隐藏，房间页签改称好友。 */
+/** 还在游戏大厅、没有进入房间时，房间页签改称好友。 */
 function inHallChat() {
   return !net.roomId && rankTabMode();
 }
@@ -94,14 +93,18 @@ function activePanel() {
   return document.getElementById(chatZone() === 'in' ? 'inChatPanel' : 'chatPanel');
 }
 function channelVisibleToMe(channel) {
-  if (inGameView()) return channel === 'pm' || channel === 'group';
+  if (inGameView()) {
+    if (channel === 'vassal') return chat.faction.vassal === true;
+    if (channel === 'cabinet') return chat.faction.cabinet === true;
+    return channel === 'pm';
+  }
   if (channel === 'room') return !!net.roomId;
   return channel === 'public';
 }
 
 function ensureVisibleChannel() {
   if (inGameView()) {
-    if (chat.channel === 'pm' || chat.channel === 'group') return;
+    if (channelVisibleToMe(chat.channel)) return;
     chat.channel = 'pm';
     chat.pmView = 'list';
     chat.pmTarget = '';
@@ -114,7 +117,6 @@ function ensureVisibleChannel() {
 /** cell 内的操作图标：统一使用纵向更多操作符号 */
 const CELL_ACTION_ICONS = {
   player: '<path d="M8 3.7v.01M8 8v.01M8 12.3v.01" />',
-  group: '<path d="M8 3.7v.01M8 8v.01M8 12.3v.01" />',
 };
 
 function cellActionIcon(kind) {
@@ -132,17 +134,11 @@ function unreadCount(channel) {
     for (const n of pmUnread.values()) total += n;
     return total;
   }
-  if (channel === 'group') {
-    let total = 0;
-    for (const n of groupUnread.values()) total += n;
-    return total;
-  }
   return unread[channel] || 0;
 }
 
 function chatKey() {
   if (chat.channel === 'pm') return chat.pmTarget;
-  if (chat.channel === 'group') return chat.groupId;
   return '';
 }
 
@@ -208,21 +204,22 @@ function roomChatLabel(entry) {
   return roomSpeakerLabel(known, name);
 }
 
+/** 附庸 / 内阁频道：玩家名(主公名)。还没有主公时只显示玩家名。 */
+function factionSpeakerLabel(entry) {
+  const id = (entry && entry.id) || (entry && entry.mine ? me.id : '');
+  const known = playerRowById(id);
+  const name = (known && known.name)
+    || (entry && entry.mine ? me.name : (entry && entry.name))
+    || '玩家';
+  const lord = lordNameOf(known);
+  return lord ? `${name}(${lord})` : name;
+}
+
 function pmName(id) {
   const player = pmPlayers().find((p) => p.id === id) || playerRowById(id);
   if (!player) return '';
   if (inGameView()) return roomSpeakerLabel(player);
   return player.name || player.id;
-}
-
-/** 只显示自己是成员的群组；非成员不展示 */
-function visibleGroups() {
-  return chat.groups.filter((g) => Array.isArray(g.memberIds) && g.memberIds.includes(me.id));
-}
-
-function groupName(id) {
-  const group = chat.groups.find((g) => g.id === id);
-  return group ? group.name : '';
 }
 
 function roomFeedOpen() {
@@ -237,10 +234,8 @@ function applyChatView() {
     chat.pmTarget = '';
   }
   const isPm = chat.channel === 'pm';
-  const isGroup = chat.channel === 'group';
   const pmListMode = isPm && chat.pmView === 'list';
   const roomFeed = roomFeedOpen();
-  const groupListMode = isGroup && chat.groupView === 'list';
   const systemMode = chat.channel === 'system';
   const showMembers = pmListMode && chat.membersOpen;
   if (refs.pmTools) refs.pmTools.hidden = !isPm;
@@ -256,12 +251,9 @@ function applyChatView() {
     refs.pmMembersBtn.title = membersLabel;
     refs.pmMembersBtn.setAttribute('aria-label', membersLabel);
   }
-  if (refs.groupTools) refs.groupTools.hidden = !(isGroup && chat.groupView === 'chat');
-  if (refs.groupList) refs.groupList.hidden = !groupListMode;
-  if (refs.groupCreateBtn) refs.groupCreateBtn.hidden = !groupListMode;
-  if (refs.chatLog) refs.chatLog.hidden = (pmListMode && !roomFeed) || groupListMode;
+  if (refs.chatLog) refs.chatLog.hidden = pmListMode && !roomFeed;
   // 列表态和系统频道都没有输入行：系统频道只接收，不发送。房间列表同时可以发到本房间。
-  if (refs.chatInputRow) refs.chatInputRow.hidden = (pmListMode && !roomFeed) || groupListMode || systemMode;
+  if (refs.chatInputRow) refs.chatInputRow.hidden = (pmListMode && !roomFeed) || systemMode;
   if (refs.chatInput) {
     const channel = chat.channel;
     refs.chatInput.placeholder =
@@ -275,9 +267,11 @@ function applyChatView() {
             : '选择一位房间玩家开始私聊')
           : channel === 'system'
             ? '系统频道不可发送消息'
-            : chat.groupView === 'chat' && chat.groupId
-              ? `发给 ${groupName(chat.groupId) || '群组'}…（Enter 发送）`
-              : '选择一个群组开始聊天';
+            : channel === 'vassal'
+              ? `发到${chat.faction.rootName || '本势力'}的附庸频道…（Enter 发送）`
+              : channel === 'cabinet'
+                ? `发到${chat.faction.rootName || '本势力'}的内阁频道…（Enter 发送）`
+                : '发到房间…（Enter 发送）';
   }
 }
 
@@ -285,10 +279,11 @@ function chatLogOf(channel, key) {
   if (channel === 'public') return chat.publicLog;
   if (channel === 'room') return chat.roomLog;
   if (channel === 'system') return chat.systemLog;
+  if (channel === 'vassal') return chat.vassalLog;
+  if (channel === 'cabinet') return chat.cabinetLog;
   if (!key) return [];
-  const store = channel === 'pm' ? chat.pmLogs : chat.groupLogs;
-  if (!store.has(key)) store.set(key, []);
-  return store.get(key);
+  if (!chat.pmLogs.has(key)) chat.pmLogs.set(key, []);
+  return chat.pmLogs.get(key);
 }
 
 function updateTabs() {
@@ -297,7 +292,9 @@ function updateTabs() {
   for (const tab of refs.chatTabs.querySelectorAll('.chat-tab')) {
     const ch = tab.dataset.channel;
     tab.hidden = !channelVisibleToMe(ch);
-    const count = ch === 'pm' || ch === 'group' || ch === 'room' ? unreadCount(ch) : 0;
+    const count = ch === 'pm' || ch === 'room' || ch === 'vassal' || ch === 'cabinet'
+      ? unreadCount(ch)
+      : 0;
     const label = ch === 'system' && rankTabMode()
       ? '排行榜'
       : ch === 'pm' && inHallChat()
@@ -321,12 +318,13 @@ function emptyHint() {
   if (chat.channel === 'public') return '公共频道：这里只显示玩家发言。';
   if (chat.channel === 'room' || roomFeedOpen()) return '房间频道：这里显示本房间的发言。';
   if (chat.channel === 'system') return '系统频道：暂无系统消息。';
+  if (chat.channel === 'vassal') return '附庸频道还没有消息。';
+  if (chat.channel === 'cabinet') return '内阁频道还没有消息。';
   if (chat.channel === 'pm') {
     const peer = pmName(chat.pmTarget);
     return peer ? `与 ${peer} 还没有私聊记录。` : '从对局玩家列表中选择一位开始私聊。';
   }
-  if (chat.groupId) return '这个群组还没有消息。';
-  return '创建或加入群组后，这里显示群聊记录。';
+  return '这里还没有消息。';
 }
 
 function rankStarIcon() {
@@ -458,7 +456,7 @@ function syncChatPeek() {
   const inText = document.getElementById('inChatPeekText');
   if (inText) inText.textContent = inGamePeek;
   const inBtn = document.getElementById('inChatToggleBtn');
-  const inUnread = unreadCount('pm') + unreadCount('group') + (unread.system || 0);
+  const inUnread = unreadCount('pm') + (unread.vassal || 0) + (unread.cabinet || 0) + (unread.system || 0);
   if (inBtn) inBtn.classList.toggle('has-unread', !inOpen && inUnread > 0);
 }
 
@@ -475,10 +473,45 @@ function clearInSheetWait() {
   inSheetEnd = null;
 }
 
+const IN_CHAT_GOAL_GAP = 20;
+
+/** 局内聊天区展开后，顶边和目标面板底部保持 20px。目标面板隐藏时仍用聊天区上沿。 */
+function fitInChatSheet() {
+  const panel = document.getElementById('inChatPanel');
+  const dock = document.getElementById('inChatDock');
+  if (!panel || !dock || panel.hidden) return;
+  const panelRect = panel.getBoundingClientRect();
+  const dockRect = dock.getBoundingClientRect();
+  if (!panelRect.height || !dockRect.height) return;
+  let limit = panelRect.top;
+  const goal = document.getElementById('goalPanel');
+  if (goal && !goal.hidden) {
+    const goalRect = goal.getBoundingClientRect();
+    if (goalRect.height > 0) limit = Math.max(limit, goalRect.bottom + IN_CHAT_GOAL_GAP);
+  }
+  const gap = parseFloat(getComputedStyle(panel).rowGap || getComputedStyle(panel).gap) || 0;
+  const max = Math.max(0, Math.floor(dockRect.top - gap - limit));
+  panel.style.setProperty('--in-chat-sheet-max', `${max}px`);
+}
+
+function watchInChatFit() {
+  const fit = () => fitInChatSheet();
+  fit();
+  window.addEventListener('resize', fit);
+  const goal = document.getElementById('goalPanel');
+  if (goal) {
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(goal);
+    goal.addEventListener('transitionend', fit);
+  }
+  document.addEventListener('rts-in-chat-open', fit);
+  document.addEventListener('rts-goal-layout', fit);
+}
+
 function settleInChatSheet(open, immediate) {
   const panel = document.getElementById('inChatPanel');
   const sheet = document.getElementById('inChatSheet');
   if (!panel || !sheet) return;
+  fitInChatSheet();
   clearInSheetWait();
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const finishClose = () => {
@@ -543,7 +576,6 @@ export function dismissHallPopups() {
   const rail = document.getElementById('friendRail');
   if (rail) rail.hidden = true;
   document.getElementById('playerActionMask')?.remove();
-  dropInvitePrefix('group:');
   for (const mask of document.querySelectorAll('[data-friend-request]')) {
     if (mask.dataset.friendRequest) friendPromptIds.delete(mask.dataset.friendRequest);
     mask.remove();
@@ -586,6 +618,7 @@ export function syncChatZone() {
   if (open) renderChat();
   syncChatPeek();
   if (zone === 'in') document.dispatchEvent(new CustomEvent('rts-in-chat-open', { detail: open }));
+  fitInChatSheet();
 }
 
 function friendStatusOf(player) {
@@ -644,6 +677,26 @@ export function toggleFriendRail() {
   rail.addEventListener('animationend', () => rail.classList.remove('is-entering'), { once: true });
 }
 
+/** 附庸频道里非领主是附庸，内阁频道里非领主是内阁。领主是势力宗主。 */
+function factionSpeakerRole(entry) {
+  const id = (entry && entry.id) || (entry && entry.mine ? me.id : '');
+  if (id && chat.faction.rootId && String(id) === String(chat.faction.rootId)) return 'lord';
+  return chat.channel === 'cabinet' ? 'cabinet' : 'vassal';
+}
+
+const FACTION_ROLE_LABEL = { lord: '领主', vassal: '附庸', cabinet: '内阁' };
+
+function factionAvatar(person, entry) {
+  const wrap = document.createElement('span');
+  wrap.className = 'chat-avatar-wrap';
+  const role = factionSpeakerRole(entry);
+  const mark = document.createElement('span');
+  mark.className = `chat-role-mark is-${role}`;
+  mark.textContent = FACTION_ROLE_LABEL[role];
+  wrap.append(avatarElement(person, 'chat-avatar'), mark);
+  return wrap;
+}
+
 function renderChat() {
   bindZoneRefs();
   syncChatPeek();
@@ -673,25 +726,32 @@ function renderChat() {
     } else {
       const who = document.createElement('strong');
       const roomLine = roomFeed || chat.channel === 'room' || (chat.channel === 'pm' && inGameView());
-      who.textContent = `${roomLine ? roomChatLabel(entry) : (entry.mine ? '我' : entry.name)}：`;
+      const factionLine = chat.channel === 'vassal' || chat.channel === 'cabinet';
+      const speaker = factionLine
+        ? factionSpeakerLabel(entry)
+        : roomLine
+          ? roomChatLabel(entry)
+          : (entry.mine ? '我' : entry.name);
+      who.textContent = `${speaker}：`;
       // 昵称单独一行，发言内容放在昵称下一行
       const msg = document.createElement('span');
       msg.className = 'chat-msg';
       msg.textContent = entry.text;
-      if (chat.channel === 'public' || chat.channel === 'room' || roomFeed) {
+      if (chat.channel === 'public' || chat.channel === 'room' || roomFeed || factionLine) {
         li.className = 'chat-line';
         const body = document.createElement('div');
         body.className = 'chat-line-body';
         body.append(who, msg);
         const known = entry.id && lobby.players.find((player) => player && player.id === entry.id);
         const self = entry.id && entry.id === me.id;
-        li.append(avatarElement({
+        const person = {
           id: entry.id,
           name: (self && me.name) || entry.name,
           avatar: entry.avatar || (self && me.avatar) || (known && known.avatar) || '',
           color: entry.color || (self && me.color) || (known && known.color) || '',
           badgeColor: entry.color || (known && known.badgeColor) || '',
-        }, 'chat-avatar'), body);
+        };
+        li.append(factionLine ? factionAvatar(person, entry) : avatarElement(person, 'chat-avatar'), body);
         const avatar = li.querySelector('.chat-avatar');
         if (chat.channel === 'public' && avatar && entry.id && entry.id !== me.id) {
           avatar.classList.add('is-action');
@@ -724,7 +784,9 @@ function pushChat(channel, key, entry) {
       ? ''
       : channel === 'pm' || channel === 'room'
         ? roomChatLabel(entry)
-        : (entry.mine ? '我' : (entry.name || '玩家'));
+        : channel === 'vassal' || channel === 'cabinet'
+          ? factionSpeakerLabel(entry)
+          : (entry.mine ? '我' : (entry.name || '玩家'));
     inGamePeek = entry.sys ? (entry.text || '') : `${label}：${entry.text || ''}`;
   }
   const pmListOpen = chat.channel === 'pm' && chat.pmView === 'list' && !roomFeedOpen();
@@ -733,7 +795,7 @@ function pushChat(channel, key, entry) {
   );
   const viewing = viewingRoom || (
     chat.channel === channel &&
-    (channel === 'public' || channel === 'system' || key === chatKey()) &&
+    (channel === 'public' || channel === 'system' || channel === 'vassal' || channel === 'cabinet' || key === chatKey()) &&
     !pmListOpen &&
     ((channel === 'public' && chatZone() === 'out') || (channel !== 'public' && chatZone() === 'in'))
   );
@@ -746,13 +808,12 @@ function pushChat(channel, key, entry) {
     unread[channel] += 1;
   } else if (channel === 'pm') {
     pmUnread.set(key, (pmUnread.get(key) || 0) + 1);
-  } else if (channel === 'group') {
-    groupUnread.set(key, (groupUnread.get(key) || 0) + 1);
+  } else if (channel === 'vassal' || channel === 'cabinet') {
+    unread[channel] += 1;
   }
   updateTabs();
   syncChatPeek();
   if (channel === 'pm' && chat.channel === 'pm' && chat.pmView === 'list') renderPmTargets();
-  if (channel === 'group' && chat.channel === 'group') renderGroups();
 }
 
 function cssPlayerId(id) {
@@ -812,8 +873,13 @@ export function addChat({ sys, name, text }) {
 export function clearSystemChannel() {
   chat.systemLog.length = 0;
   chat.roomLog.length = 0;
+  chat.vassalLog.length = 0;
+  chat.cabinetLog.length = 0;
+  chat.faction = { vassal: false, cabinet: false, rootId: '', rootName: '' };
   unread.system = 0;
   unread.room = 0;
+  unread.vassal = 0;
+  unread.cabinet = 0;
   lordBubbles.clear();
   if (chat.channel === 'room') chat.channel = 'public';
   if (!refs.chatTabs || !refs.chatLog) return;
@@ -825,15 +891,12 @@ export function setChannel(channel) {
   bindZoneRefs();
   if (!channelVisibleToMe(channel)) return;
   chat.channel = channel;
-  if (channel === 'public' || channel === 'system' || channel === 'room') unread[channel] = 0;
+  if (channel === 'public' || channel === 'system' || channel === 'room' || channel === 'vassal' || channel === 'cabinet') {
+    unread[channel] = 0;
+  }
   if (channel === 'pm') {
     chat.pmView = 'list';
     chat.pmTarget = '';
-  }
-  if (channel === 'group') {
-    chat.groupView = 'list';
-    chat.groupId = '';
-    renderGroups();
   }
   updateTabs();
   renderPmTargets();
@@ -1005,192 +1068,8 @@ function toggleRoomMembers() {
   if (chat.membersOpen) renderPmTargets();
 }
 
-function selectGroup(id) {
-  if (!id) return;
-  chat.groupId = id;
-  chat.groupView = 'chat';
-  groupUnread.delete(id);
-  refs.chatInput.placeholder = `发给 ${groupName(id)}…（Enter 发送）`;
-  updateTabs();
-  applyChatView();
-  renderGroups();
-  renderChat();
-  refs.chatInput.focus();
-}
 
-function backToGroupList() {
-  chat.groupView = 'list';
-  chat.groupId = '';
-  refs.chatInput.value = '';
-  refs.chatInput.placeholder = '选择一个群组开始聊天';
-  applyChatView();
-  renderGroups();
-}
-
-function renderGroups() {
-  if (!refs.groupList) return;
-  const groups = visibleGroups();
-  for (const gid of [...groupUnread.keys()]) {
-    if (!groups.some((g) => g.id === gid)) groupUnread.delete(gid);
-  }
-  refs.groupList.replaceChildren();
-
-  if (!groups.length) {
-    const li = document.createElement('li');
-    li.className = 'group-empty';
-    li.textContent = '还没有加入任何群组';
-    refs.groupList.append(li);
-  }
-
-  for (const g of groups) {
-    const li = document.createElement('li');
-    li.className = `group-item${g.id === chat.groupId ? ' active' : ''}`;
-
-    const main = document.createElement('button');
-    main.type = 'button';
-    main.className = 'group-main';
-    main.dataset.id = g.id;
-
-    const name = document.createElement('span');
-    name.className = 'group-name';
-    name.textContent = g.name;
-
-    const meta = document.createElement('small');
-    meta.className = 'group-meta';
-    meta.textContent = `${g.memberCount || 0} 人${g.ownerId === me.id ? ' · 群主' : ''}`;
-
-    const unreadDot = document.createElement('span');
-    unreadDot.className = 'group-unread-dot';
-    unreadDot.hidden = !groupUnread.get(g.id);
-    if (groupUnread.get(g.id)) unreadDot.title = `${groupUnread.get(g.id)} 条未读`;
-
-    main.append(name, meta, unreadDot);
-
-    const info = document.createElement('button');
-    info.type = 'button';
-    info.className = 'group-info';
-    info.dataset.id = g.id;
-    info.setAttribute('aria-label', `群组「${g.name}」操作`);
-    info.append(cellActionIcon('group'));
-
-    li.append(main, info);
-    refs.groupList.append(li);
-  }
-
-  if (chat.groupView === 'chat' && chat.groupId && !groups.some((g) => g.id === chat.groupId)) {
-    chat.groupView = 'list';
-    chat.groupId = '';
-    applyChatView();
-    renderChat();
-  }
-  updateTabs();
-}
-
-/** 创建群组：弹出群组名称输入框 */
-function openCreateGroup() {
-  if (document.getElementById('createGroupMask')) return;
-  const mask = document.createElement('div');
-  mask.id = 'createGroupMask';
-  mask.className = 'modal-mask';
-
-  const card = document.createElement('div');
-  card.className = 'modal-card chat-modal-card';
-  const title = document.createElement('h2');
-  title.textContent = '创建群组';
-  const desc = document.createElement('p');
-  desc.textContent = '给新群组取一个名称（最多 12 个字），创建后你自动成为群主。';
-
-  const input = document.createElement('input');
-  input.id = 'createGroupName';
-  input.className = 'chat-modal-input';
-  input.maxLength = 12;
-  input.placeholder = '群组名称';
-  input.autocomplete = 'off';
-
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'ghost';
-  cancel.textContent = '取消';
-  cancel.addEventListener('click', () => mask.remove());
-  const create = document.createElement('button');
-  create.type = 'button';
-  create.className = 'primary';
-  create.textContent = '创建';
-  const submit = () => {
-    const name = input.value.trim();
-    if (!name) {
-      input.focus();
-      return;
-    }
-    net.send({ t: 'group-create', name });
-    mask.remove();
-  };
-  create.addEventListener('click', submit);
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') submit();
-  });
-  actions.append(cancel, create);
-  card.append(title, desc, input, actions);
-  mask.append(card);
-  mask.addEventListener('click', (e) => {
-    if (e.target === mask) mask.remove();
-  });
-  document.body.append(mask);
-  input.focus();
-}
-
-/** 群组操作面板：解散群组 */
-function openGroupActions(groupId) {
-  const group = visibleGroups().find((g) => g.id === groupId);
-  if (!group) return;
-  if (document.getElementById('groupActionMask')) document.getElementById('groupActionMask').remove();
-
-  const mask = document.createElement('div');
-  mask.id = 'groupActionMask';
-  mask.className = 'modal-mask';
-
-  const card = document.createElement('div');
-  card.className = 'modal-card chat-modal-card';
-  const title = document.createElement('h2');
-  title.textContent = '群组操作';
-  const desc = document.createElement('p');
-  desc.textContent = `群组「${group.name}」 · ${group.memberCount || 0} 人`;
-
-  const actions = document.createElement('div');
-  actions.className = 'chat-ops-actions';
-  const dissolve = document.createElement('button');
-  dissolve.type = 'button';
-  dissolve.className = 'ops-danger';
-  dissolve.textContent = '解散群组';
-  dissolve.disabled = group.ownerId !== me.id;
-  dissolve.addEventListener('click', () => {
-    if (dissolve.disabled) return;
-    net.send({ t: 'group-dissolve', id: group.id });
-    mask.remove();
-  });
-
-  const note = document.createElement('p');
-  note.className = 'chat-ops-note';
-  note.textContent = group.ownerId === me.id ? '解散后群组和聊天记录会被删除。' : '只有群主可以解散这个群组。';
-
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'ghost';
-  close.textContent = '关闭';
-  close.addEventListener('click', () => mask.remove());
-
-  actions.append(dissolve);
-  card.append(title, desc, actions, note, close);
-  mask.append(card);
-  mask.addEventListener('click', (e) => {
-    if (e.target === mask) mask.remove();
-  });
-  document.body.append(mask);
-}
-
-/** 玩家操作面板：邀请附庸 / 申请附庸 / 交易 / 分封领地 / 群组邀请 */
+/** 玩家操作面板：邀请附庸 / 申请附庸 / 交易 / 分封领地 */
 const vassalRequestCooldowns = new Map();
 let playerOpsTimer = null;
 
@@ -1457,8 +1336,6 @@ function openPlayerActions(playerId) {
   const note = document.createElement('p');
   note.className = 'chat-ops-note';
   note.dataset.playerActionNote = '1';
-  const ownGroups = visibleGroups().filter((g) => g.ownerId === me.id);
-  const inviteGroup = ownGroups[0] || null;
   const targetHasCity = Boolean(
     player.city || (Array.isArray(player.cities) && player.cities.length),
   );
@@ -1474,16 +1351,11 @@ function openPlayerActions(playerId) {
   const cityChoices = document.createElement('div');
   cityChoices.className = 'chat-ops-grid';
   cityChoices.hidden = true;
-  if (!inviteGroup) note.textContent = '还没有创建群组，群组邀请暂不可用。';
-  for (const label of ['邀请附庸', '申请附庸', '交易', '联姻', '分封领地', '群组邀请']) {
+  for (const label of ['邀请附庸', '申请附庸', '交易', '联姻', '分封领地']) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ghost ops-btn';
     btn.textContent = label;
-    if (label === '群组邀请' && !inviteGroup) {
-      btn.disabled = true;
-      btn.title = '还没有创建群组';
-    }
     if (label === '分封领地' && targetHasCity) {
       btn.disabled = true;
       btn.title = '对方已有城池，只有无城池玩家才能接受分封';
@@ -1521,12 +1393,6 @@ function openPlayerActions(playerId) {
       if (label === '联姻') {
         mask.remove();
         openKinshipPropose(player);
-        return;
-      }
-      if (label === '群组邀请' && inviteGroup) {
-        net.send({ t: 'group-invite', groupId: inviteGroup.id, to: player.id });
-        note.textContent = `已向 ${player.name || player.id} 发送「${inviteGroup.name}」群组邀请。`;
-        btn.disabled = true;
         return;
       }
       if (label === '分封领地') {
@@ -1606,7 +1472,7 @@ function ownCityStockTotal(key) {
 function enfeoffRewardText() {
   const reward = lobby.config && lobby.config.enfeoffReward;
   if (!reward || typeof reward !== 'object') return '';
-  const names = { money: '钱', food: '粮', troops: '兵', premium: '氪金', honor: '荣誉' };
+  const names = { money: '钱', food: '粮', troops: '兵', premium: '元宝', honor: '荣誉' };
   const parts = Object.entries(names)
     .filter(([key]) => Math.floor(Number(reward[key]) || 0) > 0)
     .map(([key, name]) => `${name} ${Math.floor(Number(reward[key]) || 0)}`);
@@ -1747,52 +1613,6 @@ function showVassalRequest(msg) {
   });
 }
 
-/** 被邀请方：群组邀请面板（群组名 / 邀请人 / 同意 / 拒绝） */
-function showGroupInvite(msg) {
-  if (!msg || !msg.groupId) return;
-  const mask = document.createElement('div');
-  mask.className = 'modal-mask';
-  const card = document.createElement('div');
-  card.className = 'modal-card chat-modal-card';
-  const title = document.createElement('h2');
-  title.textContent = '群组邀请';
-
-  const groupLine = document.createElement('p');
-  groupLine.className = 'group-invite-line';
-  groupLine.textContent = `群组名：${msg.groupName || '群组'}`;
-  const fromLine = document.createElement('p');
-  fromLine.className = 'group-invite-line';
-  fromLine.textContent = `邀请人：${(msg.from && msg.from.name) || '玩家'}`;
-
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  const reject = document.createElement('button');
-  reject.type = 'button';
-  reject.className = 'ghost';
-  reject.textContent = '拒绝';
-  const accept = document.createElement('button');
-  accept.type = 'button';
-  accept.className = 'primary';
-  accept.textContent = '同意';
-  const fromId = (msg.from && msg.from.id) || 'player';
-  const finish = holdMask(`group:${msg.groupId}:${fromId}:${msg.at || Date.now()}`, mask, {
-    onSettle(agreed) {
-      if (!agreed) return;
-      pendingGroupOpen = msg.groupId;
-      net.send({ t: 'group-join', id: msg.groupId });
-      addChat({ sys: true, text: `已同意加入群组「${msg.groupName || '群组'}」` });
-    },
-  });
-  reject.addEventListener('click', () => finish(false));
-  accept.addEventListener('click', () => finish(true));
-  actions.append(reject, accept);
-
-  card.append(title, groupLine, fromLine, actions);
-  mask.append(card);
-  mask.addEventListener('click', (e) => {
-    if (e.target === mask) finish(false);
-  });
-}
 
 function sendChat() {
   bindZoneRefs();
@@ -1803,23 +1623,14 @@ function sendChat() {
     net.send({ t: 'chat', text });
   } else if (chat.channel === 'room' || (chat.channel === 'pm' && chat.pmView === 'list' && inGameView())) {
     net.send({ t: 'room-chat', text });
+  } else if (chat.channel === 'vassal' || chat.channel === 'cabinet') {
+    net.send({ t: 'faction-chat', kind: chat.channel, text });
   } else if (chat.channel === 'pm') {
     if (!chat.pmTarget) {
       addChat({ sys: true, text: '先在「个人」频道的玩家列表里选择私聊对象' });
       return;
     }
     net.send({ t: 'pm', to: chat.pmTarget, text });
-  } else {
-    if (!chat.groupId) {
-      addChat({ sys: true, text: '先创建或选择一个群组' });
-      return;
-    }
-    const group = visibleGroups().find((g) => g.id === chat.groupId);
-    if (!group) {
-      addChat({ sys: true, text: '你不在这个群组里，不能发言' });
-      return;
-    }
-    net.send({ t: 'gchat', groupId: chat.groupId, text });
   }
 
   refs.chatInput.value = '';
@@ -1827,6 +1638,7 @@ function sendChat() {
 
 /** 绑定聊天区的 DOM 事件与服务端消息 */
 export function initChat() {
+  watchInChatFit();
   document.addEventListener('rts-close-in-chat', () => {
     if (chatZone() !== 'in' || !inOpen) return;
     setChatOpen(false);
@@ -1864,42 +1676,8 @@ export function initChat() {
   refs.pmBackBtn.addEventListener('click', backToPmList);
   refs.pmMembersBtn?.addEventListener('click', toggleRoomMembers);
 
-  refs.groupBackBtn.addEventListener('click', backToGroupList);
-
-  refs.groupList.addEventListener('click', (e) => {
-    const info = e.target.closest('.group-info');
-    if (info) {
-      openGroupActions(info.dataset.id);
-      return;
-    }
-    const main = e.target.closest('.group-main');
-    if (main) selectGroup(main.dataset.id);
-  });
-
-  refs.groupCreateBtn.addEventListener('click', openCreateGroup);
-
   net.on('friends', applyFriends);
   net.on('friend-request', showFriendRequest);
-  net.on('groups', (msg) => {
-    chat.groups = msg.groups || [];
-    renderGroups();
-    if (chat.channel === 'group') renderChat();
-    if (pendingGroupOpen) {
-      const group = chat.groups.find(
-        (g) => g.id === pendingGroupOpen && Array.isArray(g.memberIds) && g.memberIds.includes(me.id),
-      );
-      if (group) {
-        const id = pendingGroupOpen;
-        pendingGroupOpen = '';
-        setChannel('group');
-        selectGroup(id);
-      } else if (!chat.groups.some((g) => g.id === pendingGroupOpen)) {
-        pendingGroupOpen = '';
-      }
-    }
-  });
-
-  net.on('group-invite', showGroupInvite);
   net.on('vassal-request', showVassalRequest);
   net.on('vassal-request-sent', (msg) => {
     if (!msg || !msg.targetId) return;
@@ -1963,7 +1741,7 @@ export function initChat() {
     const text = String(msg.text || '');
     const tone = msg && ['danger', 'warn', 'good'].includes(msg.tone) ? msg.tone : '';
     const category = msg && ['battle', 'resource', 'loss', 'warn'].includes(msg.category) ? msg.category : '';
-    if (text.includes('氪金') || text.includes('追击')) {
+    if (text.includes('元宝') || text.includes('追击')) {
       showGameToast(text, tone, category);
       if (text.includes('追击')) pushChat('system', '', { sys: true, text });
       return;
@@ -1993,18 +1771,41 @@ export function initChat() {
     pushChat('pm', peer, { mine, id: msg.from.id, name: msg.from.name, text: msg.text });
   });
 
-  net.on('gchat', (msg) => {
-    // 被移出群组或群组解散后，不再接收该群组的消息
-    const group = chat.groups.find(
-      (g) => g.id === msg.groupId && Array.isArray(g.memberIds) && g.memberIds.includes(me.id),
-    );
-    if (!group) return;
-    pushChat('group', msg.groupId, {
-      mine: msg.from.id === me.id,
-      name: msg.from.name,
+  net.on('faction-channels', (msg) => {
+    const next = {
+      vassal: msg.vassal === true,
+      cabinet: msg.cabinet === true,
+      rootId: String(msg.rootId || ''),
+      rootName: String(msg.rootName || ''),
+    };
+    if (next.rootId !== chat.faction.rootId) {
+      chat.vassalLog.length = 0;
+      chat.cabinetLog.length = 0;
+      unread.vassal = 0;
+      unread.cabinet = 0;
+    }
+    if (!next.vassal) unread.vassal = 0;
+    if (!next.cabinet) unread.cabinet = 0;
+    chat.faction = next;
+    if ((chat.channel === 'vassal' && !next.vassal) || (chat.channel === 'cabinet' && !next.cabinet)) {
+      setChannel(inGameView() ? 'pm' : 'public');
+      return;
+    }
+    updateTabs();
+    applyChatView();
+    if (chat.channel === 'vassal' || chat.channel === 'cabinet') renderChat();
+  });
+  net.on('faction-chat', (msg) => {
+    const kind = msg.kind === 'cabinet' ? 'cabinet' : 'vassal';
+    if (kind === 'cabinet' ? !chat.faction.cabinet : !chat.faction.vassal) return;
+    if (msg.rootId && chat.faction.rootId && String(msg.rootId) !== chat.faction.rootId) return;
+    pushChat(kind, chat.faction.rootId, {
+      mine: !!(msg.id && msg.id === me.id),
+      id: msg.id || '',
+      name: msg.name,
+      avatar: msg.avatar || '',
       text: msg.text,
     });
   });
-
   setChannel('public');
 }
