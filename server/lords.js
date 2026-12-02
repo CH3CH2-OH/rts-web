@@ -1,4 +1,9 @@
-/** 主公名单。默认 30 名来自武将表 V1.3，后台每一项都可以改。立绘、界面背景和人物图在 client/assets/lords。 */
+/** 主公名单。默认 31 名来自武将表 V1.3 全量，后台每一项都可以改。立绘、界面背景和人物图在 client/assets/lords。技能正文在技能库，主公只保存技能编号。 */
+
+import { skillGains } from './lord-skills.js';
+
+/** 冷却上限：旧规则最多 365 天，且一天最长 600 秒 */
+export const LORD_COOLDOWN_MS_MAX = 365 * 600 * 1000;
 
 export const LORD_PORTRAITS = [
   ['zao-zhi', '枣祗'],
@@ -36,36 +41,37 @@ export const LORD_PORTRAITS = [
 const PORTRAIT_IDS = new Set(LORD_PORTRAITS.map(([id]) => id));
 
 const DEFAULT_LORDS = [
-  lord(1, '枣祗', '男', 12, 9, 9, 3, 'zao-zhi', skill('积谷屯粮', '开局时获得20粮', null, null, null, '无', '开局被动')),
-  lord(2, '子贡', '男', 9, 12, 9, 3, 'zi-gong', skill('取之有道', '开局时获得20钱', null, null, null, '无', '开局被动')),
-  lord(3, '陈胜', '男', 9, 9, 12, 3, 'chen-sheng', skill('揭竿而起', '开局时获得2兵', null, null, null, '无', '开局被动')),
-  lord(4, '孙武', '男', 10, 10, 10, 3, 'sun-wu', skill('知己知彼', '只有在有谋略府时才能使用：免费使用并立刻结算一次“情报”', '免费', '需拥有谋略府', { days: 6, seconds: 360 }, '6天（360s）', '主动')),
-  lord(5, '张角', '男', 8, 8, 12, 3, 'zhang-jiao', skill('黄天当立', '获得1兵', null, null, { days: 5, seconds: 300 }, '5天（300s）', '主动')),
-  lord(6, '邓艾', '男', 12, 8, 8, 3, 'deng-ai', skill('屯田', '获得10粮', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(7, '沈万三', '男', 8, 12, 8, 3, 'shen-wansan', skill('聚宝盆', '获得10钱', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(8, '伊尹', '男', 13, 11, 7, 4, 'yi-yin', skill('宽农安民', '你以及你的内阁的粮总产量+10%', null, null, null, '无', '被动'), '原表该英雄下方另有一行「你以及你的内阁的钱总产量+10%」，因英雄名称与三维为空未收录，疑为第二技能（缺技能名）'),
-  lord(9, '吕不韦', '男', 12, 12, 2, 4, 'lv-buwei', skill('囤积居奇', '你可以赠与100金币给一名玩家，视为“投资”', { resource: '金币', amount: 100 }, null, { days: 8, seconds: null }, '8天', '主动'), '金币为转给目标玩家的“投资”，非销毁'),
-  lord(10, '宇文泰', '男', 12, 8, 10, 4, 'yuwen-tai', skill('府兵征募', '60s内，你以及你的内阁的招兵速度提高20%', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(11, '鲁班', '男', 5, 9, 15, 4, 'lu-ban', skill('巧匠营建', '60s内，你以及你的内阁的建造速度提高20%', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(12, '马援', '男', 11, 8, 14, 4, 'ma-yuan', skill('且耕且守', '花费3兵，获得30钱和30粮', { resource: '兵', amount: 3 }, null, { days: 4, seconds: null }, '4天', '主动')),
-  lord(13, '白圭', '男', 11, 13, 7, 4, 'bai-gui', skill('长钱下谷', '花费30钱，获得60粮', { resource: '钱', amount: 30 }, null, { days: 4, seconds: null }, '4天', '主动'), '原表该英雄下方另有一行「花费30粮，获得60钱」，因英雄名称与三维为空未收录，疑为第二技能（缺技能名）'),
-  lord(14, '陈汤', '男', 8, 7, 14, 4, 'chen-tang', skill('万里奔袭', '60s内，你的军队移动速度翻倍', null, null, { days: 4, seconds: null }, '4天', '主动')),
-  lord(15, '蒙恬', '男', 9, 7, 16, 4, 'meng-tian', skill('北筑长城', '花费20钱，恢复城墙5点耐久', { resource: '钱', amount: 20 }, null, { days: 4, seconds: null }, '4天', '主动')),
-  lord(16, '陈平', '男', 12, 8, 12, 4, 'chen-ping', skill('多计并施', '只有在有谋略府且当前未执行任何谋略时才能使用：指定一个目标，花费50钱，随机对其使用两个谋略', { resource: '钱', amount: 50 }, '需拥有谋略府且当前未执行任何谋略；指定一个目标', { days: 6, seconds: null }, '6天', '主动')),
-  lord(17, '苻坚', '男', 12, 8, 10, 4, 'fu-jian', skill('疑兵慑敌', '在主城获得10个“疑兵”，疑兵不会消耗任何资源，可以参与攻打任务，疑兵在接战后消失', null, null, { days: 7, seconds: null }, '7天', '主动')),
+  lord(1, '枣祗', '男', 12, 9, 9, 3, 'zao-zhi', skill('积谷屯粮', '开局时获得200粮', null, null, null, '无', '被动')),
+  lord(2, '子贡', '男', 9, 12, 9, 3, 'zi-gong', skill('取之有道', '开局时获得200钱', null, null, null, '无', '被动')),
+  lord(3, '陈胜', '男', 9, 9, 12, 3, 'chen-sheng', skill('揭竿而起', '开局时获得2兵', null, null, null, '无', '被动')),
+  lord(4, '孙武', '男', 10, 10, 10, 3, 'sun-wu', skill('知己知彼', '只有在有谋略府时才能使用：免费使用并立刻结算一次“情报”', '免费', '需拥有谋略府', 60000, '6天', '主动')),
+  lord(5, '张角', '男', 8, 8, 12, 3, 'zhang-jiao', skill('黄天当立', '获得1兵', null, null, 50000, '5天', '主动')),
+  lord(6, '邓艾', '男', 12, 8, 8, 3, 'deng-ai', skill('屯田', '获得100粮', null, null, 50000, '5天', '主动')),
+  lord(7, '沈万三', '男', 8, 12, 8, 3, 'shen-wansan', skill('聚宝盆', '获得100钱', null, null, 50000, '5天', '主动')),
+  lord(8, '伊尹', '男', 13, 11, 7, 4, 'yi-yin', skill('宽农安民', '你以及你的内阁的粮总产量+10%', null, null, null, '无', '被动'), '原表该英雄下方另有一行「你以及你的内阁的钱总产量+10%」（英雄名称与三维为空），按要求未收录，疑为第二技能且缺技能名'),
+  lord(9, '吕不韦', '男', 12, 12, 2, 4, 'lv-buwei', skill('囤积居奇', '你可以立刻赠与1000金币给一名玩家，视为“投资”', { resource: '金币', amount: 1000 }, null, 80000, '8天', '主动'), '金币为转给目标玩家的“投资”，非销毁'),
+  lord(10, '宇文泰', '男', 12, 8, 10, 4, 'yuwen-tai', skill('府兵征募', '60s内，你以及你的内阁的招兵速度提高20%', null, null, 50000, '5天', '主动')),
+  lord(11, '鲁班', '男', 5, 9, 15, 4, 'lu-ban', skill('巧匠营建', '60s内，你以及你的内阁的建造速度提高20%', null, null, 50000, '5天', '主动')),
+  lord(12, '马援', '男', 11, 8, 14, 4, 'ma-yuan', skill('且耕且守', '花费3兵，获得300钱和300粮', { resource: '兵', amount: 3 }, '需支付3兵', 40000, '4天', '主动')),
+  lord(13, '白圭', '男', 11, 13, 7, 4, 'bai-gui', skill('长钱下谷', '花费300钱，获得600粮', { resource: '钱', amount: 300 }, '需支付300钱', 40000, '4天', '主动'), '原表该英雄下方另有一行「花费300粮，获得600钱」（英雄名称与三维为空），按要求未收录，疑为第二技能且缺技能名'),
+  lord(14, '陈汤', '男', 8, 7, 14, 4, 'chen-tang', skill('万里奔袭', '60s内，你的军队移动速度翻倍', null, null, 40000, '4天', '主动')),
+  lord(15, '蒙恬', '男', 9, 7, 16, 4, 'meng-tian', skill('北筑长城', '花费200钱，恢复城墙5点耐久', { resource: '钱', amount: 200 }, '需支付200钱', 40000, '4天', '主动')),
+  lord(16, '陈平', '男', 12, 8, 12, 4, 'chen-ping', skill('多计并施', '只有在有谋略府且当前未执行任何谋略时才能使用：指定一个目标，花费500钱，随机对其使用两个谋略', { resource: '钱', amount: 500 }, '只有在有谋略府且当前未执行任何谋略时才能使用；需花费500钱；指定一个目标', 60000, '6天', '主动')),
+  lord(17, '苻坚', '男', 12, 8, 10, 4, 'fu-jian', skill('疑兵慑敌', '在主城获得10个“疑兵”，疑兵不会消耗任何资源，可以参与攻打任务，疑兵在接战后消失', null, null, 70000, '7天', '主动')),
   lord(18, '董卓', '男', 4, 8, 15, 4, 'dong-zhuo', skill('纵兵劫掠', '你劫掠所需要的荣誉-1；你劫掠的比率翻倍', null, null, null, '无', '被动')),
-  lord(19, '吕蒙', '男', 8, 8, 15, 4, 'lv-meng', skill('白衣渡江', '使你的一支军队隐身，只对自己和内阁成员可见，接战时解除', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(20, '纣王', '男', 7, 10, 9, 4, 'zhou-wang', skill('横征暴敛', '下一次结算时，你的附庸的税率提升到150%', null, '下一次结算时生效', { days: 6, seconds: null }, '6天', '主动')),
-  lord(21, '商鞅', '男', 13, 13, 6, 4, 'shang-yang', skill('变法', '切换：降低20%钱收入以提升30%粮收入；降低20%粮收入以提升30%钱收入', null, null, { days: 5, seconds: null }, '5天', '切换')),
-  lord(22, '田单', '男', 8, 7, 15, 4, 'tian-dan', skill('火牛破敌', '下一次使用火攻时，会额外烧毁目标一座随机城池', null, '下一次使用火攻时触发', { days: 4, seconds: null }, '4天', '主动')),
-  lord(23, '荆轲', '男', 4, 5, 15, 4, 'jing-ke', skill('图穷匕见', '只有在有谋略府时才能使用：花费300金币，可以执行额外的谋略“暗杀”（CD7天），可以对有人占领的城池使用，如果成功，你视为将其攻破，如果失败（如被阻断），你视为被其攻破', { resource: '金币', amount: 300 }, '需拥有谋略府；额外谋略“暗杀”自带7天CD', null, '无', '被动'), '原表技能类型标注为“被动”，但效果为主动花300金币发动暗杀，建议核对类型'),
-  lord(24, '刘备', '男', 15, 10, 12, 5, 'liu-bei', skill('汉室宗亲', '花费10钱，获得2点荣誉', { resource: '钱', amount: 10 }, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(25, '关羽', '男', 8, 7, 20, 5, 'guan-yu', skill('水淹七军', '所有在你势力（包括附庸和内阁）领土下的非本势力军队损失1兵', null, null, { days: 5, seconds: null }, '5天', '主动')),
-  lord(26, '张飞', '男', 6, 5, 19, 5, 'zhang-fei', skill('据水断桥', '指定一座自己势力下的城市（若你只是附庸，你只能指定自己的城市，若你是势力领袖或内阁，则可以指定该势力下的所有城市），在60s内，所有非本势力在该城市领土上的移动速度降低100%', null, '指定一座己方势力城市；附庸仅可指定自己的城市', { days: 5, seconds: null }, '5天', '主动')),
-  lord(27, '孙权', '男', 15, 12, 8, 5, 'sun-quan', skill('据江设防', '初始拥有3（+当前城墙等级）点城墙耐久，这部分的耐久会被先消耗，且每2天自然恢复1点', null, null, null, '无', '被动')),
-  lord(28, '周瑜', '男', 10, 9, 17, 5, 'zhou-yu', skill('火烧赤壁', '强化下一次火攻，若其成功，会视为对其周围的所有非己方势力（即不为自己的附庸或内阁）成功造成一次火攻，无视阻断', null, '下一次火攻成功时触发', { days: 5, seconds: null }, '5天', '主动')),
-  lord(29, '姜子牙', '男', 13, 9, 15, 5, 'jiang-ziya', skill('愿者上钩', '花费2兵，在指定格子处设下“伏兵”，当敌人走到该格子时失去4兵', { resource: '兵', amount: 2 }, '指定一个格子', { days: 4, seconds: null }, '4天', '主动')),
-  lord(30, '项羽', '男', 8, 5, 18, 5, 'xiang-yu', skill('破釜沉舟', '下一次结算时，主城以及直辖城获得粮食-100/天；60s内，你的无增援的兵士每次造成的伤害翻倍，不能被增援', null, '下一次结算时生效；60s内增伤且不可被增援', { days: 8, seconds: null }, '8天', '主动')),
+  lord(19, '吕蒙', '男', 8, 8, 15, 4, 'lv-meng', skill('白衣渡江', '使你的一支军队隐身，只对自己和内阁成员可见，接战时解除', null, null, 50000, '5天', '主动')),
+  lord(20, '纣王', '男', 7, 10, 9, 4, 'zhou-wang', skill('横征暴敛', '下一次结算时，你的附庸的税率提升到150%', null, null, 60000, '6天', '主动'), '原表发动条件列为空，效果限定“下一次结算时”生效'),
+  lord(21, '商鞅', '男', 13, 13, 6, 4, 'shang-yang', skill('变法', '切换：降低20%钱收入以提升30%粮收入；降低20%粮收入以提升30%钱收入', null, null, 50000, '5天', '主动'), '效果为双向切换型'),
+  lord(22, '田单', '男', 8, 7, 15, 4, 'tian-dan', skill('火牛破敌', '下一次使用火攻时，会额外烧毁目标一座随机城池', null, null, 40000, '4天', '主动'), '原表发动条件列为空，效果限定“下一次使用火攻时”触发'),
+  lord(23, '荆轲', '男', 4, 5, 15, 4, 'jing-ke', skill('图穷匕见', '只有在有谋略府时才能使用：花费3000钱，可以执行额外的谋略“暗杀”（CD7天），可以对有人占领的城池使用，如果成功，你视为将其攻破，如果失败（如被阻断），你视为被其攻破', { resource: '钱', amount: 3000 }, '只有在有谋略府时才能使用；需花费3000钱', 70000, '7天', '被动'), '原表技能类型标注为“被动”，但效果为花费3000钱主动发动“暗杀”，类型建议核对；该谋略自带7天CD'),
+  lord(24, '刘备', '男', 15, 10, 12, 5, 'liu-bei', skill('汉室宗亲', '花费100钱，获得2点荣誉', { resource: '钱', amount: 100 }, '需花费100钱', 50000, '5天', '主动')),
+  lord(25, '关羽', '男', 8, 7, 20, 5, 'guan-yu', skill('水淹七军', '所有在你势力（包括附庸和内阁）领土下的非本势力军队损失1兵', null, null, 50000, '5天', '主动')),
+  lord(26, '张飞', '男', 6, 5, 19, 5, 'zhang-fei', skill('据水断桥', '指定一座自己势力下的城市（若你只是附庸，你只能指定自己的城市，若你是势力领袖或内阁，则可以指定该势力下的所有城市），在60s内，所有非本势力在该城市领土上的移动速度降低100%', null, '指定一座自己势力下的城市（若你只是附庸，你只能指定自己的城市；若你是势力领袖或内阁，则可以指定该势力下的所有城市）', 50000, '5天', '主动')),
+  lord(27, '曹操', '男', 16, 11, 12, 5, '', skill('', '', null, null, null, '', '主动'), '原表该行技能名、发动条件、效果描述、冷却时间均为空，仅“技能类型”标注为主动；技能内容待补'),
+  lord(28, '孙权', '男', 15, 12, 8, 5, 'sun-quan', skill('据江设防', '初始拥有3（+当前城墙等级）点城墙耐久，这部分的耐久会被先消耗，且每2天自然恢复1点', null, null, null, '无', '被动')),
+  lord(29, '周瑜', '男', 10, 9, 17, 5, 'zhou-yu', skill('火烧赤壁', '强化下一次火攻，若其成功，会视为对其周围的所有非己方势力（即不为自己的附庸或内阁）成功造成一次火攻，无视阻断', null, null, 50000, '5天', '主动'), '原表发动条件列为空，效果限定“下一次火攻成功时”触发'),
+  lord(30, '姜子牙', '男', 13, 9, 15, 5, 'jiang-ziya', skill('愿者上钩', '花费2兵，在指定格子设下一支伏兵，每个格子同时只能有一支。敌人走到普通格子失去4兵。设在己方城池核心时，非己方攻打该城会先触发伏兵，再按交战规则计算。设在非己方城池核心时，只有从该城派出的部队会触发，守军不受影响', { resource: '兵', amount: 2 }, '需支付2兵；指定一个格子', 40000, '4天', '主动')),
+  lord(31, '项羽', '男', 8, 5, 18, 5, 'xiang-yu', skill('破釜沉舟', '下一次结算时，主城以及直辖城获得粮食-1000/天；60s内，你的无增援的兵士每次造成的伤害翻倍，不能被增援', null, null, 80000, '8天', '主动')),
 ];
 
 export function lordPortraitChoices() {
@@ -109,21 +115,67 @@ function lord(id, name, gender, politics, commerce, military, star, portrait, sk
   return { id, name, gender, politics, commerce, military, star, portrait, note, skill: skillRow };
 }
 
-function skill(name, effect, cost, condition, cooldown, cooldownText, type) {
+/**
+ * 主公技能冷却的真实毫秒。已保存的毫秒优先。
+ * 旧数据只有游戏天数时，按这一天多少秒换算；只有秒数时按秒换算。天数和秒数同时存在时以天数换算，秒数不再另计。
+ * 0 = 不冷却。
+ */
+export function lordCooldownMsOf(cooldown, daySeconds = 10) {
+  const row = cooldown && typeof cooldown === 'object' ? cooldown : null;
+  if (!row) return 0;
+  const clamp = (value) => {
+    const n = Math.round(Number(value) || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(LORD_COOLDOWN_MS_MAX, n);
+  };
+  if (row.ms !== undefined && row.ms !== null && row.ms !== '') return clamp(row.ms);
+  const dayLen = Math.max(1, Number(daySeconds) || 10);
+  const daysSet = row.days !== undefined && row.days !== null && row.days !== '';
+  const secondsSet = row.seconds !== undefined && row.seconds !== null && row.seconds !== '';
+  if (daysSet) return clamp(Math.round(Number(row.days) * dayLen * 1000));
+  if (secondsSet) return clamp(Math.round(Number(row.seconds) * 1000));
+  return 0;
+}
+
+function skill(name, effect, cost, condition, cooldownMs, cooldownText, type) {
+  const ms = Math.round(Number(cooldownMs) || 0);
   return {
     name,
     effect,
     cost: cost && typeof cost === 'object' ? { resource: cost.resource, amount: cost.amount } : null,
     costText: typeof cost === 'string' ? cost : '',
     condition,
-    cooldown: cooldown ? { days: cooldown.days, seconds: cooldown.seconds } : null,
+    cooldown: ms > 0 ? { ms: Math.min(LORD_COOLDOWN_MS_MAX, ms) } : null,
     cooldown_text: cooldownText,
     type,
   };
 }
 
+export function defaultLordSkillCatalog() {
+  return DEFAULT_LORDS.map((row) => {
+    const skillRow = structuredClone(row.skill);
+    return {
+      id: row.id,
+      name: skillRow.name,
+      effect: skillRow.effect,
+      cost: skillRow.cost,
+      costText: skillRow.costText,
+      condition: skillRow.condition,
+      cooldown: skillRow.cooldown,
+      cooldown_text: skillRow.cooldown_text,
+      type: skillRow.type,
+      icon: PORTRAIT_IDS.has(row.portrait) ? row.portrait : '',
+    };
+  });
+}
+
 export function defaultLordCatalog() {
-  return DEFAULT_LORDS.map((row) => structuredClone(row));
+  return DEFAULT_LORDS.map((row) => {
+    const copy = structuredClone(row);
+    delete copy.skill;
+    copy.skillIds = [row.id];
+    return copy;
+  });
 }
 
 function chars(value) {
@@ -150,10 +202,101 @@ function optionalInt(raw, min, max) {
   return intIn(raw, min, max);
 }
 
-/** 校验后台提交的主公名单。失败时返回 error，成功时返回 list。 */
-export function normalizeLordCatalog(raw) {
+function normalizeSkillBody(skillRow, where) {
+  const row = skillRow && typeof skillRow === 'object' ? skillRow : {};
+  const skillName = text(row.name, 16);
+  if (skillName === null) return { ok: false, error: `${where}的技能名最多 16 个字` };
+  const effect = text(row.effect, 200);
+  if (effect === null) return { ok: false, error: `${where}的技能效果最多 200 个字` };
+  const type = text(row.type, 16);
+  if (!type) return { ok: false, error: `${where}的技能类型需为 1–16 个字` };
+  const conditionText = text(row.condition, 80);
+  if (conditionText === null) return { ok: false, error: `${where}的技能条件最多 80 个字` };
+  const cooldownText = text(row.cooldown_text, 24);
+  if (cooldownText === null) return { ok: false, error: `${where}的冷却文案最多 24 个字` };
+  const costText = text(row.costText, 16);
+  if (costText === null) return { ok: false, error: `${where}的消耗文案最多 16 个字` };
+
+  let cost = null;
+  if (row.cost != null) {
+    if (typeof row.cost !== 'object') return { ok: false, error: `${where}的技能消耗格式不对` };
+    const resource = text(row.cost.resource, 8);
+    const amountEmpty = row.cost.amount === null || row.cost.amount === undefined || row.cost.amount === '';
+    if (!resource && !amountEmpty) return { ok: false, error: `${where}填了消耗数量就要填消耗资源` };
+    if (resource) {
+      const amount = intIn(row.cost.amount, 0, 1000000);
+      if (amount === null) return { ok: false, error: `${where}的消耗数量需为 0–1000000 的整数` };
+      cost = { resource, amount };
+    }
+  }
+
+  let cooldown = null;
+  if (row.cooldown != null) {
+    if (typeof row.cooldown !== 'object') return { ok: false, error: `${where}的冷却格式不对` };
+    const msEmpty = row.cooldown.ms === null || row.cooldown.ms === undefined || row.cooldown.ms === '';
+    const daysEmpty = row.cooldown.days === null || row.cooldown.days === undefined || row.cooldown.days === '';
+    const secondsEmpty = row.cooldown.seconds === null || row.cooldown.seconds === undefined || row.cooldown.seconds === '';
+    if (!msEmpty) {
+      const ms = optionalInt(row.cooldown.ms, 0, LORD_COOLDOWN_MS_MAX);
+      if (ms === null) return { ok: false, error: `${where}的冷却时间需为 0–${LORD_COOLDOWN_MS_MAX} 的整数毫秒` };
+      if (ms > 0) cooldown = { ms };
+    } else if (!daysEmpty || !secondsEmpty) {
+      const days = daysEmpty ? null : optionalInt(row.cooldown.days, 0, 999);
+      const seconds = secondsEmpty ? null : optionalInt(row.cooldown.seconds, 0, 999999);
+      if (!daysEmpty && days === null) return { ok: false, error: `${where}的冷却天数需为 0–999 的整数` };
+      if (!secondsEmpty && seconds === null) return { ok: false, error: `${where}的冷却秒数需为 0–999999 的整数` };
+      const ms = lordCooldownMsOf({ days, seconds }, 10);
+      if (ms > 0) cooldown = { ms };
+    }
+  }
+
+  return {
+    ok: true,
+    skill: {
+      name: skillName,
+      effect,
+      cost,
+      costText,
+      condition: conditionText || null,
+      cooldown,
+      cooldown_text: cooldownText,
+      type,
+    },
+  };
+}
+
+export function normalizeLordSkillCatalog(raw) {
+  if (!Array.isArray(raw)) return { ok: false, error: '技能库格式不对' };
+  if (raw.length > 200) return { ok: false, error: '技能最多 200 条' };
+  const seen = new Set();
+  const list = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const row = raw[i] || {};
+    const where = `第 ${i + 1} 条技能`;
+    const id = intIn(row.id, 1, 9999);
+    if (id === null) return { ok: false, error: `${where}的编号需为 1–9999 的整数` };
+    if (seen.has(id)) return { ok: false, error: `技能编号 ${id} 重复` };
+    seen.add(id);
+    const body = normalizeSkillBody(row, where);
+    if (!body.ok) return body;
+    const icon = text(row.icon, 32);
+    if (icon === null) return { ok: false, error: `${where}的图标编号最多 32 个字` };
+    if (icon && !PORTRAIT_IDS.has(icon)) return { ok: false, error: `${where}的图标不存在` };
+    list.push({ id, ...body.skill, icon: icon || '' });
+  }
+  return { ok: true, list };
+}
+
+function knownSkillIdSet(knownSkillIds) {
+  if (knownSkillIds instanceof Set) return knownSkillIds;
+  return new Set(Array.isArray(knownSkillIds) ? knownSkillIds.map((id) => Number(id)) : []);
+}
+
+/** 校验后台提交的主公名单。失败时返回 error，成功时返回 list。knownSkillIds 是技能库里已有的编号。 */
+export function normalizeLordCatalog(raw, knownSkillIds) {
   if (!Array.isArray(raw)) return { ok: false, error: '主公列表格式不对' };
   if (raw.length > 100) return { ok: false, error: '主公最多 100 名' };
+  const known = knownSkillIdSet(knownSkillIds);
   const seen = new Set();
   const list = [];
   for (let i = 0; i < raw.length; i += 1) {
@@ -180,45 +323,16 @@ export function normalizeLordCatalog(raw) {
     if (portrait && !PORTRAIT_IDS.has(portrait)) return { ok: false, error: `${where}的立绘不存在` };
     const note = text(row.note, 120);
     if (note === null) return { ok: false, error: `${where}的备注最多 120 个字` };
-    const skillRow = row.skill && typeof row.skill === 'object' ? row.skill : {};
-    const skillName = text(skillRow.name, 16);
-    if (!skillName) return { ok: false, error: `${where}的技能名需为 1–16 个字` };
-    const effect = text(skillRow.effect, 200);
-    if (!effect) return { ok: false, error: `${where}的技能效果需为 1–200 个字` };
-    const type = text(skillRow.type, 16);
-    if (!type) return { ok: false, error: `${where}的技能类型需为 1–16 个字` };
-    const conditionText = text(skillRow.condition, 80);
-    if (conditionText === null) return { ok: false, error: `${where}的技能条件最多 80 个字` };
-    const cooldownText = text(skillRow.cooldown_text, 24);
-    if (cooldownText === null) return { ok: false, error: `${where}的冷却文案最多 24 个字` };
-    const costText = text(skillRow.costText, 16);
-    if (costText === null) return { ok: false, error: `${where}的消耗文案最多 16 个字` };
-
-    let cost = null;
-    if (skillRow.cost != null) {
-      if (typeof skillRow.cost !== 'object') return { ok: false, error: `${where}的技能消耗格式不对` };
-      const resource = text(skillRow.cost.resource, 8);
-      const amountEmpty = skillRow.cost.amount === null || skillRow.cost.amount === undefined || skillRow.cost.amount === '';
-      if (!resource && !amountEmpty) return { ok: false, error: `${where}填了消耗数量就要填消耗资源` };
-      if (resource) {
-        const amount = intIn(skillRow.cost.amount, 0, 1000000);
-        if (amount === null) return { ok: false, error: `${where}的消耗数量需为 0–1000000 的整数` };
-        cost = { resource, amount };
-      }
+    const rawIds = Array.isArray(row.skillIds) ? row.skillIds : [];
+    if (rawIds.length > 8) return { ok: false, error: `${where}最多绑定 8 个技能` };
+    const skillIds = [];
+    for (const item of rawIds) {
+      const skillId = intIn(item, 1, 9999);
+      if (skillId === null) return { ok: false, error: `${where}的技能编号需为 1–9999 的整数` };
+      if (skillIds.includes(skillId)) return { ok: false, error: `${where}的技能编号 ${skillId} 重复` };
+      if (!known.has(skillId)) return { ok: false, error: `${where}的技能编号 ${skillId} 不在技能库里` };
+      skillIds.push(skillId);
     }
-
-    let cooldown = null;
-    if (skillRow.cooldown != null) {
-      if (typeof skillRow.cooldown !== 'object') return { ok: false, error: `${where}的冷却格式不对` };
-      const daysEmpty = skillRow.cooldown.days === null || skillRow.cooldown.days === undefined || skillRow.cooldown.days === '';
-      const secondsEmpty = skillRow.cooldown.seconds === null || skillRow.cooldown.seconds === undefined || skillRow.cooldown.seconds === '';
-      const days = daysEmpty ? null : optionalInt(skillRow.cooldown.days, 0, 999);
-      const seconds = secondsEmpty ? null : optionalInt(skillRow.cooldown.seconds, 0, 999999);
-      if (!daysEmpty && days === null) return { ok: false, error: `${where}的冷却天数需为 0–999 的整数` };
-      if (!secondsEmpty && seconds === null) return { ok: false, error: `${where}的冷却秒数需为 0–999999 的整数` };
-      if (days !== null || seconds !== null) cooldown = { days, seconds };
-    }
-
     list.push({
       id,
       name,
@@ -229,17 +343,115 @@ export function normalizeLordCatalog(raw) {
       star,
       portrait,
       note,
-      skill: {
-        name: skillName,
-        effect,
-        cost,
-        costText,
-        condition: conditionText || null,
-        cooldown,
-        cooldown_text: cooldownText,
-        type,
-      },
+      skillIds,
     });
   }
   return { ok: true, list };
+}
+
+export function migrateEmbeddedLordSkills(raw) {
+  const source = Array.isArray(raw) ? raw : [];
+  const skills = [];
+  const lords = [];
+  for (const row of source) {
+    if (!row || typeof row !== 'object') continue;
+    const embedded = row.skill && typeof row.skill === 'object' ? row.skill : null;
+    const existing = Array.isArray(row.skillIds)
+      ? row.skillIds.map((id) => Math.round(Number(id))).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    const next = { ...row };
+    delete next.skill;
+    if (embedded && !existing.length) {
+      const id = Math.round(Number(row.id) || 0);
+      skills.push({
+        id,
+        name: embedded.name || '',
+        effect: embedded.effect || '',
+        cost: embedded.cost && typeof embedded.cost === 'object' ? embedded.cost : null,
+        costText: embedded.costText || '',
+        condition: embedded.condition ?? null,
+        cooldown: embedded.cooldown && typeof embedded.cooldown === 'object' ? embedded.cooldown : null,
+        cooldown_text: embedded.cooldown_text || '',
+        type: embedded.type || '主动',
+        icon: PORTRAIT_IDS.has(String(row.portrait || '')) ? String(row.portrait) : '',
+      });
+      next.skillIds = id > 0 ? [id] : [];
+    } else {
+      next.skillIds = existing;
+    }
+    lords.push(next);
+  }
+  return { lords, skills };
+}
+
+export function rebindLordSkillIds(lords, catalog) {
+  const known = new Set((Array.isArray(catalog) ? catalog : []).map((row) => Number(row && row.id)));
+  let changed = false;
+  const next = (Array.isArray(lords) ? lords : []).map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const existing = Array.isArray(row.skillIds)
+      ? row.skillIds.map((id) => Math.round(Number(id))).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    const copy = { ...row };
+    if (copy.skill) {
+      delete copy.skill;
+      changed = true;
+    }
+    if (!existing.length && copy.id && known.has(Number(copy.id)) && row.skill) {
+      copy.skillIds = [Number(copy.id)];
+      changed = true;
+      return copy;
+    }
+    copy.skillIds = existing;
+    return copy;
+  });
+  return { lords: next, changed };
+}
+
+export function lordSkillsOf(lord, catalog) {
+  const byId = new Map((Array.isArray(catalog) ? catalog : []).map((row) => [Number(row.id), row]));
+  const seen = new Set();
+  const list = [];
+  for (const rawId of (lord && Array.isArray(lord.skillIds) ? lord.skillIds : [])) {
+    const id = Number(rawId);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const skillRow = byId.get(id);
+    if (skillRow) list.push(skillRow);
+  }
+  return list;
+}
+
+export function lordHasSkillName(skills, name) {
+  const label = String(name || '');
+  return (Array.isArray(skills) ? skills : []).some((row) => row && row.name === label);
+}
+
+export function boundSkillConflicts(lords, nextIds) {
+  const known = new Set((Array.isArray(nextIds) ? nextIds : []).map((id) => Number(id)));
+  const blocked = [];
+  for (const lord of Array.isArray(lords) ? lords : []) {
+    const used = (lord && Array.isArray(lord.skillIds) ? lord.skillIds : [])
+      .map((id) => Number(id))
+      .filter((id) => !known.has(id));
+    if (used.length) blocked.push({ name: lord.name || '主公', ids: used });
+  }
+  return blocked;
+}
+
+export function lordSkillReadyKey(roomId, uid, skillId) {
+  return `${roomId || ''}:${Number(uid) || 0}:${Number(skillId) || 0}`;
+}
+
+export function openingContributions(skills) {
+  const gains = [];
+  let shield = false;
+  for (const skillRow of Array.isArray(skills) ? skills : []) {
+    const name = skillRow && skillRow.name;
+    if (name === '积谷屯粮' || name === '取之有道' || name === '揭竿而起') {
+      for (const row of skillGains(skillRow.effect)) gains.push({ name, amount: row.amount, token: row.token });
+    }
+    if (name === '据江设防') shield = true;
+  }
+  return { gains, shield };
 }
