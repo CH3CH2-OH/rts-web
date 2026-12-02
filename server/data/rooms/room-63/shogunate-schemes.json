@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-63",
-  "roomName": "匹配89078",
+  "roomName": "排位59057",
   "source": "scheme-management",
-  "generatedAt": "2026-11-30T07:59:55.525Z",
+  "generatedAt": "2026-12-01T08:42:28.419Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -41,7 +41,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 1,
+      "cooldownMs": 60000,
       "successRate": 100
     },
     {
@@ -54,7 +54,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "amount": 8
     },
@@ -68,7 +68,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "percent": 50,
       "kinds": [
@@ -86,7 +86,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 0
+      "cooldownMs": 0
     },
     {
       "key": "block",
@@ -103,14 +103,14 @@
       "key": "publicity",
       "name": "宣传",
       "cost": {
-        "money": 0,
+        "money": 100,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
-      "honor": 5
+      "cooldownMs": 500,
+      "honor": 20
     }
   ]
 }

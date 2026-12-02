@@ -1338,6 +1338,7 @@ function repairMarchesOntoCities(now) {
       march.from = start;
       march.target = start;
       march.status = 'garrison';
+      clearParkedTrail(march);
       bumpMarchStruct(march);
       changed = true;
       continue;
@@ -1355,6 +1356,7 @@ function repairMarchesOntoCities(now) {
       march.from = start;
       march.target = start;
       march.status = 'garrison';
+      clearParkedTrail(march);
       bumpMarchStruct(march);
       changed = true;
       continue;
@@ -1667,6 +1669,7 @@ function holdAttackerForSeize(march, troops, cell) {
   bumpMarchStruct(march);
   march.returnReason = '';
   march.returnPath = [];
+  clearParkedTrail(march);
   bumpMarchStruct(march);
   march.returnSteps = 0;
   if (here) {
@@ -2529,8 +2532,17 @@ function appendMarchTrail(march, segment) {
   }
   const last = base[base.length - 1];
   const joinIndex = next.findIndex((cell) => sameCell(cell, last));
-  march.trail = joinIndex >= 0 ? base.concat(next.slice(joinIndex + 1)) : base.concat(next);
+  // 接不上的旧路不再拼进去，否则地图上会留下跳开的箭头。
+  march.trail = joinIndex >= 0 ? base.concat(next.slice(joinIndex + 1)) : next.slice();
   bumpMarchStruct(march);
+}
+
+/** 驻军没有在走的路线。留下的历史路会在下次行军时被重新画出来。 */
+function clearParkedTrail(march) {
+  if (!march || !Array.isArray(march.trail) || !march.trail.length) return false;
+  march.trail = [];
+  bumpMarchStruct(march);
+  return true;
 }
 
 function traveledSegment(march, now, stopCell) {
@@ -3829,6 +3841,9 @@ function tickMarchEngine() {
   // 4) 兜底清扫：粮耗裁兵、快照导入等路径留下的零兵部队，每秒扫一次出征队列，
   //    命中即移除并广播，避免“士兵贴图仍在、兵力为 0”的幽灵部队长期挂在地图上。
   if (pruneEmptyMarches('主循环') > 0) changed = true;
+  for (const march of state.marches.values()) {
+    if (march && march.status === 'garrison' && clearParkedTrail(march)) changed = true;
+  }
   if (typeof api.sweepVassalAssist === 'function' && api.sweepVassalAssist()) changed = true;
 
   if (changed) {
@@ -5300,6 +5315,7 @@ function garrisonMarchAtCell(march, cell, troops, now, cityName = '驻守点') {
   bumpMarchStruct(march);
   march.travelMs = 0;
   march.battleId = '';
+  clearParkedTrail(march);
   bumpMarchStruct(march);
   march.troops = Math.max(0, Math.round(Number(troops) || 0));
 }
@@ -5361,6 +5377,7 @@ function arriveMarchAtTile(march, now) {
   bumpMarchStruct(march);
   march.travelMs = 0;
   march.battleId = '';
+  clearParkedTrail(march);
   bumpMarchStruct(march);
   // 非核心格上已有敌对部队：不再驻扎，直接就地遭遇战
   const opponent = findEnemyMarchOnCell(march, cell, now);
@@ -5410,7 +5427,6 @@ function stationMarch(p, id) {
     send(p.ws, { t: 'toast', text: '非城池格子不能驻军' });
     return;
   }
-  appendMarchTrail(march, traveledSegment(march, now, cell));
   march.status = 'garrison';
   bumpMarchStruct(march);
   march.path = [{ x: cell.x, y: cell.y }];
@@ -5426,6 +5442,7 @@ function stationMarch(p, id) {
   bumpMarchStruct(march);
   march.travelMs = 0;
   march.battleId = '';
+  clearParkedTrail(march);
   bumpMarchStruct(march);
   if (march.chaseTargetId) {
     const oldTarget = state.marches.get(march.chaseTargetId);

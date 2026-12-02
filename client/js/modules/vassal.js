@@ -692,7 +692,7 @@ function buildOwnCabinetCard(row) {
   return li;
 }
 
-/** 附属面板打开时，地图只留这一组玩家的城池内轮廓。关上后面板恢复每座城自己的颜色。 */
+/** 附属面板打开时，地图只留这一组玩家的城池内轮廓，并改成领主主城颜色。关上后面板恢复该玩家主城颜色。 */
 function syncTerritoryOutline() {
   if (!panelOpen) {
     if (!territoryOutline.active) return;
@@ -718,12 +718,12 @@ function syncTerritoryOutline() {
     territoryOutline.active
     && territoryOutline.lordId === lordId
     && territoryOutline.memberIds === memberIds
-    && territoryOutline.unify === cabinet
+    && territoryOutline.unify === true
   ) return;
   territoryOutline.active = true;
   territoryOutline.lordId = lordId;
   territoryOutline.memberIds = memberIds;
-  territoryOutline.unify = cabinet;
+  territoryOutline.unify = true;
   invalidateStaticMap();
 }
 

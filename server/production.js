@@ -3,7 +3,8 @@
  *
  * 规则：
  *   - 建筑产出按已完成建筑累加：后台配置的 produce（money/food/troops/stratagem）× output；
- *   - 「每日最低系统产出」是有主城的钱粮底数，没有建筑也照发；无主城没有这份底数；
+ *   - 「每日最低系统产出」只发给当前有主的城，没有建筑也照发；
+ *   - 没人占领的城，以及弃城后变回无主的城，都没有这份底数，已建成建筑也暂停入账；
  *   - 建筑产出加在这份底数上，不和底数取较大值。兵和计谋只来自建筑。
  */
 
@@ -46,6 +47,18 @@ export function cityOutputAfterDecay(built, floor, multiplier) {
     food: apply(food),
     troops: apply(troops),
     stratagem: apply(stratagem),
+  };
+}
+
+/**
+ * 每日最低只属于当前有主的城。
+ * 没人占领，或弃城后已经无主，底数都是 0；建筑产出另算。
+ */
+export function ownedDailyFloor(floor, owned) {
+  if (!owned) return { money: 0, food: 0 };
+  return {
+    money: Math.max(0, Number(floor && floor.money) || 0),
+    food: Math.max(0, Number(floor && floor.food) || 0),
   };
 }
 

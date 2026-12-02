@@ -360,6 +360,41 @@ function fitTroopStation(el) {
   }
 }
 
+function statNumber(stock, label) {
+  for (const card of stock.querySelectorAll(':scope > .ap-source-card')) {
+    const title = card.querySelector('em');
+    if (title && title.textContent === label) return card.querySelector('b');
+  }
+  return null;
+}
+
+/** 格子还在时只改状态、数量、路程、驻地，不拆掉整格。 */
+function patchTroopStats(stock, march, troopsText, station) {
+  const status = attackTroopStatus(march);
+  const tone = status.tone === 'ready' ? 'is-ready' : 'is-spent';
+  const fields = [
+    ['状态', status.text, tone],
+    ['数量', troopsText, ''],
+    ['路程', troopRoute(march), ''],
+    ['驻地', station || '—', ''],
+  ];
+  let stationChanged = false;
+  for (const [label, value, valueClass] of fields) {
+    const num = statNumber(stock, label);
+    if (!num) return false;
+    const text = String(value);
+    if (label === '驻地' && num.textContent !== text) stationChanged = true;
+    if (num.textContent !== text) num.textContent = text;
+    num.classList.toggle('is-ready', valueClass === 'is-ready');
+    num.classList.toggle('is-spent', valueClass === 'is-spent');
+  }
+  if (stationChanged) {
+    const stationNum = statNumber(stock, '驻地');
+    if (stationNum) requestAnimationFrame(() => fitTroopStation(stationNum));
+  }
+  return true;
+}
+
 function fitTroopStations() {
   const list = refs.apOtherList;
   if (!list) return;
@@ -792,6 +827,28 @@ function paintInspectOps(stock, march) {
     paintInspectCards(stock, march);
   });
   stock.append(back, ret);
+}
+
+/** 已有的查看格只刷新文字。操作面板开着时不动，避免把按钮换掉。 */
+export function syncInspectCell(li, march, mode = '') {
+  if (!li || !march) return;
+  const stock = li.querySelector('.ap-source-stock');
+  if (!stock || stock.dataset.mode === 'ops') return;
+  const chase = mode === 'chase' && !march.cityStock;
+  if (chase && otherOpsIds.has(String(march.id))) return;
+  if (!chase && inspectOpsId === String(march.id)) return;
+  const name = li.querySelector('.ap-source-name');
+  const title = troopTitle(march, 'self');
+  if (name && name.textContent !== title) name.textContent = title;
+  const station = chase
+    ? (stationNameOf(march, march.homeCityName) || '—')
+    : (stationNameOf(march) || '—');
+  const troopsText = chase
+    ? `${Math.max(0, Math.round(numberOrZero(march.troops)))}兵`
+    : String(numberOrZero(march.troops));
+  if (patchTroopStats(stock, march, troopsText, station)) return;
+  if (chase) paintOtherCards(stock, march, station);
+  else paintInspectCards(stock, march);
 }
 
 /** 附庸、内阁、非己方查看区：和己方来源格同一套标题和卡片。chase 时操作为追击。 */

@@ -87,11 +87,18 @@ function unreadOn(tab) {
   return notices.some((row) => row.tab === tab && !row.read);
 }
 
+function dropReadNotices() {
+  for (let i = notices.length - 1; i >= 0; i -= 1) {
+    if (notices[i] && notices[i].read) notices.splice(i, 1);
+  }
+}
+
 function renderNoticeList() {
   const list = refs.noticeList;
   if (!list) return;
+  dropReadNotices();
   list.replaceChildren();
-  const rows = notices.filter((row) => row.tab === activeTab);
+  const rows = notices.filter((row) => row.tab === activeTab && !row.read);
   if (!rows.length) {
     const empty = document.createElement('li');
     empty.className = 'pp-empty';
@@ -104,20 +111,17 @@ function renderNoticeList() {
     const item = document.createElement('li');
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = row.read ? 'notice-card' : 'notice-card is-unread';
+    card.className = 'notice-card is-unread';
     card.dataset.noticeId = String(row.id);
     const head = document.createElement('span');
     head.className = 'notice-card-head';
     const title = document.createElement('strong');
     const tab = TABS.find((entry) => entry.id === row.tab);
     title.textContent = tab ? tab.label : '通知';
-    head.append(title);
-    if (!row.read) {
-      const mark = document.createElement('span');
-      mark.className = 'notice-unread';
-      mark.textContent = '未读';
-      head.append(mark);
-    }
+    const mark = document.createElement('span');
+    mark.className = 'notice-unread';
+    mark.textContent = '未读';
+    head.append(title, mark);
     const note = document.createElement('span');
     note.className = 'pp-task-note';
     note.textContent = row.text;
@@ -160,13 +164,57 @@ function panelOpen() {
 }
 
 function markNoticeRead(id) {
-  const row = notices.find((item) => String(item.id) === String(id));
-  if (!row || row.read) return;
-  row.read = true;
-  unread = Math.max(0, unread - 1);
+  const index = notices.findIndex((item) => String(item.id) === String(id));
+  if (index < 0) return;
+  if (!notices[index].read) unread = Math.max(0, unread - 1);
+  notices.splice(index, 1);
   paintBadge();
   paintTabs();
-  renderNoticeList();
+  const list = refs.noticeList;
+  const card = list && list.querySelector(`[data-notice-id="${String(id)}"]`);
+  const item = card && card.closest('li');
+  if (!item || item.classList.contains('is-leaving')) {
+    renderNoticeList();
+    return;
+  }
+  dismissNoticeCell(item);
+}
+
+/** 已读格子先滑出并收起，动画结束后再从列表拿掉。最后一条收完再补空状态。 */
+function dismissNoticeCell(item) {
+  const list = item.parentElement;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const finish = () => {
+    if (!item.isConnected) return;
+    item.remove();
+    if (list && !list.querySelector('.notice-card')) renderNoticeList();
+  };
+  if (reduce) {
+    finish();
+    return;
+  }
+  item.classList.add('is-leaving');
+  item.style.overflow = 'hidden';
+  item.style.maxHeight = `${item.offsetHeight}px`;
+  const card = item.querySelector('.notice-card');
+  if (card) {
+    card.style.opacity = '0';
+    card.style.transform = 'translateX(14px)';
+  }
+  requestAnimationFrame(() => {
+    item.style.maxHeight = '0px';
+    item.style.marginBottom = '-8px';
+  });
+  let settled = false;
+  const done = (event) => {
+    if (event && event.target !== item) return;
+    if (settled) return;
+    settled = true;
+    item.removeEventListener('transitionend', done);
+    finish();
+  };
+  item.addEventListener('transitionend', done);
+  window.setTimeout(done, 320);
 }
 
 function trimTab(tab) {

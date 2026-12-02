@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "scheme-management",
-  "generatedAt": "2026-11-30T08:17:57.564Z",
+  "generatedAt": "2026-12-02T02:37:26.739Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -39,7 +39,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 3,
+      "cooldownMs": 30000,
       "successRate": 60
     },
     {
@@ -52,7 +52,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 3,
+      "cooldownMs": 30000,
       "successRate": 50,
       "amount": 5
     },
@@ -66,7 +66,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 20000,
       "successRate": 65,
       "percent": 20,
       "kinds": [
@@ -84,7 +84,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2
+      "cooldownMs": 20000
     },
     {
       "key": "block",
@@ -107,7 +107,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 20000,
       "honor": 5
     }
   ]

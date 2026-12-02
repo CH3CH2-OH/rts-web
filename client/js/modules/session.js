@@ -49,7 +49,7 @@ import { focusCameraOnCity, invalidateStaticMap, pulseCity } from './view.js';
 import { isMatchLoading, startMatchLoad } from './matchLoad.js';
 import { renderBuildPanel } from './buildPanel.js';
 import { renderTroopPanel } from './troopPanel.js';
-import { cityTroopTone } from './march.js';
+import { cityStockTroopSplit, cityTroopTone, fieldTroopAvailable } from './march.js';
 
 /** 对局操作区：钱 / 粮 / 兵 + 每日总产出。荣誉和元宝在人物面板。 */
 let shieldTimer = 0;
@@ -118,7 +118,7 @@ function renderGameResources() {
 const RES_TIP_MARGIN = 8;
 let paintStockTip = () => {};
 
-/** 总库存某一项的城池来源。兵把从该城派出、尚未回城的部队算回这座城。 */
+/** 总库存某一项的城池来源。兵把从该城派出、尚未回城的部队算回这座城，并分成还能再出的和出不了的。 */
 function stockSourceRows(key) {
   const field = new Map();
   if (key === 'troops') {
@@ -127,7 +127,10 @@ function stockSourceRows(key) {
       const count = Math.max(0, Math.floor(Number(march.troops) || 0));
       if (!count) continue;
       const name = String(march.homeCityName || '').trim() || '在外';
-      field.set(name, (field.get(name) || 0) + count);
+      const row = field.get(name) || { available: 0, unavailable: 0 };
+      if (fieldTroopAvailable(march)) row.available += count;
+      else row.unavailable += count;
+      field.set(name, row);
     }
   }
   const used = new Set();
@@ -135,8 +138,20 @@ function stockSourceRows(key) {
   for (const city of myCities.list || []) {
     if (!city) continue;
     const stock = city.resources && typeof city.resources === 'object' ? city.resources : {};
-    let amount = Math.max(0, Math.floor(Number(stock[key]) || 0));
     const name = city.name || '城池';
+    const outside = field.get(name) || { available: 0, unavailable: 0 };
+    if (key === 'troops') {
+      const inside = cityStockTroopSplit(city);
+      used.add(name);
+      rows.push({
+        name,
+        role: city.isMain === true ? '主城' : '副城',
+        available: inside.available + outside.available,
+        unavailable: inside.unavailable + outside.unavailable,
+      });
+      continue;
+    }
+    let amount = Math.max(0, Math.floor(Number(stock[key]) || 0));
     if (field.has(name)) {
       amount += field.get(name);
       used.add(name);
@@ -147,9 +162,14 @@ function stockSourceRows(key) {
       amount,
     });
   }
-  for (const [name, amount] of field) {
+  for (const [name, split] of field) {
     if (used.has(name)) continue;
-    rows.push({ name: name === '在外' ? '在外部队' : name, role: '在外', amount });
+    rows.push({
+      name: name === '在外' ? '在外部队' : name,
+      role: '在外',
+      available: split.available,
+      unavailable: split.unavailable,
+    });
   }
   return rows;
 }
@@ -231,9 +251,21 @@ function bindResKindTips() {
         name.textContent = row.name;
         const role = document.createElement('em');
         role.textContent = row.role;
-        const amount = document.createElement('b');
-        amount.textContent = String(row.amount);
-        line.append(name, role, amount);
+        if (key === 'troops') {
+          const counts = document.createElement('span');
+          counts.className = 'res-stock-counts';
+          const available = document.createElement('b');
+          available.textContent = `可用 ${row.available}`;
+          const unavailable = document.createElement('b');
+          unavailable.className = 'is-unavailable';
+          unavailable.textContent = `不可用 ${row.unavailable}`;
+          counts.append(available, unavailable);
+          line.append(name, role, counts);
+        } else {
+          const amount = document.createElement('b');
+          amount.textContent = String(row.amount);
+          line.append(name, role, amount);
+        }
         tip.append(line);
       }
     }

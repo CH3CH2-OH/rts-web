@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-61",
-  "roomName": "123的房间",
+  "roomName": "咕咕同的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-11-30T07:05:23.449Z",
+  "generatedAt": "2026-12-01T10:07:54.410Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -41,7 +41,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 1,
+      "cooldownMs": 60000,
       "successRate": 100
     },
     {
@@ -54,7 +54,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "amount": 8
     },
@@ -68,7 +68,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "percent": 50,
       "kinds": [
@@ -86,7 +86,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 0
+      "cooldownMs": 0
     },
     {
       "key": "block",
@@ -109,7 +109,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "honor": 5
     }
   ]

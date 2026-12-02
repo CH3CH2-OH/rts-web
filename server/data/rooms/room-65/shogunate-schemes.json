@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-65",
-  "roomName": "房主447017的房间",
+  "roomName": "234的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-11-30T04:26:52.152Z",
+  "generatedAt": "2026-12-01T10:23:28.327Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -41,7 +41,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100
     },
     {
@@ -54,7 +54,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "amount": 2
     },
@@ -68,7 +68,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 120000,
       "successRate": 100,
       "percent": 10,
       "kinds": [
@@ -86,7 +86,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 1
+      "cooldownMs": 60000
     },
     {
       "key": "block",
@@ -109,7 +109,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 20000,
       "honor": 5
     }
   ]

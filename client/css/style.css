@@ -846,7 +846,8 @@ body {
   overflow: auto;
 }
 
-#playerPanel > .pp-city-detail-view:has(#ppCityDetail:not(.hidden)) {
+#playerPanel > .pp-city-detail-view:has(#ppCityDetail:not(.hidden)),
+#playerPanel > .pp-city-detail-view:has(#ppViewTransport:not(.hidden)) {
   overflow: hidden;
 }
 
@@ -1021,11 +1022,11 @@ body {
 .pp-city-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 76px;
+  grid-auto-rows: 90px;
   align-content: start;
   gap: 7px;
   box-sizing: border-box;
-  height: calc(76px * 2 + 7px);
+  height: calc(90px * 2 + 7px);
   overflow: hidden;
 }
 
@@ -1311,6 +1312,46 @@ body {
   border-radius: 4px;
 }
 
+.pp-city-tabs {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+#ppViewTransport:not(.hidden) {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+#ppTransportOutPane {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#ppTransportOutPane > .modal-mask.pp-manage-embedded {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+#ppTransportOutPane .pp-manage-embedded .modal-card,
+#ppTransportOutPane .pp-manage-embedded .modal-card.manage-action-modal {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) 44px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#ppTransportOutList,
+#ppTransportInPane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
 .pp-manage-layout {
   display: flex;
   align-items: stretch;
@@ -1333,6 +1374,28 @@ body {
   flex: 0 0 52px;
   height: 52px;
   min-height: 0;
+}
+
+.pp-manage-tabs.pp-build-tabs > .pp-transport-btn {
+  flex: 0 0 64px;
+  height: 64px;
+}
+
+#ppViewBuild:not(.hidden) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+#ppBuildBuiltPane {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .pp-manage-tabs .pp-build-tip {
@@ -1529,6 +1592,130 @@ body {
   font-size: 15px;
 }
 
+#ppTransportOutPane .transport-task-head h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+}
+
+#ppTransportOutPane .transport-task-head h2::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 10px;
+  margin-right: 6px;
+  background: var(--amber);
+  vertical-align: -1px;
+}
+
+#ppTransportOutPane .transport-task-head {
+  align-items: center;
+  height: 25px;
+  max-height: 25px;
+  overflow: hidden;
+}
+
+#ppTransportOutPane .transport-task-title {
+  flex: 0 0 auto;
+  height: 16px;
+}
+
+#ppTransportOutPane .transport-task-tools {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  max-height: 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#ppTransportOutPane .transport-add-btn {
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.transport-task-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pp-manage-embedded .transport-task-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(63, 224, 200, 0.16);
+}
+
+.transport-task-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.transport-task-head .manage-modal-note {
+  margin-left: 0;
+}
+
+.transport-dest-name[hidden] {
+  display: none;
+}
+
+.transport-dest-name {
+  min-width: 0;
+  max-width: 148px;
+  padding: 3px 8px;
+  overflow: hidden;
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(232, 180, 90, 0.1);
+  border: 1px solid rgba(232, 180, 90, 0.35);
+  border-radius: 99px;
+}
+
+.transport-dest-name.is-empty {
+  color: var(--dim);
+  font-weight: 500;
+  background: transparent;
+  border-color: transparent;
+}
+
+.transport-add-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--accent);
+  background: rgba(63, 224, 200, 0.12);
+  border: 1px solid rgba(63, 224, 200, 0.45);
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.transport-add-btn:hover {
+  background: rgba(63, 224, 200, 0.24);
+}
+
+.transport-add-btn.is-picking {
+  color: var(--amber);
+  border-color: var(--amber);
+  background: rgba(232, 180, 90, 0.16);
+}
+
 .transport-task-origin {
   display: flex;
   align-items: center;
@@ -1543,22 +1730,11 @@ body {
   font-weight: 600;
 }
 
-.transport-task-route,
-.transport-task-resources {
+.transport-task-side {
   display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-}
-
-.transport-task-route {
-  grid-template-columns: 1fr 1fr;
-}
-
-.transport-task-route .transport-task-place:nth-child(3) {
-  grid-column: 1 / -1;
-}
-
-.transport-task-resources {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 0;
 }
 
 .transport-task-form .transport-task-place,
@@ -1583,9 +1759,28 @@ body {
 }
 
 .transport-task-place select,
-.transport-task-resource input {
+.transport-task-resource input,
+.transport-task-place .transport-dest-btn {
   width: 100%;
   min-width: 0;
+}
+
+.transport-task-place .transport-dest-btn {
+  height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.transport-task-place .transport-dest-btn.is-picking {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .transport-task-form .transport-task-kind {
@@ -1598,13 +1793,240 @@ body {
 .transport-task-form .transport-task-periodic {
   flex-direction: row;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   color: var(--text);
 }
 
 .transport-task-form .transport-task-periodic input {
-  width: auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
   flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#ppTransportOutPane .transport-task-form .transport-task-place,
+#ppTransportOutPane .transport-task-form .transport-task-resource {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 0;
+  padding: 8px;
+}
+
+#ppTransportOutPane .transport-task-form .transport-task-periodic:has(input:checked) {
+  color: var(--text);
+  background: rgba(63, 224, 200, 0.12);
+  border-color: rgba(63, 224, 200, 0.7);
+}
+
+#ppTransportOutPane .transport-task-resource input[type="number"] {
+  width: 100%;
+  max-width: none;
+  height: 28px;
+  padding: 0 6px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+#ppTransportOutPane .transport-task-resource input[type="number"]::-webkit-outer-spin-button,
+#ppTransportOutPane .transport-task-resource input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+#ppTransportOutPane .transport-task-form .transport-task-periodic input {
+  align-self: flex-start;
+}
+
+#ppTransportOutPane .transport-task-head,
+#ppTransportOutPane .transport-task-form {
+  overflow: hidden;
+}
+
+#ppTransportOutPane .transport-task-card > #ppTransportOutList {
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  margin-top: 8px;
+  overflow: auto;
+}
+
+#ppTransportOutPane .transport-task-tools.is-success .transport-add-btn,
+#ppTransportOutPane .transport-task-tools.is-success:not(.is-keep-name) .transport-dest-name {
+  display: none;
+}
+
+#ppTransportOutPane .transport-task-tools.is-success .manage-modal-note {
+  max-width: 100%;
+  margin-left: auto;
+  overflow: hidden;
+  line-height: 1.2;
+  text-align: right;
+}
+
+#ppTransportInList .pp-task-head,
+#ppTransportOutList .pp-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#ppTransportInList .pp-task-head strong,
+#ppTransportOutList .pp-task-head strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#ppTransportInList .pp-task-actions,
+#ppTransportOutList .pp-task-actions {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+#ppTransportInList .pp-task-actions button,
+#ppTransportOutList .pp-task-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+#ppTransportInList .pp-task-actions svg,
+#ppTransportInList .pp-task-repeat svg,
+#ppTransportOutList .pp-task-actions svg,
+#ppTransportOutList .pp-task-repeat svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+#ppTransportInList .pp-task-repeat,
+#ppTransportOutList .pp-task-repeat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  color: var(--amber);
+}
+
+#ppTransportInList .pp-task-actions button[aria-label="取消"],
+#ppTransportOutList .pp-task-actions button[aria-label="取消"] {
+  color: var(--danger);
+}
+
+#ppTransportInList .pp-task-stall,
+#ppTransportOutList .pp-task-stall {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+#ppTransportInList .pp-task-stall .pp-help-btn,
+#ppTransportOutList .pp-task-stall .pp-help-btn {
+  width: 16px;
+  height: 16px;
+  border-color: var(--danger);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+#ppTransportInList .pp-task-stall .pp-help-btn:hover,
+#ppTransportInList .pp-task-stall .pp-help-btn:focus,
+#ppTransportOutList .pp-task-stall .pp-help-btn:hover,
+#ppTransportOutList .pp-task-stall .pp-help-btn:focus {
+  background: rgba(255, 107, 94, 0.16);
+}
+
+#ppTransportInList .pp-task-stall .pp-help-tip,
+#ppTransportOutList .pp-task-stall .pp-help-tip {
+  position: fixed;
+  left: auto;
+  right: auto;
+  width: max-content;
+  max-width: 220px;
+  z-index: 80;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#ppTransportInList .pp-task-actions button.is-short:disabled,
+#ppTransportOutList .pp-task-actions button.is-short:disabled {
+  background: transparent;
+  color: var(--dim);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#ppTransportInList .pp-task-progress,
+#ppTransportOutList .pp-task-progress {
+  position: relative;
+  height: 12px;
+}
+
+#ppTransportInList .pp-task-progress > span,
+#ppTransportOutList .pp-task-progress > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+#ppTransportInList .pp-task-progress-label,
+#ppTransportOutList .pp-task-progress-label {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  padding-left: 6px;
+  overflow: hidden;
+  color: #fff6d0;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 1px rgba(0, 0, 0, 0.9);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 12px;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#ppTransportOutPane .transport-task-card > .modal-actions {
+  position: static;
+  align-self: end;
+  align-items: center;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  margin-top: 8px;
+  justify-content: center;
+}
+
+#ppTransportOutPane .transport-task-card > .modal-actions button {
+  flex: 0 0 180px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .transport-task-card select,
@@ -1678,6 +2100,16 @@ body {
   flex: 0 0 auto;
 }
 
+.recruit-job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recruit-job-progress[hidden] {
+  display: none;
+}
+
 .manage-modal-head h3,
 .manage-action-modal .transport-task-head h2,
 .manage-action-modal .build-modal-head h3 {
@@ -1739,6 +2171,21 @@ body {
 
 .build-modal-title {
   min-width: 0;
+}
+
+.build-modal-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.build-modal-count {
+  flex: 0 0 auto;
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .build-modal .build-modal-block {
@@ -1946,7 +2393,7 @@ button.pp-office-slot {
 
 .pp-office-slot.is-captive img,
 .pp-office-slot.is-captive .pp-office-mark,
-.pp-office-slot.is-captive .npc-quality,
+.pp-office-slot.is-captive .pp-office-held,
 .pp-office-slot.is-captive .pp-office-slot-name {
   filter: grayscale(1);
   opacity: 0.55;
@@ -1974,13 +2421,19 @@ button.pp-office-slot {
   font-weight: 700;
 }
 
-.pp-office-slot .npc-quality {
+.pp-office-held {
   position: absolute;
-  right: 2px;
-  bottom: 14px;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 0 2px;
+  background: rgba(92, 64, 18, 0.92);
+  color: #f6e4b8;
   font-size: 9px;
-  line-height: 1;
-  text-shadow: 0 1px 2px #000;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0;
+  pointer-events: none;
 }
 
 .pp-office-slot-name {
@@ -2440,13 +2893,6 @@ button.pp-office-slot {
 
 .recruit-amount[hidden] {
   display: none;
-}
-
-.pp-manage-embedded .recruit-rate {
-  margin: 0;
-  color: var(--dim);
-  font-size: 12px;
-  line-height: 1.45;
 }
 
 .transport-task-error {
@@ -10062,6 +10508,15 @@ button.tiny {
   pointer-events: none;
 }
 
+#noticeList > li.is-leaving {
+  pointer-events: none;
+  transition: max-height 0.24s ease, margin-bottom 0.24s ease;
+}
+#noticeList > li.is-leaving .notice-card {
+  border-color: rgba(63, 224, 200, 0.28);
+  transition: opacity 0.18s ease, transform 0.22s ease, border-color 0.16s ease;
+}
+
 .notice-card {
   display: flex;
   flex-direction: column;
@@ -10296,12 +10751,24 @@ button.tiny {
   pointer-events: none;
 }
 .res-kind-tip.is-stock {
-  min-width: 148px;
+  min-width: 220px;
   max-height: min(240px, 40vh);
   padding: 6px 8px;
   overflow: auto;
   white-space: normal;
   pointer-events: auto;
+}
+.res-stock-counts {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.res-stock-counts b {
+  margin-left: 0;
+}
+.res-stock-counts b.is-unavailable {
+  color: var(--dim);
 }
 .res-stock-row {
   display: flex;

@@ -153,8 +153,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     ]),
     repairCost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
   }),
-  minDailyMoney: 0, // 每座城每天的钱底数（没有建筑也发，建筑产出另加，0 = 这座城不发底数，0-9999）
-  minDailyFood: 0, // 每座城每天的粮底数（没有建筑也发，建筑产出另加，0 = 这座城不发底数，0-9999）
+  minDailyMoney: 0, // 每座有主城每天的钱底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
+  minDailyFood: 0, // 每座有主城每天的粮底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   troopFoodPerDay: 1, // 每名兵每日消耗的粮（0 = 不消耗，0-99）：粮不足时按剩余粮裁减兵员
   // 人物属性每点影响（相对 10 点，0-100）。政治影响粮产出，商业影响钱产出，军事影响粮耗和招兵时间
   traitPoliticsPercent: 1,

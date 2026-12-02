@@ -7,7 +7,7 @@
  */
 
 import { net } from '../net.js';
-import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand } from './troopPanel.js';
+import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand, syncInspectCell } from './troopPanel.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
 import {
@@ -650,6 +650,23 @@ function clearOwnConscriptFlags() {
 
 function conscriptReservedOf(cityId) {
   return Math.max(0, Math.round(conscriptReserve.get(String(cityId || '')) || 0));
+}
+
+/** 这座城守军里现在还能再派出的，以及出不了的。交战中整城不能出；已就绪的征召兵留在城里，也不能再出。 */
+export function cityStockTroopSplit(city) {
+  const stock = cityTroopsOf(city);
+  const reserved = conscriptReservedOf(city && city.id);
+  const occupied = (marchView.battles || []).some(
+    (battle) => battle && battle.cityId && String(battle.cityId) === String(city && city.id),
+  );
+  const available = occupied ? 0 : Math.max(0, stock - reserved);
+  return { available, unavailable: Math.max(0, stock - available) };
+}
+
+/** 野外部队还能再派出算可用。行军、交战、返程、征调和城破待处置都不能再出。 */
+export function fieldTroopAvailable(march) {
+  if (!march || march.abandoned || march.conscripting || march.forLord === true) return false;
+  return march.status === 'garrison' && !march.battleId && !march.seizeHold;
 }
 
 /** 总库存兵数的颜色：有可出的城池兵为 ready，有兵但都出不了为 spent。 */
@@ -1748,20 +1765,31 @@ function renderOwnedTroopList(kind) {
   const playerId = String(attackPanelState.viewPlayerId[kind] || '');
   const shown = playerId ? ownedTroopsOfPlayer(playerId) : [];
   const selected = String(attackPanelState.viewTroopId[kind] || '');
-  const sig = `${selected}#${shown.map((march) => {
-    const status = attackTroopStatus(march);
-    return `${march.id}|${march.troops}|${status.text}|${march.name || ''}`;
-  }).join(';')}`;
-  if (list.dataset.sig === sig) return;
-  list.dataset.sig = sig;
-  list.textContent = '';
+  const cellMode = (march) => (kind === 'other' && !march.cityStock ? 'chase' : '');
+  const existing = [...list.querySelectorAll(':scope > .ap-source-row')];
+  const sameRows = shown.length > 0
+    && existing.length === shown.length
+    && shown.every((march, index) => existing[index].dataset.marchId === String(march.id || ''));
+  if (sameRows) {
+    shown.forEach((march, index) => {
+      const li = existing[index];
+      const troopId = String(march.id || '');
+      li.classList.toggle('is-picked', !!troopId && troopId === selected);
+      syncInspectCell(li, march, cellMode(march));
+    });
+    return;
+  }
   if (!shown.length) {
+    const empty = list.querySelector(':scope > .pp-empty');
+    if (empty && list.children.length === 1 && empty.textContent === '该玩家没有可查看的部队') return;
+    list.textContent = '';
     const li = document.createElement('li');
     li.className = 'pp-empty';
     li.textContent = '该玩家没有可查看的部队';
     list.append(li);
     return;
   }
+  list.textContent = '';
   for (const march of shown) {
     const li = createInspectCell(march, kind === 'other' && !march.cityStock ? 'chase' : '');
     const troopId = String(march.id || '');
@@ -2364,8 +2392,20 @@ function sourceReturning(src) {
   return !!(march && march.status === 'returning');
 }
 
+/** 行军中、返程中、征调中仍用正常颜色。其余不能出征的来源继续置灰。 */
+function sourceKeepsColor(src) {
+  const text = attackSourceStatus(src).text;
+  return text === '行军中' || text === '返程中' || text === '征调中';
+}
+
+/** 返程中、征调中不能勾选出征。宗主征召时，征调中的部队仍要能勾选后点就绪。 */
+function sourceHidesCheck(src) {
+  if (sourceReturning(src) || conscriptLocked(src)) return true;
+  return attackSourceStatus(src).text === '征调中' && !attackPanelState.conscriptClaim;
+}
+
 function sourceCanSend(src) {
-  if (conscriptLocked(src) || sourceReturning(src)) return false;
+  if (sourceHidesCheck(src)) return false;
   return !!src && src.troops >= 1 && src.blocked !== true;
 }
 
@@ -2392,7 +2432,7 @@ function paintAttackSourceText(row, src) {
   }
   let rebuilt = false;
   if (stock) {
-    if (conscriptLocked(src)) stock.dataset.mode = '';
+    if (sourceReturning(src) || attackSourceStatus(src).text === '征调中' || conscriptLocked(src)) stock.dataset.mode = '';
     if (stock.dataset.mode === 'ops') paintAttackSourceOps(stock, src);
     else rebuilt = paintAttackSourceCards(stock, src, detail);
   }
@@ -2404,19 +2444,51 @@ function paintAttackSourceText(row, src) {
   return rebuilt;
 }
 
+function sourceStatNumber(stock, label) {
+  for (const card of stock.querySelectorAll(':scope > .ap-source-card')) {
+    const title = card.querySelector('em');
+    if (title && title.textContent === label) return card.querySelector('b');
+  }
+  return null;
+}
+
+function paintStatNumber(num, value, valueClass) {
+  const text = String(value);
+  const changed = num.textContent !== text;
+  if (changed) num.textContent = text;
+  num.classList.toggle('is-ready', valueClass === 'is-ready');
+  num.classList.toggle('is-spent', valueClass === 'is-spent');
+  return changed;
+}
+
 function paintAttackSourceCards(stock, src, detail) {
   const key = attackSourceCardKey(src, detail);
   if (stock.dataset.card === key && stock.querySelector('.ap-source-card')) return false;
-  stock.dataset.card = key;
-  stock.replaceChildren();
+  const status = attackSourceStatus(src);
   const route = detail.route;
   const routeText = route ? `${route.value}${route.unit}` : '—';
   const routeClass = route && route.tone === 'ready' ? 'is-ready' : (route && route.tone === 'spent' ? 'is-spent' : '');
+  const statusNum = sourceStatNumber(stock, '状态');
+  const troopsNum = sourceStatNumber(stock, '数量');
+  const routeNum = sourceStatNumber(stock, '路程');
+  const stationNum = sourceStatNumber(stock, '驻地');
+  if (statusNum && troopsNum && routeNum && stationNum && stock.querySelector(':scope > .ap-source-op')) {
+    paintStatNumber(statusNum, status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent');
+    paintStatNumber(troopsNum, `${detail.troops}兵`, '');
+    paintStatNumber(routeNum, routeText, routeClass);
+    const stationChanged = paintStatNumber(stationNum, src.stationName || '—', '');
+    if (route && Number.isFinite(route.ms)) routeNum.dataset.routeMs = String(Math.round(route.ms));
+    else delete routeNum.dataset.routeMs;
+    stock.dataset.card = key;
+    return stationChanged;
+  }
+  stock.dataset.card = key;
+  stock.replaceChildren();
   const operate = document.createElement('button');
   operate.type = 'button';
   operate.className = 'ap-source-op';
   operate.textContent = '操作';
-  const locked = conscriptLocked(src);
+  const locked = conscriptLocked(src) || attackSourceStatus(src).text === '征调中';
   const returning = sourceReturning(src);
   operate.disabled = locked || returning;
   operate.title = returning
@@ -2425,10 +2497,10 @@ function paintAttackSourceCards(stock, src, detail) {
   operate.addEventListener('click', (event) => {
     event.stopPropagation();
     event.preventDefault();
+    if (operate.disabled) return;
     stock.dataset.mode = 'ops';
     paintAttackSourceOps(stock, src);
   });
-  const status = attackSourceStatus(src);
   stock.append(
     sourceStatCard('状态', status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent'),
     sourceStatCard('数量', `${detail.troops}兵`),
@@ -2492,14 +2564,15 @@ function attackSourceCommand(kind, label) {
 function syncAttackSourceAmount(entry) {
   const canSend = sourceCanSend(entry.src);
   const locked = conscriptLocked(entry.src);
+  const hideCheck = sourceHidesCheck(entry.src);
   const garrison = entry.src.type === 'garrison';
-  if (entry.side) entry.side.classList.toggle('hidden', locked);
+  if (entry.side) entry.side.classList.toggle('hidden', locked || (hideCheck && garrison));
   if (entry.stepper) entry.stepper.classList.toggle('hidden', locked || garrison);
-  if (entry.checkbox) entry.checkbox.classList.toggle('hidden', locked);
+  if (entry.checkbox) entry.checkbox.classList.toggle('hidden', hideCheck);
   entry.row.classList.toggle('is-garrison', garrison);
-  entry.checkbox.disabled = !canSend || locked;
-  entry.row.classList.toggle('off', !locked && !canSend);
-  if (locked) entry.checkbox.checked = false;
+  entry.checkbox.disabled = !canSend || hideCheck;
+  entry.row.classList.toggle('off', !sourceKeepsColor(entry.src) && !canSend);
+  if (hideCheck) entry.checkbox.checked = false;
   if (garrison) {
     if (!canSend) entry.checkbox.checked = false;
     return;

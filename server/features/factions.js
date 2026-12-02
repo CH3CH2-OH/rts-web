@@ -2331,9 +2331,10 @@ function ensureCityGiftOffers() {
   if (!state.nextCityGiftId) state.nextCityGiftId = 1;
 }
 
-function tellGiftGiver(offer, text) {
+function tellGiftGiver(offer, text, popup = false) {
   const online = offer && state.players.get(offer.fromUid);
-  if (online && online.ws) send(online.ws, { t: 'toast', text });
+  if (!online || !online.ws) return;
+  send(online.ws, popup ? { t: 'toast', text, popup: true } : { t: 'toast', text });
 }
 
 function dropExpiredCityGifts() {
@@ -2442,7 +2443,7 @@ function resolveCityGift(p, msg) {
   }
   state.cityGiftOffers.delete(requestId);
   if (msg.accept !== true) {
-    tellGiftGiver(offer, `${p.name} 拒绝接收副城「${offer.cityName}」`);
+    tellGiftGiver(offer, `领主拒绝了「${offer.cityName}」的赠送`, true);
     return send(p.ws, { t: 'toast', text: `已拒绝接收「${offer.cityName}」` });
   }
   const from = state.players.get(offer.fromUid) || state.roundProfiles.get(offer.fromUid);
@@ -2456,7 +2457,7 @@ function resolveCityGift(p, msg) {
     tellGiftGiver(offer, '领主同意了，但这座城已经不能赠送');
     return send(p.ws, { t: 'toast', text: '这座城已经不能赠送' });
   }
-  tellGiftGiver(offer, `${p.name} 同意接收副城「${city.name}」`);
+  tellGiftGiver(offer, `领主接受了「${city.name}」的赠送`, true);
   send(p.ws, { t: 'toast', text: `已接收「${city.name}」` });
 }
 

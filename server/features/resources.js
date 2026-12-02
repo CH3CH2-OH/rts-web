@@ -97,7 +97,7 @@ import {
   rebelPriceLevelCost,
   rebelPriceUpgradeCost,
 } from '../config-defaults.js';
-import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+import { buildingProduction, cityOutputAfterDecay, ownedDailyFloor, scaleCountByFactor, withCityDailyFloor } from '../production.js';
 
 const watchedCityStocks = new WeakSet();
 
@@ -576,10 +576,18 @@ function cityDailyOutputOf(p, city) {
     troops: Number(raw.troops) || 0,
     stratagem: Number(raw.stratagem) || 0,
   };
-  const floor = {
+  // 只有此刻仍归这名玩家的城才有每日最低。弃城后城会进无主列表，底数停掉。
+  const owned = !!(
+    p
+    && city
+    && state.cityOwners.get(city.id) === p.uid
+    && !state.neutralCities.has(city.id)
+    && !state.neutralCities.has(String(city.id || ''))
+  );
+  const floor = ownedDailyFloor({
     money: api.cfg().minDailyMoney,
     food: api.cfg().minDailyFood,
-  };
+  }, owned);
   const out = cityOutputAfterDecay(built, floor, multiplier);
   const npcMoneyFactor = api.npcOutputFactor(city.id, 'commerce', 'traitCommercePercent');
   const npcFoodFactor = api.npcOutputFactor(city.id, 'politics', 'traitPoliticsPercent');
@@ -698,27 +706,7 @@ function creditCityDailyProduction(p) {
 }
 
 function creditNeutralCityProduction() {
-  for (const neutral of state.neutralCities.values()) {
-    if (!neutral || state.cityOwners.has(String(neutral.cityId || ''))) continue;
-    const raw = buildingProduction(api.roomBuildings(), Array.isArray(neutral.buildings) ? neutral.buildings : []);
-    const money = scaleCountByFactor(
-      Math.max(0, Math.floor(Number(raw.money) || 0)),
-      api.npcOutputFactor(neutral.cityId, 'commerce', 'traitCommercePercent'),
-    );
-    const food = scaleCountByFactor(
-      Math.max(0, Math.floor(Number(raw.food) || 0)),
-      api.npcOutputFactor(neutral.cityId, 'politics', 'traitPoliticsPercent'),
-    );
-    const troops = Math.max(0, Math.floor(Number(raw.troops) || 0));
-    if (!money && !food && !troops) continue;
-    neutral.money = Math.max(0, Math.floor(Number(neutral.money) || 0)) + money;
-    neutral.food = Math.max(0, Math.floor(Number(neutral.food) || 0)) + food;
-    neutral.troops = Math.max(0, Math.floor(Number(neutral.troops) || 0)) + troops;
-    const stock = cityStockOf(neutral.cityId);
-    stock.money = neutral.money;
-    stock.food = neutral.food;
-    stock.troops = neutral.troops;
-  }
+  // 无人城池的已建成建筑暂停入账。建筑留在城里，被占领后再随城主结算。
 }
 
 function totalDailyOutputOf(p) {
@@ -1327,7 +1315,7 @@ function advanceDay() {
   const blockNotices = [];
   let marchesChanged = false;
   for (const p of players) {
-    // 有主的城把「每日最低系统产出 + 该城建筑产出」记入该城库存。无主城没有这份底数。
+    // 有主的城把「每日最低系统产出 + 该城建筑产出」记入该城库存。无主城的建筑暂停入账。
     const out = creditCityDailyProduction(p);
     // 先让部队吃粮，再向宗主缴税；粮不够时裁减到剩余粮能供养的兵数
     const upkeep = settleTroopFood(p);
@@ -1351,7 +1339,7 @@ function advanceDay() {
   api.checkHonorVictory();
   const first = players[0]?.dailyOutput;
   console.log(
-    `[对局] 第 ${state.day} 天：${players.length} 名玩家结算，每人 钱+${first ? first.money : 0} 粮+${first ? first.food : 0} 兵+${first ? first.troops : 0}（有主城每日最低系统产出 钱${api.cfg().minDailyMoney}/粮${api.cfg().minDailyFood}，无主城没有这份底数，兵粮消耗 ${api.cfg().troopFoodPerDay}/兵）`,
+    `[对局] 第 ${state.day} 天：${players.length} 名玩家结算，每人 钱+${first ? first.money : 0} 粮+${first ? first.food : 0} 兵+${first ? first.troops : 0}（有主城每日最低系统产出 钱${api.cfg().minDailyMoney}/粮${api.cfg().minDailyFood}，无主城建筑暂停入账，兵粮消耗 ${api.cfg().troopFoodPerDay}/兵）`,
   );
   if (upkeepNotices.length) {
     console.log(

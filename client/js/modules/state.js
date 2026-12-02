@@ -87,9 +87,8 @@ export const refs = {
   ppCtxDecay: document.getElementById('ppCtxDecay'),
   ppViewTabs: document.getElementById('ppViewTabs'),
   ppCityDetail: document.getElementById('ppCityDetail'),
-  ppOpenTransportBtn: document.getElementById('ppOpenTransportBtn'),
+  ppViewTransport: document.getElementById('ppViewTransport'),
   ppOpenRecruitBtn: document.getElementById('ppOpenRecruitBtn'),
-  ppOpenBuildBtn: document.getElementById('ppOpenBuildBtn'),
   ppOpenDefenseBtn: document.getElementById('ppOpenDefenseBtn'),
   ppAbandonCityBtn: document.getElementById('ppAbandonCityBtn'),
   ppMoveCapitalBtn: document.getElementById('ppMoveCapitalBtn'),
@@ -293,9 +292,9 @@ export const relations = { list: [] };
 
 /**
  * 城池内轮廓的筛选。
- * active 为 false 时每座城画自己的颜色。
- * 附属面板打开时只画 memberIds 里这些玩家的城，轮廓一律加粗；
- * unify 为 true 时这些轮廓都改用领主主城颜色。
+ * active 为 false 时有主的城画该玩家主城颜色，无人城池画更淡的白色。
+ * 附属面板打开时只画 memberIds 里这些玩家的城，轮廓一律加粗，
+ * 并改用领主主城颜色（unify 为 true）。
  */
 export const territoryOutline = {
   active: false,

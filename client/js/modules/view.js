@@ -1619,22 +1619,22 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
       : 0;
 
     // 完整历史路线：中途交战 / 变更目标后续行时，已经走过的旧路线仍保留。
-    // 部队已停下（驻军）时不再画历史路线，否则地图上会留下一串看起来还在走的箭头。
+    // 部队已停下（驻军）时不再画路线，否则地图上会留下一串看起来还在走的箭头。
     const trailPath = moving && Array.isArray(march.trail) ? march.trail : [];
     const trailGeom = trailPath.length ? marchPathGeom(trailPath, layout) : null;
     const trail = trailGeom ? trailGeom.points : [];
     if (!routesOnly && clip && !geomHitsClip(movingGeom, clip) && !geomHitsClip(trailGeom, clip)) continue;
-    if (!skipRoutes && trail.length > 1) strokeArrowRoute(trailPath, trail, color, 0.55);
-    if (!routesOnly && blink > 0.05 && trail.length > 1) {
+    if (moving && !skipRoutes && trail.length > 1) strokeArrowRoute(trailPath, trail, color, 0.55);
+    if (moving && !routesOnly && blink > 0.05 && trail.length > 1) {
       strokeCityRoute(trailPath, trail, `rgba(255, 214, 90, ${0.55 * blink})`, baseWidth + 2.8, null);
     }
 
-    if (!skipRoutes && points.length > 1) strokeArrowRoute(path, points, color, 1);
-    if (!routesOnly && blink > 0.05 && points.length > 1) {
+    if (moving && !skipRoutes && points.length > 1) strokeArrowRoute(path, points, color, 1);
+    if (moving && !routesOnly && blink > 0.05 && points.length > 1) {
       strokeCityRoute(path, points, `rgba(255, 226, 120, ${0.85 * blink})`, baseWidth + 5.5, null);
     }
 
-    if (!skipRoutes && !parked && points.length > 1) {
+    if (moving && !skipRoutes && points.length > 1) {
       const end = points[points.length - 1];
       hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
       g.strokeStyle = `${color}bb`;
@@ -2386,6 +2386,7 @@ function drawCityMarkers(layout, gameMap, cities, radius, hex, ox, oy) {
 }
 
 const OUTLINE_ALPHA = 0.72;
+const EMPTY_OUTLINE_ALPHA = 0.5;
 
 function territoryOutlineKey() {
   if (!territoryOutline.active) return 'off';
@@ -2397,7 +2398,14 @@ function lordOutlineColor(lordId) {
   return (main && main.color) || playerColorOf(lordId) || '';
 }
 
-/** 每座城沿领地内侧描一圈与城池同色的半透明线。附属面板打开时按关系筛选。 */
+/** 玩家主城在地图上的颜色。副城内轮廓跟这座主城走。 */
+function mainOutlineColor(owner, cities) {
+  const main = mainCityOf(owner);
+  const onMap = main && cities.find((item) => item && main.id && item.id === main.id);
+  return (onMap && onMap.color) || (main && main.color) || '';
+}
+
+/** 每座城沿领地内侧描一圈半透明线。有主的城用该玩家主城颜色，无人城池用更淡的白色。附属面板打开时只画这一组，并改用领主主城颜色。 */
 function drawTerritoryOutlines(gameMap, radius, hex, ox, oy) {
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
   if (!cities.length || radius < 2) return;
@@ -2426,12 +2434,14 @@ function drawTerritoryOutlines(gameMap, radius, hex, ox, oy) {
     const owner = ownerOfCity(city);
     const ownerId = owner && owner.id ? String(owner.id) : '';
     if (focus && !focus.has(ownerId)) continue;
-    const color = unified || (city && city.color) || (owner && owner.color) || '#3fe0c8';
-    strokeCityInnerOutline(cells, radius, hex, ox, oy, index, gameMap, color);
+    const color = owner
+      ? (unified || mainOutlineColor(owner, cities) || (city && city.color) || owner.color || '#3fe0c8')
+      : '#ffffff';
+    strokeCityInnerOutline(cells, radius, hex, ox, oy, index, gameMap, color, owner ? OUTLINE_ALPHA : EMPTY_OUTLINE_ALPHA);
   }
 }
 
-function strokeCityInnerOutline(cells, radius, hex, ox, oy, cityIndex, gameMap, color) {
+function strokeCityInnerOutline(cells, radius, hex, ox, oy, cityIndex, gameMap, color, alpha) {
   const width = radius * 0.22;
   const inset = width * 0.5 + radius * 0.06;
   const same = (x, y) => {
@@ -2452,7 +2462,7 @@ function strokeCityInnerOutline(cells, radius, hex, ox, oy, cityIndex, gameMap, 
     traceHex(g, ox + hex.centerX(cell.x, cell.y), oy + hex.centerY(cell.y), radius, 1);
   }
   g.clip();
-  g.strokeStyle = colorWithAlpha(color, OUTLINE_ALPHA);
+  g.strokeStyle = colorWithAlpha(color, alpha);
   g.lineWidth = width;
   g.lineJoin = 'round';
   g.lineCap = 'round';
@@ -2947,7 +2957,8 @@ function onCanvasClick(e) {
     ignoreNextClick = false;
     return;
   }
-  const hit = cellFromPointer(e.clientX, e.clientY, attackState.active || lordHexPick.active);
+  const pickingDest = !!(refs.canvas && refs.canvas.dataset.transportPick === '1');
+  const hit = cellFromPointer(e.clientX, e.clientY, attackState.active || lordHexPick.active || pickingDest);
   // 变更驻扎点模式优先：点哪格就把部队改派到哪格
   if (handleReinforcePickClick(hit)) {
     markSceneDirty();
@@ -2961,14 +2972,31 @@ function onCanvasClick(e) {
     markSceneDirty();
     return;
   }
-  // 点中部队标记就打开部队面板，并切到这支部队所在的标签
-  const marker = marchMarkerAtPointer(e.clientX, e.clientY);
+  // 攻打模式下点城池核心要选攻打目标。正在攻城的部队标记压在核心上，不能把这次点击吃掉。
+  const gameMap = getGameMap();
+  const attackCore = attackState.active && cellIsCityCore(gameMap, hit);
+  const destCore = pickingDest && cellIsCityCore(gameMap, hit);
+  const marker = attackCore || destCore ? null : marchMarkerAtPointer(e.clientX, e.clientY);
   if (marker) {
     window.dispatchEvent(new CustomEvent('rts:focus-troop', { detail: { id: marker.id } }));
     return;
   }
   if (attackState.active) {
     handleAttackClick(hit);
+    markSceneDirty();
+    return;
+  }
+  if (pickingDest && !attackState.active) {
+    const empty = !!(hit && cellCityIndex(gameMap, hit.x, hit.y) < 0);
+    window.dispatchEvent(new CustomEvent('rts:map-city', {
+      detail: {
+        x: hit ? hit.x : -1,
+        y: hit ? hit.y : -1,
+        missing: !hit,
+        empty,
+        core: !!(hit && cellIsCityCore(gameMap, hit)),
+      },
+    }));
     markSceneDirty();
     return;
   }

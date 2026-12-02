@@ -180,7 +180,7 @@
         </div>
 
         <!--
-          城池：上面是我的城池。城池详情一节始终显示，默认是主城；点卡片切换当前城。管理 / 建造 / 计谋都只作用于这座城。
+          城池：上面是我的城池。城池详情一节始终显示，默认是主城；点卡片切换当前城。管理 / 运输 / 建筑 / 幕府都只作用于这座城。
         -->
         <aside id="playerPanel" class="player-panel hidden" aria-label="城池信息" aria-hidden="true">
           <div id="ppCityListView" class="pp-city-list-view">
@@ -238,6 +238,7 @@
 
             <div id="ppViewTabs" class="pp-view-tabs pp-city-tabs hidden" role="tablist" aria-label="城池操作">
               <button type="button" class="pp-view-tab active" data-view="detail" role="tab" aria-selected="true" aria-controls="ppCityDetail">管理</button>
+              <button type="button" class="pp-view-tab" data-view="transport" role="tab" aria-selected="false" aria-controls="ppViewTransport">运输</button>
               <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑</button>
               <button type="button" class="pp-view-tab" data-view="scheme" role="tab" aria-selected="false" aria-controls="ppViewScheme">幕府</button>
               <button type="button" class="pp-view-tab" data-view="npc" role="tab" aria-selected="false" aria-controls="ppViewNpc">官员</button>
@@ -246,8 +247,6 @@
           <section id="ppCityDetail" class="pp-view pp-city-detail" aria-label="城池管理">
             <div class="pp-manage-layout">
               <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
-                <span id="ppOpenBuildTip" class="pp-build-tip"><button id="ppOpenBuildBtn" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造</button></span>
-                <button id="ppOpenTransportBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运输</button>
                 <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
                 <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
                 <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
@@ -259,31 +258,57 @@
             </div>
           </section>
 
-          <!-- 建造：城池面板内的子视图，已建成和正在建造记在当前城池名下 -->
-          <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
-            <section class="pp-section">
-              <div class="build-section-head">
-                <h2>在「<span id="builtCityName" class="pp-view-city">—</span>」已建造</h2>
-                <div id="builtPager" class="build-pager hidden">
-                  <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-                  <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-                </div>
+          <section id="ppViewTransport" class="pp-view hidden" aria-label="运输">
+            <div class="pp-manage-layout">
+              <div class="pp-manage-tabs" role="tablist" aria-label="运输">
+                <button id="ppTransportTabOut" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">运出</button>
+                <button id="ppTransportTabIn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运入</button>
               </div>
-              <ul id="ppBuildings" class="pp-building-cards">
-                <li class="pp-empty">暂无建筑</li>
-              </ul>
-            </section>
+              <div id="ppTransportOutPane" class="pp-manage-pane">
+                <ul id="ppTransportOutList" class="pp-task-list"></ul>
+              </div>
+              <div id="ppTransportInPane" class="pp-manage-pane hidden">
+                <ul id="ppTransportInList" class="pp-task-list">
+                  <li class="pp-empty">暂无运入</li>
+                </ul>
+              </div>
+            </div>
+          </section>
 
-            <section id="buildQueueSection" class="pp-section hidden">
-              <div class="build-section-head">
-                <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
-                <div id="queuePager" class="build-pager hidden">
-                  <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-                  <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-                </div>
+          <!-- 建筑：建造是开工列表，已建造是这座城已经落成和正在施工的建筑 -->
+          <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
+            <div class="pp-manage-layout">
+              <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
+                <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造</button>
+                <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
               </div>
-              <ul id="buildQueue" class="build-list"></ul>
-            </section>
+              <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
+              <div id="ppBuildBuiltPane" class="pp-build-built hidden">
+                <section class="pp-section">
+                  <div class="build-section-head">
+                    <h2>在「<span id="builtCityName" class="pp-view-city">—</span>」已建造</h2>
+                    <div id="builtPager" class="build-pager hidden">
+                      <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
+                      <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
+                    </div>
+                  </div>
+                  <ul id="ppBuildings" class="pp-building-cards">
+                    <li class="pp-empty">暂无建筑</li>
+                  </ul>
+                </section>
+
+                <section id="buildQueueSection" class="pp-section hidden">
+                  <div class="build-section-head">
+                    <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
+                    <div id="queuePager" class="build-pager hidden">
+                      <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
+                      <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
+                    </div>
+                  </div>
+                  <ul id="buildQueue" class="build-list"></ul>
+                </section>
+              </div>
+            </div>
           </section>
 
           <!-- 计谋：只保留幕府技能。没建成幕府时仍提示去建造。 -->

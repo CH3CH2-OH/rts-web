@@ -65,13 +65,18 @@ function awardVictoryPoints(winnerUid) {
   return awards;
 }
 
+/** 有宗主、又不是内阁的才是不计胜利分的附庸。内阁按胜方成员分积分。 */
+export function scoresAsVassal(info) {
+  return !!(info && info.lordUid && info.cabinet !== true);
+}
+
 function isWinningVassal(uid) {
   if (!state.vassalInfo) return false;
   const info = state.vassalInfo.get(uid) || state.vassalInfo.get(Number(uid));
-  return !!(info && info.lordUid);
+  return scoresAsVassal(info);
 }
 
-/** 胜方里的附庸不加分，但仍算胜方，失败时不走这里。 */
+/** 胜方附庸记 0 分，避免被当成失败扣分。胜方内阁和其他成员照常分胜利分。 */
 export function composeVictoryAwards(members, leaderUid, isVassal, rule) {
   const people = Array.isArray(members) ? members.filter((person) => person && person.uid) : [];
   const vassal = typeof isVassal === 'function' ? isVassal : () => false;

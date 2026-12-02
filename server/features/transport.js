@@ -257,6 +257,32 @@ function transportTaskPublic(task) {
   };
 }
 
+function transportWatchers(task) {
+  const uids = new Set();
+  if (task && task.uid) uids.add(task.uid);
+  const targetOwner = task && api.cityOwnerOf(task.targetCityId);
+  if (targetOwner && targetOwner.uid) uids.add(targetOwner.uid);
+  return uids;
+}
+
+function sendTransportTaskWatchers(task) {
+  for (const uid of transportWatchers(task)) sendTransportTasks(uid);
+}
+
+/** 运到该玩家城池的任务，包含自己从别的城运来的，也包含其他玩家运来的。 */
+function incomingTransportTasksFor(uid) {
+  const owned = new Set(typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(uid) : []);
+  return [...state.transportTasks.values()]
+    .filter((task) => task && owned.has(task.targetCityId) && !(task.status === 'done' && task.periodic !== true))
+    .map((task) => {
+      const sourceOwner = api.cityOwnerOf(task.sourceCityId);
+      return {
+        ...transportTaskPublic(task),
+        ownerName: (sourceOwner && sourceOwner.name) || '',
+      };
+    });
+}
+
 function sendTransportTasks(uid) {
   const player = state.players.get(uid);
   if (!player) return;
@@ -269,7 +295,7 @@ function sendTransportTasks(uid) {
     .filter((task) => task && task.uid === uid && !(task.status === 'done' && task.periodic !== true))
     .map(transportTaskPublic);
   const trades = typeof api.tradeTasksFor === 'function' ? api.tradeTasksFor(uid) : [];
-  send(player.ws, { t: 'transport-tasks', tasks: [...tasks, ...trades] });
+  send(player.ws, { t: 'transport-tasks', tasks: [...tasks, ...trades], incoming: incomingTransportTasksFor(uid) });
 }
 
 function broadcastTransportTasks() {
@@ -414,18 +440,20 @@ function settleTransportTasks() {
         if (task.periodic) task.status = 'done';
         else state.transportTasks.delete(task.id);
       } else if (holdTransportCountdown(task, now, ready.text)) {
-        dirty.add(task.uid);
+        for (const uid of transportWatchers(task)) dirty.add(uid);
       }
-      if (ready.stop) dirty.add(task.uid);
+      if (ready.stop) {
+        for (const uid of transportWatchers(task)) dirty.add(uid);
+      }
       continue;
     }
     if (task.status === 'waiting') {
       resumeTransportCountdown(task, now);
-      dirty.add(task.uid);
+      for (const uid of transportWatchers(task)) dirty.add(uid);
     }
     if (task.status !== 'running' || now < Number(task.finishAt)) continue;
     finishTransportTaskCycle(task, now);
-    dirty.add(task.uid);
+    for (const uid of transportWatchers(task)) dirty.add(uid);
   }
   for (const uid of dirty) sendTransportTasks(uid);
 }
@@ -468,23 +496,23 @@ function createTransportTask(p, msg) {
     beginTransportTaskCycle(task, now);
     if (task.cycleMs <= 0) finishTransportTaskCycle(task, now);
   }
-  sendTransportTasks(p.uid);
+  sendTransportTaskWatchers(task);
   send(p.ws, { t: 'transport-task-result', ok: true, text: '已创建运输任务' });
 }
 
 function pauseTransportTask(p, msg) {
   const task = state.transportTasks.get(String(msg && msg.id || ''));
   if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
-  if (task.status !== 'running') return sendTransportTasks(p.uid);
+  if (task.status !== 'running') return sendTransportTaskWatchers(task);
   task.pausedRemainingMs = Math.max(0, Number(task.finishAt) - Date.now());
   task.status = 'paused';
-  sendTransportTasks(p.uid);
+  sendTransportTaskWatchers(task);
 }
 
 function resumeTransportTask(p, msg) {
   const task = state.transportTasks.get(String(msg && msg.id || ''));
   if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
-  if (task.status !== 'paused') return sendTransportTasks(p.uid);
+  if (task.status !== 'paused') return sendTransportTaskWatchers(task);
   const now = Date.now();
   const ready = transportAvailability(task);
   if (!ready.ok) {
@@ -493,16 +521,16 @@ function resumeTransportTask(p, msg) {
       if (task.periodic) task.status = 'done';
       else state.transportTasks.delete(task.id);
     } else holdTransportCountdown(task, now, ready.text);
-    sendTransportTasks(p.uid);
+    sendTransportTaskWatchers(task);
     return;
   }
   const remain = Math.max(0, Number(task.pausedRemainingMs) || 0);
   task.startedAt = now - Math.max(0, Number(task.cycleMs) - remain);
   task.finishAt = now + remain;
   task.status = 'running';
-  sendTransportTasks(p.uid);
+  sendTransportTaskWatchers(task);
   if (remain <= 0) finishTransportTaskCycle(task, now);
-  sendTransportTasks(p.uid);
+  sendTransportTaskWatchers(task);
 }
 
 function cancelTransportTask(p, msg) {
@@ -510,7 +538,7 @@ function cancelTransportTask(p, msg) {
   const task = state.transportTasks.get(id);
   if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
   state.transportTasks.delete(id);
-  sendTransportTasks(p.uid);
+  sendTransportTaskWatchers(task);
 }
 
 /* BEGIN API */

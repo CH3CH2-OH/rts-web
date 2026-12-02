@@ -1,12 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cityOutputAfterDecay, dailyProduction, scaleCountByFactor, withCityDailyFloor } from './production.js';
+import { cityOutputAfterDecay, dailyProduction, ownedDailyFloor, scaleCountByFactor, withCityDailyFloor } from './production.js';
 
 const defs = [
   { id: 'market', produce: 'money', output: 8 },
   { id: 'farm', produce: 'food', output: 6 },
   { id: 'camp', produce: 'troops', output: 4 },
 ];
+
+test('没人占领和弃城后都没有每日最低产出', () => {
+  const floor = { money: 10, food: 8 };
+  assert.deepEqual(ownedDailyFloor(floor, false), { money: 0, food: 0 });
+  assert.deepEqual(ownedDailyFloor(floor, true), { money: 10, food: 8 });
+  const abandoned = dailyProduction(defs, ['market', 'farm'], ownedDailyFloor(floor, false));
+  assert.equal(abandoned.money, 8);
+  assert.equal(abandoned.food, 6);
+});
 
 test('无主城没有每日最低系统产出，只保留建筑产出', () => {
   const out = dailyProduction(defs, ['market', 'farm'], { money: 0, food: 0 });

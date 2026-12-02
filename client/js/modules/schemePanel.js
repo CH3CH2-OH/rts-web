@@ -20,7 +20,8 @@ import {
   roundClock,
   roundRoster,
 } from './state.js';
-import { registerCityView, selectedCity, showCityView } from './playerPanel.js';
+import { focusBuildConstruct } from './buildPanel.js';
+import { registerCityView, selectedCity } from './playerPanel.js';
 import { showNotice } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 
@@ -1018,8 +1019,8 @@ export function initSchemePanel() {
   if (refs.schemeBuildBtn && refs.schemeBuildBtn.dataset.bound !== '1') {
     refs.schemeBuildBtn.dataset.bound = '1';
     refs.schemeBuildBtn.addEventListener('click', () => {
-      // 就在同一个城池面板里切到「建造」，城池上下文不动
-      showCityView('build');
+      // 就在同一个城池面板里切到建筑页的建造标签，城池上下文不动
+      focusBuildConstruct();
     });
   }
 

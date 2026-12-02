@@ -1177,7 +1177,7 @@ function recruitTroopsOrder(p, msg) {
   if (rules.recruitEnabled === false) return fail('本局招兵暂未开放');
 
   const continuous = msg.continuous === true;
-  const count = continuous ? 0 : Math.round(Number(msg.qty));
+  let count = continuous ? 0 : Math.round(Number(msg.qty));
   if (!continuous && (!Number.isFinite(count) || count < 1)) return fail('请填写有效的招兵数量');
 
   const active = state.recruitJobs.get(city.id);
@@ -1193,6 +1193,12 @@ function recruitTroopsOrder(p, msg) {
   const payKindId = rules.recruitPayKind || DEFAULT_CONFIG.recruitPayKind;
   const payKind = SHOP_PAY_KINDS.find((k) => k.id === payKindId) || SHOP_PAY_KINDS.find((k) => k.id === 'premium');
   if (payKind.id === 'premium' && !(api.findUserByUid(p.uid) || {}).user) return fail('账号状态异常，无法招兵');
+  if (!continuous) {
+    const balance = recruitPayBalance(p.uid, city.id, payKind.id);
+    const affordable = Math.floor(balance / price) * amount;
+    if (affordable < 1) return fail(`「${city.name || '本城'}」的${payKind.name}不够招兵`);
+    if (count > affordable) count = affordable;
+  }
 
   const now = Date.now();
   const interval = soldierIntervalMs(p.uid, city.id);

@@ -1,11 +1,11 @@
 /**
- * 建造子视图（城池面板内）
- * 已建和在建记在当前选中的城池名下；可建造列表在管理页的建造弹窗里。
+ * 建筑子视图（城池面板内）
+ * 「建造」是开工列表，「已建造」是这座城已落成和正在施工的建筑。
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
 import { lobby, myBuildings, myCities, myResources, refs } from './state.js';
-import { buildingInstanceName, presentManageModal, registerCityView, selectedCity, selectedCityForBuild } from './playerPanel.js';
+import { buildingInstanceName, registerCityView, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
 import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
 
@@ -131,6 +131,19 @@ function countInCity(list, cityId, buildingId) {
   }).length;
 }
 
+/** 这座城已建成数量 / 建筑上限。上限没配时总数显示为不限。 */
+function cityBuildCountText(city) {
+  const built = city ? countInCity(myBuildings.completed, city.id) : 0;
+  const limit = Number(lobby.config && lobby.config.buildingLimit);
+  const total = Number.isFinite(limit) && limit > 0 ? String(Math.round(limit)) : '不限';
+  return `${built}/${total}`;
+}
+
+function paintBuildCount(city) {
+  const node = document.querySelector('#ppBuildConstructPane .build-modal-count');
+  if (node) node.textContent = cityBuildCountText(city);
+}
+
 /** 这座城现在还能新开工多少座：同时施工空位、城池上限、单种上限里最紧的那个。 */
 function buildSlots(city) {
   const maxBuilds = maxConcurrentBuilds();
@@ -227,16 +240,76 @@ export function closeBuildModal() {
   buildModalMask = null;
 }
 
-/** 管理页建造：列出本局可建造建筑，数量是这座城同时开工的座数。 */
-export function openBuildModal(options = {}) {
+let buildSubTab = 'construct';
+
+function catalogStamp() {
+  return (Array.isArray(lobby.buildings) ? lobby.buildings : [])
+    .filter((item) => item && item.enabled !== false)
+    .map((item) => String(item.id || item.name || ''))
+    .join(',');
+}
+
+function syncBuildSubTab() {
+  const onConstruct = buildSubTab !== 'built';
+  const construct = document.getElementById('ppBuildTabConstruct');
+  const built = document.getElementById('ppBuildTabBuilt');
+  const constructPane = document.getElementById('ppBuildConstructPane');
+  const builtPane = document.getElementById('ppBuildBuiltPane');
+  if (construct) {
+    construct.classList.toggle('is-active', onConstruct);
+    construct.setAttribute('aria-selected', onConstruct ? 'true' : 'false');
+  }
+  if (built) {
+    built.classList.toggle('is-active', !onConstruct);
+    built.setAttribute('aria-selected', !onConstruct ? 'true' : 'false');
+  }
+  if (constructPane) constructPane.classList.toggle('hidden', !onConstruct);
+  if (builtPane) builtPane.classList.toggle('hidden', onConstruct);
+}
+
+/** 幕府页「在本城建造幕府」直接落到建筑页的建造标签。 */
+export function focusBuildConstruct() {
+  buildSubTab = 'construct';
+  showCityView('build');
+}
+
+function presentBuildForm(mask) {
+  const pane = document.getElementById('ppBuildConstructPane');
+  if (!pane) return;
+  mask.classList.add('pp-manage-embedded');
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) event.stopPropagation();
+  }, true);
+  const actions = mask.querySelector('.modal-actions');
+  if (actions) {
+    for (const button of [...actions.querySelectorAll('button')]) {
+      const label = button.textContent.trim();
+      if (label === '关闭' || label === '取消') button.remove();
+    }
+  }
+  pane.replaceChildren(mask);
+}
+
+function ensureConstructForm() {
+  const current = selectedCity();
+  if (!current || current.isVassal) {
+    closeBuildModal();
+    return;
+  }
+  const stamp = `${current.id}|${catalogStamp()}`;
+  if (buildModalMask && buildModalMask.isConnected && buildModalMask.dataset.stamp === stamp) return;
+  openBuildModal();
+}
+
+/** 建筑页的建造标签：列出本局可建造建筑，数量是这座城同时开工的座数。 */
+export function openBuildModal() {
   const current = selectedCity();
   if (!current || current.isVassal) return;
-  const buildBtn = document.getElementById('ppOpenBuildBtn');
-  if (!options.retarget && buildBtn && buildBtn.disabled) return;
   closeBuildModal();
   const catalog = (Array.isArray(lobby.buildings) ? lobby.buildings : []).filter((item) => item && item.enabled !== false);
   const mask = document.createElement('div');
   mask.id = 'buildModalMask';
+  mask.dataset.stamp = `${current.id}|${catalogStamp()}`;
   mask.className = 'modal-mask map-modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('form');
@@ -252,8 +325,14 @@ export function openBuildModal(options = {}) {
   head.className = 'build-modal-head';
   const titleBox = document.createElement('div');
   titleBox.className = 'build-modal-title';
+  const titleLine = document.createElement('div');
+  titleLine.className = 'build-modal-title-line';
   const title = document.createElement('h3');
   title.textContent = `在「${current.name || '城池'}」建造`;
+  const count = document.createElement('span');
+  count.className = 'build-modal-count';
+  count.textContent = cityBuildCountText(current);
+  titleLine.append(title, count);
   const block = document.createElement('p');
   block.className = 'build-modal-block';
   const help = document.createElement('span');
@@ -277,7 +356,7 @@ export function openBuildModal(options = {}) {
     tip.append(name, detail);
   }
   help.append(helpBtn, tip);
-  titleBox.append(title, block);
+  titleBox.append(titleLine, block);
   head.append(titleBox, help, manageModalNote());
   const list = document.createElement('div');
   list.className = 'build-modal-list manage-modal-body';
@@ -436,7 +515,7 @@ export function openBuildModal(options = {}) {
   mask.addEventListener('click', (event) => {
     if (event.target === mask) closeBuildModal();
   });
-  presentManageModal(mask, 'build');
+  presentBuildForm(mask);
   buildModalMask = mask;
 }
 
@@ -549,6 +628,9 @@ export function renderBuildPanel() {
   const cityName = (selectedCity() && selectedCity().name) || '本城';
   if (refs.builtCityName) refs.builtCityName.textContent = cityName;
   if (refs.queueCityName) refs.queueCityName.textContent = cityName;
+  syncBuildSubTab();
+  if (buildSubTab !== 'built') ensureConstructForm();
+  paintBuildCount(selectedCity());
   renderWorksites();
 }
 
@@ -570,6 +652,22 @@ function startWorksiteTicker() {
 export function initBuildPanel() {
   startWorksiteTicker();
   registerCityView('build', renderBuildPanel);
+  const constructTab = document.getElementById('ppBuildTabConstruct');
+  const builtTab = document.getElementById('ppBuildTabBuilt');
+  if (constructTab && constructTab.dataset.bound !== '1') {
+    constructTab.dataset.bound = '1';
+    constructTab.addEventListener('click', () => {
+      buildSubTab = 'construct';
+      renderBuildPanel();
+    });
+  }
+  if (builtTab && builtTab.dataset.bound !== '1') {
+    builtTab.dataset.bound = '1';
+    builtTab.addEventListener('click', () => {
+      buildSubTab = 'built';
+      renderBuildPanel();
+    });
+  }
   net.on('buildings', (msg) => {
     if (!msg || !Array.isArray(msg.buildings)) return;
     lobby.buildings = msg.buildings;
