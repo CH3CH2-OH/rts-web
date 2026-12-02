@@ -1,35 +1,86 @@
 /**
- * 基础地形贴图。画布是 256×384，六边形底座在 y=128 起的 256×256 里，
- * 上面多出来的是山、树这类高出格子的部分。格子外的像素是透明的。
+ * 地形语义与素材注册表。
+ *
+ * 新模型不再给每种地形准备一张六边形贴图，而是拆成两层：
+ *   - 地面层：草/平原/沙/苔原/雪/海岸/海洋等可重复平铺的材质；
+ *   - 自然特征层：森林、沼泽、丘陵、雪山等，决定这一格的语义。
+ *
+ * TERRAIN_LIST 里的 15 个旧地形码继续作为语义标准，ground / feature 决定实际画什么。
+ * 具体绘制在 mapGround.js，管理后台和游戏前端共用。
  */
-import { SQRT3 } from './hex.js';
-
 export const TERRAIN_EMPTY = '.';
 
+export const GROUND_LIST = Object.freeze([
+  { id: 'grass', name: '草地', file: 'grass.png' },
+  { id: 'plains', name: '旱地', file: 'plains.png' },
+  { id: 'desert', name: '沙漠', file: 'desert.png' },
+  { id: 'tundra', name: '苔原', file: 'tundra.png' },
+  { id: 'snow', name: '雪地', file: 'snow.png' },
+  { id: 'coast', name: '海岸', file: 'coast.png' },
+  { id: 'ocean', name: '海洋', file: 'ocean.png' },
+  { id: 'ocean-shallow', name: '浅海', file: 'ocean-shallow.png' },
+  { id: 'ocean-deep', name: '深海', file: 'ocean-deep.png' },
+  { id: 'void', name: '虚空', file: 'void.png' },
+]);
+
+export const FEATURE_LIST = Object.freeze([
+  { id: 'forest', name: '阔叶林', file: 'forest.png' },
+  { id: 'jungle', name: '雨林', file: 'jungle.png' },
+  { id: 'scrub', name: '灌木', file: 'scrub.png' },
+  { id: 'marsh', name: '沼泽', file: 'marsh.png' },
+  { id: 'floodplains', name: '泛滥平原', file: 'floodplains.png' },
+  { id: 'oasis', name: '绿洲', file: 'oasis.png' },
+  { id: 'icecaps', name: '冰川', file: 'icecaps.png' },
+  { id: 'volcano', name: '火山', file: 'volcano.png' },
+  { id: 'reef', name: '礁石', file: 'reef.png' },
+]);
+
+/**
+ * 15 个语义类型。
+ * scrub / woodland 没有独立的 Civ6 特征图，复用森林贴图，用更小的尺寸表现灌木/疏林。
+ */
 export const TERRAIN_LIST = Object.freeze([
-  { id: 'base', code: 'a', name: '基地', file: 'base.png' },
-  { id: 'dirt', code: 'b', name: '泥土', file: 'dirt.png' },
-  { id: 'dunes', code: 'c', name: '沙丘', file: 'dunes.png' },
-  { id: 'highlands', code: 'd', name: '高地', file: 'highlands.png' },
-  { id: 'forest', code: 'e', name: '阔叶林', file: 'forest.png' },
-  { id: 'marsh', code: 'f', name: '沼泽', file: 'marsh.png' },
-  { id: 'hills', code: 'g', name: '丘陵', file: 'hills.png' },
-  { id: 'ocean-transition', code: 'o', name: '过渡', file: 'ocean-transition.png' },
-  { id: 'ocean-calm', code: 'h', name: '静海', file: 'ocean-calm.png' },
-  { id: 'ocean', code: 'i', name: '海洋', file: 'ocean.png' },
-  { id: 'mountain', code: 'j', name: '雪山', file: 'mountain.png' },
-  { id: 'plains', code: 'k', name: '平原', file: 'plains.png' },
-  { id: 'scrub', code: 'l', name: '灌木', file: 'scrub.png' },
-  { id: 'woodlands', code: 'm', name: '林地', file: 'woodlands.png' },
-  { id: 'void', code: 'n', name: '虚空', file: 'void.png' },
+  { code: 'a', id: 'base', name: '基地', ground: 'plains', feature: null },
+  { code: 'b', id: 'dirt', name: '泥土', ground: 'plains', feature: null },
+  { code: 'c', id: 'dunes', name: '沙丘', ground: 'desert', feature: null },
+  { code: 'd', id: 'highlands', name: '高地', ground: 'tundra', feature: 'hills' },
+  { code: 'e', id: 'forest', name: '阔叶林', ground: 'grass', feature: 'forest' },
+  { code: 'f', id: 'marsh', name: '沼泽', ground: 'grass', feature: 'marsh' },
+  { code: 'g', id: 'hills', name: '丘陵', ground: 'grass', feature: 'hills' },
+  { code: 'o', id: 'ocean-transition', name: '过渡', ground: 'coast', feature: null },
+  { code: 'h', id: 'ocean-calm', name: '静海', ground: 'coast', feature: null },
+  { code: 'i', id: 'ocean', name: '海洋', ground: 'ocean', feature: null },
+  { code: 'j', id: 'mountain', name: '雪山', ground: 'snow', feature: 'mountain' },
+  { code: 'k', id: 'plains', name: '平原', ground: 'grass', feature: null },
+  { code: 'l', id: 'scrub', name: '灌木', ground: 'plains', feature: 'scrub' },
+  { code: 'm', id: 'woodlands', name: '林地', ground: 'plains', feature: 'woodland' },
+  { code: 'n', id: 'void', name: '虚空', ground: 'void', feature: null },
 ]);
 
 const byCode = new Map(TERRAIN_LIST.map((tile) => [tile.code, tile]));
-const images = new Map();
+
+const HILL_COUNTS = { grass: 3, plains: 3, desert: 3, snow: 3, tundra: 3 };
+const MOUNTAIN_COUNTS = { desert: 6, grass: 5, plains: 6, snow: 6, tundra: 6 };
+
+const groundImages = new Map();
+const featureImages = new Map();
+const hillImages = new Map();
+const mountainImages = new Map();
 let loading = null;
+let assetVersion = 0;
 
 export function terrainOf(code) {
   return byCode.get(code) || null;
+}
+
+export function terrainGround(code) {
+  const tile = byCode.get(code);
+  return tile ? tile.ground : null;
+}
+
+export function terrainFeature(code) {
+  const tile = byCode.get(code);
+  return tile ? tile.feature : null;
 }
 
 /** 非城池区默认地形：合法地形码，未设置时为空串。 */
@@ -57,43 +108,70 @@ export function normalizeTerrainGrid(raw, width, height) {
   return grid;
 }
 
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 export function loadTerrainImages() {
-  if (!loading) {
-    loading = Promise.all(TERRAIN_LIST.map((tile) => new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        images.set(tile.code, img);
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = `/img/terrain/${tile.file}`;
-    })));
+  if (loading) return loading;
+  const jobs = [];
+  for (const ground of GROUND_LIST) {
+    jobs.push(loadImage(`/img/terrain-civ6/ground/${ground.file}`).then((img) => {
+      if (img) groundImages.set(ground.id, img);
+    }));
   }
+  for (const feature of FEATURE_LIST) {
+    jobs.push(loadImage(`/img/terrain-civ6/features/${feature.file}`).then((img) => {
+      if (img) featureImages.set(feature.id, img);
+    }));
+  }
+  for (const [ground, count] of Object.entries(HILL_COUNTS)) {
+    const list = [];
+    hillImages.set(ground, list);
+    for (let i = 1; i <= count; i += 1) {
+      jobs.push(loadImage(`/img/terrain-civ6/hills/hills-${ground}-${i}.png`).then((img) => {
+        if (img) list.push(img);
+      }));
+    }
+  }
+  for (const [ground, count] of Object.entries(MOUNTAIN_COUNTS)) {
+    const list = [];
+    mountainImages.set(ground, list);
+    for (let i = 1; i <= count; i += 1) {
+      jobs.push(loadImage(`/img/terrain-civ6/mountains/mountain-${ground}-${i}.png`).then((img) => {
+        if (img) list.push(img);
+      }));
+    }
+  }
+  loading = Promise.all(jobs).then(() => {
+    assetVersion += 1;
+  });
   return loading;
 }
 
-export function terrainImage(code) {
-  return images.get(code) || null;
+/** 素材加载批次变化时递增，用来让地面缓存失效。 */
+export function terrainAssetVersion() {
+  return assetVersion;
 }
 
-/** 静海、过渡、海洋略放大，盖住格缝。 */
-export function terrainSpriteCover(code) {
-  return code === 'o' || code === 'h' || code === 'i' ? 1.04 : 1;
+export function groundImage(id) {
+  return groundImages.get(id) || null;
 }
 
-/** 把贴图的六边形底座对准格子。高出底座的部分画在格子上方。
- *  cover 略大于 1 时整张图绕格子中心放大，用来让无缝水面盖住格缝。 */
-export function drawTerrainSprite(ctx, img, cx, cy, radius, cover = 1) {
-  if (!img || !img.width) return;
-  const destW = SQRT3 * radius * cover;
-  const destH = radius * 2 * cover;
-  const scaleX = destW / 256;
-  const scaleY = destH / 256;
-  ctx.drawImage(
-    img,
-    cx - (img.width / 2) * scaleX,
-    cy - radius * cover - 128 * scaleY,
-    img.width * scaleX,
-    img.height * scaleY,
-  );
+export function featureImage(id) {
+  if (id === 'woodland') return featureImages.get('forest') || null;
+  return featureImages.get(id) || null;
+}
+
+export function hillImagesFor(ground) {
+  return hillImages.get(ground) || hillImages.get('grass') || [];
+}
+
+export function mountainImagesFor(ground) {
+  return mountainImages.get(ground) || mountainImages.get('snow') || mountainImages.get('grass') || [];
 }

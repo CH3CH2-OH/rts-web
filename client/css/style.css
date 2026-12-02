@@ -6721,45 +6721,55 @@ span.pp-office-avatar {
   gap: 14px;
 }
 .hall-home-tool {
-  min-width: 92px;
-  height: 40px;
-  padding: 0 18px;
-  border: 1px solid rgba(232, 196, 110, 0.85);
-  border-radius: 8px;
-  background: linear-gradient(180deg, #243656 0%, #101a30 100%);
-  color: #f6ead2;
+  position: relative;
+  width: 120px;
+  height: 73px;
+  padding: 0;
+  border: 0;
+  background: transparent url("/img/hall-tool-a.png") center / 100% 100% no-repeat;
+  color: #f2e6cb;
+  font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   cursor: pointer;
 }
+.hall-home-tool-b {
+  background-image: url("/img/hall-tool-b.png");
+}
+.hall-home-tool span {
+  position: absolute;
+  left: 53.5%;
+  top: 38.5%;
+  transform: translate(-50%, -50%);
+  color: #f4e9cf;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 1px rgba(28, 12, 3, 0.55);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
+}
 .hall-home-tool:hover {
-  border-color: rgba(244, 220, 150, 0.95);
-  filter: brightness(1.08);
+  filter: brightness(1.1);
 }
 
 .hall-home-tiles {
-  --g: 18px;
-  --shop-w: 230px;
-  --shop-h: 196px;
-  --side-w: 168px;
-  --side-h: 120px;
-  --war-w: 380px;
-  --war-h: 280px;
-  --gaze-w: 230px;
-  --gaze-h: 196px;
   position: absolute;
   top: 50%;
-  --lean: tan(16deg);
-  width: calc(var(--war-w) + var(--g) + var(--gaze-w) + (var(--gaze-h) + var(--g) + var(--side-h)) * var(--lean));
-  height: calc(var(--shop-h) + var(--g) + var(--war-h));
-  right: calc(6% - ((var(--gaze-h) + var(--g) + var(--side-h)) - (var(--shop-h) + var(--g) + var(--war-h)) / 2) * var(--lean));
+  right: 5%;
+  width: min(57.5vw, 102.3vh);
+  aspect-ratio: 1104 / 804;
   transform: translateY(-50%);
-  transform-origin: center center;
+  container-type: size;
+  z-index: 1;
+  pointer-events: none;
 }
 .hall-diamond {
+  --label-x: 50%;
+  --label-y: 50%;
   position: absolute;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   margin: 0;
   padding: 0;
   border: 0;
@@ -6768,58 +6778,70 @@ span.pp-office-avatar {
   background-size: 100% 100%;
   background-position: center;
   box-shadow: none;
-  color: #f6ead2;
-  font-size: 28px;
+  color: #f8f1e3;
+  font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  letter-spacing: 0.1em;
   cursor: pointer;
-  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+  pointer-events: auto;
 }
 .hall-diamond-shop {
-  left: calc((var(--g) + var(--war-h)) * var(--lean));
+  left: 22.61cqw;
   top: 0;
-  width: calc(var(--shop-w) + var(--shop-h) * var(--lean));
-  height: var(--shop-h);
-  --cut: calc(var(--shop-h) * var(--lean));
-  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
-  background-image: none;
-  background-color: #102038;
+  width: 35.48cqw;
+  --label-x: 43%;
+  --label-y: 60%;
+  aspect-ratio: 344 / 245;
+  background-image: url("/img/hall-tile-shop.png");
+  font-size: 6.26cqw;
 }
 .hall-diamond-friend {
-  left: calc(var(--shop-w) + var(--g) + (var(--shop-h) + var(--g) + var(--war-h) - var(--side-h)) * var(--lean));
-  top: 0;
-  width: calc(var(--side-w) + var(--side-h) * var(--lean));
-  height: var(--side-h);
-  --cut: calc(var(--side-h) * var(--lean));
-  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
-  font-size: 22px;
-  letter-spacing: 0.08em;
-  background-image: none;
-  background-color: #102038;
+  left: 58.29cqw;
+  top: 2.04cqw;
+  width: 25.74cqw;
+  --label-y: 78%;
+  aspect-ratio: 246 / 167;
+  background-image: url("/img/hall-tile-friend.png");
+  font-size: 5.74cqw;
 }
 .hall-diamond-campaign {
   left: 0;
-  top: calc(var(--shop-h) + var(--g));
-  width: calc(var(--war-w) + var(--war-h) * var(--lean));
-  height: var(--war-h);
-  --cut: calc(var(--war-h) * var(--lean));
-  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
-  font-size: 60px;
-  overflow: hidden;
-  filter: drop-shadow(0 0 16px rgba(232, 180, 70, 0.4)) drop-shadow(0 12px 20px rgba(0, 0, 0, 0.5));
+  top: 26.9cqw;
+  width: 64cqw;
+  --label-y: 42%;
+  aspect-ratio: 635 / 444;
+  font-size: 12.17cqw;
+  overflow: visible;
   cursor: pointer;
   background-color: transparent;
-  background-image: url("/img/hall-btn-campaign.png");
+  background-image: url("/img/hall-tile-campaign.png");
   box-shadow: none;
 }
 .hall-diamond-campaign > span {
-  position: relative;
   z-index: 1;
   pointer-events: none;
-  filter: drop-shadow(0 2px 1px rgba(40, 18, 0, 0.8)) drop-shadow(0 0 12px rgba(255, 196, 80, 0.55));
+  transition: opacity 0.15s ease;
 }
 .hall-diamond-campaign.is-ready > span {
+  opacity: 0;
+}
+.hall-campaign-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 13%;
+  margin: 0;
+  transform: translateX(-50%);
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-size: 2.08cqw;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: rgba(255, 237, 210, 0.92);
+  text-shadow: 0 1px 4px rgba(30, 8, 0, 0.9);
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.hall-diamond-campaign.is-ready .hall-campaign-hint {
   opacity: 0;
 }
 .hall-campaign-modes {
@@ -6827,14 +6849,15 @@ span.pp-office-avatar {
   z-index: 3;
   top: 50%;
   left: 50%;
-  width: 240px;
+  width: 46%;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: stretch;
+  gap: 0.91cqw;
   transform: translate(-50%, -50%);
   opacity: 0;
   pointer-events: none;
+  transition: opacity 0.16s ease;
 }
 .hall-diamond-campaign.is-ready .hall-campaign-modes {
   opacity: 1;
@@ -6842,78 +6865,75 @@ span.pp-office-avatar {
 }
 .hall-campaign-mode {
   margin: 0;
-  padding: 0;
+  padding: 0.91cqw 0;
   display: grid;
   place-items: center;
-  border: 2px solid #1c1c1c;
-  border-radius: 2px;
-  background: #f7f8fb;
-  color: #2c2c2c;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  width: 240px;
-  height: 50px;
-  font-size: 18px;
+  border: 1px solid rgba(230, 194, 118, 0.85);
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(38, 26, 18, 0.92), rgba(14, 9, 6, 0.94));
+  box-shadow: inset 0 0 14px rgba(255, 190, 90, 0.12);
+  color: #f6e8cb;
+  font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
+  font-weight: 600;
+  font-size: 2cqw;
+  letter-spacing: 0.14em;
+  width: 100%;
   cursor: pointer;
   pointer-events: none;
 }
 .hall-diamond-campaign.is-ready .hall-campaign-mode {
   pointer-events: auto;
 }
-.hall-campaign-mode:hover { background: #fff; }
-.hall-campaign-mode-room { transform: translateX(30px); }
-.hall-campaign-mode-rank { transform: translateX(-30px); }
+.hall-campaign-mode:hover {
+  border-color: rgba(255, 224, 158, 0.95);
+  color: #fff6e0;
+  filter: brightness(1.08);
+}
 .hall-diamond-gaze {
-  left: calc(var(--war-w) + var(--g));
-  top: calc(var(--shop-h) + var(--g) + var(--war-h) - var(--gaze-h));
-  width: calc(var(--gaze-w) + var(--gaze-h) * var(--lean));
-  height: var(--gaze-h);
-  --cut: calc(var(--gaze-h) * var(--lean));
-  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
-  background-image: none;
-  background-color: #102038;
+  left: 54.78cqw;
+  top: 42.55cqw;
+  width: 38.78cqw;
+  --label-x: 54%;
+  --label-y: 40%;
+  aspect-ratio: 382 / 251;
+  background-image: url("/img/hall-tile-gaze.png");
+  font-size: 5.74cqw;
 }
 .hall-diamond-lord {
-  left: calc(var(--war-w) + var(--g) + var(--gaze-w) - var(--side-w) + (var(--gaze-h) + var(--g)) * var(--lean));
-  top: calc(var(--shop-h) + var(--g) + var(--war-h) - var(--gaze-h) - var(--g) - var(--side-h));
-  width: calc(var(--side-w) + var(--side-h) * var(--lean));
-  height: var(--side-h);
-  --cut: calc(var(--side-h) * var(--lean));
-  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
-  font-size: 22px;
-  letter-spacing: 0.08em;
-  background-image: none;
-  background-color: #102038;
+  left: 76.06cqw;
+  top: 19.98cqw;
+  width: 26.09cqw;
+  --label-x: 50%;
+  --label-y: 82%;
+  aspect-ratio: 246 / 187;
+  background-image: url("/img/hall-tile-lord.png");
+  font-size: 5.74cqw;
 }
 .hall-diamond span {
-  position: relative;
+  position: absolute;
+  left: var(--label-x);
+  top: var(--label-y);
   z-index: 1;
   display: block;
-  padding-bottom: 8px;
-  text-shadow: none;
-  background: linear-gradient(180deg, #fff8e6 0%, #ffe7a6 42%, #f3c15a 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 1px rgba(28, 16, 4, 0.65));
+  transform: translate(-50%, -50%);
+  color: #fff9ec;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px rgba(44, 18, 5, 0.72);
+  text-shadow:
+    0 3px 10px rgba(20, 8, 2, 0.85),
+    0 0 18px rgba(255, 206, 130, 0.22);
 }
-.hall-diamond span::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 2.2em;
-  height: 2px;
-  border-radius: 1px;
-  transform: translateX(-50%);
-  background: linear-gradient(90deg, transparent, #f0d48a 20%, #fff6d4 50%, #d7a84b 80%, transparent);
+.hall-diamond-campaign > span {
+  -webkit-text-stroke: 3px rgba(52, 18, 4, 0.78);
+  text-shadow:
+    0 5px 16px rgba(20, 8, 2, 0.85),
+    0 0 26px rgba(255, 206, 130, 0.25);
 }
 .hall-diamond:hover {
-  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)) brightness(1.06);
+  filter: brightness(1.06);
 }
 .hall-diamond-campaign:hover {
-  filter: drop-shadow(0 0 22px rgba(232, 180, 70, 0.55)) drop-shadow(0 12px 20px rgba(0, 0, 0, 0.5));
+  filter: brightness(1.06);
 }
 
 .hall-home-hint {
@@ -6927,12 +6947,6 @@ span.pp-office-avatar {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 }
 .hall-home-hint[hidden] { display: none; }
-
-@media (max-width: 1100px) {
-  .hall-home-tiles {
-    right: calc(3% - ((var(--gaze-h) + var(--g) + var(--side-h)) - (var(--shop-h) + var(--g) + var(--war-h)) / 2) * var(--lean));
-  }
-}
 
 .lobby-head {
   display: flex;

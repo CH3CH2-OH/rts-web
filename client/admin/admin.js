@@ -11,14 +11,12 @@ import { hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '
 import {
   TERRAIN_EMPTY,
   TERRAIN_LIST,
-  drawTerrainSprite,
   loadTerrainImages,
   normalizeTerrainGrid,
   normalizeWildTerrain,
   terrainCodeAt,
-  terrainImage,
-  terrainSpriteCover,
 } from '../js/terrain.js';
+import { drawGroundBase, drawNaturalFeature } from '../js/mapGround.js';
 import {
   DECOR_EMPTY,
   DECOR_LIST,
@@ -5328,7 +5326,7 @@ function renderTerrainPalette() {
     btn.setAttribute('aria-label', tile.name);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain/${tile.file}`;
+    img.src = `/img/terrain-civ6/thumbs/${tile.code}.png`;
     btn.append(img);
     btn.addEventListener('click', () => {
       editor.terrainCode = tile.code;
@@ -5337,7 +5335,7 @@ function renderTerrainPalette() {
       renderCities();
       if (refs.mapStatus) {
         refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = `地形笔「${tile.name}」：只给已有格子贴图，不新增格子，也不改变城池领地。`;
+        refs.mapStatus.textContent = `地形笔「${tile.name}」：给已有格子铺地面和自然特征，不新增格子，也不改变城池领地。`;
       }
     });
     box.append(btn);
@@ -5353,7 +5351,7 @@ function renderTerrainPalette() {
     renderCities();
     if (refs.mapStatus) {
       refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = '擦除地形：只清已有格子上的贴图，不改格子数量和城池领地。';
+        refs.mapStatus.textContent = '擦除地形：只清已有格子上的地面和自然特征，不改格子数量和城池领地。';
     }
   });
   box.append(erase);
@@ -5389,7 +5387,7 @@ function renderWildTerrainPalette() {
     btn.setAttribute('aria-label', `非城池区${tile.name}`);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain/${tile.file}`;
+    img.src = `/img/terrain-civ6/thumbs/${tile.code}.png`;
     btn.append(img);
     btn.addEventListener('click', () => {
       if (!editor.map) return;
@@ -5398,7 +5396,7 @@ function renderWildTerrainPalette() {
       drawMap();
       if (refs.mapStatus) {
         refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = `非城池区地形「${tile.name}」：地图范围内不属于城池、又没单独涂过的格子都会画成这种地形。记得保存。`;
+        refs.mapStatus.textContent = `非城池区地形「${tile.name}」：地图范围内不属于城池、又没单独涂过的格子都会铺成这种地面和自然特征。记得保存。`;
       }
     });
     box.append(btn);
@@ -5591,12 +5589,12 @@ function paintEditorBase(ctx, vx, vy, view) {
   };
   const decorCode = (x, y) => decorCodeAt(decorGrid[y], x);
 
+  drawGroundBase(ctx, map, { radius, hex, ox: -vx, oy: -vy }, shownAt);
+
   forEachMapCell(vx, vy, view, (x, y, cx, cy) => {
     if (view && (cx < -radius * 4 || cx > view.cssW + radius * 4 || cy < -radius * 6 || cy > view.cssH + radius * 4)) return;
     const shown = shownAt(x, y);
     const decor = decorCode(x, y);
-    const img = terrainImage(shown);
-    if (img) drawTerrainSprite(ctx, img, cx, cy, radius, terrainSpriteCover(shown));
     if (shown === TERRAIN_EMPTY) {
       hexPath(ctx, cx, cy, radius, 1.03);
       ctx.fillStyle = cityColorOf(cellChar(x, y));
@@ -5615,8 +5613,10 @@ function paintEditorBase(ctx, vx, vy, view) {
 
   forEachMapCell(vx, vy, view, (x, y, cx, cy) => {
     if (view && (cx < -radius * 4 || cx > view.cssW + radius * 4 || cy < -radius * 6 || cy > view.cssH + radius * 3)) return;
-    const img = decorImage(decorCode(x, y));
-    if (img) drawDecorSprite(ctx, img, cx, cy, radius);
+    drawNaturalFeature(ctx, shownAt(x, y), cx, cy, radius, x, y);
+    const decorCodeValue = decorCode(x, y);
+    const img = decorImage(decorCodeValue);
+    if (img) drawDecorSprite(ctx, img, cx, cy, radius, decorCodeValue);
   });
 
   for (const city of cities()) {

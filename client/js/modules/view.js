@@ -5,7 +5,8 @@
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
-import { drawTerrainSprite, loadTerrainImages, terrainCodeAt, terrainImage, terrainOf, terrainSpriteCover } from '../terrain.js';
+import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
+import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { defenseBarBlocks } from '../defenseBar.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
@@ -2483,22 +2484,11 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
 
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
 
-  // 地形先按行从远到近画，高出格子的山和树盖住上一行；城池颜色再盖在底座上
-  const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
-  for (let y = 0; y < gameMap.height; y++) {
-    for (let x = 0; x < gameMap.width; x++) {
-      const cx = ox + hex.centerX(x, y);
-      const cy = oy + hex.centerY(y);
-      if (!cellVisible(cx, cy, radius, clip)) continue;
-      const terrainCode = terrainCodeForCell(gameMap, x, y);
-      const img = terrainImage(terrainCode);
-      if (!img) continue;
-      const cover = terrainSpriteCover(terrainCode);
-      drawTerrainSprite(g, img, cx, cy, radius, cover);
-    }
-  }
+  // 地面层：同材质格子合并后连续平铺，不再逐格贴六边形底图
+  drawGroundBase(g, gameMap, layout, (x, y) => terrainCodeForCell(gameMap, x, y));
 
   // 没涂地形的城池格子才铺城池颜色。涂了地形的格子只显示贴图。
+  const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
   for (let y = 0; y < gameMap.height; y++) {
     const row = gameMap.grid[y] || '';
     const terrainRow = terrainRows[y] || '';
@@ -2546,9 +2536,11 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
       const cx = ox + hex.centerX(x, y);
       const cy = oy + hex.centerY(y);
       if (!cellVisible(cx, cy, radius, clip)) continue;
-      const img = decorImage(decorCodeAt(decorRow, x));
+      drawNaturalFeature(g, terrainCodeForCell(gameMap, x, y), cx, cy, radius, x, y);
+      const decorCode = decorCodeAt(decorRow, x);
+      const img = decorImage(decorCode);
       if (!img) continue;
-      drawDecorSprite(g, img, cx, cy, radius);
+      drawDecorSprite(g, img, cx, cy, radius, decorCode);
     }
   }
 

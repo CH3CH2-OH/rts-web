@@ -94,8 +94,8 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "0c",
     "id": "castle",
-    "file": "castle.png",
-    "name": "城堡",
+    "file": "civ6Fort.png",
+    "name": "堡垒",
     "group": "城堡"
   },
   {
@@ -276,161 +276,161 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "12",
     "id": "farm00",
-    "file": "farm00.png",
+    "file": "civ6Farm.png",
     "name": "农场00",
     "group": "农牧"
   },
   {
     "code": "13",
     "id": "farm01",
-    "file": "farm01.png",
+    "file": "civ6Farm.png",
     "name": "农场01",
     "group": "农牧"
   },
   {
     "code": "14",
     "id": "farm02",
-    "file": "farm02.png",
+    "file": "civ6TerraceFarm.png",
     "name": "农场02",
     "group": "农牧"
   },
   {
     "code": "15",
     "id": "farm03",
-    "file": "farm03.png",
+    "file": "civ6TerraceFarm.png",
     "name": "农场03",
     "group": "农牧"
   },
   {
     "code": "16",
     "id": "farmBarn00",
-    "file": "farmBarn00.png",
+    "file": "civ6Farm.png",
     "name": "农场谷仓00",
     "group": "农牧"
   },
   {
     "code": "17",
     "id": "farmSilo00",
-    "file": "farmSilo00.png",
+    "file": "civ6Farm.png",
     "name": "农场筒仓00",
     "group": "农牧"
   },
   {
     "code": "18",
     "id": "field00",
-    "file": "field00.png",
+    "file": "civ6Farm.png",
     "name": "田地00",
     "group": "农牧"
   },
   {
     "code": "19",
     "id": "field01",
-    "file": "field01.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地01",
     "group": "农牧"
   },
   {
     "code": "1a",
     "id": "field02",
-    "file": "field02.png",
+    "file": "civ6Farm.png",
     "name": "田地02",
     "group": "农牧"
   },
   {
     "code": "1b",
     "id": "field03",
-    "file": "field03.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地03",
     "group": "农牧"
   },
   {
     "code": "1c",
     "id": "field04",
-    "file": "field04.png",
+    "file": "civ6Farm.png",
     "name": "田地04",
     "group": "农牧"
   },
   {
     "code": "1d",
     "id": "field05",
-    "file": "field05.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地05",
     "group": "农牧"
   },
   {
     "code": "1e",
     "id": "field06",
-    "file": "field06.png",
+    "file": "civ6Farm.png",
     "name": "田地06",
     "group": "农牧"
   },
   {
     "code": "1f",
     "id": "field07",
-    "file": "field07.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地07",
     "group": "农牧"
   },
   {
     "code": "1g",
     "id": "field08",
-    "file": "field08.png",
+    "file": "civ6Farm.png",
     "name": "田地08",
     "group": "农牧"
   },
   {
     "code": "1h",
     "id": "field09",
-    "file": "field09.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地09",
     "group": "农牧"
   },
   {
     "code": "1i",
     "id": "field10",
-    "file": "field10.png",
+    "file": "civ6Farm.png",
     "name": "田地10",
     "group": "农牧"
   },
   {
     "code": "1j",
     "id": "field11",
-    "file": "field11.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地11",
     "group": "农牧"
   },
   {
     "code": "1k",
     "id": "field12",
-    "file": "field12.png",
+    "file": "civ6Farm.png",
     "name": "田地12",
     "group": "农牧"
   },
   {
     "code": "1l",
     "id": "field13",
-    "file": "field13.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地13",
     "group": "农牧"
   },
   {
     "code": "1m",
     "id": "field14",
-    "file": "field14.png",
+    "file": "civ6Farm.png",
     "name": "田地14",
     "group": "农牧"
   },
   {
     "code": "1n",
     "id": "field15",
-    "file": "field15.png",
+    "file": "civ6TerraceFarm.png",
     "name": "田地15",
     "group": "农牧"
   },
   {
     "code": "1o",
     "id": "field16",
-    "file": "field16.png",
+    "file": "civ6Farm.png",
     "name": "田地16",
     "group": "农牧"
   },
@@ -1088,14 +1088,14 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "4a",
     "id": "pasture00",
-    "file": "pasture00.png",
+    "file": "civ6Pasture.png",
     "name": "牧场00",
     "group": "农牧"
   },
   {
     "code": "4b",
     "id": "pasture00_sheep",
-    "file": "pasture00_sheep.png",
+    "file": "civ6Pasture.png",
     "name": "牧场00·羊",
     "group": "农牧"
   },
@@ -1193,8 +1193,8 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "4p",
     "id": "strongholdStakes00",
-    "file": "strongholdStakes00.png",
-    "name": "木桩寨00",
+    "file": "civ6Pa.png",
+    "name": "帕堡",
     "group": "城堡"
   },
   {
@@ -1312,14 +1312,14 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "56",
     "id": "treesA_cluster00",
-    "file": "treesA_cluster00.png",
+    "file": "civ6Plantation.png",
     "name": "树丛00",
     "group": "树木"
   },
   {
     "code": "57",
     "id": "treesA_cluster01",
-    "file": "treesA_cluster01.png",
+    "file": "civ6Plantation.png",
     "name": "树丛01",
     "group": "树木"
   },
@@ -1340,28 +1340,28 @@ export const DECOR_LIST = Object.freeze([
   {
     "code": "5a",
     "id": "treesA_line02",
-    "file": "treesA_line02.png",
+    "file": "civ6Plantation.png",
     "name": "树列02",
     "group": "树木"
   },
   {
     "code": "5b",
     "id": "treesA_line03",
-    "file": "treesA_line03.png",
+    "file": "civ6Plantation.png",
     "name": "树列03",
     "group": "树木"
   },
   {
     "code": "5c",
     "id": "treesA_line04",
-    "file": "treesA_line04.png",
+    "file": "civ6Plantation.png",
     "name": "树列04",
     "group": "树木"
   },
   {
     "code": "5d",
     "id": "treesA_line05",
-    "file": "treesA_line05.png",
+    "file": "civ6Plantation.png",
     "name": "树列05",
     "group": "树木"
   },
@@ -1723,10 +1723,14 @@ export function createdLevelNumbers(markers) {
   return [...new Set(levels)].sort((a, b) => a - b);
 }
 
+/** 一级城/二级城没有单独选标志时，默认使用帕堡/堡垒。 */
+export const DEFAULT_LEVEL_MARKER_CODES = Object.freeze({ 1: '4p', 2: '0c' });
+
 export function levelMarkerCodeOf(markers, level) {
   const lv = Math.max(1, Math.min(10, Math.floor(Number(level) || 1)));
   const code = markers && typeof markers === 'object' ? markers[String(lv)] : '';
-  return isLevelMarkerDecor(code) ? code : '';
+  if (isLevelMarkerDecor(code)) return code;
+  return DEFAULT_LEVEL_MARKER_CODES[lv] || '';
 }
 
 export function decorOf(code) {
@@ -1790,12 +1794,26 @@ export function drawLevelMarkerSprite(ctx, img, cx, cy, radius) {
 }
 
 /** 装饰底边落在格子下沿附近，按格子大小缩放，不改地形贴图。 */
-export function drawDecorSprite(ctx, img, cx, cy, radius) {
+export function drawDecorSprite(ctx, img, cx, cy, radius, code) {
   if (!img || !img.width) return;
-  const maxW = SQRT3 * radius * 1.35;
-  const maxH = radius * 2.6;
+  const item = code ? decorOf(code) : null;
+  const file = item ? item.file : '';
+  let size = 1;
+  let dy = 0.62;
+  if (file === 'civ6Farm.png' || file === 'civ6TerraceFarm.png') {
+    size = 0.62;
+    dy = 0.5;
+  } else if (file === 'civ6Pasture.png') {
+    size = 0.65;
+    dy = 0.5;
+  } else if (file === 'civ6Plantation.png') {
+    size = 0.55;
+    dy = 0.45;
+  }
+  const maxW = SQRT3 * radius * 1.35 * size;
+  const maxH = radius * 2.6 * size;
   const scale = Math.min(maxW / img.width, maxH / img.height);
   const dw = img.width * scale;
   const dh = img.height * scale;
-  ctx.drawImage(img, cx - dw / 2, cy + radius * 0.62 - dh, dw, dh);
+  ctx.drawImage(img, cx - dw / 2, cy + radius * dy - dh, dw, dh);
 }
