@@ -45,6 +45,7 @@ import {
   loadNpcs as dbLoadNpcs,
   saveNpcs as dbSaveNpcs,
   saveLords as dbSaveLords,
+  saveLordSkills as dbSaveLordSkills,
   saveDrawRates as dbSaveDrawRates,
   saveStarterGeneralId as dbSaveStarterGeneralId,
   storageSummary,
@@ -62,7 +63,7 @@ import {
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
-import { defaultLordCatalog, lordPortraitChoices, normalizeLordCatalog } from '../lords.js';
+import { boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog } from '../lords.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -287,6 +288,8 @@ function npcAdminPayload() {
   return {
     npcs: api.npcCatalog,
     portraits: portraitChoices(),
+    lords: api.lordCatalog,
+    skills: api.lordSkillCatalog,
   };
 }
 
@@ -294,7 +297,23 @@ function lordAdminPayload() {
   return {
     lords: api.lordCatalog,
     portraits: lordPortraitChoices(),
+    skills: api.lordSkillCatalog,
   };
+}
+
+function skillAdminPayload() {
+  return {
+    skills: api.lordSkillCatalog,
+    portraits: lordPortraitChoices(),
+    lords: api.lordCatalog,
+  };
+}
+
+function resetLordsAndSkills() {
+  api.lordSkillCatalog = defaultLordSkillCatalog();
+  api.lordCatalog = defaultLordCatalog();
+  dbSaveLordSkills(api.lordSkillCatalog);
+  dbSaveLords(api.lordCatalog);
 }
 
 function broadcastNpcRules() {
@@ -1361,7 +1380,8 @@ async function handleAdminApi(req, res, url) {
 
     if (method === 'PUT' && p === '/lords') {
       const body = await readJsonBody(req, 256 * 1024);
-      const parsed = normalizeLordCatalog(body.lords ?? body);
+      const known = new Set((api.lordSkillCatalog || []).map((row) => Number(row.id)));
+      const parsed = normalizeLordCatalog(body.lords ?? body, known);
       if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
       if (!parsed.list.length) return sendJson(res, 400, { error: '至少保留 1 名主公' });
       api.lordCatalog = parsed.list;
@@ -1371,10 +1391,35 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (method === 'POST' && p === '/lords/reset') {
-      api.lordCatalog = defaultLordCatalog();
-      dbSaveLords(api.lordCatalog);
+      resetLordsAndSkills();
       console.log(`[后台] 主公名单已恢复为默认 ${api.lordCatalog.length} 名`);
       return sendJson(res, 200, lordAdminPayload());
+    }
+
+    if (method === 'GET' && p === '/skills') {
+      return sendJson(res, 200, skillAdminPayload());
+    }
+
+    if (method === 'PUT' && p === '/skills') {
+      const body = await readJsonBody(req, 256 * 1024);
+      const parsed = normalizeLordSkillCatalog(body.skills ?? body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      const nextIds = new Set(parsed.list.map((row) => row.id));
+      const blocked = boundSkillConflicts(api.lordCatalog, [...nextIds]);
+      if (blocked.length) {
+        const text = blocked.map((row) => `${row.name}（${row.ids.join('、')}）`).join('，');
+        return sendJson(res, 400, { error: `这些技能仍被主公占用：${text}` });
+      }
+      api.lordSkillCatalog = parsed.list;
+      dbSaveLordSkills(api.lordSkillCatalog);
+      console.log(`[后台] 技能库已保存，共 ${api.lordSkillCatalog.length} 条`);
+      return sendJson(res, 200, skillAdminPayload());
+    }
+
+    if (method === 'POST' && p === '/skills/reset') {
+      resetLordsAndSkills();
+      console.log(`[后台] 技能库和主公名单已恢复为默认 ${api.lordSkillCatalog.length} 条`);
+      return sendJson(res, 200, skillAdminPayload());
     }
 
     if (method === 'GET' && p === '/draw-rates') {
