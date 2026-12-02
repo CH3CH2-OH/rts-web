@@ -704,12 +704,6 @@ function setConscriptReserve(cities) {
   notifyTroopTone();
 }
 
-function ownsDecoySkill() {
-  const row = (roundRoster.players || []).find((item) => item && item.id === me.id);
-  const skills = row && row.lord && Array.isArray(row.lord.skills) ? row.lord.skills : [];
-  return skills.some((skill) => skill && skill.name === '疑兵慑敌');
-}
-
 function parkedDecoyArmy(march, cell) {
   if (!march || march.status !== 'garrison') return false;
   const decoy = march.decoyArmy === true || /-疑军$/.test(String(march.name || ''));
@@ -717,11 +711,27 @@ function parkedDecoyArmy(march, cell) {
   return !cell || isCityCoreCellClient(cell);
 }
 
+function parkedDecoyCount(city) {
+  const id = String(city && city.id || '');
+  if (!id) return 0;
+  let total = 0;
+  for (const march of marchView.marches || []) {
+    if (!isOwnMarch(march) || march.decoyArmy !== true) continue;
+    if (march.status !== 'garrison' || march.battleId) continue;
+    if (String(march.targetCityId || '') !== id) continue;
+    total += Math.max(0, Math.round(numberOrZero(march.troops)));
+  }
+  return total;
+}
+
 function cityDecoyFields(origin) {
-  const showDecoy = origin.isMain === true && ownsDecoySkill();
+  let decoyPool = parkedDecoyCount(origin);
+  if (decoyPool < 1 && origin && origin.isMain === true) {
+    decoyPool = Math.max(0, Math.round(Number(myDecoys.count) || 0));
+  }
   return {
-    showDecoy,
-    decoyPool: showDecoy ? Math.max(0, Math.round(Number(myDecoys.count) || 0)) : 0,
+    showDecoy: decoyPool > 0,
+    decoyPool,
   };
 }
 function collectMarchSources(map, city, hit, marching) {
@@ -734,11 +744,11 @@ function collectMarchSources(map, city, hit, marching) {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const stock = cityTroopsOf(origin);
-    const decoyHome = origin.isMain === true && myDecoys.count > 0;
-    if (stock <= 0 && !decoyHome) continue;
+    const decoys = cityDecoyFields(origin);
+    if (stock <= 0 && decoys.decoyPool < 1) continue;
     const reserved = conscriptReservedOf(origin.id);
     const troops = Math.max(0, stock - reserved);
-    if (troops <= 0 && !decoyHome) continue;
+    if (troops <= 0 && decoys.decoyPool < 1) continue;
     if (occupied.has(String(origin.id))) continue;
     if (!marching && !factionTouches) continue;
     const core = cityCoreOf(origin);
@@ -753,7 +763,7 @@ function collectMarchSources(map, city, hit, marching) {
       troopKind: '守军',
       conscripting: reserved > 0 && troops <= 0,
       isMain: origin.isMain === true,
-      ...cityDecoyFields(origin),
+      ...decoys,
       troops,
       reserved,
       steps: plan.steps,
@@ -802,11 +812,11 @@ function collectOwnedMarchSources() {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const stock = cityTroopsOf(origin);
-    const decoyHome = origin.isMain === true && myDecoys.count > 0;
-    if (stock <= 0 && !decoyHome) continue;
+    const decoys = cityDecoyFields(origin);
+    if (stock <= 0 && decoys.decoyPool < 1) continue;
     const reserved = conscriptReservedOf(origin.id);
     const troops = Math.max(0, stock - reserved);
-    if (troops <= 0 && !decoyHome) continue;
+    if (troops <= 0 && decoys.decoyPool < 1) continue;
     list.push({
       type: 'city',
       cityId: origin.id,
@@ -815,7 +825,7 @@ function collectOwnedMarchSources() {
       troopKind: '守军',
       conscripting: reserved > 0 && troops <= 0,
       isMain: origin.isMain === true,
-      ...cityDecoyFields(origin),
+      ...decoys,
       troops,
       reserved,
       steps: 0,
@@ -903,8 +913,8 @@ export function collectMobilizeSources(city) {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const troops = cityTroopsOf(origin);
-    const decoyHome = origin.isMain === true && myDecoys.count > 0;
-    if (troops <= 0 && !decoyHome) continue;
+    const decoys = cityDecoyFields(origin);
+    if (troops <= 0 && decoys.decoyPool < 1) continue;
     if (occupied.has(String(origin.id))) continue;
     const from = cityCoreOf(origin);
     if (!from) continue;
@@ -915,7 +925,7 @@ export function collectMobilizeSources(city) {
       cityId: origin.id,
       name: origin.name || '城池',
       isMain: origin.isMain === true,
-      ...cityDecoyFields(origin),
+      ...decoys,
       troops,
       steps: plan.steps,
       ms: plan.ms,
@@ -2497,15 +2507,12 @@ function fillTroopCount(num, troops, decoys, separate) {
   const decoy = separate ? raw : Math.min(total, raw);
   const real = separate ? total : total - decoy;
   num.classList.remove('is-ready', 'is-spent');
-  if (decoy <= 0) {
-    num.textContent = `${total}兵`;
-    return;
-  }
   num.replaceChildren();
-  num.append(document.createTextNode(`${real}兵`));
+  num.append(document.createTextNode(String(real)));
+  if (decoy <= 0) return;
   const mark = document.createElement('span');
   mark.className = 'ap-decoy-num';
-  mark.textContent = `疑军${decoy}`;
+  mark.textContent = `,${decoy}`;
   num.append(mark);
 }
 
@@ -2665,7 +2672,7 @@ function paintAttackSourceCards(stock, src, detail) {
   });
   stock.append(
     sourceStatCard('状态', status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent'),
-    sourceStatCard('数量', `${detail.troops}兵`),
+    sourceStatCard('数量', String(detail.troops)),
     sourceStatCard('路程', routeText, routeClass, route && route.ms),
     sourceStatCard('驻地', src.stationName || '—'),
     operate,
@@ -2996,12 +3003,7 @@ function renderAttackSources(reset) {
     name.className = 'ap-source-name';
     name.textContent = src.name;
     let decoyInput = null;
-    let decoyMix = null;
     if (src.showDecoy) {
-      decoyMix = document.createElement('label');
-      decoyMix.className = 'ap-decoy-mix';
-      const mixText = document.createElement('span');
-      mixText.textContent = '疑军';
       decoyInput = document.createElement('input');
       decoyInput.type = 'number';
       decoyInput.className = 'ap-decoy-amount';
@@ -3009,10 +3011,9 @@ function renderAttackSources(reset) {
       decoyInput.min = '0';
       decoyInput.max = String(Math.max(0, src.decoyPool));
       decoyInput.step = '1';
-      decoyInput.title = '派出时掺入的疑军数量';
+      decoyInput.title = '派出的疑军数量';
+      decoyInput.setAttribute('aria-label', '疑军数量');
       decoyInput.value = '0';
-      decoyMix.append(mixText, decoyInput);
-      decoyMix.addEventListener('click', (event) => event.stopPropagation());
     }
     const why = document.createElement('span');
     why.className = 'pp-help ap-source-why hidden';
@@ -3037,7 +3038,6 @@ function renderAttackSources(reset) {
     const side = document.createElement('div');
     side.className = 'ap-source-side';
     titleRow.append(name, why, side);
-    if (decoyMix) titleRow.insertBefore(decoyMix, why);
 
     const stepper = document.createElement('div');
     stepper.className = 'ap-stepper';
@@ -3081,6 +3081,7 @@ function renderAttackSources(reset) {
     meta.append(station, stock, extra);
 
     side.append(stepper, checkbox);
+    if (decoyInput) side.insertBefore(decoyInput, stepper);
     const copy = document.createElement('div');
     copy.className = 'ap-source-copy';
     copy.append(titleRow, meta);

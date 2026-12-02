@@ -115,6 +115,7 @@ const TRANSPORT_KINDS = {
   money: '钱',
   food: '粮',
   troops: '兵',
+  decoys: '疑军',
 };
 publishBinding('TRANSPORT_KINDS', () => TRANSPORT_KINDS, () => { throw new Error('TRANSPORT_KINDS is not reassigned'); });
 
@@ -142,7 +143,7 @@ function transportResourceOrder(p, msg) {
   }
   const kind = String(msg.kind || msg.resource || '');
   if (!TRANSPORT_KINDS[kind]) {
-    return send(p.ws, { t: 'transport-result', ok: false, text: '只能运输钱、粮、兵' });
+    return send(p.ws, { t: 'transport-result', ok: false, text: '只能运输钱、粮、兵、疑军' });
   }
   const sourceCityId = String(msg.sourceCityId || msg.fromCityId || '');
   const targetCityId = String(msg.targetCityId || msg.toCityId || '');
@@ -188,9 +189,11 @@ function transportResourceOrder(p, msg) {
   }
   const sourceStock = api.cityStockOf(sourceCity.id);
   const reservedTroops = kind === 'troops' ? api.conscriptReservedTroops(p.uid, sourceCity.id) : 0;
-  const available = kind === 'troops'
-    ? api.freeTroopsOfCity(p.uid, sourceCity.id)
-    : Math.max(0, Math.floor(Number(sourceStock[kind]) || 0));
+  const available = kind === 'decoys'
+    ? (typeof api.cityDecoyCount === 'function' ? api.cityDecoyCount(p.uid, sourceCity.id) : 0)
+    : kind === 'troops'
+      ? api.freeTroopsOfCity(p.uid, sourceCity.id)
+      : Math.max(0, Math.floor(Number(sourceStock[kind]) || 0));
   if (available < amount) {
     const reservedText = reservedTroops > 0 ? `，其中 ${reservedTroops} 兵已被征召` : '';
     return send(p.ws, {
@@ -199,10 +202,17 @@ function transportResourceOrder(p, msg) {
       text: `${sourceCity.name || '源城'}的${TRANSPORT_KINDS[kind]}不足：还可动用 ${available}${reservedText}`,
     });
   }
-  api.addCityStock(sourceCity.id, kind, -amount);
-  api.addCityStock(targetCity.id, kind, amount);
-  if (targetOwner.uid !== p.uid && typeof api.noteVassalFactionGift === 'function') {
-    api.noteVassalFactionGift(p.uid, kind, amount);
+  if (kind === 'decoys') {
+    const moved = typeof api.transferCityDecoys === 'function'
+      ? api.transferCityDecoys(p.uid, sourceCity.id, targetOwner.uid, targetCity.id, amount)
+      : { error: '现在不能运输疑军' };
+    if (moved.error) return send(p.ws, { t: 'transport-result', ok: false, text: moved.error });
+  } else {
+    api.addCityStock(sourceCity.id, kind, -amount);
+    api.addCityStock(targetCity.id, kind, amount);
+    if (targetOwner.uid !== p.uid && typeof api.noteVassalFactionGift === 'function') {
+      api.noteVassalFactionGift(p.uid, kind, amount);
+    }
   }
   // 成功运输后记下源城的运输冷却（真实毫秒时间戳）
   const cooldownUntilMs = cooldownMs > 0 ? Date.now() + cooldownMs : 0;
@@ -347,6 +357,13 @@ function shipTransportTask(task) {
   if (!ready.ok) return ready;
   const route = ready.route;
   for (const load of task.loads) {
+    if (load.kind === 'decoys') {
+      const moved = typeof api.transferCityDecoys === 'function'
+        ? api.transferCityDecoys(task.uid, route.sourceCity.id, route.targetOwner.uid, route.targetCity.id, load.amount)
+        : { error: '现在不能运输疑军' };
+      if (moved.error) return { ok: false, text: moved.error };
+      continue;
+    }
     api.addCityStock(route.sourceCity.id, load.kind, -load.amount);
     api.addCityStock(route.targetCity.id, load.kind, load.amount);
     if (route.targetOwner.uid !== task.uid && typeof api.noteVassalFactionGift === 'function') {
@@ -370,9 +387,11 @@ function transportAvailability(task) {
   const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
   if (route.error) return { ok: false, stop: true, text: route.error };
   for (const load of task.loads) {
-    const available = load.kind === 'troops'
-      ? api.freeTroopsOfCity(task.uid, route.sourceCity.id)
-      : Math.max(0, Math.floor(Number(api.cityStockOf(route.sourceCity.id)[load.kind]) || 0));
+    const available = load.kind === 'decoys'
+      ? (typeof api.cityDecoyCount === 'function' ? api.cityDecoyCount(task.uid, route.sourceCity.id) : 0)
+      : load.kind === 'troops'
+        ? api.freeTroopsOfCity(task.uid, route.sourceCity.id)
+        : Math.max(0, Math.floor(Number(api.cityStockOf(route.sourceCity.id)[load.kind]) || 0));
     if (available < load.amount) {
       return {
         ok: false,

@@ -1103,7 +1103,20 @@ function transportTargets(selected) {
   return rows;
 }
 
-const TRANSPORT_KIND_LABELS = { money: '钱', food: '粮', troops: '兵' };
+const TRANSPORT_KIND_LABELS = { money: '钱', food: '粮', troops: '兵', decoys: '疑军' };
+
+function cityDecoyStock(city) {
+  const id = String(city && city.id || '');
+  if (!id) return 0;
+  let total = 0;
+  for (const march of marchView.marches || []) {
+    if (!march || march.isOwn !== true || march.decoyArmy !== true) continue;
+    if (march.status !== 'garrison' || march.battleId) continue;
+    if (String(march.targetCityId || '') !== id) continue;
+    total += Math.max(0, Math.round(Number(march.troops) || 0));
+  }
+  return total;
+}
 let transportTasks = [];
 let taskCityFilter = '';
 let taskKindFilter = 'transport';
@@ -1392,6 +1405,25 @@ function openTransportTaskModal() {
     amount.value = '0';
     amount.dataset.kind = kind;
     amount.setAttribute('aria-label', `${TRANSPORT_KIND_LABELS[kind]}数量`);
+    field.append(name, amount);
+    amounts.push(amount);
+    side.append(field);
+  }
+  const decoyHave = cityDecoyStock(current);
+  if (decoyHave > 0) {
+    const field = document.createElement('label');
+    field.className = 'transport-task-resource';
+    const name = document.createElement('span');
+    name.textContent = '疑军';
+    const amount = document.createElement('input');
+    amount.type = 'number';
+    amount.min = '0';
+    amount.max = String(decoyHave);
+    amount.step = '1';
+    amount.value = '0';
+    amount.dataset.kind = 'decoys';
+    amount.title = `这座城可运出的疑军 ${decoyHave}`;
+    amount.setAttribute('aria-label', '疑军数量');
     field.append(name, amount);
     amounts.push(amount);
     side.append(field);

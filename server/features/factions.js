@@ -3605,7 +3605,9 @@ function resolveVassalOrder(p, msg) {
         });
       }
       const stock = api.troopsOfCity(src.cityId);
-      if (src.troops > stock || (src.troops < 1 && src.decoys !== true)) {
+      const decoyCount = Math.max(0, Math.round(Number(src.decoyCount) || 0));
+      const sendsDecoys = decoyCount > 0 || src.decoys === true;
+      if (src.troops > stock || (src.troops < 1 && !sendsDecoys)) {
         return send(p.ws, {
           t: 'vassal-order-result',
           ok: false,
@@ -3613,7 +3615,26 @@ function resolveVassalOrder(p, msg) {
           text: `「${origin.name}」出兵数量须大于 0 且不超过该城兵力 ${stock}`,
         });
       }
-      plans.push({ type: 'city', city: origin, route, troops: src.troops, decoys: src.decoys === true, label: `「${origin.name}」${src.troops}` });
+      if (decoyCount > 0 && typeof api.bindRequestedDecoys === 'function') {
+        const decoyError = api.bindRequestedDecoys(p.uid, {}, decoyCount, origin.id);
+        if (decoyError) {
+          return send(p.ws, {
+            t: 'vassal-order-result',
+            ok: false,
+            action: 'obey',
+            text: decoyError,
+          });
+        }
+      }
+      plans.push({
+        type: 'city',
+        city: origin,
+        route,
+        troops: src.troops,
+        decoys: src.decoys === true && decoyCount < 1,
+        decoyCount,
+        label: `「${origin.name}」${src.troops + decoyCount}`,
+      });
     }
 
     // 就绪只登记承诺。填写的守军数量抽成停在城池核心的征调部队，剩下的守军留在城里。
@@ -3623,7 +3644,7 @@ function resolveVassalOrder(p, msg) {
     order.sources = plans.map((plan) => (
       plan.type === 'garrison'
         ? { type: 'garrison', marchId: plan.march.id, troops: plan.troops }
-        : { type: 'city', cityId: plan.city.id, troops: plan.troops, decoys: plan.decoys === true }
+        : { type: 'city', cityId: plan.city.id, troops: plan.troops, decoys: plan.decoys === true, decoyCount: plan.decoyCount || 0 }
     ));
     for (const plan of plans) {
       if (plan.type !== 'garrison') continue;
@@ -3643,10 +3664,10 @@ function resolveVassalOrder(p, msg) {
         const name = String(march && march.name || '').trim() || '驻军';
         return `${name} ${src.troops}`;
       }
-      return `守军 ${src.troops}`;
+      return src.decoyCount > 0 ? `守军 ${src.troops}、疑军 ${src.decoyCount}` : `守军 ${src.troops}`;
     });
     if (firstPledge) {
-      noteVassalObey(p.uid, plans.reduce((sum, plan) => sum + plan.troops, 0));
+      noteVassalObey(p.uid, plans.reduce((sum, plan) => sum + plan.troops + (plan.decoyCount || 0), 0));
     }
     const text = `${p.name} 领命：从 ${dispatched.join('、')} 兵待宗主在${orderSideLabel(order)}标签页出征「${targetCity.name}」时随军进攻；攻下的城池归宗主 ${lord.name}`;
     api.sendTo(api.roundPlayerList(), { t: 'sys', text });

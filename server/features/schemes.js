@@ -650,6 +650,21 @@ function intelCityRole(owner, city) {
   return mainId && city.id === mainId ? '主城' : '副城';
 }
 
+function intelDecoyExtra(uid) {
+  const known = typeof api.lordDecoyCount === 'function'
+    ? Math.max(0, Math.round(Number(api.lordDecoyCount(uid)) || 0))
+    : 0;
+  let matched = 0;
+  let missed = 0;
+  for (const march of state.marches.values()) {
+    if (!march || march.decoyArmy !== true || Number(march.uid) !== Number(uid)) continue;
+    const troops = Math.max(0, Math.floor(Number(march.troops) || 0));
+    if (march.uid === uid) matched += troops;
+    else missed += troops;
+  }
+  return missed + Math.max(0, known - matched - missed);
+}
+
 function schemeIntelInfo(target, city, neutral = null) {
   if (!target) {
     const npc = neutral || {};
@@ -694,7 +709,7 @@ function schemeIntelInfo(target, city, neutral = null) {
     resources: {
       money: Math.max(0, Number(res.money) || 0),
       food: Math.max(0, Number(res.food) || 0),
-      troops: Math.max(0, Number(res.troops) || 0),
+      troops: Math.max(0, Number(res.troops) || 0) + intelDecoyExtra(target.uid),
       honor: Math.max(0, Number(res.honor) || 0),
     },
     daily: api.dailyProductionOf(target),

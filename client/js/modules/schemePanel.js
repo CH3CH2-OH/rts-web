@@ -907,7 +907,7 @@ function renderResultBody(result) {
       infoRow('城池', `${city.name || result.cityName || '-'} · ${city.owner || result.targetName || '-'}`),
       infoRow('城池类型', city.role === '主城' || city.role === '副城' ? city.role : '中立'),
       infoRow('坐标', Number.isFinite(Number(city.x)) && Number.isFinite(Number(city.y)) ? `${city.x}, ${city.y}` : '-'),
-      infoRow('资源', `钱 ${resources.money || 0} · 粮 ${resources.food || 0} · 兵 ${resources.troops || 0} · 荣誉 ${resources.honor || 0}`),
+      infoRow('资源', `钱 ${resources.money || 0} · 粮 ${resources.food || 0} · 守军 ${resources.troops || 0} · 荣誉 ${resources.honor || 0}`),
       infoRow('每日产出', `钱 ${daily.money || 0} · 粮 ${daily.food || 0} · 兵 ${daily.troops || 0}`),
       infoRow('建筑数量', String(result.intel.buildingCount || 0)),
       infoRow('建筑', buildings.map((item) => item.name || item.id).join('、') || '暂无建筑'),

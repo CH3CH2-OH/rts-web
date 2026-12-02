@@ -10003,28 +10003,33 @@ button.tiny {
   cursor: default;
 }
 
-.ap-decoy-mix {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
+.ap-source-board .ap-source-side .ap-decoy-amount {
+  flex: 0 0 42px;
+  width: 42px;
   height: 18px;
-  color: #e23d3d;
-  font-size: 11px;
-  line-height: 18px;
 }
 
 .ap-decoy-amount {
   width: 42px;
-  height: 16px;
+  height: 18px;
   padding: 0 2px;
   border: 1px solid rgba(226, 61, 61, 0.75);
   border-radius: 2px;
   background: rgba(0, 0, 0, 0.28);
   color: #e23d3d;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   text-align: center;
+  box-sizing: border-box;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.ap-decoy-amount::-webkit-outer-spin-button,
+.ap-decoy-amount::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .ap-decoy-amount:disabled {
@@ -10032,10 +10037,10 @@ button.tiny {
 }
 
 .ap-source-num .ap-decoy-num {
-  display: block;
+  display: inline;
   color: #e23d3d;
-  font-size: 11px;
-  line-height: 1.15;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .ap-source-board .ap-source-title {

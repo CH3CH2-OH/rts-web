@@ -4686,7 +4686,8 @@ function releaseConscriptIfDefenseShort(cityId) {
         continue;
       }
       const pledged = Math.max(0, Math.round(Number(src.troops) || 0));
-      if (stock - pledged >= 1) {
+      const decoyCount = Math.max(0, Math.round(Number(src.decoyCount) || 0));
+      if (stock - pledged >= 1 || (pledged < 1 && decoyCount > 0)) {
         kept.push(src);
         continue;
       }
@@ -4730,13 +4731,14 @@ function pledgedOrdersFor(lordUid, cityId, group) {
   });
 }
 
-function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys = false) {
+function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys = false, decoyCount = 0) {
   const city = map.cities.find((item) => item && item.id === cityId);
   const core = cityCore(map, city);
   const have = Math.max(0, Math.floor(Number(api.troopsOfCity(cityId)) || 0));
   const take = Math.min(Math.max(0, Math.round(Number(troops) || 0)), have);
+  const add = Math.max(0, Math.round(Number(decoyCount) || 0));
   if (!city || !core || !profile) return null;
-  if (take < 1 && !includeDecoys) return null;
+  if (take < 1 && !includeDecoys && add < 1) return null;
   if (take > 0) api.addCityStock(cityId, 'troops', -take);
   const now = Date.now();
   const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
@@ -4769,9 +4771,18 @@ function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys =
     stockGarrison: true,
   };
   stampCityArmyName(march, city);
-  if (includeDecoys && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march, true);
+  if (add > 0) {
+    const plan = {};
+    const missing = bindRequestedDecoys(order.vassalUid, plan, add, cityId) || takeHomeDecoys(plan, march);
+    if (missing) {
+      if (take > 0) api.addCityStock(cityId, 'troops', take);
+      return null;
+    }
+  } else if (includeDecoys && typeof api.attachLordDecoys === 'function') {
+    api.attachLordDecoys(march, true);
+  }
   if ((Number(march.troops) || 0) < 1) {
-    state.marches.delete(id);
+    if (take > 0) api.addCityStock(cityId, 'troops', take);
     return null;
   }
   state.marches.set(id, march);
@@ -4791,13 +4802,18 @@ function liftConscriptCityStock(order) {
       next.push(src);
       continue;
     }
-    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops, src.decoys === true);
+    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops, src.decoys === true, src.decoyCount);
     if (!march) {
       next.push(src);
       continue;
     }
     lifted = true;
-    next.push({ type: 'garrison', marchId: march.id, troops: Math.max(0, Math.round(Number(src.troops) || 0)), stockGarrison: true });
+    next.push({
+      type: 'garrison',
+      marchId: march.id,
+      troops: Math.max(0, Math.round(Number(march.troops) || 0)),
+      stockGarrison: true,
+    });
   }
   if (lifted && typeof api.broadcastResources === 'function') api.broadcastResources();
   return next;
@@ -4914,14 +4930,23 @@ function dispatchPledgedVassalOrders(p, city, target, map, group) {
       const route = pacedPath(map, from, target, order.vassalUid, origin.id, 'attack');
       if (!route || route.length < 2) continue;
       const take = Math.min(Math.max(0, Math.round(Number(src.troops) || 0)), api.troopsOfCity(src.cityId));
-      if (take < 1 && src.decoys !== true) continue;
-      const result = createCityAttackMarch(vassal, city, target, origin, route, take, speedMs, now, src.decoys === true);
+      const add = Math.max(0, Math.round(Number(src.decoyCount) || 0));
+      if (take < 1 && src.decoys !== true && add < 1) continue;
+      const result = createCityAttackMarch(vassal, city, target, origin, route, take, speedMs, now, src.decoys === true && add < 1, add);
       if (!result || result.error || !result.march) continue;
+      if (add > 0) {
+        const plan = {};
+        const decoyError = bindRequestedDecoys(order.vassalUid, plan, add, origin.id) || takeHomeDecoys(plan, result.march);
+        if (decoyError || (Number(result.march.troops) || 0) < 1) {
+          state.marches.delete(result.march.id);
+          continue;
+        }
+      }
       result.march.claimUid = order.lordUid;
       result.march.vassalOrderId = order.id;
       result.march.forLord = true;
-      api.addCityStock(src.cityId, 'troops', -take);
-      parts.push(`「${origin.name}」${take}`);
+      if (take > 0) api.addCityStock(src.cityId, 'troops', -take);
+      parts.push(add > 0 ? `「${origin.name}」${take + add}（疑军 ${add}）` : `「${origin.name}」${take}`);
       any = true;
     }
     api.dropVassalOrder(order.id);
@@ -6494,13 +6519,18 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
     if (!owned.has(src.cityId)) return { error: `「${origin.name}」不是你的城池` };
     if (cityBattleOf(src.cityId)) return { error: `「${origin.name}」正在交战，不能派出守军` };
     const stock = api.troopsOfCity(src.cityId);
-    if (src.troops < 1 || src.troops > stock) {
-      return { error: `「${origin.name}」出兵数量需在 1 到 ${stock} 之间` };
+    const decoyCount = Math.max(0, Math.round(Number(src.decoyCount) || 0));
+    if (src.troops > stock || (src.troops < 1 && decoyCount < 1 && src.decoys !== true)) {
+      return { error: `「${origin.name}」出兵数量须大于 0 且不超过该城兵力 ${stock}` };
+    }
+    if (decoyCount > 0) {
+      const decoyError = bindRequestedDecoys(vassalUid, {}, decoyCount, origin.id);
+      if (decoyError) return { error: decoyError };
     }
     const core = cityCore(map, origin);
     const foot = core ? cityFootCell(map, core) : null;
     if (!foot) return { error: `「${origin.name}」没有可以驻扎的格子` };
-    plans.push({ type: 'city', origin, foot, core: core || foot, troops: src.troops });
+    plans.push({ type: 'city', origin, foot, core: core || foot, troops: src.troops, decoyCount });
   }
 
   const now = Date.now();
@@ -6544,8 +6574,16 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
     };
     stampCityArmyName(march, plan.origin);
     garrisonMarchAtCell(march, plan.foot, plan.troops, now, plan.origin.name || '驻守点');
+    if (plan.decoyCount > 0) {
+      const decoyPlan = {};
+      const decoyError = bindRequestedDecoys(vassal.uid, decoyPlan, plan.decoyCount, plan.origin.id) || takeHomeDecoys(decoyPlan, march);
+      if (decoyError || (Number(march.troops) || 0) < 1) {
+        state.marches.delete(id);
+        return { error: decoyError || '没有可加入的疑军' };
+      }
+    }
     state.marches.set(id, march);
-    api.addCityStock(plan.origin.id, 'troops', -plan.troops);
+    if (plan.troops > 0) api.addCityStock(plan.origin.id, 'troops', -plan.troops);
     names.push(march.name || plan.origin.name);
   }
   broadcastMarchState();
@@ -6681,6 +6719,7 @@ Object.assign(api, {
   createGarrisonAttackOrder,
   dispatchAttackFromGarrison,
   normalizeAttackSources,
+  bindRequestedDecoys,
   createCityAttackMarch,
   redirectCaptureReturns,
   dispatchAttackFromSources,

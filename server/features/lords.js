@@ -1430,18 +1430,122 @@ function decoyArmyTitle(city) {
   return `${titled}-疑军`;
 }
 
-function findHomeDecoyArmy(uid) {
-  const main = mainCityId(uid);
-  if (!main) return null;
+function findCityDecoyArmy(uid, cityId) {
+  const id = String(cityId || '');
+  if (!id) return null;
   for (const march of state.marches.values()) {
     if (!march || march.decoyArmy !== true) continue;
     if (Number(march.uid) !== Number(uid)) continue;
     if (march.status !== 'garrison' || march.battleId) continue;
-    if (String(march.originCityId || '') !== String(main)) continue;
-    if (String(march.targetCityId || '') !== String(main)) continue;
+    if (String(march.originCityId || '') !== id) continue;
+    if (String(march.targetCityId || '') !== id) continue;
     return march;
   }
   return null;
+}
+
+function findHomeDecoyArmy(uid) {
+  const main = mainCityId(uid);
+  if (!main) return null;
+  return findCityDecoyArmy(uid, main);
+}
+
+function cityDecoyCount(uid, cityId) {
+  const army = findCityDecoyArmy(uid, cityId);
+  return Math.max(0, Math.round(Number(army && army.troops) || 0));
+}
+
+function ensureCityDecoyArmy(uid, cityId, add) {
+  const gain = Math.max(0, Math.round(Number(add) || 0));
+  if (gain < 1) return findCityDecoyArmy(uid, cityId);
+  if (!ownsCity(uid, cityId)) return null;
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  const city = cityById(cityId);
+  const core = map && city && typeof api.cityCore === 'function' ? api.cityCore(map, city) : null;
+  if (!city || !core) return null;
+  let march = findCityDecoyArmy(uid, cityId);
+  if (march) {
+    march.troops = Math.max(0, Math.round(Number(march.troops) || 0)) + gain;
+    march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0)) + gain;
+    march.decoyTroops = Math.max(0, Math.round(Number(march.decoyTroops) || 0)) + gain;
+    march.name = decoyArmyTitle(city);
+    if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+    return march;
+  }
+  const player = playerOf(uid) || {};
+  const now = Date.now();
+  const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
+  const cell = { x: core.x, y: core.y };
+  march = {
+    id,
+    uid: Number(uid),
+    playerId: player.id || '',
+    playerName: player.name || '',
+    color: player.color || '#3fe0c8',
+    role: 'move',
+    status: 'garrison',
+    decoyArmy: true,
+    name: decoyArmyTitle(city),
+    targetCityId: city.id,
+    targetCityName: city.name || '',
+    target: cell,
+    home: cell,
+    homeCityName: city.name || '',
+    originCityId: city.id,
+    from: cell,
+    path: [cell],
+    trail: [],
+    speedMs: 0,
+    stepMs: [],
+    startAt: now,
+    arriveAt: now,
+    travelMs: 0,
+    troops: gain,
+    initialTroops: gain,
+    decoyTroops: gain,
+    battleId: '',
+  };
+  state.marches.set(id, march);
+  if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  return march;
+}
+
+function peelCityDecoys(uid, cityId, amount) {
+  const take = Math.max(0, Math.round(Number(amount) || 0));
+  const march = findCityDecoyArmy(uid, cityId);
+  const have = Math.max(0, Math.round(Number(march && march.troops) || 0));
+  if (!march || take < 1 || have < take) return { error: `疑军只有 ${have}` };
+  march.troops = have - take;
+  march.decoyTroops = Math.max(0, Math.round(Number(march.decoyTroops) || 0) - take);
+  march.initialTroops = Math.max(march.troops, Math.round(Number(march.initialTroops) || 0) - take);
+  if (march.troops < 1) state.marches.delete(march.id);
+  else if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  return { ok: true, taken: take };
+}
+
+function transferCityDecoys(fromUid, fromCityId, toUid, toCityId, amount) {
+  const take = Math.max(0, Math.round(Number(amount) || 0));
+  if (take < 1) return { error: '疑军数量至少为 1' };
+  if (!ownsCity(fromUid, fromCityId)) return { error: '出发地不是你的城池' };
+  if (!ownsCity(toUid, toCityId)) return { error: '目的地城池没有可接收的玩家' };
+  if (typeof api.cityInCombat === 'function' && api.cityInCombat(fromCityId)) {
+    return { error: '出发地正在交战，不能运出疑军' };
+  }
+  if (typeof api.cityInCombat === 'function' && api.cityInCombat(toCityId)) {
+    return { error: '目的地正在交战，不能接收疑军' };
+  }
+  const have = cityDecoyCount(fromUid, fromCityId);
+  if (have < take) return { error: `疑军只有 ${have}，还可动用 ${have}` };
+  const peeled = peelCityDecoys(fromUid, fromCityId, take);
+  if (peeled.error) return peeled;
+  const march = ensureCityDecoyArmy(toUid, toCityId, take);
+  if (!march) {
+    ensureCityDecoyArmy(fromUid, fromCityId, take);
+    return { error: '目的地现在不能接收疑军' };
+  }
+  if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  return { ok: true, moved: take };
 }
 
 function ensureHomeDecoyArmy(uid, add) {
@@ -1558,9 +1662,9 @@ function discardMainCityDecoys(cityId) {
   const ownerUid = state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId) || 0;
   if (!ownerUid) return 0;
   const main = mainCityId(ownerUid);
-  if (!main || String(main) !== String(cityId)) return 0;
-  let count = lordDecoyCount(ownerUid);
-  if (count) runtimeOf(ownerUid).decoys = 0;
+  const isMain = !!(main && String(main) === String(cityId));
+  let count = isMain ? lordDecoyCount(ownerUid) : 0;
+  if (isMain && count) runtimeOf(ownerUid).decoys = 0;
   let moved = false;
   for (const march of state.marches.values()) {
     if (!march || Number(march.uid) !== Number(ownerUid) || march.status !== 'garrison') continue;
@@ -1577,7 +1681,9 @@ function discardMainCityDecoys(cityId) {
   }
   if (!count) return 0;
   const player = playerOf(ownerUid);
-  if (player && player.ws) send(player.ws, { t: 'toast', text: `主城遭到攻打，${count} 个疑兵消失，不参与交战` });
+  const city = cityById(cityId);
+  const where = isMain ? '主城' : `「${(city && city.name) || '城池'}」`;
+  if (player && player.ws) send(player.ws, { t: 'toast', text: `${where}遭到攻打，${count} 个疑兵消失，不参与交战` });
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
   if (moved && typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
   return count;
@@ -1774,6 +1880,8 @@ Object.assign(api, {
   settleLordWallShield,
   attachLordDecoys,
   lordDecoyCount,
+  cityDecoyCount,
+  transferCityDecoys,
   restoreLordDecoys,
   discardMainCityDecoys,
   lordMarchVisible,
