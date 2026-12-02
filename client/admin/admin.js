@@ -8253,6 +8253,10 @@ let lordLoaded = false;
 const LORD_ADMIN_PAGE = 12;
 let lordAdminPage = 0;
 let lordAdminIndex = 0;
+let skillDraft = [];
+let skillPortraits = [];
+let skillLoaded = false;
+let skillAdminIndex = 0;
 
 function blankLord(id) {
   return {
@@ -8264,24 +8268,24 @@ function blankLord(id) {
     military: 10,
     star: 3,
     note: '',
-    skillName: '新技能',
-    skillEffect: '效果',
-    skillType: '主动',
-    skillCondition: '',
-    skillCooldownText: '无',
-    costResource: '',
-    costAmount: '',
-    costText: '',
-    cooldownDays: '',
-    cooldownSeconds: '',
+    skillIds: [],
     portrait: '',
   };
 }
 
+function lordCooldownMsFromStored(cooldown) {
+  if (!cooldown || typeof cooldown !== 'object') return '';
+  if (cooldown.ms !== undefined && cooldown.ms !== null && cooldown.ms !== '') {
+    const ms = Math.round(Number(cooldown.ms) || 0);
+    return ms > 0 ? Math.min(219000000, ms) : '';
+  }
+  const days = cooldown.days === '' || cooldown.days == null ? 0 : Math.round(Number(cooldown.days) || 0);
+  const seconds = cooldown.seconds === '' || cooldown.seconds == null ? 0 : Math.round(Number(cooldown.seconds) || 0);
+  const ms = days > 0 ? days * 10 * 1000 : seconds * 1000;
+  return ms > 0 ? Math.min(219000000, ms) : '';
+}
+
 function flattenLord(lord) {
-  const skill = lord.skill || {};
-  const cost = skill.cost;
-  const cooldown = skill.cooldown;
   return {
     id: lord.id,
     name: lord.name ?? '',
@@ -8291,24 +8295,12 @@ function flattenLord(lord) {
     military: lord.military ?? '',
     star: lord.star ?? '',
     note: lord.note ?? '',
-    skillName: skill.name ?? '',
-    skillEffect: skill.effect ?? '',
-    skillType: skill.type ?? '',
-    skillCondition: skill.condition ?? '',
-    skillCooldownText: skill.cooldown_text ?? '',
-    costResource: cost && cost.resource ? cost.resource : '',
-    costAmount: cost && cost.amount != null ? cost.amount : '',
-    costText: skill.costText ?? '',
-    cooldownDays: cooldown && cooldown.days != null ? cooldown.days : '',
-    cooldownSeconds: cooldown && cooldown.seconds != null ? cooldown.seconds : '',
+    skillIds: Array.isArray(lord.skillIds) ? lord.skillIds.map((id) => Number(id)) : [],
     portrait: lord.portrait ?? '',
   };
 }
 
 function packLord(row) {
-  const costResource = String(row.costResource || '').trim();
-  const daysEmpty = row.cooldownDays === '' || row.cooldownDays == null;
-  const secondsEmpty = row.cooldownSeconds === '' || row.cooldownSeconds == null;
   return {
     id: row.id,
     name: row.name,
@@ -8319,22 +8311,7 @@ function packLord(row) {
     star: row.star,
     portrait: row.portrait || '',
     note: row.note,
-    skill: {
-      name: row.skillName,
-      effect: row.skillEffect,
-      type: row.skillType,
-      condition: row.skillCondition,
-      cooldown_text: row.skillCooldownText,
-      costText: row.costText,
-      cost: costResource || row.costAmount !== '' ? {
-        resource: costResource,
-        amount: row.costAmount === '' ? '' : row.costAmount,
-      } : null,
-      cooldown: daysEmpty && secondsEmpty ? null : {
-        days: daysEmpty ? null : row.cooldownDays,
-        seconds: secondsEmpty ? null : row.cooldownSeconds,
-      },
-    },
+    skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
   };
 }
 
@@ -8507,9 +8484,6 @@ function renderLordEditor(editor, row, index) {
   const avatarPreview = document.createElement('img');
   avatarPreview.className = 'lord-avatar-preview';
   avatarPreview.alt = '';
-  const skillPreview = document.createElement('img');
-  skillPreview.className = 'lord-skill-preview';
-  skillPreview.alt = '';
   const select = document.createElement('select');
   const emptyPortrait = document.createElement('option');
   emptyPortrait.value = '';
@@ -8530,15 +8504,12 @@ function renderLordEditor(editor, row, index) {
     avatarPreview.hidden = !chosen || !chosen.avatarUrl;
     avatarPreview.src = chosen && chosen.avatarUrl ? chosen.avatarUrl : '';
     avatarPreview.alt = chosen ? `${chosen.name}头像` : '';
-    skillPreview.hidden = !chosen || !chosen.skillIconUrl;
-    skillPreview.src = chosen && chosen.skillIconUrl ? chosen.skillIconUrl : '';
-    skillPreview.alt = chosen ? `${chosen.name}技能` : '';
     row.portrait = select.value;
     syncLordAdminFace(index);
   };
   select.addEventListener('change', paintPortrait);
   paintPortrait();
-  portraitRow.append(preview, avatarPreview, skillPreview, select);
+  portraitRow.append(preview, avatarPreview, select);
   portraitWrap.append(portraitTitle, portraitRow);
   grid.append(
     portraitWrap,
@@ -8549,19 +8520,100 @@ function renderLordEditor(editor, row, index) {
     num('politics', '政治', 0, 99),
     num('commerce', '商业', 0, 99),
     num('military', '军事', 0, 99),
-    text('skillName', '技能名', 16),
-    text('skillType', '技能类型', 16),
-    text('costResource', '消耗资源', 8),
-    num('costAmount', '消耗数量', 0, 1000000),
-    text('costText', '消耗说明', 16),
-    num('cooldownDays', '冷却天数', 0, 999),
-    num('cooldownSeconds', '冷却秒数', 0, 999999),
-    text('skillCooldownText', '冷却文案', 24, 2),
-    text('skillCondition', '条件', 80, 3),
-    area('skillEffect', '效果', 200),
     area('note', '备注', 120),
   );
+  appendLordSkillBinds(grid, row);
   editor.append(title, grid);
+}
+
+function skillOptionLabel(id) {
+  const skill = skillDraft.find((row) => Number(row.id) === Number(id));
+  if (!skill) return `#${id} 不在技能库`;
+  return `#${skill.id} ${skill.name || '未命名'} · ${skill.type || ''}`;
+}
+
+function appendLordSkillBinds(grid, row) {
+  const wrap = document.createElement('div');
+  wrap.className = 'span-6';
+  const title = document.createElement('span');
+  title.textContent = '技能';
+  const list = document.createElement('div');
+  list.className = 'skill-bind-list';
+  row.skillIds = Array.isArray(row.skillIds) ? row.skillIds.map((id) => Number(id)) : [];
+  if (!skillDraft.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = '技能库还没有技能';
+    list.append(empty);
+  } else {
+    row.skillIds.forEach((skillId, bindIndex) => {
+      const line = document.createElement('div');
+      line.className = 'skill-bind-row';
+      const select = document.createElement('select');
+      for (const skill of skillDraft) {
+        const option = document.createElement('option');
+        option.value = String(skill.id);
+        option.textContent = skillOptionLabel(skill.id);
+        select.append(option);
+      }
+      if (!skillDraft.some((skill) => Number(skill.id) === Number(skillId))) {
+        const missing = document.createElement('option');
+        missing.value = String(skillId);
+        missing.textContent = skillOptionLabel(skillId);
+        select.append(missing);
+      }
+      select.value = String(skillId);
+      select.addEventListener('change', () => {
+        const next = Number(select.value);
+        if (row.skillIds.some((id, i) => i !== bindIndex && Number(id) === next)) {
+          select.value = String(skillId);
+          return;
+        }
+        row.skillIds[bindIndex] = next;
+        renderLordEditor(document.getElementById('lordAdminEditor'), row, lordAdminIndex);
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost small';
+      remove.textContent = '移除';
+      remove.addEventListener('click', () => {
+        row.skillIds.splice(bindIndex, 1);
+        renderLordEditor(document.getElementById('lordAdminEditor'), row, lordAdminIndex);
+      });
+      line.append(select, remove);
+      list.append(line);
+    });
+    const unused = skillDraft.find((skill) => !row.skillIds.includes(Number(skill.id)));
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'btn ghost small';
+    add.textContent = '添加技能';
+    add.disabled = row.skillIds.length >= 8 || !unused;
+    add.addEventListener('click', () => {
+      if (!unused || row.skillIds.length >= 8) return;
+      row.skillIds.push(Number(unused.id));
+      renderLordEditor(document.getElementById('lordAdminEditor'), row, lordAdminIndex);
+    });
+    list.append(add);
+  }
+  wrap.append(title, list);
+  grid.append(wrap);
+}
+
+function lordCooldownField(row, index) {
+  const input = bindLordInput(row, 'cooldownMs', lordControl('input', row.cooldownMs, {
+    type: 'number',
+    min: '0',
+    max: '219000000',
+    step: '1',
+  }), index);
+  const unit = document.createElement('span');
+  unit.className = 'lord-cooldown-unit';
+  unit.textContent = '毫秒';
+  const line = document.createElement('span');
+  line.className = 'lord-cooldown-line';
+  line.append(input, unit);
+  return lordField('冷却时间', line, 2);
 }
 
 function renderLordAdmin() {
@@ -8595,25 +8647,34 @@ function renderLordAdmin() {
 }
 
 function setNpcAdminTab(tab) {
-  npcAdminTab = tab === 'npcs' ? 'npcs' : 'lords';
+  npcAdminTab = tab === 'npcs' || tab === 'skills' ? tab : 'lords';
   for (const btn of document.querySelectorAll('[data-npc-tab]')) {
     btn.classList.toggle('active', btn.dataset.npcTab === npcAdminTab);
   }
   const lordsOn = npcAdminTab === 'lords';
+  const npcsOn = npcAdminTab === 'npcs';
+  const skillsOn = npcAdminTab === 'skills';
   const lordPane = document.getElementById('lordAdminPane');
   const npcPane = document.getElementById('npcAdminPane');
+  const skillPane = document.getElementById('skillAdminPane');
   const lordActions = document.getElementById('lordHeadActions');
   const npcActions = document.getElementById('npcHeadActions');
+  const skillActions = document.getElementById('skillHeadActions');
   const lordHint = document.getElementById('lordAdminHint');
   const npcHint = document.getElementById('npcAdminHint');
+  const skillHint = document.getElementById('skillAdminHint');
   if (lordPane) lordPane.hidden = !lordsOn;
-  if (npcPane) npcPane.hidden = lordsOn;
+  if (npcPane) npcPane.hidden = !npcsOn;
+  if (skillPane) skillPane.hidden = !skillsOn;
   if (lordActions) lordActions.hidden = !lordsOn;
-  if (npcActions) npcActions.hidden = lordsOn;
+  if (npcActions) npcActions.hidden = !npcsOn;
+  if (skillActions) skillActions.hidden = !skillsOn;
   if (lordHint) lordHint.hidden = !lordsOn;
-  if (npcHint) npcHint.hidden = lordsOn;
+  if (npcHint) npcHint.hidden = !npcsOn;
+  if (skillHint) skillHint.hidden = !skillsOn;
   if (lordsOn) loadLordAdmin();
-  else loadNpcAdmin();
+  else if (npcsOn) loadNpcAdmin();
+  else loadSkillAdmin();
 }
 
 async function loadLordAdmin() {
@@ -8624,6 +8685,11 @@ async function loadLordAdmin() {
   const data = await api('/lords');
   lordPortraits = Array.isArray(data.portraits) ? data.portraits : [];
   lordDraft = Array.isArray(data.lords) ? data.lords.map(flattenLord) : [];
+  if (Array.isArray(data.skills)) {
+    skillDraft = data.skills.map(flattenSkill);
+    skillLoaded = true;
+  }
+  if (Array.isArray(data.portraits) && data.portraits.length) skillPortraits = data.portraits;
   lordLoaded = true;
   renderLordAdmin();
 }
@@ -8657,14 +8723,252 @@ document.getElementById('lordSaveBtn')?.addEventListener('click', async () => {
 });
 
 document.getElementById('lordResetBtn')?.addEventListener('click', async () => {
-  if (!window.confirm('恢复为默认主公名单？当前名单会被覆盖。')) return;
+  if (!window.confirm('恢复为默认主公名单和技能库？当前两份都会被覆盖。')) return;
   try {
     const data = await api('/lords/reset', { method: 'POST', body: '{}' });
     lordPortraits = Array.isArray(data.portraits) ? data.portraits : lordPortraits;
     lordDraft = Array.isArray(data.lords) ? data.lords.map(flattenLord) : [];
+    if (Array.isArray(data.skills)) {
+      skillDraft = data.skills.map(flattenSkill);
+      skillLoaded = true;
+    }
     lordLoaded = true;
     renderLordAdmin();
     toast(`已恢复默认 ${lordDraft.length} 名主公`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+function blankSkill(id) {
+  return {
+    id,
+    name: '新技能',
+    type: '主动',
+    effect: '效果',
+    condition: '',
+    cooldown_text: '无',
+    costResource: '',
+    costAmount: '',
+    costText: '',
+    cooldownMs: '',
+    icon: '',
+  };
+}
+
+function flattenSkill(skill) {
+  const cost = skill.cost;
+  return {
+    id: skill.id,
+    name: skill.name ?? '',
+    type: skill.type ?? '',
+    effect: skill.effect ?? '',
+    condition: skill.condition ?? '',
+    cooldown_text: skill.cooldown_text ?? '',
+    costResource: cost && cost.resource ? cost.resource : '',
+    costAmount: cost && cost.amount != null ? cost.amount : '',
+    costText: skill.costText ?? '',
+    cooldownMs: lordCooldownMsFromStored(skill.cooldown),
+    icon: skill.icon ?? '',
+  };
+}
+
+function packSkill(row) {
+  const costResource = String(row.costResource || '').trim();
+  const ms = Math.round(Number(row.cooldownMs) || 0);
+  return {
+    id: row.id,
+    name: row.name,
+    effect: row.effect,
+    type: row.type,
+    condition: row.condition,
+    cooldown_text: row.cooldown_text,
+    costText: row.costText,
+    icon: row.icon || '',
+    cost: costResource || row.costAmount !== '' ? {
+      resource: costResource,
+      amount: row.costAmount === '' ? '' : row.costAmount,
+    } : null,
+    cooldown: ms > 0 ? { ms: Math.min(219000000, ms) } : null,
+  };
+}
+
+function skillLabel(row, index) {
+  return row.name ? String(row.name) : `技能 ${index + 1}`;
+}
+
+function renderSkillEditor(editor, row, index) {
+  if (!editor) return;
+  editor.replaceChildren();
+  if (!row) {
+    editor.hidden = true;
+    return;
+  }
+  editor.hidden = false;
+  const title = document.createElement('h3');
+  title.className = 'lord-admin-editor-title';
+  title.textContent = skillLabel(row, index);
+  const grid = document.createElement('div');
+  grid.className = 'lord-admin-grid';
+  const num = (key, label, min, max) => lordField(
+    label,
+    bindLordInput(row, key, lordControl('input', row[key], { type: 'number', min: String(min), max: String(max), step: '1' }), index),
+  );
+  const text = (key, label, maxLength, span) => lordField(
+    label,
+    bindLordInput(row, key, lordControl('input', row[key], { maxlength: String(maxLength) }), index),
+    span,
+  );
+  const area = (key, label, maxLength) => lordField(
+    label,
+    bindLordInput(row, key, lordControl('textarea', row[key], { maxlength: String(maxLength), rows: '2' }), index),
+    6,
+  );
+  const portraits = skillPortraits.length ? skillPortraits : lordPortraits;
+  const iconWrap = document.createElement('label');
+  iconWrap.classList.add('span-6', 'lord-portrait-field');
+  const iconTitle = document.createElement('span');
+  iconTitle.textContent = '技能图';
+  const iconRow = document.createElement('div');
+  iconRow.className = 'lord-portrait-row';
+  const iconPreview = document.createElement('img');
+  iconPreview.alt = '';
+  const iconSelect = document.createElement('select');
+  const emptyIcon = document.createElement('option');
+  emptyIcon.value = '';
+  emptyIcon.textContent = '不选';
+  iconSelect.append(emptyIcon);
+  for (const portrait of portraits) {
+    const option = document.createElement('option');
+    option.value = portrait.id;
+    option.textContent = portrait.name;
+    iconSelect.append(option);
+  }
+  iconSelect.value = portraits.some((portrait) => portrait.id === row.icon) ? row.icon : '';
+  const paintIcon = () => {
+    const chosen = portraits.find((portrait) => portrait.id === iconSelect.value);
+    iconPreview.hidden = !chosen || !chosen.skillIconUrl;
+    iconPreview.src = chosen && chosen.skillIconUrl ? chosen.skillIconUrl : '';
+    iconPreview.alt = chosen ? `${chosen.name}技能` : '';
+    row.icon = iconSelect.value;
+  };
+  iconSelect.addEventListener('change', paintIcon);
+  paintIcon();
+  iconRow.append(iconPreview, iconSelect);
+  iconWrap.append(iconTitle, iconRow);
+  grid.append(
+    iconWrap,
+    num('id', '编号', 1, 9999),
+    text('name', '名称', 16),
+    text('type', '类型', 16),
+    text('costResource', '消耗资源', 8),
+    num('costAmount', '消耗数量', 0, 1000000),
+    text('costText', '消耗说明', 16),
+    lordCooldownField(row, index),
+    text('cooldown_text', '冷却文案', 24, 2),
+    text('condition', '条件', 80, 3),
+    area('effect', '效果', 200),
+  );
+  editor.append(title, grid);
+}
+
+function renderSkillAdmin() {
+  const root = document.getElementById('skillAdminList');
+  const status = document.getElementById('skillStatus');
+  const editor = document.getElementById('skillAdminEditor');
+  if (!root) return;
+  if (skillAdminIndex >= skillDraft.length) skillAdminIndex = Math.max(0, skillDraft.length - 1);
+  if (skillAdminIndex < 0) skillAdminIndex = 0;
+  if (status) status.textContent = `共 ${skillDraft.length} 条技能`;
+  root.replaceChildren();
+  if (!skillDraft.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = '还没有技能。点「添加」新建一条。';
+    root.append(empty);
+  } else {
+    skillDraft.forEach((row, index) => {
+      const card = document.createElement('article');
+      card.className = 'lord-admin-card';
+      if (index === skillAdminIndex) card.classList.add('is-selected');
+      const name = document.createElement('strong');
+      name.textContent = `#${row.id ?? ''} ${skillLabel(row, index)}`;
+      const meta = document.createElement('span');
+      meta.className = 'lord-admin-card-meta';
+      meta.textContent = row.type || '';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost small lord-admin-remove';
+      remove.textContent = '删除';
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        skillDraft.splice(index, 1);
+        if (skillAdminIndex > index) skillAdminIndex -= 1;
+        else if (skillAdminIndex >= skillDraft.length) skillAdminIndex = Math.max(0, skillDraft.length - 1);
+        renderSkillAdmin();
+      });
+      card.addEventListener('click', () => {
+        if (skillAdminIndex === index) return;
+        skillAdminIndex = index;
+        renderSkillAdmin();
+      });
+      card.append(name, meta, remove);
+      root.append(card);
+    });
+  }
+  renderSkillEditor(editor, skillDraft.length ? skillDraft[skillAdminIndex] : null, skillAdminIndex);
+}
+
+async function loadSkillAdmin() {
+  if (skillLoaded) {
+    renderSkillAdmin();
+    return;
+  }
+  const data = await api('/skills');
+  skillPortraits = Array.isArray(data.portraits) ? data.portraits : [];
+  skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+  if (Array.isArray(data.lords)) {
+    lordDraft = data.lords.map(flattenLord);
+    lordLoaded = true;
+  }
+  skillLoaded = true;
+  renderSkillAdmin();
+}
+
+document.getElementById('skillAddBtn')?.addEventListener('click', () => {
+  const nextId = skillDraft.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1;
+  skillDraft.push(blankSkill(nextId));
+  skillAdminIndex = skillDraft.length - 1;
+  renderSkillAdmin();
+});
+
+document.getElementById('skillSaveBtn')?.addEventListener('click', async () => {
+  try {
+    const data = await api('/skills', {
+      method: 'PUT',
+      body: JSON.stringify({ skills: skillDraft.map(packSkill) }),
+    });
+    skillPortraits = Array.isArray(data.portraits) ? data.portraits : skillPortraits;
+    skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+    skillLoaded = true;
+    renderSkillAdmin();
+    toast(`已保存 ${skillDraft.length} 条技能`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+document.getElementById('skillResetBtn')?.addEventListener('click', async () => {
+  if (!window.confirm('恢复为默认技能库和主公名单？当前两份都会被覆盖。')) return;
+  try {
+    const data = await api('/skills/reset', { method: 'POST', body: '{}' });
+    skillPortraits = Array.isArray(data.portraits) ? data.portraits : skillPortraits;
+    skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+    if (Array.isArray(data.lords)) lordDraft = data.lords.map(flattenLord);
+    skillLoaded = true;
+    lordLoaded = true;
+    renderSkillAdmin();
+    toast(`已恢复默认 ${skillDraft.length} 条技能`);
   } catch (err) {
     toast(err.message, 'error');
   }

@@ -1855,6 +1855,10 @@ input[type="number"] { font-family: var(--mono); }
 
 .lord-admin-editor[hidden] { display: none; }
 
+.skill-bind-list { display: flex; flex-direction: column; gap: 6px; }
+.skill-bind-row { display: flex; gap: 8px; align-items: center; }
+.skill-bind-row select { flex: 1; }
+
 .lord-admin-editor-title {
   margin: 0 0 10px;
   color: #fff;
@@ -1879,6 +1883,20 @@ input[type="number"] { font-family: var(--mono); }
 .lord-admin-grid label.span-2 { grid-column: span 2; }
 .lord-admin-grid label.span-3 { grid-column: span 3; }
 .lord-admin-grid label.span-6 { grid-column: 1 / -1; }
+
+.lord-cooldown-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lord-cooldown-line input { flex: 1 1 auto; min-width: 0; }
+
+.lord-cooldown-unit {
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
 
 .lord-portrait-row {
   display: flex;
