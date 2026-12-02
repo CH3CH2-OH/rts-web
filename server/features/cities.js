@@ -996,6 +996,31 @@ function grantSoldier(job) {
   return 'ok';
 }
 
+/** 府兵征募开始或结束时，按当前速度重算还在走的这一个兵，已走过的比例不变。 */
+function restampRecruitJobs() {
+  if (!state.recruitJobs) return;
+  const now = Date.now();
+  let changed = false;
+  for (const [cityId, job] of state.recruitJobs) {
+    if (!recruitJobActive(job) || job.paused || job.waitingPay || !job.funded) continue;
+    const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId));
+    const start = Number(job.startedAt) || now;
+    const end = Number(job.finishAt) || now;
+    const span = end - start;
+    const ratio = span > 0 ? Math.min(1, Math.max(0, (now - start) / span)) : 1;
+    const remain = interval <= 0 ? 0 : Math.round(interval * (1 - ratio));
+    const nextFinish = now + remain;
+    const nextStart = interval <= 0 ? now : nextFinish - interval;
+    if (nextFinish === end && nextStart === start) continue;
+    job.startedAt = nextStart;
+    job.finishAt = nextFinish;
+    changed = true;
+    if (typeof api.noteDirtyCityId === 'function') api.noteDirtyCityId(cityId);
+  }
+  if (changed && typeof api.queueResourceFlush === 'function') api.queueResourceFlush();
+  if (changed && typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
+}
+
 function armSoldierTimer(job, now) {
   const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId));
   job.funded = true;
@@ -1548,6 +1573,7 @@ Object.assign(api, {
   stopRecruitTicker,
   startRecruitTicker,
   settleRecruitJobs,
+  restampRecruitJobs,
   recruitResultPayload,
   recruitTroopsOrder,
   cancelRecruitOrder,

@@ -353,6 +353,15 @@ export const myBuildingCount = { value: 0 };
 /** 自己的建筑明细：已完成 / 在建（随 resources 消息更新） */
 export const myBuildings = { completed: [], pending: [] };
 
+/** 巧匠营建结束时刻。覆盖到的主公和内阁在这之前，在建倒计时显示加速。 */
+export const myBuildBoost = { until: 0 };
+
+/** 府兵征募结束时刻。领主和内阁在这之前，招兵进度显示加速。 */
+export const myRecruitBoost = { until: 0, percent: 0 };
+
+/** 主城里尚未派出的疑兵。只在自己的资源消息里更新。 */
+export const myDecoys = { count: 0 };
+
 /** 自己当前拥有的城池（随 resources 消息更新；按数组保存以支持多城） */
 export const myCities = { list: [] };
 
@@ -569,6 +578,10 @@ export function exitGame() {
   myBuildingCount.value = 0;
   myBuildings.completed = [];
   myBuildings.pending = [];
+  myBuildBoost.until = 0;
+  myRecruitBoost.until = 0;
+  myRecruitBoost.percent = 0;
+  myDecoys.count = 0;
   myCities.list = [];
   neutralCities.list = [];
   me.hasCity = true;

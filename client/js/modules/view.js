@@ -1578,6 +1578,39 @@ function drawTroopMarker(item, layout, dotRadius) {
   }
   const hitRadius = sprite ? sprite.width / (2 * (dpr || 1)) : 16 / divisor;
   addMarkerHit(item.march, item.x * camera.scale + camera.panX, item.y * camera.scale + camera.panY, hitRadius);
+  if (item.rush) drawRushBadge(item.x, item.y, sprite ? iconSize * 0.5 : markerRadius);
+}
+
+/** 万里奔袭作用期内，部队标记右上角的双箭加速标志。 */
+function drawRushBadge(x, y, radius) {
+  const badge = Math.max(8 / camera.scale, radius * 0.72);
+  const bx = x + radius * 0.7;
+  const by = y - radius * 0.7;
+  g.save();
+  g.beginPath();
+  g.arc(bx, by, badge * 0.58, 0, Math.PI * 2);
+  g.fillStyle = '#9a3412';
+  g.fill();
+  g.lineWidth = 1 / camera.scale;
+  g.strokeStyle = '#fff4d2';
+  g.stroke();
+  g.fillStyle = '#fff4d2';
+  const s = badge * 0.32;
+  const chevron = (offset) => {
+    g.beginPath();
+    g.moveTo(bx + offset - s * 0.45, by - s);
+    g.lineTo(bx + offset + s * 0.55, by);
+    g.lineTo(bx + offset - s * 0.45, by + s);
+    g.closePath();
+    g.fill();
+  };
+  chevron(-s * 0.42);
+  chevron(s * 0.42);
+  g.restore();
+}
+
+function marchRushActive(march) {
+  return (Number(march && march.rushUntil) || 0) > serverNow();
 }
 
 /**
@@ -1603,6 +1636,8 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
   for (const march of marches) {
     // 兵力为 0 的残留部队不绘制，避免地图上留下空标记
     if (Math.max(0, Number(march.troops) || 0) <= 0) continue;
+    // 还没派出主城的疑军和守军一样，不在地图上放标记
+    if (decoyArmyHeldInCity(march, gameMap)) continue;
     const moving = march.status === 'marching' || march.status === 'returning';
     const parked = march.status === 'garrison';
     if (!moving && !parked) continue;
@@ -1663,6 +1698,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         color,
         iconCode: troopIconOf(march),
         crowd: crowdOf ? crowdOf.get(String(march.id)) || 1 : 1,
+        rush: marchRushActive(march),
       });
     }
   }
@@ -2302,6 +2338,8 @@ function drawMarchHoverOverlay(now = performance.now()) {
   const sx = marker.x * camera.scale + camera.panX;
   const sy = marker.y * camera.scale + camera.panY;
   const troops = Math.max(0, Math.round(Number(march.troops) || 0));
+  const decoys = Math.min(troops, Math.max(0, Math.round(Number(march.decoyTroops) || 0)));
+  const ownMarch = march.isOwn === true || (me.id && march.playerId === me.id);
   const owner =
     march.playerName ||
     (playerById(march.playerId) && playerById(march.playerId).name) ||
@@ -2310,7 +2348,7 @@ function drawMarchHoverOverlay(now = performance.now()) {
   const roleText = march.role === 'support' ? ' · 援军' : march.status === 'returning' ? ' · 返程' : '';
   const line1 = `所属：${owner}${roleText}`;
   const line2 = `来自：${marchSourceCityName(march)}`;
-  const line3 = `兵力：${troops}`;
+  const line3 = ownMarch && decoys > 0 ? `兵力：${troops - decoys} · 疑兵：${decoys}` : `兵力：${troops}`;
   g.save();
   g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
   g.textAlign = 'center';
@@ -2424,6 +2462,15 @@ function terrainCodeForCell(gameMap, x, y) {
 function cellHasCover(gameMap, x, y) {
   const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
   return terrainCodeForCell(gameMap, x, y) !== '.' || decorCodeAt(decorRows[y] || '', x) !== DECOR_EMPTY;
+}
+
+function decoyArmyHeldInCity(march, gameMap) {
+  if (!march || march.status !== 'garrison') return false;
+  const decoy = march.decoyArmy === true || /-疑军$/.test(String(march.name || ''));
+  if (!decoy) return false;
+  const cell = march.target || march.from;
+  if (!cell) return true;
+  return cellCityIndex(gameMap, Number(cell.x), Number(cell.y)) >= 0;
 }
 
 function cellCityIndex(gameMap, x, y) {
@@ -2968,7 +3015,26 @@ export function drawScene(now) {
   g.fillText(lobby.phase === 'playing' ? '本局进行中 · 在大厅等待下一局' : '等待对局开始', w / 2, h / 2 + 62);
 }
 
+let rushBadgeLive = false;
+
+/** 加速标志还在，或刚到期需要再画一帧把它去掉。 */
+function rushBadgeAnimating() {
+  const clock = serverNow();
+  let live = false;
+  const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
+  for (let i = 0; i < marches.length; i += 1) {
+    if ((Number(marches[i] && marches[i].rushUntil) || 0) > clock) {
+      live = true;
+      break;
+    }
+  }
+  const linger = rushBadgeLive && !live;
+  rushBadgeLive = live;
+  return live || linger;
+}
+
 function sceneMoving(now) {
+  const rush = rushBadgeAnimating();
   if (!inGameView()) return true;
   if (cameraAnimating || drag) return true;
   if (cityPulse.active || cityPulse.pending) return true;
@@ -2984,7 +3050,8 @@ function sceneMoving(now) {
       return true;
     }
   }
-  return Array.isArray(marchView.battles) && marchView.battles.length > 0;
+  if (Array.isArray(marchView.battles) && marchView.battles.length > 0) return true;
+  return rush;
 }
 
 let last = 0;

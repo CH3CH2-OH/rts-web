@@ -1553,6 +1553,37 @@ body {
   background: var(--accent);
 }
 
+.pp-task-progress.is-boosted > span {
+  background: #3dce7a;
+}
+
+.recruit-boost-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #3dce7a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.recruit-boost-line[hidden] {
+  display: none;
+}
+
+.recruit-boost-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.recruit-boost-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
 .pp-task-actions {
   display: flex;
   gap: 8px;
@@ -2104,6 +2135,23 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.recruit-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.recruit-progress-head .pp-task-meta {
+  margin-right: auto;
+  min-width: 0;
+}
+
+.recruit-progress-head .recruit-boost-line {
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 .recruit-job-progress[hidden] {
@@ -6427,11 +6475,35 @@ span.pp-office-avatar {
 }
 
 .build-card-cost {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: none;
   color: var(--dim);
   font-size: 11px;
   line-height: 1.35;
   white-space: nowrap;
+}
+
+.build-card-cost.is-boosted {
+  color: #3dce7a;
+}
+
+.build-boost-icon {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.build-boost-icon[hidden] {
+  display: none;
+}
+
+.build-boost-icon svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
 }
 
 .build-card .ghost.small {
@@ -9872,6 +9944,23 @@ button.tiny {
   align-items: flex-start;
 }
 
+.ap-decoy-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #f5d785;
+  cursor: pointer;
+}
+
+.ap-source-board .ap-source-row.has-decoy {
+  height: auto;
+  min-height: 104px;
+  overflow: visible;
+}
+
 .ap-source-board .ap-source-copy {
   display: flex;
   flex: 1 1 auto;
@@ -9912,6 +10001,41 @@ button.tiny {
 #apOtherList button.ap-source-op:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.ap-decoy-mix {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  height: 18px;
+  color: #e23d3d;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.ap-decoy-amount {
+  width: 42px;
+  height: 16px;
+  padding: 0 2px;
+  border: 1px solid rgba(226, 61, 61, 0.75);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #e23d3d;
+  font: inherit;
+  font-size: 11px;
+  text-align: center;
+}
+
+.ap-decoy-amount:disabled {
+  opacity: 0.45;
+}
+
+.ap-source-num .ap-decoy-num {
+  display: block;
+  color: #e23d3d;
+  font-size: 11px;
+  line-height: 1.15;
 }
 
 .ap-source-board .ap-source-title {

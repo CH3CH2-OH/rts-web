@@ -21,6 +21,7 @@ import {
   myBuildings,
   myCities,
   myPremium,
+  myRecruitBoost,
   myResources,
   refs,
   relations,
@@ -407,8 +408,109 @@ function appendTaxFormula(write) {
   write(`最终粮 = 自己全部城池每日粮 ${baseFood}${foodTail} = ${finalFood}`);
 }
 
-/** 这座城产出：主公加成只乘主城建筑，每日最低加在后面，副城系数打在合计上，NPC 最后取整。税收在全部城池合计之后再算。 */
-function appendCityFormula(tip, daily, detail) {
+function rosterPlayer(id) {
+  return (roundRoster.players || []).find((item) => item && String(item.id) === String(id)) || null;
+}
+
+function cityOwnerId(selected) {
+  if (selected && selected.isVassal === true && selected.ownerId) return selected.ownerId;
+  return me.id;
+}
+
+function skillByName(player, name) {
+  const skills = player && player.lord && Array.isArray(player.lord.skills) ? player.lord.skills : [];
+  return skills.find((row) => row && row.name === name) || null;
+}
+
+function effectPercent(effect, kind) {
+  const text = String(effect || '');
+  const pattern = kind === 'money'
+    ? /钱总产量\s*\+\s*(\d+(?:\.\d+)?)\s*%/
+    : /粮(?:食)?总产量\s*\+\s*(\d+(?:\.\d+)?)\s*%/;
+  const match = text.match(pattern);
+  return match ? Number(match[1]) : 0;
+}
+
+/** 打开城池详情时按当前主公和内阁关系补上。领主自己，以及他的内阁，吃到领主的宽农安民。 */
+function runtimeYieldSkill(ownerId) {
+  const owner = rosterPlayer(ownerId);
+  const own = skillByName(owner, '宽农安民');
+  if (own && owner.lord) {
+    return {
+      skill: own.name,
+      effect: own.effect,
+      lordName: owner.lord.name || '',
+      ownerId: owner.id,
+      ownerName: owner.name || '',
+    };
+  }
+  const rel = (relations.list || []).find((row) => row && String(row.vassalId) === String(ownerId));
+  if (!rel || rel.cabinet !== true) return null;
+  const lord = rosterPlayer(rel.lordId);
+  const skill = skillByName(lord, '宽农安民');
+  if (!skill || !lord.lord) return null;
+  return {
+    skill: skill.name,
+    effect: skill.effect,
+    lordName: lord.lord.name || '',
+    ownerId: lord.id,
+    ownerName: lord.name || rel.lordName || '',
+  };
+}
+
+function yieldSkillRow(selected, kind) {
+  const row = runtimeYieldSkill(cityOwnerId(selected));
+  if (!row) return null;
+  const percent = effectPercent(row.effect, kind);
+  if (!percent) return null;
+  return { ...row, percent };
+}
+
+function lordSkillTitle(row) {
+  return [row && row.lordName, row && row.skill].filter(Boolean).join('·') || '主公技能';
+}
+
+/** 官员系数和主公技能都按「离 1 至少差 1」取整，和结算同一口径。 */
+function scaleCountLikeServer(amount, factor) {
+  const base = Math.max(0, Math.floor(Number(amount) || 0));
+  const scale = Number(factor);
+  if (!Number.isFinite(scale) || scale === 1 || base <= 0) return base;
+  if (scale <= 0) return 0;
+  const raw = base * scale;
+  const next = scale > 1 ? Math.ceil(raw - 1e-9) : Math.floor(raw + 1e-9);
+  if (next !== base) return Math.max(0, next);
+  return scale > 1 ? base + 1 : Math.max(0, base - 1);
+}
+
+function amountBeforeYieldSkill(detail, kind) {
+  const after = numberOrZero(detail && detail.afterDecay && detail.afterDecay[kind]);
+  const factor = kind === 'money' ? detail && detail.npcMoneyFactor : detail && detail.npcFoodFactor;
+  return scaleCountLikeServer(after, factor);
+}
+
+function lordSkillClause(detail, selected, kind) {
+  const row = yieldSkillRow(selected, kind);
+  if (!row || !detail) return '';
+  const before = amountBeforeYieldSkill(detail, kind);
+  return `，再向下取整(${before} × ${lordSkillTitle(row)} ${factorText(1 + row.percent / 100)})`;
+}
+
+function lordSkillTipText(selected) {
+  const food = yieldSkillRow(selected, 'food');
+  const money = yieldSkillRow(selected, 'money');
+  const row = food || money;
+  if (!row) return '';
+  const bits = [];
+  if (money) bits.push(`钱 ${signedPercent(money.percent)}`);
+  if (food) bits.push(`粮 ${signedPercent(food.percent)}`);
+  const from = row.ownerId && String(row.ownerId) !== String(me.id) && row.ownerName
+    ? `（${row.ownerName}）`
+    : '';
+  return `${lordSkillTitle(row)}${from}：${bits.join(' · ')}。打在官员加成之后的钱粮上，再向下取整`;
+}
+
+/** 这座城产出：主公属性只乘主城建筑，每日最低加在后面，副城系数打在合计上，NPC 取整后才乘主公技能。税收在全部城池合计之后再算。 */
+function appendCityFormula(tip, daily, detail, selected) {
   const name = document.createElement('b');
   name.textContent = '计算公式';
   tip.append(name);
@@ -429,8 +531,8 @@ function appendCityFormula(tip, daily, detail) {
   const decay = decayFactorText(detail.decayPercent);
   const moneyTrait = percentFactorText(traits.active === false ? 0 : traits.moneyPercent);
   const foodTrait = percentFactorText(traits.active === false ? 0 : traits.foodPercent);
-  write(`本城钱 = 向下取整((建筑 ${numberOrZero(building.money)} × ${moneyTrait} + 最低 ${numberOrZero(floor.money)}) × ${decay})${npcRoundText(detail.npcMoneyFactor)} = ${numberOrZero(daily.money)}`);
-  write(`本城粮 = 向下取整((建筑 ${numberOrZero(building.food)} × ${foodTrait} + 最低 ${numberOrZero(floor.food)}) × ${decay})${npcRoundText(detail.npcFoodFactor)} = ${numberOrZero(daily.food)}`);
+  write(`本城钱 = 向下取整((建筑 ${numberOrZero(building.money)} × ${moneyTrait} + 最低 ${numberOrZero(floor.money)}) × ${decay})${npcRoundText(detail.npcMoneyFactor)}${lordSkillClause(detail, selected, 'money')} = ${numberOrZero(daily.money)}`);
+  write(`本城粮 = 向下取整((建筑 ${numberOrZero(building.food)} × ${foodTrait} + 最低 ${numberOrZero(floor.food)}) × ${decay})${npcRoundText(detail.npcFoodFactor)}${lordSkillClause(detail, selected, 'food')} = ${numberOrZero(daily.food)}`);
   write(`兵 = 向下取整(建筑 ${numberOrZero(building.troops)} × ${decay}) = ${numberOrZero(daily.troops)}`);
   write(`计谋 = 向下取整(建筑 ${numberOrZero(building.stratagem)} × ${decay}) = ${numberOrZero(daily.stratagem)}`);
   appendTaxFormula(write);
@@ -502,7 +604,9 @@ function fillCityOutputTip(selected) {
   };
   if (!detail) {
     add('每日产出', `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`);
-    appendCityFormula(tip, daily, null);
+    const skillText = lordSkillTipText(selected);
+    if (skillText) add('主公技能', skillText);
+    appendCityFormula(tip, daily, null, selected);
     appendTaxTip(tip);
     return;
   }
@@ -544,11 +648,13 @@ function fillCityOutputTip(selected) {
       }).join('；')}。钱 ${factorText(detail.npcMoneyFactor)}，粮 ${factorText(detail.npcFoodFactor)}`
       : '这座城没有任职的官员',
   );
+  const skillText = lordSkillTipText(selected);
+  if (skillText) add('主公技能', skillText);
   add(
     '每日产出',
     `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`,
   );
-  appendCityFormula(tip, daily, detail);
+  appendCityFormula(tip, daily, detail, selected);
   appendTaxTip(tip);
   add('粮耗', `每日 ${numberOrZero(daily.foodUpkeep)}。主公军事加成只计入主城的粮耗和招兵时间`);
 }
@@ -1751,13 +1857,17 @@ function openRecruitModal() {
   const progressBox = document.createElement('div');
   progressBox.className = 'recruit-job-progress';
   progressBox.hidden = !recruitJob;
+  const progressHead = document.createElement('div');
+  progressHead.className = 'recruit-progress-head';
   const progressMeta = document.createElement('div');
   progressMeta.className = 'pp-task-meta';
+  const progressBoost = recruitBoostLine();
+  progressHead.append(progressMeta, progressBoost);
   const progressBar = document.createElement('div');
   progressBar.className = 'pp-task-progress';
   const progressFill = document.createElement('span');
   progressBar.append(progressFill);
-  progressBox.append(progressMeta, progressBar);
+  progressBox.append(progressHead, progressBar);
   const error = document.createElement('p');
   error.className = 'transport-task-error';
   const actions = document.createElement('div');
@@ -2007,6 +2117,7 @@ function paintTaskProgress(list) {
       const view = recruitJobView(job);
       if (fill) fill.style.width = `${Math.round(view.ratio * 100)}%`;
       if (meta && meta.textContent !== view.text) meta.textContent = view.text;
+      paintRecruitBoost(card.querySelector('.recruit-boost-line'), card.querySelector('.pp-task-progress'));
       continue;
     }
     if (card.dataset.kind === 'build') {
@@ -2193,6 +2304,7 @@ function renderTransportTasks(announce = true) {
     title.textContent = `${job.cityName || '城池'} 招兵`;
     const meta = document.createElement('div');
     meta.className = 'pp-task-meta';
+    const boost = recruitBoostLine();
     const bar = document.createElement('div');
     bar.className = 'pp-task-progress';
     const fill = document.createElement('span');
@@ -2206,7 +2318,7 @@ function renderTransportTasks(announce = true) {
       net.send({ t: 'cancel-recruit', cityId: job.cityId });
     });
     actions.append(cancel);
-    card.append(title, meta, bar, actions);
+    card.append(title, meta, boost, bar, actions);
     list.append(card);
   }
   for (const item of builds) {
@@ -2310,6 +2422,39 @@ function serverNowMs() {
 }
 
 /** 当前这一个兵的倒计时进度，0 到 1。费用不够时停在服务端记下的位置。 */
+function recruitBoostActive() {
+  return numberOrZero(myRecruitBoost.until) > serverNowMs();
+}
+
+function recruitBoostPercent() {
+  const n = Math.round(Number(myRecruitBoost.percent) || 0);
+  return n > 0 ? n : 20;
+}
+
+function recruitBoostLine() {
+  const line = document.createElement('div');
+  line.className = 'recruit-boost-line';
+  line.hidden = true;
+  const icon = document.createElement('span');
+  icon.className = 'recruit-boost-icon';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5 11 12 3 17.5V6.5Z"/><path d="M12 6.5 20 12 12 17.5V6.5Z"/></svg>';
+  const text = document.createElement('span');
+  text.className = 'recruit-boost-text';
+  line.append(icon, text);
+  return line;
+}
+
+function paintRecruitBoost(line, bar) {
+  const on = recruitBoostActive();
+  if (line) {
+    line.hidden = !on;
+    const text = line.querySelector('.recruit-boost-text');
+    const label = `加速 ${recruitBoostPercent()}%`;
+    if (text && text.textContent !== label) text.textContent = label;
+  }
+  if (bar) bar.classList.toggle('is-boosted', on);
+}
+
 function recruitSoldierRatio(job) {
   if (!job) return 0;
   const start = Number(job.startedAt) || 0;
@@ -2350,6 +2495,7 @@ function paintRecruitProgress(city) {
   const view = recruitJobView(job);
   if (meta && meta.textContent !== view.text) meta.textContent = view.text;
   if (fill) fill.style.width = `${Math.round(view.ratio * 100)}%`;
+  paintRecruitBoost(box.querySelector('.recruit-boost-line'), box.querySelector('.pp-task-progress'));
 }
 
 function activeRecruitJob(selected) {
@@ -3457,6 +3603,15 @@ export function initPlayerPanel() {
       setActiveView(tab.dataset.view || 'detail');
     });
   }
+  net.on('recruit-boost', (msg) => {
+    myRecruitBoost.until = Number(msg && msg.until) || 0;
+    myRecruitBoost.percent = myRecruitBoost.until > serverNowMs()
+      ? Math.max(0, Math.round(Number(msg && msg.percent) || 20))
+      : 0;
+    const city = cityList().find((item) => item.id === selectedCityId) || null;
+    paintRecruitProgress(city);
+    if (refs.taskPanel && !refs.taskPanel.classList.contains('hidden')) renderTransportTasks();
+  });
   if (refs.ppOpenRecruitBtn && refs.ppOpenRecruitBtn.dataset.bound !== '1') {
     refs.ppOpenRecruitBtn.dataset.bound = '1';
     refs.ppOpenRecruitBtn.addEventListener('click', () => openRecruitModal());

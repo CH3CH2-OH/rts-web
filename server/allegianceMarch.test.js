@@ -228,3 +228,56 @@ test('领主正在攻城且第三方已加入交战时，领主部队转为守�
     assert.ok((state.battles.get('B-2').supportMarchIds || []).includes('atk'));
   });
 });
+
+test('守军连续招兵时，攻方仍按折损间隔减兵', () => {
+  withRoom((state) => {
+    api.cfg = () => ({ battleLossMs: 4000, marchMsPerTile: 1000 });
+    api.setCityTroops = () => {};
+    api.troopsOfCity = () => 10;
+    const start = 1_000_000;
+    const battle = {
+      id: 'B-qinghai',
+      cityId: 'qinghai',
+      cityName: '青海',
+      field: false,
+      attacker: { uid: 57, id: 'P-057', name: '123' },
+      defender: { uid: 177, id: 'P-177', name: '234' },
+      attackerMarchId: 'M-1',
+      attackerTroops: 10,
+      defenderTroops: 10,
+      initialAttacker: 10,
+      initialDefender: 10,
+      attackerArmies: [{ marchId: 'M-1', initial: 10 }],
+      defenderArmies: [{ marchId: '', garrison: true, initial: 10 }],
+      attackerCursor: 0,
+      defenderCursor: 0,
+      startedAt: start,
+      lossIntervalMs: 4000,
+      supportMarchIds: [],
+      attackerSupportMarchIds: [],
+    };
+    state.battles.set(battle.id, battle);
+    state.cityOwners.set('qinghai', 177);
+    state.marches.set('M-1', march('M-1', {
+      uid: 57,
+      status: 'fighting',
+      battleId: battle.id,
+      troops: 10,
+      initialTroops: 10,
+    }));
+    for (let i = 1; i <= 5; i += 1) {
+      api.reinforceDefenderGarrison(battle, 1, start + i * 500);
+    }
+    const mid = api.battleCountsAt(battle, start + 2500);
+    assert.equal(mid.attacker, 10);
+    assert.equal(mid.defender, 15);
+    const after = api.battleCountsAt(battle, start + 4000);
+    assert.equal(after.attacker, 9);
+    assert.equal(after.defender, 14);
+
+    api.reinforceDefenderGarrison(battle, 1, start + 4500);
+    const next = api.battleCountsAt(battle, start + 8000);
+    assert.equal(next.attacker, 8);
+    assert.equal(next.defender, 14);
+  });
+});

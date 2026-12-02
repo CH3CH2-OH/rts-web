@@ -100,6 +100,7 @@ function traitItem(def, stat) {
 }
 
 let mineTraitSignature = '';
+let mineSkillSignature = '';
 
 function myRoundPlayer() {
   return (roundRoster.players || []).find((item) => item && item.id === me.id) || null;
@@ -314,6 +315,23 @@ function lordSkillRows(lord) {
   return lord && Array.isArray(lord.skills) ? lord.skills : [];
 }
 
+/** 技能卡上的固定文案。冷却剩余时间不在这里，避免资源推送把整段技能拆掉重画。 */
+function skillListSignature(lord, skills) {
+  if (!skills.length) return lord ? 'empty-lord' : 'empty';
+  return skills.map((skill) => [
+    skill && skill.id,
+    skill && skill.name,
+    skill && skill.type,
+    skill && skill.effect,
+    skill && skill.condition,
+    skill && skill.iconUrl,
+    skill && skill.cooldownMs,
+    skill && skill.skillCooldownDays,
+    skill && skill.skillCooldownSeconds,
+    skill && skill.cooldownText,
+  ].map((part) => (part == null ? '' : String(part))).join('\u0001')).join('\u0002');
+}
+
 function skillCard(skill) {
   const card = document.createElement('div');
   card.className = 'mine-skill-card';
@@ -344,7 +362,10 @@ function skillCard(skill) {
   left.dataset.skillLeft = '1';
   left.hidden = true;
   use.append(pie, label, left);
-  use.addEventListener('click', () => openLordSkillModal(skill));
+  use.addEventListener('click', () => {
+    const live = lordSkillRows(myLord()).find((row) => String(row.id) === String(skill.id)) || skill;
+    openLordSkillModal(live);
+  });
   side.append(use);
   const copy = document.createElement('div');
   copy.className = 'mine-skill-copy';
@@ -371,6 +392,13 @@ function paintLordSkills() {
   if (!root) return;
   const lord = myLord();
   const skills = lordSkillRows(lord);
+  const signature = skillListSignature(lord, skills);
+  if (signature === mineSkillSignature && root.childElementCount) {
+    for (const skill of skills) paintSkillCoolCopy(skill);
+    kickSkillPie();
+    return;
+  }
+  mineSkillSignature = signature;
   root.replaceChildren();
   if (!skills.length) {
     const empty = document.createElement('p');
@@ -783,6 +811,14 @@ export function myGender() {
   return npcState.gender === 'male' || npcState.gender === 'female' ? npcState.gender : '';
 }
 
+function lordBreedGender() {
+  const lord = myLord();
+  const text = String(lord && lord.gender || '');
+  if (text.includes('女') || text === 'female') return 'female';
+  if (text.includes('男') || text === 'male') return 'male';
+  return '';
+}
+
 function familyMembers() {
   const owned = Array.isArray(npcState.owned) ? npcState.owned : [];
   const children = (Array.isArray(npcState.children) ? npcState.children : [])
@@ -1018,14 +1054,15 @@ function captivePanel(entry) {
   const status = document.createElement('p');
   status.className = 'npc-interact-status';
   const atMain = entry.isMain === true;
-  const opposite = !!(npcState.gender && entry.gender && npcState.gender !== entry.gender);
+  const breedGender = lordBreedGender();
+  const opposite = !!(breedGender && entry.gender && breedGender !== entry.gender);
   const breedLimit = Math.max(0, Math.round(Number(npcState.breedLimit) || 0));
   const breedUsed = Math.max(0, Math.round(Number(entry.breedCount) || 0));
   const young = entry.phase === 'growing' || entry.phase === 'pending';
   if (young) status.textContent = '这名俘虏还不能结婚或繁衍';
   else if (!atMain) status.textContent = '结婚和繁衍需要先把俘虏派在主城';
   else if (!entry.married) status.textContent = '结婚后可以繁衍';
-  else if (!npcState.gender) status.textContent = '性别尚未分配';
+  else if (!breedGender) status.textContent = '主公还没有性别';
   else if (!opposite) status.textContent = '同性不可繁衍';
   else if (breedUsed >= breedLimit) status.textContent = `繁衍次数已用完（${breedUsed}/${breedLimit}）`;
   else if (entry.breedStart) status.textContent = '繁衍进行中';
@@ -1472,7 +1509,8 @@ function breedRequirementRows(entry, captive) {
   const atMain = captive
     ? entry.isMain === true
     : !!(post && post.tone === 'own' && post.isMain === true);
-  const opposite = !!(npcState.gender && entry.gender && npcState.gender !== entry.gender);
+  const breedGender = lordBreedGender();
+  const opposite = !!(breedGender && entry.gender && breedGender !== entry.gender);
   const linked = entry.alliance === 'linked';
   const partnerOpposite = !!(entry.allianceGender && entry.gender && entry.allianceGender !== entry.gender);
   const breeding = !!entry.breedStart;
@@ -1493,7 +1531,7 @@ function breedRequirementRows(entry, captive) {
           ? '与联姻对象性别不同'
           : (entry.allianceGender ? '同性不能繁衍' : '联姻对象没有性别'),
       }
-      : { ok: opposite, text: opposite ? '与你性别不同' : (npcState.gender ? '同性不能繁衍' : '你的性别尚未分配') },
+      : { ok: opposite, text: opposite ? '与主公性别不同' : (breedGender ? '同性不能繁衍' : '主公还没有性别') },
     { ok: !breeding, text: breeding ? '繁衍还在进行' : '当前没有进行中的繁衍' },
     { ok: used < limit, text: used < limit ? `还可以繁衍 ${Math.max(0, limit - used)} 次` : `繁衍次数已用完（${used}/${limit}）` },
     { ok: !short, text: short ? '资源不足' : '资源足够支付繁衍消耗' },
@@ -1619,7 +1657,7 @@ function npcHelp() {
     ['召回', '取消驻城，该城不再享受这名人才的加成，位置变为未派遣。'],
     ['赎回', '人才在非己方城池时出现。可选副城、钱、粮、兵或附庸，对方同意后位置变为未派遣。'],
     ['放弃', '放回卡池，本局还可以再被抽到。'],
-    ['繁衍', '按钮始终可以点。能否繁衍在弹窗里逐条列出：对局中、已结婚、已成年、派在自己的主城、不是同性、没有进行中的繁衍、次数未用完、资源足够。男女人才都可以，只要和对方性别不同。条件不足时不能确认。'],
+    ['繁衍', '按钮始终可以点。能否繁衍在弹窗里逐条列出：对局中、已结婚、已成年、派在自己的主城、与当前主公性别不同、没有进行中的繁衍、次数未用完、资源足够。联姻后改看联姻对象。男女人才都可以。条件不足时不能确认。'],
     ['馈赠', '还没有结算规则。'],
   ];
   for (const [label, text] of lines) {
@@ -1649,7 +1687,8 @@ function interactPanel(entry) {
   const status = document.createElement('p');
   status.className = 'npc-interact-status';
   const post = postOf(entry);
-  const opposite = !!(npcState.gender && entry.gender && npcState.gender !== entry.gender);
+  const breedGender = lordBreedGender();
+  const opposite = !!(breedGender && entry.gender && breedGender !== entry.gender);
   const atMain = post.tone === 'own' && post.isMain === true;
   const partnerSame = !!(entry.allianceGender && entry.gender && entry.allianceGender === entry.gender);
   const breedLimit = Math.max(0, Math.round(Number(npcState.breedLimit) || 0));
@@ -1664,7 +1703,7 @@ function interactPanel(entry) {
   else if (entry.alliance === 'linked' && breedUsed >= breedLimit) status.textContent = `联姻 ${entry.allianceWith}。繁衍次数已用完（${breedUsed}/${breedLimit}）`;
   else if (entry.alliance === 'linked') status.textContent = `联姻 ${entry.allianceWith}。还可以繁衍 ${breedLeft} 次`;
   else if (!atMain) status.textContent = '需要把这名人才派在自己的主城';
-  else if (!npcState.gender) status.textContent = '性别尚未分配';
+  else if (!breedGender) status.textContent = '主公还没有性别';
   else if (!opposite) status.textContent = '同性不可繁衍';
   else if (breedUsed >= breedLimit) status.textContent = `繁衍次数已用完（${breedUsed}/${breedLimit}）`;
   else if (entry.breedStart) status.textContent = '繁衍进行中';

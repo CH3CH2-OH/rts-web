@@ -182,15 +182,32 @@ function normalizeTraits(raw) {
   return { politics, commerce, military };
 }
 
-function assignPlayerTraits(uid) {
-  const profile = state.roundProfiles.get(uid);
-  const live = state.players.get(uid);
+function selectedLordOf(uid) {
+  const id = Number(uid);
+  const profile = state.roundProfiles.get(id);
+  const live = state.players.get(id);
   const room = currentRoom();
   const matchRoom = room && (room.origin === 'match' || room.origin === 'ranked');
   const lordId = Number(profile && profile.lordId)
     || Number(live && live.lordId)
-    || (matchRoom ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(uid) : 0));
-  const lord = typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
+    || (matchRoom ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(id) : 0));
+  return typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
+}
+
+function binaryGender(raw) {
+  const text = String(raw || '');
+  if (text.includes('女') || text === 'female') return 'female';
+  if (text.includes('男') || text === 'male') return 'male';
+  return '';
+}
+
+function lordBreedGender(uid) {
+  const lord = selectedLordOf(uid);
+  return binaryGender(lord && lord.gender);
+}
+
+function assignPlayerTraits(uid) {
+  const lord = selectedLordOf(uid);
   const traits = (lord && api.normalizeTraits(lord)) || {
     politics: rollTraitValue(),
     commerce: rollTraitValue(),
@@ -509,10 +526,7 @@ function kinshipSideStats(side) {
 
 function kinshipSideGender(side) {
   if (!side) return '';
-  if (side.kind === 'player') {
-    const gender = state.playerGender.get(Number(side.uid));
-    return gender === 'male' || gender === 'female' ? gender : '';
-  }
+  if (side.kind === 'player') return lordBreedGender(side.uid);
   const owner = familyOwnerOf(side.id);
   const card = owner ? familyCardOf(owner, side.id) : null;
   return card && (card.gender === 'male' || card.gender === 'female') ? card.gender : '';
@@ -717,8 +731,15 @@ function giveOffspring(uid, child) {
   state.offspring.set(Number(uid), kids);
 }
 
+function breedGenderToast(uid, card) {
+  const mine = lordBreedGender(uid);
+  if (mine !== 'male' && mine !== 'female') return '主公还没有性别';
+  if (!canBreedWith(uid, card)) return '同性不能繁衍';
+  return '';
+}
+
 function canBreedWith(uid, card) {
-  const mine = state.playerGender.get(Number(uid));
+  const mine = lordBreedGender(uid);
   if (mine !== 'male' && mine !== 'female') return false;
   if (!card || (card.gender !== 'male' && card.gender !== 'female')) return false;
   if (card.phase === 'growing' || card.phase === 'pending') return false;
@@ -1853,8 +1874,15 @@ function onNpcBreed(p, msg) {
       }
       if (allianceOther) {
         const otherGender = kinshipSideGender(allianceOther);
-        if (!otherGender || otherGender === card.gender) return send(p.ws, { t: 'toast', text: '同性不能繁衍' });
-      } else if (!canBreedWith(p.uid, card)) return send(p.ws, { t: 'toast', text: '同性不能繁衍' });
+        if (!otherGender) {
+          const missing = allianceOther.kind === 'player' ? '联姻对象的主公还没有性别' : '联姻对象没有性别';
+          return send(p.ws, { t: 'toast', text: missing });
+        }
+        if (otherGender === card.gender) return send(p.ws, { t: 'toast', text: '同性不能繁衍' });
+      } else {
+        const blocked = breedGenderToast(p.uid, card);
+        if (blocked) return send(p.ws, { t: 'toast', text: blocked });
+      }
       const breed = { ...breedBag(p.uid) };
       if (breed[id]) return send(p.ws, { t: 'toast', text: '繁衍还在进行' });
       if (breedCountOf(p.uid, id) >= npcBreedLimitOf()) {
@@ -1994,7 +2022,8 @@ function onNpcCaptiveBreed(p, msg) {
       if (!postedAtOwnMainCity(p.uid, id)) {
         return send(p.ws, { t: 'toast', text: '需要把这名俘虏派在自己的主城' });
       }
-      if (!canBreedWith(p.uid, found.card)) return send(p.ws, { t: 'toast', text: '同性不能繁衍' });
+      const captiveBlocked = breedGenderToast(p.uid, found.card);
+      if (captiveBlocked) return send(p.ws, { t: 'toast', text: captiveBlocked });
       const breed = { ...breedBag(p.uid) };
       if (breed[id]) return send(p.ws, { t: 'toast', text: '繁衍还在进行' });
       if (breedCountOf(p.uid, id) >= npcBreedLimitOf()) {

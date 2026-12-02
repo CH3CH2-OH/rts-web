@@ -246,7 +246,9 @@ function roomCityKey(cityId) {
 function blankRuntime() {
   return {
     recruitUntil: 0,
+    recruitCovered: [],
     buildUntil: 0,
+    buildCovered: [],
     marchUntil: 0,
     bridgeCityId: '',
     bridgeUntil: 0,
@@ -305,6 +307,16 @@ function withCabinet(uid) {
 
 function coveredBy(casterUid, targetUid) {
   return withCabinet(casterUid).includes(Number(targetUid));
+}
+
+/** 这一轮技能的受益人在释放时定下来。之后才从附庸补进内阁的，不吃这一轮。 */
+function castAudience(uid) {
+  return withCabinet(uid).map((id) => Number(id));
+}
+
+function audienceCovers(audience, casterUid, targetUid) {
+  if (Array.isArray(audience) && audience.length) return audience.map(Number).includes(Number(targetUid));
+  return coveredBy(casterUid, targetUid);
 }
 
 function sameFaction(left, right) {
@@ -482,8 +494,11 @@ function visibleAmbushRows(viewerUid) {
   const list = [];
   const seen = new Set();
   for (const ownerUid of ambushOwnerUids()) {
-    if (!cabinetCircle(ownerUid).includes(viewer)) continue;
     for (const row of ambushRows(ownerUid)) {
+      const viewers = Array.isArray(row.viewers) && row.viewers.length
+        ? row.viewers.map(Number)
+        : cabinetCircle(ownerUid);
+      if (!viewers.includes(viewer)) continue;
       const key = `${row.x},${row.y}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -705,6 +720,33 @@ function applySimple(p, skill) {
   return { ok: true, text: `已使用「${skill.name}」：${parts.join('，')}` };
 }
 
+/** 技能效果落到领主和内阁时，受益的人各收一条提示和一条通知。施放者已有技能回执提示，这里只补通知。 */
+function noteSharedSkill(caster, uids, skillName, benefit, kind) {
+  const circle = [];
+  const seen = new Set();
+  for (const uid of uids) {
+    const id = Number(uid);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    circle.push(id);
+  }
+  const others = circle.filter((uid) => uid !== Number(caster.uid));
+  if (!others.length) return;
+  const noticeKind = kind === 'battle' ? 'attack' : 'transport';
+  const category = kind === 'battle' ? 'battle' : 'resource';
+  const tell = (uid, toast) => {
+    const player = state.players.get(uid) || state.players.get(Number(uid));
+    if (!player || !player.ws) return;
+    const text = Number(uid) === Number(caster.uid)
+      ? `你使用了「${skillName}」：${benefit}`
+      : `${caster.name} 使用了「${skillName}」：${benefit}`;
+    if (toast) send(player.ws, { t: 'toast', tone: 'good', category, text });
+    send(player.ws, { t: 'player-notice', kind: noticeKind, at: Date.now(), text });
+  };
+  tell(caster.uid, false);
+  for (const uid of others) tell(uid, true);
+}
+
 function noteLordSkillHit(fromUid, toUid, casterText, targetText) {
   if (!toUid || Number(fromUid) === Number(toUid)) return;
   const tell = (uid, text) => {
@@ -907,11 +949,65 @@ function castGift(p, skill, msg) {
   return { ok: true, text: `已使用「${skill.name}」：把 ${amount} 钱投资给 ${target.name}` };
 }
 
+function pushRecruitBoost(casterUid) {
+  if (typeof api.sendTo !== 'function') return;
+  const targets = [];
+  for (const uid of castAudience(casterUid).filter((id) => audienceCovers(runtimeOf(casterUid).recruitCovered, casterUid, id))) {
+    if (typeof api.noteDirtyShell === 'function') api.noteDirtyShell(uid);
+    const player = state.players.get(uid) || state.players.get(Number(uid));
+    if (!player || !player.ws) continue;
+    const until = lordRecruitBoostUntil(uid);
+    targets.push({ player, until });
+  }
+  for (const row of targets) {
+    api.sendTo([row.player], {
+      t: 'recruit-boost',
+      until: row.until,
+      percent: row.until > Date.now() ? 20 : 0,
+    });
+  }
+  if (typeof api.queueResourceFlush === 'function') api.queueResourceFlush();
+}
+
+function pushBuildBoost(casterUid) {
+  if (typeof api.sendTo !== 'function') return;
+  const until = Number(runtimeOf(casterUid).buildUntil) || 0;
+  const targets = [];
+  for (const uid of castAudience(casterUid).filter((id) => audienceCovers(runtimeOf(casterUid).buildCovered, casterUid, id))) {
+    const player = state.players.get(uid) || state.players.get(Number(uid));
+    if (player && player.ws) targets.push(player);
+  }
+  if (targets.length) api.sendTo(targets, { t: 'build-boost', until });
+}
+
 function castTimed(p, skill, field, ms, text) {
   const pack = runtimeOf(p.uid);
   pack[field] = Date.now() + ms;
   armTimedBuff(ms);
   restampMarches();
+  if (field === 'marchUntil') {
+    const publish = () => {
+      if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+    };
+    publish();
+    later(ms, publish);
+  }
+  if (field === 'recruitUntil') {
+    pack.recruitCovered = castAudience(p.uid);
+    noteSharedSkill(p, pack.recruitCovered, skill.name, '60 秒内你和内阁的招兵速度提高 20%', 'resource');
+    if (typeof api.restampRecruitJobs === 'function') api.restampRecruitJobs();
+    pushRecruitBoost(p.uid);
+    const casterUid = p.uid;
+    later(ms, () => {
+      if (typeof api.restampRecruitJobs === 'function') api.restampRecruitJobs();
+      pushRecruitBoost(casterUid);
+    });
+  }
+  if (field === 'buildUntil') {
+    pack.buildCovered = castAudience(p.uid);
+    pushBuildBoost(p.uid);
+    noteSharedSkill(p, pack.buildCovered, skill.name, '60 秒内你和内阁的建造速度提高 20%', 'resource');
+  }
   return { ok: true, text };
 }
 
@@ -931,9 +1027,12 @@ function castWallRepair(p, skill) {
 }
 
 function castDecoys(p, skill) {
-  const pack = runtimeOf(p.uid);
-  pack.decoys += 10;
-  return { ok: true, text: `已使用「${skill.name}」：主城获得 10 个疑兵，出征时随军，接战后消失` };
+  if (!mainCityId(p.uid)) return { ok: false, text: '还没有主城，技能无法结算' };
+  if (mainCityUnderAttack(p.uid)) return { ok: false, text: '主城正在交战，不能生成疑军' };
+  const march = ensureHomeDecoyArmy(p.uid, 10);
+  if (!march) return { ok: false, text: '主城没有核心点，不能生成疑军' };
+  const next = Math.max(0, Math.round(Number(march.decoyTroops) || Number(march.troops) || 0));
+  return { ok: true, text: `已使用「${skill.name}」：主城部队「${march.name}」+10，现有 ${next} 个疑兵。疑兵可以累积，不并入守军，不耗粮，接战后消失` };
 }
 
 function castHide(p, skill, msg) {
@@ -942,7 +1041,9 @@ function castHide(p, skill, msg) {
   if (!march || Number(march.uid) !== Number(p.uid)) return { ok: false, text: '请选择自己的一支军队' };
   if (march.status === 'fighting') return { ok: false, text: '交战中的军队不能隐身' };
   march.hidden = true;
+  march.hiddenViewers = castAudience(p.uid);
   if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  noteSharedSkill(p, march.hiddenViewers, skill.name, '这支军队只对你和内阁可见，接战后显形', 'battle');
   return { ok: true, text: `已使用「${skill.name}」：这支军队只对你和内阁可见，接战后显形` };
 }
 
@@ -978,7 +1079,9 @@ function castBridge(p, skill, msg) {
       );
     }
   }
-  return { ok: true, text: `已使用「${skill.name}」：60 秒内非本势力军队在「${city ? city.name : '这座城'}」领地无法移动` };
+  const bridgeText = `60 秒内非本势力军队在「${city ? city.name : '这座城'}」领地无法移动`;
+  noteSharedSkill(p, cabinetCircle(p.uid), skill.name, bridgeText, 'battle');
+  return { ok: true, text: `已使用「${skill.name}」：${bridgeText}` };
 }
 
 function castReform(p, skill) {
@@ -1003,8 +1106,9 @@ function castAmbush(p, skill, msg) {
   const mainId = mainCityId(p.uid);
   if (!mainId) return { ok: false, text: '还没有主城，技能无法结算' };
   if (!payStock(mainId, 'troops', 2)) return { ok: false, text: '主城兵不够，不能使用「愿者上钩」' };
-  runtimeOf(p.uid).ambushes.push({ x, y, uid: p.uid });
+  runtimeOf(p.uid).ambushes.push({ x, y, uid: p.uid, viewers: castAudience(p.uid) });
   pushLordAmbushes(p.uid);
+  noteSharedSkill(p, cabinetCircle(p.uid), skill.name, `在 (${x}, ${y}) 设下伏兵，你和内阁都能看到`, 'battle');
   return { ok: true, text: `已使用「${skill.name}」：在 (${x}, ${y}) 设下伏兵` };
 }
 
@@ -1041,6 +1145,7 @@ function castFlood(p, skill) {
       `${p.name} 的「${skill.name}」命中了你，军队损失 ${count} 兵`,
     );
   }
+  noteSharedSkill(p, cabinetCircle(p.uid), skill.name, `势力领土上的非本势力军队共损失 ${hit} 兵`, 'battle');
   return { ok: true, text: `已使用「${skill.name}」：势力领土上的非本势力军队共损失 ${hit} 兵` };
 }
 
@@ -1199,17 +1304,57 @@ function lordYieldScales(uid) {
 }
 
 function timedScale(uid, skill, field) {
+  const coveredField = field === 'recruitUntil' ? 'recruitCovered' : field === 'buildUntil' ? 'buildCovered' : '';
   for (const playerUid of state.roundPlayers) {
     if (!lordHasSkill(playerUid, skill)) continue;
-    if (!(runtimeOf(playerUid)[field] > Date.now())) continue;
-    if (coveredBy(playerUid, uid)) return 1 / 1.2;
+    const pack = runtimeOf(playerUid);
+    if (!(pack[field] > Date.now())) continue;
+    if (audienceCovers(coveredField ? pack[coveredField] : null, playerUid, uid)) return 1 / 1.2;
   }
   return 1;
 }
 
+/** 府兵征募还在生效时，领主和内阁共用这段结束时刻。 */
+function lordRecruitBoostUntil(uid) {
+  const now = Date.now();
+  let until = 0;
+  for (const playerUid of state.roundPlayers) {
+    if (!lordHasSkill(playerUid, '府兵征募')) continue;
+    const end = Number(runtimeOf(playerUid).recruitUntil) || 0;
+    if (end <= now || !audienceCovers(runtimeOf(playerUid).recruitCovered, playerUid, uid)) continue;
+    if (end > until) until = end;
+  }
+  return until;
+}
+
+/** 巧匠营建还在生效时，覆盖到的主公和内阁成员共用这段结束时刻。 */
+function lordBuildBoostUntil(uid) {
+  const now = Date.now();
+  let until = 0;
+  for (const playerUid of state.roundPlayers) {
+    if (!lordHasSkill(playerUid, '巧匠营建')) continue;
+    const end = Number(runtimeOf(playerUid).buildUntil) || 0;
+    if (end <= now || !audienceCovers(runtimeOf(playerUid).buildCovered, playerUid, uid)) continue;
+    if (end > until) until = end;
+  }
+  return until;
+}
+
+/** 万里奔袭只把基础耗时缩成一半。作用期内再次释放只顺延结束时间，不会再乘一次。 */
+function lordMarchTimeScale(uid) {
+  if (!lordHasSkill(uid, '万里奔袭')) return 1;
+  if (!(Number(runtimeOf(uid).marchUntil) > Date.now())) return 1;
+  return 0.5;
+}
+
+function lordMarchBoostUntil(uid) {
+  if (!lordHasSkill(uid, '万里奔袭')) return 0;
+  const end = Number(runtimeOf(uid).marchUntil) || 0;
+  return end > Date.now() ? end : 0;
+}
+
 function lordMarchHopScale(uid, cell) {
-  let scale = 1;
-  if (lordHasSkill(uid, '万里奔袭') && runtimeOf(uid).marchUntil > Date.now()) scale *= 0.5;
+  let scale = lordMarchTimeScale(uid);
   if (!cell || typeof api.roomMap !== 'function' || typeof api.cityIndexAt !== 'function') return scale;
   const map = api.roomMap();
   if (!map) return scale;
@@ -1279,22 +1424,171 @@ function settleLordWallShield(cityId, kept, defenseStart, left) {
   api.writeCityDefense(cityId, kept ? kept.level : 0, wallLeft);
 }
 
-function attachLordDecoys(march) {
-  if (!march || march.decoyTroops) return;
-  const main = mainCityId(march.uid);
-  if (!main || String(march.originCityId || '') !== main) return;
-  const pack = runtimeOf(march.uid);
-  const count = Math.max(0, Math.round(Number(pack.decoys) || 0));
-  if (!count) return;
+function decoyArmyTitle(city) {
+  const text = String((city && city.name) || '主城').trim() || '主城';
+  const titled = text.endsWith('城') ? text : `${text}城`;
+  return `${titled}-疑军`;
+}
+
+function findHomeDecoyArmy(uid) {
+  const main = mainCityId(uid);
+  if (!main) return null;
+  for (const march of state.marches.values()) {
+    if (!march || march.decoyArmy !== true) continue;
+    if (Number(march.uid) !== Number(uid)) continue;
+    if (march.status !== 'garrison' || march.battleId) continue;
+    if (String(march.originCityId || '') !== String(main)) continue;
+    if (String(march.targetCityId || '') !== String(main)) continue;
+    return march;
+  }
+  return null;
+}
+
+function ensureHomeDecoyArmy(uid, add) {
+  const gain = Math.max(0, Math.round(Number(add) || 0));
+  const pack = runtimeOf(uid);
+  const pooled = Math.max(0, Math.round(Number(pack.decoys) || 0));
+  const totalAdd = gain + pooled;
+  const main = mainCityId(uid);
+  if (!main || mainCityUnderAttack(uid)) {
+    pack.decoys = 0;
+    return null;
+  }
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  const city = cityById(main);
+  const core = map && city && typeof api.cityCore === 'function' ? api.cityCore(map, city) : null;
+  if (!city || !core || !totalAdd) return findHomeDecoyArmy(uid);
   pack.decoys = 0;
+  let march = findHomeDecoyArmy(uid);
+  if (march) {
+    march.troops = Math.max(0, Math.round(Number(march.troops) || 0)) + totalAdd;
+    march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0)) + totalAdd;
+    march.decoyTroops = Math.max(0, Math.round(Number(march.decoyTroops) || 0)) + totalAdd;
+    march.name = decoyArmyTitle(city);
+    if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  } else {
+    const player = playerOf(uid) || {};
+    const now = Date.now();
+    const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
+    const cell = { x: core.x, y: core.y };
+    march = {
+      id,
+      uid: Number(uid),
+      playerId: player.id || '',
+      playerName: player.name || '',
+      color: player.color || '#3fe0c8',
+      role: 'move',
+      status: 'garrison',
+      decoyArmy: true,
+      name: decoyArmyTitle(city),
+      targetCityId: city.id,
+      targetCityName: city.name || '',
+      target: cell,
+      home: cell,
+      homeCityName: city.name || '',
+      originCityId: city.id,
+      from: cell,
+      path: [cell],
+      trail: [],
+      speedMs: 0,
+      stepMs: [],
+      startAt: now,
+      arriveAt: now,
+      travelMs: 0,
+      troops: totalAdd,
+      initialTroops: totalAdd,
+      decoyTroops: totalAdd,
+      battleId: '',
+    };
+    state.marches.set(id, march);
+    if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  }
+  if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  return march;
+}
+
+function lordDecoyCount(uid) {
+  const army = findHomeDecoyArmy(uid);
+  if (army) return Math.max(0, Math.round(Number(army.decoyTroops) || Number(army.troops) || 0));
+  return Math.max(0, Math.round(Number(runtimeOf(uid).decoys) || 0));
+}
+
+function mainCityUnderAttack(uid) {
+  const main = mainCityId(uid);
+  if (!main) return false;
+  for (const battle of state.battles ? state.battles.values() : []) {
+    if (!battle || String(battle.cityId) !== String(main)) continue;
+    if (battle.defender && Number(battle.defender.uid) === Number(uid)) return true;
+  }
+  return false;
+}
+
+function attachLordDecoys(march, include) {
+  if (!include || !march || march.decoyArmy === true || march.decoyTroops) return 0;
+  const main = mainCityId(march.uid);
+  if (!main || String(march.originCityId || '') !== String(main)) return 0;
+  const pack = runtimeOf(march.uid);
+  const army = findHomeDecoyArmy(march.uid);
+  let count = Math.max(0, Math.round(Number(pack.decoys) || 0));
+  pack.decoys = 0;
+  if (army && army.id !== march.id) {
+    const have = Math.max(0, Math.round(Number(army.troops) || 0));
+    const decoys = Math.min(have, Math.max(0, Math.round(Number(army.decoyTroops) || 0)));
+    count += decoys;
+    state.marches.delete(army.id);
+  }
+  if (!count) return 0;
   march.decoyTroops = count;
   march.troops = Math.max(0, Math.round(Number(march.troops) || 0)) + count;
   march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0)) + count;
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  return count;
+}
+
+function restoreLordDecoys(uid, count) {
+  const back = Math.max(0, Math.round(Number(count) || 0));
+  if (!back) return 0;
+  if (mainCityUnderAttack(uid)) return 0;
+  return ensureHomeDecoyArmy(uid, back) ? back : 0;
+}
+
+function discardMainCityDecoys(cityId) {
+  const ownerUid = state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId) || 0;
+  if (!ownerUid) return 0;
+  const main = mainCityId(ownerUid);
+  if (!main || String(main) !== String(cityId)) return 0;
+  let count = lordDecoyCount(ownerUid);
+  if (count) runtimeOf(ownerUid).decoys = 0;
+  let moved = false;
+  for (const march of state.marches.values()) {
+    if (!march || Number(march.uid) !== Number(ownerUid) || march.status !== 'garrison') continue;
+    if (String(march.targetCityId || '') !== String(cityId)) continue;
+    const have = Math.max(0, Math.round(Number(march.troops) || 0));
+    const decoy = Math.min(have, Math.max(0, Math.round(Number(march.decoyTroops) || 0)));
+    if (!decoy) continue;
+    count += decoy;
+    moved = true;
+    march.decoyTroops = 0;
+    march.troops = have - decoy;
+    march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0) - decoy);
+    if (march.troops < 1) state.marches.delete(march.id);
+  }
+  if (!count) return 0;
+  const player = playerOf(ownerUid);
+  if (player && player.ws) send(player.ws, { t: 'toast', text: `主城遭到攻打，${count} 个疑兵消失，不参与交战` });
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  if (moved && typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  return count;
 }
 
 function lordMarchVisible(march, viewerUid) {
   if (!march || march.hidden !== true) return true;
   if (viewerUid === null || viewerUid === undefined) return false;
+  if (Array.isArray(march.hiddenViewers) && march.hiddenViewers.length) {
+    return march.hiddenViewers.map(Number).includes(Number(viewerUid));
+  }
   return coveredBy(march.uid, viewerUid);
 }
 
@@ -1393,7 +1687,7 @@ function lordSkillStatus(uid, name) {
   const parts = [];
   if (name === '变法' && pack.reform === 'food') parts.push('当前：钱 -20%，粮 +30%');
   if (name === '变法' && pack.reform === 'money') parts.push('当前：粮 -20%，钱 +30%');
-  if (name === '疑兵慑敌' && pack.decoys > 0) parts.push(`疑兵 ${pack.decoys}`);
+  if (name === '疑兵慑敌' && lordDecoyCount(uid) > 0) parts.push(`疑兵 ${lordDecoyCount(uid)}`);
   if (name === '愿者上钩' && pack.ambushes.length) parts.push(`伏兵 ${pack.ambushes.length} 处`);
   if (name === '火牛破敌' && pack.fireOx) parts.push('下一次火攻触发火牛');
   if (name === '火烧赤壁' && pack.fireWall) parts.push('下一次火攻触发赤壁');
@@ -1457,10 +1751,13 @@ Object.assign(api, {
   lordRecruitTimeScale(uid) {
     return timedScale(uid, '府兵征募', 'recruitUntil');
   },
+  lordRecruitBoostUntil,
   lordBuildTimeScale(uid) {
     return timedScale(uid, '巧匠营建', 'buildUntil');
   },
+  lordBuildBoostUntil,
   lordMarchHopScale,
+  lordMarchBoostUntil,
   lordRaidHonorCost(uid) {
     const base = api.raidHonorCost();
     return lordHasSkill(uid, '纵兵劫掠') ? Math.max(0, base - 1) : base;
@@ -1476,6 +1773,9 @@ Object.assign(api, {
   lordWallShield,
   settleLordWallShield,
   attachLordDecoys,
+  lordDecoyCount,
+  restoreLordDecoys,
+  discardMainCityDecoys,
   lordMarchVisible,
   applyLordAmbushes,
   triggerCityAttackAmbush,

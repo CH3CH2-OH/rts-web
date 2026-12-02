@@ -10,7 +10,7 @@ import { avatarElement } from './avatar.js';
 import { collectMobilizeSources, openConscriptClaim, refreshAttackRoleTabs, showNotice } from './march.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
-import { marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster, territoryOutline, vassalCosts, getGameMap, tileCodeAt, tileIndexOfCode } from './state.js';
+import { marchView, me, myCities, myDecoys, myPremium, myResources, refs, relations, roundClock, roundRoster, territoryOutline, vassalCosts, getGameMap, tileCodeAt, tileIndexOfCode } from './state.js';
 import { invalidateStaticMap, setGiftCityFlash } from './view.js';
 
 let mask = null;
@@ -2246,11 +2246,12 @@ function renderMobilizeSources() {
     amount.type = 'number';
     amount.className = 'ap-source-amount';
     const maxSend = src.troops - 1;
-    const canSend = maxSend >= 1;
-    amount.min = '1';
-    amount.max = String(Math.max(1, maxSend));
+    const decoyHome = src.isMain === true && myDecoys.count > 0;
+    const canSend = maxSend >= 1 || decoyHome;
+    amount.min = decoyHome ? '0' : '1';
+    amount.max = String(Math.max(decoyHome ? 0 : 1, maxSend));
     amount.step = '1';
-    amount.value = canSend ? String(maxSend) : '';
+    amount.value = maxSend >= 1 ? String(maxSend) : '0';
     amount.disabled = !canSend;
     checkbox.checked = canSend;
     checkbox.disabled = !canSend;
@@ -2259,13 +2260,30 @@ function renderMobilizeSources() {
 
     const meta = document.createElement('span');
     meta.className = 'ap-source-meta';
-    meta.textContent = canSend
+    meta.textContent = maxSend >= 1
       ? `可出 1–${maxSend} · 城内 ${src.troops} · ${src.steps} 格${src.ms ? ` ≈ ${src.ms} 毫秒` : ''}`
-      : `城内 ${src.troops}，须留下至少 1 兵，不能出兵`;
+      : (decoyHome
+        ? `城内 ${src.troops}，须留下至少 1 兵。可以只带疑兵 ${myDecoys.count}`
+        : `城内 ${src.troops}，须留下至少 1 兵，不能出兵`);
 
+    let decoy = null;
     row.append(line, meta);
+    if (decoyHome) {
+      const decoyLabel = document.createElement('label');
+      decoyLabel.className = 'ap-decoy-toggle';
+      decoy = document.createElement('input');
+      decoy.type = 'checkbox';
+      decoy.className = 'ap-decoy-check';
+      const decoyText = document.createElement('span');
+      decoyText.textContent = `一并加入疑兵 ${myDecoys.count}`;
+      decoyLabel.append(decoy, decoyText);
+      decoyLabel.addEventListener('click', (event) => event.stopPropagation());
+      decoy.addEventListener('change', updateMobilizeTotal);
+      row.classList.add('has-decoy');
+      row.append(decoyLabel);
+    }
     refs.moSources.append(row);
-    mobilizeRows.push({ src, checkbox, input: amount, row });
+    mobilizeRows.push({ src, checkbox, input: amount, decoy, row });
 
     checkbox.addEventListener('change', () => {
       amount.disabled = !checkbox.checked;
@@ -2318,14 +2336,20 @@ function submitMobilize() {
   for (const row of checkedRows) {
     const value = Math.round(numberOrZero(row.input.value));
     const stock = row.src.troops;
+    const withDecoys = !!(row.decoy && row.decoy.checked);
+    if (withDecoys && value === 0) {
+      chosen.push({ type: 'city', cityId: row.src.cityId, troops: 0, decoys: true });
+      total += myDecoys.count;
+      continue;
+    }
     if (!Number.isFinite(value) || value <= 0 || value >= stock) {
       setMobilizeError(`「${row.src.name}」出兵数量须大于 0 且小于该城兵力 ${stock}。`);
       row.input.focus();
       row.input.select();
       return false;
     }
-    chosen.push({ type: 'city', cityId: row.src.cityId, troops: value });
-    total += value;
+    chosen.push({ type: 'city', cityId: row.src.cityId, troops: value, decoys: withDecoys });
+    total += value + (withDecoys ? myDecoys.count : 0);
   }
   setMobilizeError('');
   mobilizeBusy = true;

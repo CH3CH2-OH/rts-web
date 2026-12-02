@@ -23,6 +23,7 @@ import {
   syncMarchClock,
   resetMarchClock,
   myResources,
+  myDecoys,
   refs,
   relations,
   reinforcePick,
@@ -703,10 +704,26 @@ function setConscriptReserve(cities) {
   notifyTroopTone();
 }
 
-/**
- * 本次出兵可选的来源：自己的城池（带可用兵力、行军格数），
- * 攻打核心时再加上自己的野外驻军。攻打要接壤；行军驻扎不要求接壤。
- */
+function ownsDecoySkill() {
+  const row = (roundRoster.players || []).find((item) => item && item.id === me.id);
+  const skills = row && row.lord && Array.isArray(row.lord.skills) ? row.lord.skills : [];
+  return skills.some((skill) => skill && skill.name === '疑兵慑敌');
+}
+
+function parkedDecoyArmy(march, cell) {
+  if (!march || march.status !== 'garrison') return false;
+  const decoy = march.decoyArmy === true || /-疑军$/.test(String(march.name || ''));
+  if (!decoy) return false;
+  return !cell || isCityCoreCellClient(cell);
+}
+
+function cityDecoyFields(origin) {
+  const showDecoy = origin.isMain === true && ownsDecoySkill();
+  return {
+    showDecoy,
+    decoyPool: showDecoy ? Math.max(0, Math.round(Number(myDecoys.count) || 0)) : 0,
+  };
+}
 function collectMarchSources(map, city, hit, marching) {
   const list = [];
   if (!map) return list;
@@ -717,9 +734,11 @@ function collectMarchSources(map, city, hit, marching) {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const stock = cityTroopsOf(origin);
-    if (stock <= 0) continue;
+    const decoyHome = origin.isMain === true && myDecoys.count > 0;
+    if (stock <= 0 && !decoyHome) continue;
     const reserved = conscriptReservedOf(origin.id);
     const troops = Math.max(0, stock - reserved);
+    if (troops <= 0 && !decoyHome) continue;
     if (occupied.has(String(origin.id))) continue;
     if (!marching && !factionTouches) continue;
     const core = cityCoreOf(origin);
@@ -734,6 +753,7 @@ function collectMarchSources(map, city, hit, marching) {
       troopKind: '守军',
       conscripting: reserved > 0 && troops <= 0,
       isMain: origin.isMain === true,
+      ...cityDecoyFields(origin),
       troops,
       reserved,
       steps: plan.steps,
@@ -746,18 +766,22 @@ function collectMarchSources(map, city, hit, marching) {
       const cell = march.target || march.from;
       if (!cell) continue;
       const onCore = isCityCoreCellClient(cell);
+      const decoyArmy = march.decoyArmy === true;
+      if (parkedDecoyArmy(march, cell)) continue;
       const troops = Math.max(0, Math.floor(numberOrZero(march.troops)));
       if (troops <= 0) continue;
       const homeCity = cityAtCell(map, (march.home || cell).x, (march.home || cell).y);
-      const plan = onCore ? { steps: 0, ms: 0 } : mapRoutePlan(map, cell, hit);
-      if (!onCore && (!plan || plan.steps < 1)) continue;
+      const plan = onCore && !decoyArmy ? { steps: 0, ms: 0 } : mapRoutePlan(map, cell, hit);
+      if ((!onCore || decoyArmy) && (!plan || plan.steps < 1)) continue;
       const home = cityAtCell(map, cell.x, cell.y);
       list.push({
         type: 'garrison',
         marchId: march.id,
         name: namedArmyTitle(march, home && home.name),
         stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, home && home.name),
-        troopKind: '驻军',
+        troopKind: decoyArmy ? '疑军' : '驻军',
+        decoyArmy,
+        decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
         conscripting: !!(march && march.conscripting),
         troops,
         steps: plan.steps,
@@ -778,9 +802,11 @@ function collectOwnedMarchSources() {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const stock = cityTroopsOf(origin);
-    if (stock <= 0) continue;
+    const decoyHome = origin.isMain === true && myDecoys.count > 0;
+    if (stock <= 0 && !decoyHome) continue;
     const reserved = conscriptReservedOf(origin.id);
     const troops = Math.max(0, stock - reserved);
+    if (troops <= 0 && !decoyHome) continue;
     list.push({
       type: 'city',
       cityId: origin.id,
@@ -789,6 +815,7 @@ function collectOwnedMarchSources() {
       troopKind: '守军',
       conscripting: reserved > 0 && troops <= 0,
       isMain: origin.isMain === true,
+      ...cityDecoyFields(origin),
       troops,
       reserved,
       steps: 0,
@@ -800,6 +827,7 @@ function collectOwnedMarchSources() {
     if (!march || march.isOwn !== true || march.status !== 'garrison') continue;
     const cell = march.target || march.from;
     if (!cell) continue;
+    if (parkedDecoyArmy(march, cell)) continue;
     const troops = Math.max(0, Math.floor(numberOrZero(march.troops)));
     if (troops <= 0) continue;
     const home = cityAtCell(map, cell.x, cell.y);
@@ -809,7 +837,9 @@ function collectOwnedMarchSources() {
       marchId: march.id,
       name: namedArmyTitle(march, home && home.name),
       stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, home && home.name),
-      troopKind: '驻军',
+      troopKind: march.decoyArmy === true ? '疑军' : '驻军',
+      decoyArmy: march.decoyArmy === true,
+      decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
       troops,
       steps: 0,
@@ -845,6 +875,7 @@ function collectOwnedMarchSources() {
       name: namedArmyTitle(march, homeName),
       stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, homeName),
       troopKind: '驻军',
+      decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
       troops,
       steps: 0,
@@ -872,7 +903,8 @@ export function collectMobilizeSources(city) {
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
     const troops = cityTroopsOf(origin);
-    if (troops <= 0) continue;
+    const decoyHome = origin.isMain === true && myDecoys.count > 0;
+    if (troops <= 0 && !decoyHome) continue;
     if (occupied.has(String(origin.id))) continue;
     const from = cityCoreOf(origin);
     if (!from) continue;
@@ -883,6 +915,7 @@ export function collectMobilizeSources(city) {
       cityId: origin.id,
       name: origin.name || '城池',
       isMain: origin.isMain === true,
+      ...cityDecoyFields(origin),
       troops,
       steps: plan.steps,
       ms: plan.ms,
@@ -2053,24 +2086,49 @@ function paintAttackConfirmButton(btn, enabled, countdown, labelOverride) {
   btn.textContent = countdown > 0 && label === '出征' ? `出征 ${countdown}s` : label;
 }
 
+function garrisonSendsWhole(src) {
+  return !!(src && src.type === 'garrison' && src.decoyArmy !== true);
+}
+
 function chosenAttackSources() {
   const chosen = [];
   let total = 0;
   for (const row of attackPanelState.rows) {
     if (!sourceCanSend(row.src)) continue;
-    if (row.src.type === 'garrison') {
+    if (garrisonSendsWhole(row.src)) {
       if (!row.checkbox.checked) continue;
       chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: row.src.troops });
       total += row.src.troops;
       continue;
     }
     const value = Math.round(numberOrZero(row.input.value));
-    if (!Number.isFinite(value) || value < 1) continue;
-    if (value > row.src.troops) {
-      return { error: `「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`, row };
+    if (row.src.type === 'garrison') {
+      if (!Number.isFinite(value) || value < 1) continue;
+      if (value > row.src.troops) {
+        return { error: `「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`, row };
+      }
+      chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: value });
+      total += value;
+      continue;
     }
-    chosen.push({ type: 'city', cityId: row.src.cityId, troops: value });
-    total += value;
+    const cap = Math.max(0, Math.round(Number(row.src.decoyPool) || 0));
+    const decoyCount = row.decoyInput && row.src.showDecoy
+      ? Math.round(numberOrZero(row.decoyInput.value))
+      : 0;
+    if (row.src.showDecoy && (!Number.isFinite(decoyCount) || decoyCount < 0 || decoyCount > cap)) {
+      return { error: `疑军只有 ${cap}，派出数量需在 0 到 ${cap} 之间。`, row };
+    }
+    if ((!Number.isFinite(value) || value < 1) && decoyCount < 1) continue;
+    if (!Number.isFinite(value) || value < 0 || value > row.src.troops) {
+      return { error: `「${row.src.name}」出兵数量需在 0 到 ${row.src.troops} 之间。`, row };
+    }
+    chosen.push({
+      type: 'city',
+      cityId: row.src.cityId,
+      troops: Math.max(0, value),
+      decoyCount: Math.max(0, decoyCount),
+    });
+    total += Math.max(0, value) + Math.max(0, decoyCount);
   }
   return { chosen, total };
 }
@@ -2173,9 +2231,18 @@ function updateAttackConfirmButton() {
 function attackOwnSelectedTroops() {
   let selected = 0;
   for (const row of attackPanelState.rows) {
-    if (!row.checkbox.checked || !sourceCanSend(row.src)) continue;
-    if (row.src.type === 'garrison') selected += row.src.troops;
-    else selected += Math.max(0, Math.round(numberOrZero(row.input.value)));
+    if (!sourceCanSend(row.src)) continue;
+    if (garrisonSendsWhole(row.src)) {
+      if (row.checkbox.checked) selected += row.src.troops;
+      continue;
+    }
+    const value = Math.max(0, Math.round(numberOrZero(row.input.value)));
+    const cap = Math.max(0, Math.round(Number(row.src.decoyPool) || 0));
+    const decoyCount = row.decoyInput && row.src.showDecoy
+      ? Math.max(0, Math.min(cap, Math.round(numberOrZero(row.decoyInput.value))))
+      : 0;
+    if (value < 1 && decoyCount < 1) continue;
+    selected += value + decoyCount;
   }
   return selected;
 }
@@ -2269,8 +2336,15 @@ function sourceBlockReason(src) {
 
 function attackSourceDetail(src) {
   const troops = Math.max(0, Math.round(Number(src && src.troops) || 0));
+  const separate = !!(src && src.type === 'city' && src.showDecoy);
+  const marked = separate ? Number(src.decoyPool) || 0 : Number(src && src.decoyTroops) || 0;
+  const decoys = separate
+    ? Math.max(0, Math.round(marked))
+    : Math.max(0, Math.min(troops, Math.round(marked)));
   return {
     troops,
+    decoys,
+    decoysSeparate: separate,
     route: routeDayParts(src),
     extra: sourceBlockReason(src),
   };
@@ -2340,6 +2414,8 @@ function attackSourceCardKey(src, detail) {
     status.text,
     status.tone,
     detail.troops,
+    detail.decoys || 0,
+    detail.decoysSeparate ? 'sep' : '',
     route,
     detail.route && detail.route.tone || '',
     src && src.stationName || '—',
@@ -2392,21 +2468,109 @@ function sourceReturning(src) {
   return !!(march && march.status === 'returning');
 }
 
-/** 行军中、返程中、征调中仍用正常颜色。其余不能出征的来源继续置灰。 */
+/** 交战中、行军中、驰援中、守城中仍用正常颜色。返程中、征调中同样不置灰。其余不能出征的来源继续置灰。 */
 function sourceKeepsColor(src) {
   const text = attackSourceStatus(src).text;
-  return text === '行军中' || text === '返程中' || text === '征调中';
+  return text === '交战中' || text === '行军中' || text === '驰援中' || text === '守城中' || text === '返程中' || text === '征调中';
 }
 
-/** 返程中、征调中不能勾选出征。宗主征召时，征调中的部队仍要能勾选后点就绪。 */
+/** 返程中、守城中、征调中不能勾选出征。守城结束且城池未被攻破后，状态不再是守城中，勾选框会重新出现。宗主征召时，征调中的部队仍要能勾选后点就绪。 */
 function sourceHidesCheck(src) {
   if (sourceReturning(src) || conscriptLocked(src)) return true;
-  return attackSourceStatus(src).text === '征调中' && !attackPanelState.conscriptClaim;
+  const text = attackSourceStatus(src).text;
+  if (text === '守城中') return true;
+  return text === '征调中' && !attackPanelState.conscriptClaim;
+}
+
+function decoyHeldInCity(src) {
+  if (!src || src.type !== 'garrison' || src.decoyArmy !== true) return false;
+  const march = marchOfAttackSource(src);
+  if (march && march.status !== 'garrison') return false;
+  const cell = march ? (march.target || march.from) : null;
+  if (!cell) return true;
+  return isCityCoreCellClient(cell);
+}
+
+function fillTroopCount(num, troops, decoys, separate) {
+  const total = Math.max(0, Math.round(Number(troops) || 0));
+  const raw = Math.max(0, Math.round(Number(decoys) || 0));
+  const decoy = separate ? raw : Math.min(total, raw);
+  const real = separate ? total : total - decoy;
+  num.classList.remove('is-ready', 'is-spent');
+  if (decoy <= 0) {
+    num.textContent = `${total}兵`;
+    return;
+  }
+  num.replaceChildren();
+  num.append(document.createTextNode(`${real}兵`));
+  const mark = document.createElement('span');
+  mark.className = 'ap-decoy-num';
+  mark.textContent = `疑军${decoy}`;
+  num.append(mark);
+}
+
+function syncSourceOperate(operate, src) {
+  const text = attackSourceStatus(src).text;
+  const city = !!(src && src.type === 'city');
+  const heldDecoy = decoyHeldInCity(src);
+  const locked = city || heldDecoy || conscriptLocked(src) || text === '征调中' || text === '守城中';
+  const returning = sourceReturning(src);
+  operate.disabled = locked || returning;
+  operate.title = city
+    ? '城池守军不能操作'
+    : heldDecoy
+      ? '城内疑军和守军一样，用数量派出'
+      : returning
+      ? '返程中的部队不能操作'
+      : text === '守城中'
+        ? '守城中不能操作'
+        : (locked ? '征调期间不能操作这支部队' : '打开这支部队的驻军、变更目标和召回');
+}
+
+function sourceHasDecoys() {
+  return false;
 }
 
 function sourceCanSend(src) {
   if (sourceHidesCheck(src)) return false;
-  return !!src && src.troops >= 1 && src.blocked !== true;
+  if (!src || src.blocked === true) return false;
+  if (src.troops >= 1) return true;
+  return !!(src.showDecoy && src.decoyPool > 0);
+}
+
+function makeDecoyToggle(checked) {
+  const label = document.createElement('label');
+  label.className = 'ap-decoy-toggle';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'ap-decoy-check';
+  box.checked = checked === true;
+  const text = document.createElement('span');
+  text.textContent = `一并加入疑兵 ${myDecoys.count}`;
+  label.append(box, text);
+  label.addEventListener('click', (event) => event.stopPropagation());
+  return { label, box };
+}
+
+function syncDecoyToggle(entry, savedChecked) {
+  const show = sourceHasDecoys(entry.src);
+  entry.row.classList.toggle('has-decoy', show);
+  if (!show) {
+    if (entry.decoyLabel) entry.decoyLabel.remove();
+    entry.decoyLabel = null;
+    entry.decoy = null;
+    return;
+  }
+  if (!entry.decoy) {
+    const made = makeDecoyToggle(savedChecked === true);
+    entry.decoy = made.box;
+    entry.decoyLabel = made.label;
+    entry.row.append(made.label);
+    made.box.addEventListener('change', () => updateAttackPanelTotal());
+  } else {
+    const text = entry.decoyLabel && entry.decoyLabel.querySelector('span');
+    if (text) text.textContent = `一并加入疑兵 ${myDecoys.count}`;
+  }
 }
 
 /** 打开面板时为 0；刷新时保留玩家敲的数字，并夹在 0 和可用兵力之间。 */
@@ -2432,7 +2596,8 @@ function paintAttackSourceText(row, src) {
   }
   let rebuilt = false;
   if (stock) {
-    if (sourceReturning(src) || attackSourceStatus(src).text === '征调中' || conscriptLocked(src)) stock.dataset.mode = '';
+    const statusText = attackSourceStatus(src).text;
+    if (src.type === 'city' || sourceReturning(src) || statusText === '征调中' || statusText === '守城中' || conscriptLocked(src)) stock.dataset.mode = '';
     if (stock.dataset.mode === 'ops') paintAttackSourceOps(stock, src);
     else rebuilt = paintAttackSourceCards(stock, src, detail);
   }
@@ -2474,11 +2639,13 @@ function paintAttackSourceCards(stock, src, detail) {
   const stationNum = sourceStatNumber(stock, '驻地');
   if (statusNum && troopsNum && routeNum && stationNum && stock.querySelector(':scope > .ap-source-op')) {
     paintStatNumber(statusNum, status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent');
-    paintStatNumber(troopsNum, `${detail.troops}兵`, '');
+    fillTroopCount(troopsNum, detail.troops, detail.decoys, detail.decoysSeparate);
     paintStatNumber(routeNum, routeText, routeClass);
     const stationChanged = paintStatNumber(stationNum, src.stationName || '—', '');
     if (route && Number.isFinite(route.ms)) routeNum.dataset.routeMs = String(Math.round(route.ms));
     else delete routeNum.dataset.routeMs;
+    const operate = stock.querySelector(':scope > .ap-source-op');
+    if (operate) syncSourceOperate(operate, src);
     stock.dataset.card = key;
     return stationChanged;
   }
@@ -2488,12 +2655,7 @@ function paintAttackSourceCards(stock, src, detail) {
   operate.type = 'button';
   operate.className = 'ap-source-op';
   operate.textContent = '操作';
-  const locked = conscriptLocked(src) || attackSourceStatus(src).text === '征调中';
-  const returning = sourceReturning(src);
-  operate.disabled = locked || returning;
-  operate.title = returning
-    ? '返程中的部队不能操作'
-    : (locked ? '征调期间不能操作这支部队' : '打开这支部队的驻军、变更目标和召回');
+  syncSourceOperate(operate, src);
   operate.addEventListener('click', (event) => {
     event.stopPropagation();
     event.preventDefault();
@@ -2508,6 +2670,8 @@ function paintAttackSourceCards(stock, src, detail) {
     sourceStatCard('驻地', src.stationName || '—'),
     operate,
   );
+  const countNum = sourceStatNumber(stock, '数量');
+  if (countNum) fillTroopCount(countNum, detail.troops, detail.decoys, detail.decoysSeparate);
   return true;
 }
 
@@ -2565,7 +2729,7 @@ function syncAttackSourceAmount(entry) {
   const canSend = sourceCanSend(entry.src);
   const locked = conscriptLocked(entry.src);
   const hideCheck = sourceHidesCheck(entry.src);
-  const garrison = entry.src.type === 'garrison';
+  const garrison = garrisonSendsWhole(entry.src);
   if (entry.side) entry.side.classList.toggle('hidden', locked || (hideCheck && garrison));
   if (entry.stepper) entry.stepper.classList.toggle('hidden', locked || garrison);
   if (entry.checkbox) entry.checkbox.classList.toggle('hidden', hideCheck);
@@ -2578,8 +2742,16 @@ function syncAttackSourceAmount(entry) {
     return;
   }
   const value = canSend ? Math.max(0, Math.min(entry.src.troops, Math.round(numberOrZero(entry.input.value)))) : 0;
+  const cap = Math.max(0, Math.round(Number(entry.src.decoyPool) || 0));
+  let decoyValue = 0;
+  if (entry.decoyInput) {
+    decoyValue = canSend ? Math.max(0, Math.min(cap, Math.round(numberOrZero(entry.decoyInput.value)))) : 0;
+    entry.decoyInput.max = String(cap);
+    entry.decoyInput.value = String(decoyValue);
+    entry.decoyInput.disabled = !canSend || cap < 1;
+  }
   entry.input.value = String(value);
-  entry.checkbox.checked = canSend && value > 0;
+  entry.checkbox.checked = canSend && (value > 0 || decoyValue > 0);
   entry.input.disabled = !canSend;
   if (entry.minus) entry.minus.disabled = !canSend || value <= 0;
   if (entry.plus) entry.plus.disabled = !canSend || value >= entry.src.troops;
@@ -2595,7 +2767,7 @@ function bindAttackSourceInput(entry) {
     updateAttackPanelTotal();
   };
   checkbox.addEventListener('change', () => {
-    if (entry.src.type === 'garrison') {
+    if (garrisonSendsWhole(entry.src)) {
       if (!sourceCanSend(entry.src)) entry.checkbox.checked = false;
       updateAttackPanelTotal();
       return;
@@ -2611,10 +2783,26 @@ function bindAttackSourceInput(entry) {
   });
   if (minus) minus.addEventListener('click', () => step(-1));
   if (plus) plus.addEventListener('click', () => step(1));
-  input.addEventListener('input', () => {
-    syncAttackSourceAmount(entry);
-    updateAttackPanelTotal();
-  });
+  if (entry.input) {
+    entry.input.addEventListener('input', () => {
+      syncAttackSourceAmount(entry);
+      updateAttackPanelTotal();
+    });
+  }
+  if (entry.decoyInput) {
+    entry.decoyInput.addEventListener('input', () => {
+      syncAttackSourceAmount(entry);
+      updateAttackPanelTotal();
+    });
+    entry.decoyInput.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitAttackPanel();
+      }
+    });
+    entry.decoyInput.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
+  }
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -2650,15 +2838,17 @@ function updateAttackSourceRows(sources) {
     const entry = attackPanelState.rows[i];
     const canSend = sourceCanSend(src);
     const typing = editing === entry.input;
+    const typingDecoy = editing === entry.decoyInput;
     entry.src = src;
+    syncDecoyToggle(entry);
     if (paintAttackSourceText(entry.row, src)) rebuilt = true;
     entry.input.max = String(Math.max(0, src.troops));
+    if (entry.decoyInput) entry.decoyInput.max = String(Math.max(0, Math.round(Number(src.decoyPool) || 0)));
     if (!typing) {
       entry.input.value = attackSourceAmount(src, { value: entry.input.value });
-      syncAttackSourceAmount(entry);
-    } else if (!canSend) {
-      syncAttackSourceAmount(entry);
     }
+    if (!typing && !typingDecoy) syncAttackSourceAmount(entry);
+    else if (!canSend) syncAttackSourceAmount(entry);
   }
   updateAttackPanelTotal();
   if (rebuilt) requestAnimationFrame(fitStationValues);
@@ -2737,6 +2927,7 @@ function renderAttackSources(reset) {
   let focusKey = '';
   let focusStart = null;
   let focusEnd = null;
+  let focusDecoy = false;
   if (reset) {
     attackPanelState.pickedKey = '';
     attackPanelState.page = 0;
@@ -2746,11 +2937,13 @@ function renderAttackSources(reset) {
       keep.set(attackSourceKey(row.src), {
         checked: row.checkbox.checked,
         value: row.input.value,
+        decoyCount: row.decoyInput ? row.decoyInput.value : '',
       });
-      if (editing === row.input) {
+      if (editing === row.input || editing === row.decoyInput) {
         focusKey = attackSourceKey(row.src);
-        focusStart = row.input.selectionStart;
-        focusEnd = row.input.selectionEnd;
+        focusStart = editing.selectionStart;
+        focusEnd = editing.selectionEnd;
+        focusDecoy = editing === row.decoyInput;
       }
     }
   }
@@ -2759,7 +2952,10 @@ function renderAttackSources(reset) {
   const focused = applyOwnSourceFocus(sources);
   const sameSources = !reset
     && attackPanelState.rows.length === sources.length
-    && sources.every((src, index) => attackSourceKey(attackPanelState.rows[index].src) === attackSourceKey(src));
+    && sources.every((src, index) => {
+      const entry = attackPanelState.rows[index];
+      return attackSourceKey(entry.src) === attackSourceKey(src) && !!entry.decoyInput === !!src.showDecoy;
+    });
   if (sameSources) {
     updateAttackSourceRows(sources);
     if (focused) {
@@ -2799,6 +2995,25 @@ function renderAttackSources(reset) {
     const name = document.createElement('span');
     name.className = 'ap-source-name';
     name.textContent = src.name;
+    let decoyInput = null;
+    let decoyMix = null;
+    if (src.showDecoy) {
+      decoyMix = document.createElement('label');
+      decoyMix.className = 'ap-decoy-mix';
+      const mixText = document.createElement('span');
+      mixText.textContent = '疑军';
+      decoyInput = document.createElement('input');
+      decoyInput.type = 'number';
+      decoyInput.className = 'ap-decoy-amount';
+      decoyInput.inputMode = 'numeric';
+      decoyInput.min = '0';
+      decoyInput.max = String(Math.max(0, src.decoyPool));
+      decoyInput.step = '1';
+      decoyInput.title = '派出时掺入的疑军数量';
+      decoyInput.value = '0';
+      decoyMix.append(mixText, decoyInput);
+      decoyMix.addEventListener('click', (event) => event.stopPropagation());
+    }
     const why = document.createElement('span');
     why.className = 'pp-help ap-source-why hidden';
     const whyBtn = document.createElement('button');
@@ -2822,6 +3037,7 @@ function renderAttackSources(reset) {
     const side = document.createElement('div');
     side.className = 'ap-source-side';
     titleRow.append(name, why, side);
+    if (decoyMix) titleRow.insertBefore(decoyMix, why);
 
     const stepper = document.createElement('div');
     stepper.className = 'ap-stepper';
@@ -2847,6 +3063,12 @@ function renderAttackSources(reset) {
     const key = attackSourceKey(src);
     const saved = keep.get(key);
     amount.value = attackSourceAmount(src, saved);
+    if (decoyInput) {
+      const cap = Math.max(0, Math.round(Number(src.decoyPool) || 0));
+      const savedCount = saved && saved.decoyCount;
+      const picked = savedCount == null || savedCount === '' ? 0 : Math.round(numberOrZero(savedCount));
+      decoyInput.value = String(Math.max(0, Math.min(cap, picked)));
+    }
 
     const meta = document.createElement('span');
     meta.className = 'ap-source-meta';
@@ -2864,13 +3086,14 @@ function renderAttackSources(reset) {
     copy.append(titleRow, meta);
     row.append(copy);
     if (key === attackPanelState.pickedKey) row.classList.add('is-picked');
-    const entry = { src, checkbox, input: amount, minus, plus, stepper, side, row };
+    const entry = { src, checkbox, input: amount, decoyInput, minus, plus, stepper, side, row };
     attackPanelState.rows.push(entry);
+    syncDecoyToggle(entry, saved && saved.decoy === true);
     paintAttackSourceText(row, src);
     syncAttackSourceAmount(entry);
     bindAttackSourceInput(entry);
     if (key === focusKey) {
-      focusInput = amount;
+      focusInput = focusDecoy && decoyInput ? decoyInput : amount;
       focusIndex = attackPanelState.rows.length - 1;
     }
   }
@@ -3133,8 +3356,9 @@ function chaseSourceOptions() {
       name: city.name || '城池',
       label: `${city.isMain === true || (main && main.id === city.id) ? '主城' : '副城'} · ${city.name || '城池'}`,
       troops: Math.max(0, cityTroopsOf(city) - conscriptReservedOf(city.id)),
+      isMain: city.isMain === true || !!(main && main.id === city.id),
     }))
-    .filter((city) => city.troops > 0)
+    .filter((city) => city.troops > 0 || (city.isMain && myDecoys.count > 0))
     .sort((a, b) => Number(b.label.startsWith('主城')) - Number(a.label.startsWith('主城')) || a.name.localeCompare(b.name, 'zh'));
   const garrisonOptions = [];
   for (const march of marchView.marches || []) {
@@ -3227,7 +3451,10 @@ function updateChaseTotal() {
       ? row.src.troops
       : Math.round(numberOrZero(row.input && row.input.value));
     total += Math.max(0, row.src.troops);
-    if (row.checkbox.checked) chosen += Math.max(0, troops);
+    if (row.checkbox.checked) {
+      chosen += Math.max(0, troops);
+      if (row.decoy && row.decoy.checked) chosen += myDecoys.count;
+    }
   }
   if (refs.cpSourceTotal) refs.cpSourceTotal.textContent = `${chosen} / ${total}`;
   updateChaseConfirm();
@@ -3243,6 +3470,7 @@ function renderChaseSources(reset) {
       keep.set(row.src.key, {
         checked: row.checkbox.checked,
         value: row.input ? row.input.value : '',
+        decoy: !!(row.decoy && row.decoy.checked),
       });
       if (row.input && editing === row.input) focusKey = row.src.key;
     }
@@ -3250,7 +3478,11 @@ function renderChaseSources(reset) {
   const sources = chasePanelState.target ? chaseSourceOptions() : [];
   const same = !reset
     && chasePanelState.rows.length === sources.length
-    && sources.every((src, index) => chasePanelState.rows[index].src.key === src.key);
+    && sources.every((src, index) => {
+      const entry = chasePanelState.rows[index];
+      const wantsDecoy = src.kind === 'city' && src.isMain && myDecoys.count > 0;
+      return entry.src.key === src.key && !!entry.decoy === wantsDecoy;
+    });
   if (same) {
     sources.forEach((src, index) => {
       const entry = chasePanelState.rows[index];
@@ -3263,8 +3495,10 @@ function renderChaseSources(reset) {
       }
       const fixed = entry.row.querySelector('.ap-source-fixed');
       if (fixed) fixed.textContent = `全部 ${src.troops} 兵`;
-      entry.checkbox.disabled = src.troops < 1;
-      if (src.troops < 1) entry.checkbox.checked = false;
+      entry.checkbox.disabled = src.troops < 1 && !(src.isMain && myDecoys.count > 0);
+      if (src.troops < 1 && !(src.isMain && myDecoys.count > 0)) entry.checkbox.checked = false;
+      const decoyText = entry.decoyLabel && entry.decoyLabel.querySelector('span');
+      if (decoyText) decoyText.textContent = `一并加入疑兵 ${myDecoys.count}`;
       if (entry.input && document.activeElement !== entry.input) {
         entry.input.max = String(Math.max(1, src.troops));
         if (Math.round(numberOrZero(entry.input.value)) > src.troops) entry.input.value = String(src.troops);
@@ -3307,17 +3541,18 @@ function renderChaseSources(reset) {
     name.textContent = src.label;
     label.append(checkbox, name);
     const saved = keep.get(src.key);
-    const checked = src.troops > 0 && (saved ? saved.checked === true : src.kind === 'city');
+    const canPick = src.troops > 0 || (src.isMain && myDecoys.count > 0);
+    const checked = canPick && (saved ? saved.checked === true : src.kind === 'city' && src.troops > 0);
     checkbox.checked = checked;
-    checkbox.disabled = src.troops < 1;
+    checkbox.disabled = !canPick;
     let input = null;
     if (src.kind === 'city') {
       input = document.createElement('input');
       input.type = 'number';
       input.className = 'ap-source-amount';
       input.inputMode = 'numeric';
-      input.min = '1';
-      input.max = String(Math.max(1, src.troops));
+      input.min = src.isMain && myDecoys.count > 0 ? '0' : '1';
+      input.max = String(Math.max(src.isMain && myDecoys.count > 0 ? 0 : 1, src.troops));
       input.step = '1';
       input.value = saved && saved.value !== '' ? saved.value : String(src.troops);
       input.disabled = !checked;
@@ -3334,7 +3569,16 @@ function renderChaseSources(reset) {
       ? `驻军整支出动，共 ${src.troops} 兵`
       : `可出 ${src.troops} 兵`;
     row.classList.toggle('off', !checked);
-    row.append(line, meta);
+    let decoy = null;
+    if (src.kind === 'city' && src.isMain && myDecoys.count > 0) {
+      const made = makeDecoyToggle(saved && saved.decoy === true);
+      decoy = made.box;
+      row.classList.add('has-decoy');
+      row.append(line, meta, made.label);
+      made.box.addEventListener('change', updateChaseTotal);
+    } else {
+      row.append(line, meta);
+    }
     checkbox.addEventListener('change', () => {
       if (input) input.disabled = !checkbox.checked;
       row.classList.toggle('off', !checkbox.checked);
@@ -3347,7 +3591,7 @@ function renderChaseSources(reset) {
       });
     }
     refs.cpSources.append(row);
-    chasePanelState.rows.push({ src, checkbox, input, row });
+    chasePanelState.rows.push({ src, checkbox, input, decoy, decoyLabel: decoy && decoy.parentElement, row });
     if (src.key === focusKey) focusInput = input;
   }
   if (focusInput) focusInput.focus();
@@ -3385,15 +3629,16 @@ function submitChasePanel() {
       continue;
     }
     const value = Math.round(numberOrZero(row.input && row.input.value));
-    if (!Number.isFinite(value) || value < 1 || value > row.src.troops) {
-      setChaseError(`「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`);
+    const withDecoys = !!(row.decoy && row.decoy.checked);
+    if (!Number.isFinite(value) || value < 0 || value > row.src.troops || (value < 1 && !withDecoys)) {
+      setChaseError(`「${row.src.name}」出兵数量需在 ${withDecoys ? 0 : 1} 到 ${row.src.troops} 之间。`);
       if (row.input) {
         row.input.focus();
         row.input.select();
       }
       return;
     }
-    sources.push({ type: 'city', cityId: row.src.id, troops: value });
+    sources.push({ type: 'city', cityId: row.src.id, troops: value, decoys: withDecoys });
   }
   if (!sources.length) {
     setChaseError('请至少勾选一个出兵来源。');
@@ -3418,15 +3663,29 @@ function submitChaseFromAttack(target) {
   const sources = [];
   for (const row of attackPanelState.rows) {
     if (!sourceCanSend(row.src)) continue;
-    if (row.src.type === 'garrison') {
+    if (garrisonSendsWhole(row.src)) {
       if (!row.checkbox.checked) continue;
       sources.push({ type: 'garrison', marchId: row.src.marchId });
       continue;
     }
     const value = Math.round(numberOrZero(row.input.value));
-    if (!Number.isFinite(value) || value < 1) continue;
-    if (value > row.src.troops) {
-      setAttackPanelError(`「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`);
+    if (row.src.type === 'garrison') {
+      if (!Number.isFinite(value) || value < 1 || value > row.src.troops) {
+        setAttackPanelError(`「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`);
+        revealAttackSource(row);
+        if (row.input) {
+          row.input.focus();
+          row.input.select();
+        }
+        return;
+      }
+      sources.push({ type: 'garrison', marchId: row.src.marchId, troops: value });
+      continue;
+    }
+    const withDecoys = !!(row.decoy && row.decoy.checked);
+    if ((!Number.isFinite(value) || value < 1) && !withDecoys) continue;
+    if (!Number.isFinite(value) || value < 0 || value > row.src.troops) {
+      setAttackPanelError(`「${row.src.name}」出兵数量需在 0 到 ${row.src.troops} 之间。`);
       revealAttackSource(row);
       if (row.input) {
         row.input.focus();
@@ -3434,7 +3693,7 @@ function submitChaseFromAttack(target) {
       }
       return;
     }
-    sources.push({ type: 'city', cityId: row.src.cityId, troops: value });
+    sources.push({ type: 'city', cityId: row.src.cityId, troops: Math.max(0, value), decoys: withDecoys });
   }
   if (!sources.length) {
     setAttackPanelError('请至少勾选一个出兵来源。');
@@ -3585,6 +3844,7 @@ export function initMarch() {
     }
     if (Number(msg.serverNow)) syncMarchClock(msg.serverNow);
     updateCityAlertGlow(marchView.marches, marchView.battles);
+    if (attackPanelState.open) schedulePaint(paintAttackResources);
     window.dispatchEvent(new Event('rts:redraw'));
   });
 

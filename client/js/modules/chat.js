@@ -57,7 +57,6 @@ function isOverflowPlayer() {
 let outOpen = false;
 let inOpen = false;
 let shownZone = 'out';
-let inGamePeek = '对局里还没有消息';
 
 function chatZone() {
   return inGameView() ? 'in' : 'out';
@@ -98,7 +97,6 @@ function channelVisibleToMe(channel) {
     if (channel === 'cabinet') return chat.faction.cabinet === true;
     return channel === 'pm';
   }
-  if (channel === 'room') return !!net.roomId;
   return channel === 'public';
 }
 
@@ -110,7 +108,6 @@ function ensureVisibleChannel() {
     chat.pmTarget = '';
     return;
   }
-  if (chat.channel === 'room' && net.roomId) return;
   if (chat.channel !== 'public') chat.channel = 'public';
 }
 
@@ -431,7 +428,7 @@ function latestPublicLine() {
     const name = entry.mine ? '我' : (entry.name || '玩家');
     return `${name}：${entry.text || ''}`;
   }
-  return '公共频道还没有消息';
+  return '';
 }
 
 function latestRoomLine() {
@@ -446,15 +443,12 @@ function latestRoomLine() {
 
 function syncChatPeek() {
   const outText = document.getElementById('chatPeekText');
-  if (outText) {
-    const roomLine = net.roomId && !inGameView() ? latestRoomLine() : '';
-    outText.textContent = roomLine || latestPublicLine();
-  }
+  if (outText) outText.textContent = latestPublicLine();
   const outBtn = document.getElementById('chatToggleBtn');
-  if (outBtn) outBtn.classList.toggle('has-unread', !outOpen && (unread.public > 0 || unread.room > 0));
+  if (outBtn) outBtn.classList.toggle('has-unread', !outOpen && unread.public > 0);
 
   const inText = document.getElementById('inChatPeekText');
-  if (inText) inText.textContent = inGamePeek;
+  if (inText) inText.textContent = latestRoomLine();
   const inBtn = document.getElementById('inChatToggleBtn');
   const inUnread = unreadCount('pm') + (unread.vassal || 0) + (unread.cabinet || 0) + (unread.system || 0);
   if (inBtn) inBtn.classList.toggle('has-unread', !inOpen && inUnread > 0);
@@ -779,16 +773,6 @@ function pushChat(channel, key, entry) {
   const log = chatLogOf(channel, key);
   log.push(entry);
   if (log.length > 60) log.shift();
-  if (channel !== 'public') {
-    const label = entry.sys
-      ? ''
-      : channel === 'pm' || channel === 'room'
-        ? roomChatLabel(entry)
-        : channel === 'vassal' || channel === 'cabinet'
-          ? factionSpeakerLabel(entry)
-          : (entry.mine ? '我' : (entry.name || '玩家'));
-    inGamePeek = entry.sys ? (entry.text || '') : `${label}：${entry.text || ''}`;
-  }
   const pmListOpen = chat.channel === 'pm' && chat.pmView === 'list' && !roomFeedOpen();
   const viewingRoom = channel === 'room' && (
     (chat.channel === 'room' && chatZone() === 'out') || roomFeedOpen()
@@ -882,6 +866,7 @@ export function clearSystemChannel() {
   unread.cabinet = 0;
   lordBubbles.clear();
   if (chat.channel === 'room') chat.channel = 'public';
+  syncChatPeek();
   if (!refs.chatTabs || !refs.chatLog) return;
   updateTabs();
   if (chat.channel === 'system' || chat.channel === 'public') renderChat();

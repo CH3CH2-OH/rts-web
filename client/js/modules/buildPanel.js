@@ -4,7 +4,7 @@
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
-import { lobby, myBuildings, myCities, myResources, refs } from './state.js';
+import { lobby, myBuildBoost, myBuildings, myCities, myResources, refs, roundClock } from './state.js';
 import { buildingInstanceName, registerCityView, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
 import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
@@ -111,6 +111,43 @@ function formatDuration(seconds) {
   const minutes = Math.floor(s / 60);
   const rest = s % 60;
   return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
+}
+
+function serverNowMs() {
+  return Date.now() + (Number(roundClock.serverOffsetMs) || 0);
+}
+
+/** 主公或内阁正处在「巧匠营建」的加速时间内。 */
+function buildBoostActive() {
+  return numberOrZero(myBuildBoost.until) > serverNowMs();
+}
+
+function boostIcon() {
+  const icon = document.createElement('span');
+  icon.className = 'build-boost-icon';
+  icon.hidden = true;
+  icon.title = '巧匠营建：建造加速';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5 11 12 3 17.5V6.5Z"/><path d="M12 6.5 20 12 12 17.5V6.5Z"/></svg>';
+  return icon;
+}
+
+/** 在建倒计时。加速期间文字变绿，并在后面露出加速图标。 */
+function paintRemain(time, remainMs) {
+  if (!time) return;
+  let label = time.querySelector('[data-remain]');
+  let icon = time.querySelector('.build-boost-icon');
+  if (!label || !icon) {
+    time.replaceChildren();
+    label = document.createElement('span');
+    label.dataset.remain = '1';
+    icon = boostIcon();
+    time.append(label, icon);
+  }
+  const text = remainMs > 0 ? `剩余 ${formatDuration(Math.ceil(remainMs / 1000))}` : '即将完成';
+  if (label.textContent !== text) label.textContent = text;
+  const boost = remainMs > 0 && buildBoostActive();
+  time.classList.toggle('is-boosted', boost);
+  icon.hidden = !boost;
 }
 
 /** 最大施工量：每位玩家最多同时施工的建筑数量 */
@@ -576,7 +613,7 @@ function renderWorksites() {
       const finishAt = numberOrZero(item.finishAt);
       const remainMs = finishAt > 0 ? Math.max(0, finishAt - Date.now()) : 0;
       const time = card.querySelector('.build-card-cost');
-      if (time) time.textContent = remainMs > 0 ? `剩余 ${formatDuration(Math.ceil(remainMs / 1000))}` : '即将完成';
+      paintRemain(time, remainMs);
     });
     return;
   }
@@ -594,7 +631,7 @@ function renderWorksites() {
     name.textContent = buildingInstanceName(cityId, item);
     const time = document.createElement('span');
     time.className = 'build-card-cost';
-    time.textContent = remainMs > 0 ? `剩余 ${formatDuration(Math.ceil(remainMs / 1000))}` : '即将完成';
+    paintRemain(time, remainMs);
     const loss = cancelLossOf(item);
     const cancel = document.createElement('button');
     cancel.className = 'ghost small';
@@ -668,6 +705,10 @@ export function initBuildPanel() {
       renderBuildPanel();
     });
   }
+  net.on('build-boost', (msg) => {
+    myBuildBoost.until = Number(msg && msg.until) || 0;
+    if (viewVisible()) renderWorksites();
+  });
   net.on('buildings', (msg) => {
     if (!msg || !Array.isArray(msg.buildings)) return;
     lobby.buildings = msg.buildings;

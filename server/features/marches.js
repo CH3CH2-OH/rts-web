@@ -311,6 +311,10 @@ function reinforceDefenderGarrison(battle, count, now, options = {}) {
       return 'banked';
     }
   } else if (counts.defender <= 0 || counts.done) return false;
+  // 招兵比折损间隔更密时，若把计时拨回现在，未满一拍的损耗会被反复清掉，攻方兵数就不再下降。
+  const interval = Math.max(1, battleLossIntervalMs(battle));
+  const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
+  const pendingMs = elapsed % interval;
   freezeBattleCounts(battle, counts, now);
   const parts = defenderAliveSplit(battle, counts.defender);
   const plan = reinforceCityGarrison(parts.own, parts.support, add);
@@ -321,14 +325,27 @@ function reinforceDefenderGarrison(battle, count, now, options = {}) {
   battle.initialDefender = plan.defender;
   battle.attackerTroops = counts.attacker;
   battle.defenderTroops = plan.defender;
-  battle.startedAt = now;
   battle.lossIntervalMs = battleLossIntervalMs();
+  const nextInterval = Math.max(1, battleLossIntervalMs(battle));
+  battle.startedAt = now - (pendingMs % nextInterval);
   syncBattleMarchTroops(battle, { attacker: counts.attacker, defender: plan.defender });
   broadcastMarchState();
   return true;
 }
 
 function creditReturningTroops(march) {
+  if (!march) return;
+  const have = Math.max(0, Math.round(Number(march.troops) || 0));
+  const marked = Math.max(0, Math.round(Number(march.decoyTroops) || 0));
+  const namedDecoy = /-疑军$/.test(String(march.name || ''));
+  const take = march.decoyArmy === true || namedDecoy ? have : Math.min(marked, have);
+  if (take > 0 && typeof api.restoreLordDecoys === 'function') {
+    march.decoyTroops = 0;
+    march.decoyArmy = false;
+    march.troops = have - take;
+    march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0) - take);
+    api.restoreLordDecoys(march.uid, take);
+  }
   const count = Math.max(0, Math.round(Number(march && march.troops) || 0));
   if (!count || !march) return;
   if (typeof api.refundVassalAssist === 'function') api.refundVassalAssist(march.id, count);
@@ -558,6 +575,9 @@ function marchRow(march) {
     returnPath: Array.isArray(march.returnPath) ? march.returnPath : [],
     speedMs: Number(march.speedMs) || 0,
     stepMs: Array.isArray(march.stepMs) ? march.stepMs : [],
+    rushUntil: typeof api.lordMarchBoostUntil === 'function' ? api.lordMarchBoostUntil(march.uid) : 0,
+    decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
+    decoyArmy: march.decoyArmy === true,
     startAt,
     arriveAt,
     travelMs: Math.max(0, arriveAt - startAt),
@@ -746,10 +766,12 @@ function marchStatePayload(viewerUid = null) {
     serverNow: Date.now(),
     marches: [...state.marches.values()].filter((m) => (
       typeof api.lordMarchVisible !== 'function' || api.lordMarchVisible(m, own)
-    )).map((m) => ({
-      ...marchRow(m),
-      isOwn: own !== null && String(m.uid) === own && m.abandoned !== true,
-    })),
+    )).map((m) => {
+      const row = marchRow(m);
+      const mine = own !== null && String(m.uid) === own && m.abandoned !== true;
+      if (!mine) row.decoyTroops = 0;
+      return { ...row, isOwn: mine };
+    }),
     battles: [...state.battles.values()].map(battleRow),
   };
 }
@@ -3498,6 +3520,7 @@ function startBattle(march, now) {
   const neutral = !defender ? state.neutralCities.get(march.targetCityId) || null : null;
   if (march.reliefCounterattack) parkReturningAttackerAsGarrison(march);
   api.cancelCapitalMoveOnCityAttack(march.targetCityId);
+  if (typeof api.discardMainCityDecoys === 'function') api.discardMainCityDecoys(march.targetCityId);
   if (typeof api.triggerCityAttackAmbush === 'function') api.triggerCityAttackAmbush(march);
   if ((Number(march.troops) || 0) <= 0) {
     state.marches.delete(march.id);
@@ -3932,11 +3955,18 @@ function chaseOrder(p, msg) {
         return send(p.ws, { t: 'toast', text: '这支驻军不能用来追击' });
       }
       const from = garrison.target || garrison.from;
-      if (!from || isCityCoreCell(map, from)) {
+      const decoyHome = garrison.decoyArmy === true;
+      if (!from || (isCityCoreCell(map, from) && !decoyHome)) {
         return send(p.ws, { t: 'toast', text: '这支驻军的位置不能作为追击起点' });
       }
-      const want = Math.max(0, Math.round(Number(garrison.troops) || 0));
-      if (want < 1) return send(p.ws, { t: 'toast', text: '这支驻军没有可出的兵' });
+      const stock = Math.max(0, Math.round(Number(garrison.troops) || 0));
+      const want = decoyHome ? Math.round(Number(src && src.troops)) : stock;
+      if (!Number.isFinite(want) || want < 1 || want > stock) {
+        return send(p.ws, {
+          t: 'toast',
+          text: decoyHome ? `疑军只有 ${stock} 兵，派出数量需在 1 到 ${stock} 之间` : '这支驻军没有可出的兵',
+        });
+      }
       const path = pacedPath(map, from, targetCell, p.uid, garrison.originCityId || marchOriginCityId(garrison), 'attack');
       if (!path || path.length < 2) return send(p.ws, { t: 'toast', text: '找不到追击路线' });
       plans.push({
@@ -3945,8 +3975,9 @@ function chaseOrder(p, msg) {
         home: garrison.home || from,
         homeCityName: garrison.homeCityName || '',
         originCityId: garrison.originCityId || marchOriginCityId(garrison),
-        sourceName: `驻军 (${from.x + 1}, ${from.y + 1})`,
+        sourceName: decoyHome ? (garrison.name || '疑军') : `驻军 (${from.x + 1}, ${from.y + 1})`,
         want,
+        decoyArmy: decoyHome,
         path,
       });
       continue;
@@ -3968,10 +3999,11 @@ function chaseOrder(p, msg) {
     const from = cityCore(map, ownCity);
     if (!from) return send(p.ws, { t: 'toast', text: `「${ownCity.name || '城池'}」没有设置核心点` });
     const want = Math.round(Number(src && src.troops));
+    const withDecoys = src && src.decoys === true && !(Number(src.decoyCount) > 0);
     const stock = api.troopsOfCity(cityId);
     const reserved = api.conscriptReservedTroops(p.uid, cityId);
     const available = Math.max(0, stock - reserved);
-    if (!Number.isFinite(want) || want < 1) return send(p.ws, { t: 'toast', text: '追击兵力至少为 1' });
+    if (!Number.isFinite(want) || want < 0 || (want < 1 && !withDecoys && !(Number(src.decoyCount) > 0))) return send(p.ws, { t: 'toast', text: '追击兵力至少为 1' });
     if (want > available) {
       const text = reserved > 0
         ? `「${ownCity.name || '城池'}」已有 ${reserved} 兵被征召，还可出兵 ${available}`
@@ -3980,24 +4012,29 @@ function chaseOrder(p, msg) {
     }
     const path = pacedPath(map, from, targetCell, p.uid, cityId, 'attack');
     if (!path || path.length < 2) return send(p.ws, { t: 'toast', text: '找不到追击路线' });
-    plans.push({
+    const plan = {
       cityId,
       from,
       home: from,
       homeCityName: ownCity.name || '',
       originCityId: ownCity.id,
       sourceName: ownCity.name || '本方城池',
-      want,
+      want: Math.max(0, want),
+      decoys: withDecoys,
       path,
-    });
+    };
+    const decoyError = bindRequestedDecoys(p.uid, plan, src.decoyCount, cityId);
+    if (decoyError) return send(p.ws, { t: 'toast', text: decoyError });
+    plans.push(plan);
   }
   if (!plans.length) return send(p.ws, { t: 'toast', text: '请先选择出兵来源' });
+  const chasePlans = foldHomeDecoyPlans(plans);
 
   const baseSpeed = marchTileMs();
   const speedMs = Math.max(200, Math.round(baseSpeed * CHASE_SPEED_FACTOR));
   const names = [];
   let total = 0;
-  for (const plan of plans) {
+  for (const plan of chasePlans) {
     const timing = marchTiming(plan.path, p.uid, speedMs, plan.originCityId);
     const duration = timing.duration;
     const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
@@ -4030,16 +4067,25 @@ function chaseOrder(p, msg) {
       battleId: '',
     };
     if (plan.garrisonId) {
-      const previous = state.marches.get(plan.garrisonId);
-      if (previous && String(previous.name || '').trim()) chase.name = previous.name;
       const garrison = state.marches.get(plan.garrisonId);
       const have = Math.max(0, Math.round(Number(garrison && garrison.troops) || 0));
       if (!garrison || have < plan.want) {
         return send(p.ws, { t: 'toast', text: '可出兵的兵力已经变化，请重新设置' });
       }
-      state.marches.delete(garrison.id);
+      if (plan.decoyArmy === true) {
+        const peeled = takeDecoyParty(garrison, plan.want);
+        if (peeled.error) return send(p.ws, { t: 'toast', text: peeled.error });
+        chase.decoyTroops = peeled.take;
+      } else {
+        if (String(garrison.name || '').trim()) chase.name = garrison.name;
+        state.marches.delete(garrison.id);
+      }
     } else {
       stampCityArmyName(chase, { id: plan.cityId, name: plan.homeCityName });
+      if (!(plan.decoyAdd > 0) && plan.decoys === true && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(chase, true);
+      const decoyError = takeHomeDecoys(plan, chase);
+      if (decoyError) return send(p.ws, { t: 'toast', text: decoyError });
+      if ((Number(chase.troops) || 0) < 1) return send(p.ws, { t: 'toast', text: '没有可加入的疑兵' });
       api.addCityStock(plan.cityId, 'troops', -plan.want);
     }
     if (!String(chase.name || '').trim()) stampCityArmyName(chase, { id: plan.originCityId, name: plan.homeCityName });
@@ -4048,8 +4094,9 @@ function chaseOrder(p, msg) {
     target.chasedBy.push(id);
     bumpMarchStruct(target);
     state.marches.set(id, chase);
-    names.push(plan.garrisonId ? `${plan.sourceName} ${plan.want} 兵` : `「${plan.sourceName}」${plan.want} 兵`);
-    total += plan.want;
+    const shown = (plan.garrisonId ? plan.want : plan.want) + (plan.decoyAdd || 0);
+    names.push(plan.garrisonId ? `${plan.sourceName} ${shown} 兵` : `「${plan.sourceName}」${shown} 兵`);
+    total += shown;
   }
   send(p.ws, {
     t: 'toast',
@@ -4233,6 +4280,97 @@ function garrisonAttackCandidates(p, map, target) {
   return list;
 }
 
+function homeDecoyGarrison(uid, cityId) {
+  const id = String(cityId || '');
+  for (const march of state.marches.values()) {
+    if (!march || Number(march.uid) !== Number(uid) || march.decoyArmy !== true) continue;
+    if (march.status !== 'garrison' || march.battleId) continue;
+    const origin = String(march.originCityId || marchOriginCityId(march) || '');
+    const target = String(march.targetCityId || '');
+    if (origin === id || target === id) return march;
+  }
+  return null;
+}
+
+function bindRequestedDecoys(uid, plan, count, cityId) {
+  const add = Math.max(0, Math.round(Number(count) || 0));
+  if (add < 1) return '';
+  const army = homeDecoyGarrison(uid, cityId);
+  const have = Math.max(0, Math.round(Number(army && army.troops) || 0));
+  if (!army || have < 1) return '没有可加入的疑军';
+  if (add > have) return `疑军只有 ${have}，派出数量需在 0 到 ${have} 之间`;
+  plan.decoyAdd = add;
+  plan.decoyGarrison = army;
+  return '';
+}
+
+function attachDecoyCount(march, count) {
+  const add = Math.max(0, Math.round(Number(count) || 0));
+  if (!march || add < 1) return;
+  march.decoyArmy = false;
+  march.decoyTroops = Math.max(0, Math.round(Number(march.decoyTroops) || 0)) + add;
+  march.troops = Math.max(0, Math.round(Number(march.troops) || 0)) + add;
+  march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || 0)) + add;
+}
+
+/** 同一座城的守军和疑军一起派出时，并成一支新部队。疑军单独派出时仍是一支新部队。 */
+function foldHomeDecoyPlans(plans) {
+  const cities = new Map();
+  for (const plan of plans) {
+    if (plan.garrison || plan.garrisonId) continue;
+    const id = plan.city && plan.city.id ? String(plan.city.id) : String(plan.cityId || '');
+    if (id) cities.set(id, plan);
+  }
+  const kept = [];
+  for (const plan of plans) {
+    const garrison = plan.garrison || (plan.garrisonId ? state.marches.get(plan.garrisonId) : null);
+    if (!garrison || garrison.decoyArmy !== true) {
+      kept.push(plan);
+      continue;
+    }
+    const origin = String(garrison.originCityId || marchOriginCityId(garrison) || '');
+    const cityPlan = cities.get(origin);
+    const count = Math.round(Number(plan.troops ?? plan.want) || 0);
+    if (!cityPlan || count < 1) {
+      plan.soloDecoy = true;
+      kept.push(plan);
+      continue;
+    }
+    cityPlan.decoyAdd = (cityPlan.decoyAdd || 0) + count;
+    cityPlan.decoyGarrison = garrison;
+  }
+  return kept;
+}
+
+function takeHomeDecoys(plan, march) {
+  const add = Math.max(0, Math.round(Number(plan && plan.decoyAdd) || 0));
+  if (!add || !plan.decoyGarrison) return '';
+  const peeled = takeDecoyParty(plan.decoyGarrison, add);
+  if (peeled.error) return peeled.error;
+  attachDecoyCount(march, peeled.take);
+  return '';
+}
+
+function takeDecoyParty(garrison, count) {
+  const have = Math.max(0, Math.round(Number(garrison && garrison.troops) || 0));
+  const take = Math.round(Number(count) || 0);
+  if (!garrison || garrison.decoyArmy !== true) return { error: '这不是疑军' };
+  if (!Number.isFinite(take) || take < 1 || take > have) {
+    return { error: `疑军只有 ${have} 兵，派出数量需在 1 到 ${have} 之间` };
+  }
+  const name = String(garrison.name || '').trim();
+  const remain = have - take;
+  if (remain > 0) {
+    garrison.troops = remain;
+    garrison.initialTroops = remain;
+    garrison.decoyTroops = remain;
+    bumpMarchStruct(garrison);
+  } else {
+    state.marches.delete(garrison.id);
+  }
+  return { name, take };
+}
+
 function createGarrisonAttackOrder(p, city, target, source, route, want, speedMs, now) {
   const garrison = source.garrison;
   const count = Math.round(Number(want));
@@ -4243,13 +4381,19 @@ function createGarrisonAttackOrder(p, city, target, source, route, want, speedMs
     return { error: `当前驻军只有 ${garrison.troops} 兵，不能超出驻军数量出兵` };
   }
 
+  const decoyHome = garrison.decoyArmy === true;
+  const remainder = Math.max(0, Number(garrison.troops) || 0) - count;
   const fromCell = route[0];
   const timing = marchTiming(route, p.uid, speedMs, garrison.originCityId || marchOriginCityId(garrison));
   const duration = timing.duration;
-  const remainder = Math.max(0, Number(garrison.troops) || 0) - count;
   const inherited = String(garrison.name || '').trim();
   const originCity = cityLabelOf(garrison.originCityId || marchOriginCityId(garrison), garrison.homeCityName);
-  if (remainder > 0) {
+  let departingName = remainder > 0 ? '' : inherited;
+  if (decoyHome) {
+    const peeled = takeDecoyParty(garrison, count);
+    if (peeled.error) return peeled;
+    departingName = '';
+  } else if (remainder > 0) {
     garrison.troops = remainder;
     stampCityArmyName(garrison, originCity);
   } else {
@@ -4272,7 +4416,8 @@ function createGarrisonAttackOrder(p, city, target, source, route, want, speedMs
     // 保留原主城作为战后/召回的 home；当前行军的实际起点单独记录在 from/path
     home: garrison.home || fromCell,
     homeCityName: garrison.homeCityName || '',
-    name: remainder > 0 ? '' : inherited,
+    name: departingName,
+    decoyArmy: false,
     originCityId: garrison.originCityId || marchOriginCityId(garrison),
     from: fromCell,
     path: route,
@@ -4284,6 +4429,7 @@ function createGarrisonAttackOrder(p, city, target, source, route, want, speedMs
     travelMs: duration,
     troops: count,
     initialTroops: count,
+    decoyTroops: decoyHome ? count : 0,
     battleId: '',
   };
   stampCityArmyName(march, originCity);
@@ -4313,19 +4459,22 @@ function normalizeAttackSources(raw) {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const troops = Math.round(Number(item.troops));
-    if (!Number.isFinite(troops) || troops < 1) continue;
+    const decoyCount = Math.max(0, Math.round(Number(item.decoyCount) || 0));
+    const decoys = item.decoys === true && decoyCount < 1;
+    if (!Number.isFinite(troops) || troops < 0) continue;
+    if (troops < 1 && !decoys && decoyCount < 1) continue;
     if (String(item.type || '') === 'garrison') {
       const marchId = String(item.marchId || item.id || '');
-      if (marchId) out.push({ type: 'garrison', marchId, troops });
+      if (marchId && troops > 0) out.push({ type: 'garrison', marchId, troops });
     } else {
       const cityId = String(item.cityId || '');
-      if (cityId) out.push({ type: 'city', cityId, troops });
+      if (cityId) out.push({ type: 'city', cityId, troops: Math.max(0, troops), decoys, decoyCount });
     }
   }
   return out;
 }
 
-function createCityAttackMarch(p, city, target, origin, route, troops, speedMs, now) {
+function createCityAttackMarch(p, city, target, origin, route, troops, speedMs, now, includeDecoys = false, pendingDecoys = 0) {
   const timing = marchTiming(route, p.uid, speedMs, origin.id);
   const duration = timing.duration;
   const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
@@ -4356,7 +4505,11 @@ function createCityAttackMarch(p, city, target, origin, route, troops, speedMs, 
     battleId: '',
   };
   stampCityArmyName(march, origin);
-  if (typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march);
+  if (includeDecoys && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march, true);
+  if ((Number(march.troops) || 0) < 1 && !(Number(pendingDecoys) > 0)) {
+    state.marches.delete(id);
+    return { error: '没有可加入的疑兵' };
+  }
   state.marches.set(id, march);
   return { march, duration };
 }
@@ -4402,7 +4555,8 @@ function dispatchAttackFromSources(p, ctx) {
         return send(p.ws, { t: 'toast', text: '该野外驻军当前无法出征' });
       }
       const cell = garrison.target || garrison.from;
-      if (!cell || isCityCoreCell(map, cell)) {
+      const decoyHome = garrison.decoyArmy === true;
+      if (!cell || (isCityCoreCell(map, cell) && !decoyHome)) {
         return send(p.ws, { t: 'toast', text: '该野外驻军的位置不能作为出兵起点' });
       }
       const route = pacedPath(map, cell, target, p.uid, garrison.originCityId || marchOriginCityId(garrison), 'attack');
@@ -4447,9 +4601,16 @@ function dispatchAttackFromSources(p, ctx) {
           : `「${origin.name}」只有 ${stock} 兵，不能超出城池兵力出兵`,
       });
     }
-    plans.push({ type: 'city', city: origin, route, troops: src.troops });
+    if (src.troops < 1 && src.decoys !== true && !(src.decoyCount > 0)) {
+      return send(p.ws, { t: 'toast', text: `「${origin.name}」出兵数量至少为 1` });
+    }
+    const plan = { type: 'city', city: origin, route, troops: src.troops, decoys: src.decoys === true && !(src.decoyCount > 0) };
+    const decoyError = bindRequestedDecoys(p.uid, plan, src.decoyCount, origin.id);
+    if (decoyError) return send(p.ws, { t: 'toast', text: decoyError });
+    plans.push(plan);
   }
   if (!plans.length) return send(p.ws, { t: 'toast', text: '请先选择出兵城池并填写数量' });
+  const attackPlans = foldHomeDecoyPlans(plans);
 
   let longestDuration = 0;
   const dispatched = [];
@@ -4463,7 +4624,7 @@ function dispatchAttackFromSources(p, ctx) {
       api.trackVassalAssistMarch(march.id, p.uid, troops);
     }
   };
-  for (const plan of plans) {
+  for (const plan of attackPlans) {
     if (plan.type === 'garrison') {
       const result = createGarrisonAttackOrder(
         p,
@@ -4483,13 +4644,20 @@ function dispatchAttackFromSources(p, ctx) {
       dispatched.push(`野外驻军 ${plan.troops}`);
       continue;
     }
-    const result = createCityAttackMarch(p, city, target, plan.city, plan.route, plan.troops, speedMs, now);
+    const result = createCityAttackMarch(p, city, target, plan.city, plan.route, plan.troops, speedMs, now, plan.decoyAdd > 0 ? false : plan.decoys === true, plan.decoyAdd || 0);
+    if (result.error) return send(p.ws, { t: 'toast', text: result.error });
+    const decoyError = takeHomeDecoys(plan, result.march);
+    if (decoyError) {
+      state.marches.delete(result.march.id);
+      return send(p.ws, { t: 'toast', text: decoyError });
+    }
     if (ctx.defenderRelief) markDefenderRelief(result.march);
     else if (ctx.assist) markAttackerAssist(result.march);
     if (ctx.assist) rememberAssist(result.march, plan.troops);
     api.addCityStock(plan.city.id, 'troops', -plan.troops);
     longestDuration = Math.max(longestDuration, result.duration);
-    dispatched.push(`${plan.city.name} ${plan.troops}`);
+    const sent = plan.troops + (plan.decoyAdd || 0);
+    dispatched.push(plan.decoyAdd > 0 ? `${plan.city.name} ${sent}（疑军 ${plan.decoyAdd}）` : `${plan.city.name} ${plan.troops}`);
   }
 
   const verb = ctx.defenderRelief ? '驰援' : ctx.assist ? '助战' : '出征';
@@ -4562,13 +4730,14 @@ function pledgedOrdersFor(lordUid, cityId, group) {
   });
 }
 
-function spawnStockGarrison(order, profile, map, cityId, troops) {
+function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys = false) {
   const city = map.cities.find((item) => item && item.id === cityId);
   const core = cityCore(map, city);
   const have = Math.max(0, Math.floor(Number(api.troopsOfCity(cityId)) || 0));
   const take = Math.min(Math.max(0, Math.round(Number(troops) || 0)), have);
-  if (!city || !core || take < 1 || !profile) return null;
-  api.addCityStock(cityId, 'troops', -take);
+  if (!city || !core || !profile) return null;
+  if (take < 1 && !includeDecoys) return null;
+  if (take > 0) api.addCityStock(cityId, 'troops', -take);
   const now = Date.now();
   const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
   const cell = { x: core.x, y: core.y };
@@ -4600,6 +4769,11 @@ function spawnStockGarrison(order, profile, map, cityId, troops) {
     stockGarrison: true,
   };
   stampCityArmyName(march, city);
+  if (includeDecoys && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march, true);
+  if ((Number(march.troops) || 0) < 1) {
+    state.marches.delete(id);
+    return null;
+  }
   state.marches.set(id, march);
   return march;
 }
@@ -4617,13 +4791,13 @@ function liftConscriptCityStock(order) {
       next.push(src);
       continue;
     }
-    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops);
+    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops, src.decoys === true);
     if (!march) {
       next.push(src);
       continue;
     }
     lifted = true;
-    next.push({ type: 'garrison', marchId: march.id, troops: march.troops, stockGarrison: true });
+    next.push({ type: 'garrison', marchId: march.id, troops: Math.max(0, Math.round(Number(src.troops) || 0)), stockGarrison: true });
   }
   if (lifted && typeof api.broadcastResources === 'function') api.broadcastResources();
   return next;
@@ -4740,8 +4914,9 @@ function dispatchPledgedVassalOrders(p, city, target, map, group) {
       const route = pacedPath(map, from, target, order.vassalUid, origin.id, 'attack');
       if (!route || route.length < 2) continue;
       const take = Math.min(Math.max(0, Math.round(Number(src.troops) || 0)), api.troopsOfCity(src.cityId));
-      if (take < 1) continue;
-      const result = createCityAttackMarch(vassal, city, target, origin, route, take, speedMs, now);
+      if (take < 1 && src.decoys !== true) continue;
+      const result = createCityAttackMarch(vassal, city, target, origin, route, take, speedMs, now, src.decoys === true);
+      if (!result || result.error || !result.march) continue;
       result.march.claimUid = order.lordUid;
       result.march.vassalOrderId = order.id;
       result.march.forLord = true;
@@ -5029,7 +5204,6 @@ function attackOrder(p, msg) {
       battleId: '',
     };
     stampCityArmyName(march, dispatch.city);
-    if (typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march);
     state.marches.set(id, march);
   }
   // 每城独立库存：从实际出兵的城池扣兵，不能再用玩家总账按主城优先分摊
@@ -5096,18 +5270,23 @@ function marchToTileFromSources(p, map, city, target, sources) {
         return send(p.ws, { t: 'toast', text: '选择的驻军不存在或当前不能派出' });
       }
       const cell = garrison.target || garrison.from;
-      if (!cell || isCityCoreCell(map, cell)) {
+      const decoyHome = garrison.decoyArmy === true;
+      if (!cell || (isCityCoreCell(map, cell) && !decoyHome)) {
         return send(p.ws, { t: 'toast', text: '该驻军的位置不能作为出兵起点' });
       }
       const stock = Math.max(0, Math.round(Number(garrison.troops) || 0));
-      if (stock < 1 || src.troops !== stock) {
+      if (decoyHome) {
+        if (src.troops < 1 || src.troops > stock) {
+          return send(p.ws, { t: 'toast', text: `疑军只有 ${stock} 兵，派出数量需在 1 到 ${stock} 之间` });
+        }
+      } else if (stock < 1 || src.troops !== stock) {
         return send(p.ws, { t: 'toast', text: '驻军必须整支出动' });
       }
       const route = pacedPath(map, cell, target, p.uid, garrison.originCityId || marchOriginCityId(garrison), 'attack');
       if (!route || route.length < 2) {
         return send(p.ws, { t: 'toast', text: '这支驻军找不到通往目标空格的路线' });
       }
-      plans.push({ type: 'garrison', garrison, cell, route, troops: stock });
+      plans.push({ type: 'garrison', garrison, cell, route, troops: decoyHome ? src.troops : stock, decoyArmy: decoyHome });
       continue;
     }
     if (seenCity.has(src.cityId)) return send(p.ws, { t: 'toast', text: '同一座城池只能选择一次' });
@@ -5131,15 +5310,62 @@ function marchToTileFromSources(p, map, city, target, sources) {
           : `「${origin.name}」只有 ${stock} 兵，不能超出城池兵力出兵`,
       });
     }
-    plans.push({ type: 'city', city: origin, route, troops: src.troops });
+    if (src.troops < 1 && src.decoys !== true && !(src.decoyCount > 0)) {
+      return send(p.ws, { t: 'toast', text: `「${origin.name}」出兵数量至少为 1` });
+    }
+    const plan = { type: 'city', city: origin, route, troops: src.troops, decoys: src.decoys === true && !(src.decoyCount > 0) };
+    const decoyError = bindRequestedDecoys(p.uid, plan, src.decoyCount, origin.id);
+    if (decoyError) return send(p.ws, { t: 'toast', text: decoyError });
+    plans.push(plan);
   }
   if (!plans.length) return send(p.ws, { t: 'toast', text: '请先选择出兵来源' });
+  const movePlans = foldHomeDecoyPlans(plans);
 
   let longest = 0;
   const dispatched = [];
-  for (const plan of plans) {
+  for (const plan of movePlans) {
     if (plan.type === 'garrison') {
       const march = plan.garrison;
+      if (plan.decoyArmy === true) {
+        const peeled = takeDecoyParty(march, plan.troops);
+        if (peeled.error) return send(p.ws, { t: 'toast', text: peeled.error });
+        const timing = marchTiming(plan.route, p.uid, speedMs, march.originCityId || marchOriginCityId(march));
+        const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
+        const split = {
+          id,
+          uid: p.uid,
+          playerId: p.id,
+          playerName: p.name,
+          color: p.color || '#3fe0c8',
+          role: 'move',
+          status: 'marching',
+          decoyArmy: false,
+          name: '',
+          targetCityId: city ? city.id : '',
+          targetCityName: city ? `${city.name} 领地` : `空地 (${target.x}, ${target.y})`,
+          target,
+          home: march.home || plan.cell,
+          homeCityName: march.homeCityName || '',
+          originCityId: march.originCityId || '',
+          from: plan.cell,
+          path: plan.route,
+          trail: [],
+          speedMs: timing.speedMs,
+          stepMs: timing.stepMs,
+          startAt: now,
+          arriveAt: now + timing.duration,
+          travelMs: timing.duration,
+          troops: peeled.take,
+          initialTroops: peeled.take,
+          decoyTroops: peeled.take,
+          battleId: '',
+        };
+        stampCityArmyName(split, cityLabelOf(split.originCityId, split.homeCityName));
+        state.marches.set(id, split);
+        longest = Math.max(longest, timing.duration);
+        dispatched.push(`${split.name} ${peeled.take}`);
+        continue;
+      }
       appendMarchTrail(march, traveledSegment(march, now, plan.cell));
       const timing = stampMarchTiming(march, plan.route, now, carriedMarchSpeed(march));
       march.role = 'move';
@@ -5191,9 +5417,20 @@ function marchToTileFromSources(p, map, city, target, sources) {
       battleId: '',
     };
     stampCityArmyName(march, plan.city);
+    if (!(plan.decoyAdd > 0) && plan.decoys === true && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march, true);
+    const decoyError = takeHomeDecoys(plan, march);
+    if (decoyError) {
+      state.marches.delete(id);
+      return send(p.ws, { t: 'toast', text: decoyError });
+    }
+    if ((Number(march.troops) || 0) < 1) {
+      state.marches.delete(id);
+      return send(p.ws, { t: 'toast', text: '没有可加入的疑兵' });
+    }
     state.marches.set(id, march);
     api.addCityStock(plan.city.id, 'troops', -plan.troops);
-    dispatched.push(`${plan.city.name} ${plan.troops}`);
+    const sent = plan.troops + (plan.decoyAdd || 0);
+    dispatched.push(plan.decoyAdd > 0 ? `${plan.city.name} ${sent}（疑军 ${plan.decoyAdd}）` : `${plan.city.name} ${plan.troops}`);
   }
 
   send(p.ws, {

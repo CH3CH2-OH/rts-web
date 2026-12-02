@@ -25,6 +25,9 @@ import {
   me,
   myAmbushes,
   myBuildingCount,
+  myBuildBoost,
+  myRecruitBoost,
+  myDecoys,
   myBuildings,
   myCities,
   myDailyOutput,
@@ -785,6 +788,12 @@ function applyMyResources(players, patch = false) {
     myTotalDailyOutput.food = shown.food;
   }
   if (Number.isFinite(Number(mine.buildingCount))) myBuildingCount.value = Number(mine.buildingCount);
+  if ('buildBoostUntil' in mine) myBuildBoost.until = Number(mine.buildBoostUntil) || 0;
+  if ('recruitBoostUntil' in mine) {
+    myRecruitBoost.until = Number(mine.recruitBoostUntil) || 0;
+    myRecruitBoost.percent = myRecruitBoost.until > Date.now() + (Number(roundClock.serverOffsetMs) || 0) ? 20 : 0;
+  }
+  if ('decoys' in mine) myDecoys.count = Math.max(0, Math.round(Number(mine.decoys) || 0));
   if (!patch) {
     // 本局已购数量：商店用它算「购买上限」的剩余额度
     for (const key of Object.keys(myShopPurchased)) delete myShopPurchased[key];
@@ -829,6 +838,12 @@ function applySelfResources(self) {
     myTotalDailyOutput.food = shown.food;
   }
   if (Number.isFinite(Number(self.buildingCount))) myBuildingCount.value = Number(self.buildingCount);
+  if ('buildBoostUntil' in self) myBuildBoost.until = Number(self.buildBoostUntil) || 0;
+  if ('recruitBoostUntil' in self) {
+    myRecruitBoost.until = Number(self.recruitBoostUntil) || 0;
+    myRecruitBoost.percent = myRecruitBoost.until > Date.now() + (Number(roundClock.serverOffsetMs) || 0) ? 20 : 0;
+  }
+  if ('decoys' in self) myDecoys.count = Math.max(0, Math.round(Number(self.decoys) || 0));
 }
 
 function paintResourceNumbers() {
@@ -1149,6 +1164,10 @@ export function initSession() {
     myBuildingCount.value = 0;
     myBuildings.completed = [];
     myBuildings.pending = [];
+    myBuildBoost.until = 0;
+    myRecruitBoost.until = 0;
+    myRecruitBoost.percent = 0;
+    myDecoys.count = 0;
     lobby.buildings = Array.isArray(msg.buildings) ? msg.buildings : [];
     if (msg.config && msg.config.shop) applyShopSettings(msg.config.shop);
     applyMyResources(msg.players);

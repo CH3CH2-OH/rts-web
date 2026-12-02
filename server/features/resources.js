@@ -188,7 +188,9 @@ function cityCardTroops(cityId) {
   if (!id) return total;
   for (const march of state.marches.values()) {
     if (!march || api.marchOriginCityId(march) !== id) continue;
-    total += api.aliveTroopsOfMarch(march);
+    const alive = Math.max(0, Math.floor(Number(api.aliveTroopsOfMarch(march)) || 0));
+    const decoys = Math.min(alive, Math.max(0, Math.floor(Number(march.decoyTroops) || 0)));
+    total += alive - decoys;
   }
   return total;
 }
@@ -876,12 +878,24 @@ function resourceMetaKey(full) {
   });
 }
 
+function decoyCountOf(playerId) {
+  if (typeof api.lordDecoyCount !== 'function') return 0;
+  for (const player of state.players.values()) {
+    if (player && player.id === playerId) return api.lordDecoyCount(player.uid);
+  }
+  const profile = [...(state.roundProfiles ? state.roundProfiles.values() : [])].find((row) => row && row.id === playerId);
+  return profile ? api.lordDecoyCount(profile.uid) : 0;
+}
+
 function resourcePrivateKey(raw) {
   return JSON.stringify({
     premium: raw.resources && raw.resources.premium,
     shopPurchased: raw.shopPurchased || {},
     buildings: raw.buildings || {},
     capitalMove: raw.capitalMove || null,
+    buildBoostUntil: Number(raw.buildBoostUntil) || 0,
+    recruitBoostUntil: Number(raw.recruitBoostUntil) || 0,
+    decoys: decoyCountOf(raw.id),
     daily: raw.daily || {},
     totalDaily: raw.totalDaily || {},
     buildingCount: raw.buildingCount,
@@ -966,6 +980,9 @@ function resourceSelfPayload(raw) {
     shopPurchased: raw.shopPurchased || {},
     buildings: raw.buildings || { completed: [], pending: [] },
     capitalMove: raw.capitalMove || null,
+    buildBoostUntil: Number(raw.buildBoostUntil) || 0,
+    recruitBoostUntil: Number(raw.recruitBoostUntil) || 0,
+    decoys: decoyCountOf(raw.id),
     daily: raw.daily,
     totalDaily: raw.totalDaily,
     buildingCount: raw.buildingCount,
@@ -1129,10 +1146,11 @@ function marchHomeCityId(map, p, march) {
 
 function applyTroopGroupShares(group, survivors) {
   const cityTroops = Math.max(0, Math.floor(Number(group.cityTroops) || 0));
-  const marchSources = group.marches.map((march) => ({
-    march,
-    troops: Math.max(0, Math.floor(Number(march.troops) || 0)),
-  }));
+  const marchSources = group.marches.map((march) => {
+    const troops = Math.max(0, Math.floor(Number(march.troops) || 0));
+    const decoys = Math.min(troops, Math.max(0, Math.floor(Number(march.decoyTroops) || 0)));
+    return { march, troops: troops - decoys, decoys };
+  });
   const before = cityTroops + marchSources.reduce((sum, item) => sum + item.troops, 0);
   const target = Math.max(0, Math.floor(Number(survivors) || 0));
   if (!before || target >= before) return;
@@ -1159,8 +1177,9 @@ function applyTroopGroupShares(group, survivors) {
     const item = marchSources[i];
     const share = kept[i + 1];
     if (share === item.troops) continue;
-    if (typeof api.applyFoodLossToMarch === 'function') api.applyFoodLossToMarch(item.march, share);
-    else item.march.troops = share;
+    const next = share + (item.decoys || 0);
+    if (typeof api.applyFoodLossToMarch === 'function') api.applyFoodLossToMarch(item.march, next);
+    else item.march.troops = next;
     changed = true;
   }
   if (api.pruneEmptyMarches('粮耗裁兵') > 0) changed = true;
@@ -1565,6 +1584,8 @@ function resourcePlayerSnapshot(p, cityFilter) {
         buildingCount: api.buildingCountOf(p),
         buildings: { completed, pending },
         capitalMove: api.capitalMovePublic(p.uid),
+        buildBoostUntil: typeof api.lordBuildBoostUntil === 'function' ? api.lordBuildBoostUntil(p.uid) : 0,
+        recruitBoostUntil: typeof api.lordRecruitBoostUntil === 'function' ? api.lordRecruitBoostUntil(p.uid) : 0,
       };
 }
 

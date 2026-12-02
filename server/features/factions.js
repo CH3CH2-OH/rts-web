@@ -3605,7 +3605,7 @@ function resolveVassalOrder(p, msg) {
         });
       }
       const stock = api.troopsOfCity(src.cityId);
-      if (!(src.troops > 0) || src.troops > stock) {
+      if (src.troops > stock || (src.troops < 1 && src.decoys !== true)) {
         return send(p.ws, {
           t: 'vassal-order-result',
           ok: false,
@@ -3613,7 +3613,7 @@ function resolveVassalOrder(p, msg) {
           text: `「${origin.name}」出兵数量须大于 0 且不超过该城兵力 ${stock}`,
         });
       }
-      plans.push({ type: 'city', city: origin, route, troops: src.troops, label: `「${origin.name}」${src.troops}` });
+      plans.push({ type: 'city', city: origin, route, troops: src.troops, decoys: src.decoys === true, label: `「${origin.name}」${src.troops}` });
     }
 
     // 就绪只登记承诺。填写的守军数量抽成停在城池核心的征调部队，剩下的守军留在城里。
@@ -3623,7 +3623,7 @@ function resolveVassalOrder(p, msg) {
     order.sources = plans.map((plan) => (
       plan.type === 'garrison'
         ? { type: 'garrison', marchId: plan.march.id, troops: plan.troops }
-        : { type: 'city', cityId: plan.city.id, troops: plan.troops }
+        : { type: 'city', cityId: plan.city.id, troops: plan.troops, decoys: plan.decoys === true }
     ));
     for (const plan of plans) {
       if (plan.type !== 'garrison') continue;
