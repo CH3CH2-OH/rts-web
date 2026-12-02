@@ -1015,6 +1015,25 @@ function hallLordCard(lord, activeId) {
   return card;
 }
 
+function skillCooldownLabel(skill) {
+  const daySeconds = Number(lobby.config && lobby.config.daySeconds) || 10;
+  const dayMs = Math.max(1000, daySeconds * 1000);
+  const cooldownMs = Number(skill && skill.cooldownMs) || 0;
+  if (cooldownMs > 0) {
+    const days = cooldownMs / dayMs;
+    const rounded = Math.round(days * 10) / 10;
+    const shown = rounded > 0 ? rounded : 0.1;
+    return `${Number.isInteger(shown) ? shown : shown.toFixed(1)}天`;
+  }
+  const text = String(skill && skill.cooldownText || '').trim();
+  return text === '无' ? '' : text;
+}
+
+function lordSkillList(lord) {
+  const skills = lord && Array.isArray(lord.skills) ? lord.skills : [];
+  return skills.length ? skills : [{ name: '', effect: '', iconUrl: '', cooldownMs: 0, cooldownText: '' }];
+}
+
 function paintHallLordDetail(box, lord, data) {
   const wrap = document.createElement('div');
   wrap.className = 'lord-sheet-detail';
@@ -1055,17 +1074,19 @@ function paintHallLordDetail(box, lord, data) {
     cell.append(name, num);
     stats.append(cell);
   }
-  const skillName = document.createElement('span');
-  skillName.className = 'lord-sheet-skill';
-  if (lord.skillIconUrl) {
-    const icon = document.createElement('img');
-    icon.className = 'lord-sheet-skill-icon';
-    icon.src = lord.skillIconUrl;
-    icon.alt = '';
-    skillName.append(icon);
+  for (const skill of lordSkillList(lord)) {
+    const skillName = document.createElement('span');
+    skillName.className = 'lord-sheet-skill';
+    if (skill.iconUrl) {
+      const icon = document.createElement('img');
+      icon.className = 'lord-sheet-skill-icon';
+      icon.src = skill.iconUrl;
+      icon.alt = '';
+      skillName.append(icon);
+    }
+    skillName.append(document.createTextNode(skill.name || '技能'));
+    stats.append(skillName);
   }
-  skillName.append(document.createTextNode(lord.skillName || '技能'));
-  stats.append(skillName);
   main.append(portrait, stats);
   const idCol = document.createElement('div');
   idCol.className = 'lord-sheet-id';
@@ -1087,13 +1108,20 @@ function paintHallLordDetail(box, lord, data) {
   idCol.append(vstars, nameCol);
   const cd = document.createElement('span');
   cd.className = 'lord-sheet-cd';
-  const cooldown = String(lord.skillCooldownText || '').trim();
+  const skills = lordSkillList(lord);
+  const cooldown = skillCooldownLabel(skills[0]);
   cd.textContent = cooldown ? `CD ${cooldown}` : 'CD';
   top.append(main, idCol, cd);
-  const effect = document.createElement('p');
-  effect.className = 'lord-sheet-effect';
-  effect.textContent = lord.skillEffect || '';
-  wrap.append(top, effect);
+  const effects = document.createElement('div');
+  for (const skill of skills) {
+    const effect = document.createElement('p');
+    effect.className = 'lord-sheet-effect';
+    const cool = skillCooldownLabel(skill);
+    const head = skill.name || '技能';
+    effect.textContent = `${head}${cool ? ` CD ${cool}` : ''} ${skill.effect || ''}`.trim();
+    effects.append(effect);
+  }
+  wrap.append(top, effects);
   box.append(wrap);
 }
 
@@ -1156,20 +1184,24 @@ function paintLordDetail(data) {
     cell.textContent = `${label} ${value ?? 0}`;
     stats.append(cell);
   }
-  const skill = document.createElement('div');
-  skill.className = 'match-lord-skill';
-  if (lord.skillIconUrl) {
-    const icon = document.createElement('img');
-    icon.src = lord.skillIconUrl;
-    icon.alt = '';
-    skill.classList.add('has-icon');
-    skill.append(icon);
+  const skills = document.createElement('div');
+  for (const row of lordSkillList(lord)) {
+    const skill = document.createElement('div');
+    skill.className = 'match-lord-skill';
+    if (row.iconUrl) {
+      const icon = document.createElement('img');
+      icon.src = row.iconUrl;
+      icon.alt = '';
+      skill.classList.add('has-icon');
+      skill.append(icon);
+    }
+    const skillName = document.createElement('strong');
+    skillName.textContent = row.name || '技能';
+    const skillText = document.createElement('p');
+    skillText.textContent = row.effect || '';
+    skill.append(skillName, skillText);
+    skills.append(skill);
   }
-  const skillName = document.createElement('strong');
-  skillName.textContent = lord.skillName || '技能';
-  const skillText = document.createElement('p');
-  skillText.textContent = lord.skillEffect || '';
-  skill.append(skillName, skillText);
   const enhance = document.createElement('div');
   enhance.className = 'match-lord-enhance';
   const cost = document.createElement('p');
@@ -1183,7 +1215,7 @@ function paintLordDetail(data) {
   button.textContent = '强化';
   button.disabled = !lord.owned || ownedTokens < needTokens;
   enhance.append(cost, button);
-  box.append(title, meta, stats, skill, enhance);
+  box.append(title, meta, stats, skills, enhance);
 }
 
 function hideLordPageNav() {

@@ -9,7 +9,7 @@ import { net } from '../net.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
 import { isSlitOpen, motionReduced, runSlit, syncSlit } from './panelMotion.js';
 import { mountMapModal, showGameToast } from './modals.js';
-import { hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
+import { getGameMap, hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
 
 const TRAITS = [
   { key: 'politics', name: '政治', effect: '粮产出', configKey: 'traitPoliticsPercent' },
@@ -135,10 +135,10 @@ function paintLordFrame(code) {
   frame.src = `/img/frames/${item.file}?v=2`;
 }
 
-function lordSkillKind(lord) {
-  const name = lord && lord.skillName ? lord.skillName : '';
+function lordSkillKind(skill) {
+  const name = skill && skill.name ? skill.name : '';
   if (name === '图穷匕见') return { key: 'active', label: '主动' };
-  const text = String(lord && lord.skillType || '');
+  const text = String(skill && skill.type || '');
   if (text.includes('被动')) return { key: 'passive', label: '被动' };
   if (text.includes('切换')) return { key: 'toggle', label: '切换' };
   return { key: 'active', label: '主动' };
@@ -154,15 +154,153 @@ const SKILL_TARGET = {
   愿者上钩: 'hex',
 };
 
-function skillCoolingText(lord) {
-  if (!lord) return '';
+function skillDayMs() {
+  const clock = Number(roundClock.daySeconds);
+  const configured = Number(lobby.config && lobby.config.daySeconds);
+  const seconds = clock > 0 ? clock : configured;
+  return Math.max(1000, (Number.isFinite(seconds) && seconds > 0 ? seconds : 10) * 1000);
+}
+
+function skillNow() {
+  return Date.now() + (Number(roundClock.serverOffsetMs) || 0);
+}
+
+/** 还剩多少真实毫秒。新冷却看结束时刻；旧的按天冷却在当天内连续减少。 */
+function skillLeftMs(skill) {
+  if (!skill) return 0;
+  const now = skillNow();
+  const readyAt = Number(skill.readyAt) || 0;
+  if (readyAt > now) return readyAt - now;
   const day = Number(roundClock.day) || 0;
-  const now = Date.now() + (Number(roundClock.serverOffsetMs) || 0);
-  const readyDay = Number(lord.skillReadyDay) || 0;
-  const readyAt = Number(lord.skillReadyAt) || 0;
-  if (readyDay > day) return `冷却到第 ${readyDay} 天`;
-  if (readyAt > now) return `冷却还剩 ${Math.max(1, Math.ceil((readyAt - now) / 1000))} 秒`;
-  return '';
+  const readyDay = Number(skill.readyDay) || 0;
+  if (readyDay > day) {
+    const dayMs = skillDayMs();
+    const started = Number(roundClock.dayStartedAt) || 0;
+    const into = started > 0 ? Math.max(0, Math.min(dayMs - 1, now - started)) : 0;
+    return Math.max(0, (readyDay - day) * dayMs - into);
+  }
+  return 0;
+}
+
+/** 技能配置的冷却毫秒。新数据直接给毫秒；旧数据只有天数或秒数。 */
+function skillConfiguredMs(skill) {
+  if (!skill) return 0;
+  if (skill.cooldownMs !== undefined && skill.cooldownMs !== null && skill.cooldownMs !== '') {
+    const ms = Number(skill.cooldownMs);
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+  const days = Number(skill.skillCooldownDays);
+  const seconds = Number(skill.skillCooldownSeconds);
+  if (days > 0) return days * skillDayMs();
+  if (seconds > 0) return seconds * 1000;
+  return 0;
+}
+
+function skillTotalMs(skill) {
+  const live = Number(skill && skill.cooldownTotalMs) || 0;
+  if (live > 0) return live;
+  return skillConfiguredMs(skill);
+}
+
+/** 剩余冷却占整段冷却的比例。1 是刚进入冷却，0 是已经结束。 */
+function skillCoolRatio(skill) {
+  const left = skillLeftMs(skill);
+  if (left <= 0) return 0;
+  const total = skillTotalMs(skill);
+  if (total > 0) return Math.max(0, Math.min(1, left / total));
+  return 1;
+}
+
+/** 真实毫秒折成游戏天。不足 0.1 天但仍有剩余时显示 0.1 天。 */
+function formatSkillDays(ms) {
+  const days = Math.max(0, Number(ms) || 0) / skillDayMs();
+  if (days <= 0) return '0天';
+  const rounded = Math.round(days * 10) / 10;
+  const shown = rounded > 0 ? rounded : 0.1;
+  const text = Number.isInteger(shown) ? String(shown) : shown.toFixed(1);
+  return `${text}天`;
+}
+
+function skillCoolingText(skill) {
+  const left = skillLeftMs(skill);
+  if (left <= 0) return '';
+  return `冷却还剩 ${formatSkillDays(left)}`;
+}
+
+function skillDurationText(skill) {
+  const ms = skillConfiguredMs(skill);
+  if (ms > 0) return `冷却 ${formatSkillDays(ms)}`;
+  const raw = String(skill && skill.cooldownText || '').trim();
+  if (!raw || raw === '无') return '';
+  const days = raw.match(/(\d+(?:\.\d+)?)\s*天/);
+  if (days) return `冷却 ${days[1]}天`;
+  return `冷却 ${raw}`;
+}
+
+function paintSkillPie(pie, ratio) {
+  if (!pie) return;
+  if (ratio <= 0) {
+    pie.hidden = true;
+    pie.style.removeProperty('--pie');
+    return;
+  }
+  pie.hidden = false;
+  pie.style.setProperty('--pie', `${(Math.max(0, Math.min(1, ratio)) * 360).toFixed(2)}deg`);
+}
+
+function paintSkillPies(skill) {
+  const ratio = skillCoolRatio(skill);
+  const modal = document.querySelector('#lordSkillMask [data-skill-pie]');
+  const modalId = document.getElementById('lordSkillMask')?.dataset.skillId;
+  if (modal && String(skill && skill.id) === String(modalId || '')) paintSkillPie(modal, ratio);
+  const pie = document.querySelector(`#mineSkillList [data-skill-use="${skill && skill.id}"] .mine-skill-use-pie`);
+  paintSkillPie(pie, ratio);
+  return ratio;
+}
+
+/** 使用按钮上的扇形和剩余天数。冷却结束就藏起来，按钮回到「使用」。 */
+function paintUseCooldown(skill) {
+  const use = document.querySelector(`#mineSkillList [data-skill-use="${skill && skill.id}"]`);
+  if (!use) return false;
+  const label = use.querySelector('[data-skill-label]');
+  const left = use.querySelector('[data-skill-left]');
+  const pie = use.querySelector('.mine-skill-use-pie');
+  const kind = skill && skill.name ? lordSkillKind(skill) : null;
+  const passive = !!(kind && kind.key === 'passive');
+  const cooling = !passive && skillLeftMs(skill) > 0;
+  if (label) {
+    const next = passive ? '被动' : '使用';
+    if (label.textContent !== next) label.textContent = next;
+  }
+  if (left) {
+    const text = cooling ? formatSkillDays(skillLeftMs(skill)) : '';
+    if (left.textContent !== text) left.textContent = text;
+    left.hidden = !text;
+  }
+  paintSkillPie(pie, cooling ? skillCoolRatio(skill) : 0);
+  use.classList.toggle('is-cooling', cooling);
+  use.disabled = !kind || passive || cooling;
+  if (cooling) use.setAttribute('aria-label', `冷却 ${formatSkillDays(skillLeftMs(skill))}`);
+  else use.removeAttribute('aria-label');
+  return cooling;
+}
+
+function paintSkillCoolCopy(skill) {
+  const duration = skillDurationText(skill);
+  const cool = document.querySelector(`#mineSkillList [data-skill-cool="${skill && skill.id}"]`);
+  if (cool) {
+    if (cool.textContent !== duration) cool.textContent = duration;
+    cool.hidden = !duration;
+  }
+  const mask = document.getElementById('lordSkillMask');
+  const showing = mask && String(mask.dataset.skillId) === String(skill && skill.id);
+  const cooling = skillLeftMs(skill) > 0 ? `冷却 ${formatSkillDays(skillLeftMs(skill))}` : '';
+  const modalCool = showing ? mask.querySelector('[data-skill-cooling]') : null;
+  if (modalCool && modalCool.textContent !== cooling) modalCool.textContent = cooling;
+  const modalUse = showing ? mask.querySelector('[data-skill-ok]') : null;
+  if (modalUse) modalUse.disabled = !!cooling;
+  paintUseCooldown(skill);
+  return cooling;
 }
 
 function genderMark(gender) {
@@ -172,67 +310,188 @@ function genderMark(gender) {
   return '';
 }
 
-function syncSkillButton() {
-  const use = refs.mineSkillUseBtn;
-  const icon = document.getElementById('mineSkillIcon');
-  const title = document.getElementById('mineSkillName');
-  const cool = document.getElementById('mineSkillCool');
-  const cond = document.getElementById('mineSkillCond');
-  const desc = document.getElementById('mineSkillDesc');
-  const lord = myLord();
-  const kind = lord && lord.skillName ? lordSkillKind(lord) : null;
-  const cooling = skillCoolingText(lord);
-  const passive = !!(kind && kind.key === 'passive');
-  if (use) {
-    use.textContent = passive ? '被动' : '使用';
-    use.disabled = !kind || passive || !!cooling;
-  }
-  if (icon) {
-    if (lord && lord.skillIconUrl) {
-      icon.hidden = false;
-      icon.src = lord.skillIconUrl;
-    } else icon.hidden = true;
-  }
-  if (title) title.textContent = kind ? lord.skillName : (lord ? '这位主公还没有技能' : '还没有技能');
-  if (cool) {
-    const lines = [];
-    if (cooling) lines.push(cooling);
-    if (lord && lord.skillCooldownText && lord.skillCooldownText !== '无') lines.push(`冷却 ${lord.skillCooldownText}`);
-    const text = lines.join(' · ');
-    cool.hidden = !text;
-    cool.textContent = text;
-  }
-  if (cond) {
-    const text = lord && lord.skillCondition ? `触发条件 ${lord.skillCondition}` : '';
-    cond.hidden = !text;
-    cond.textContent = text;
-  }
-  if (desc) {
-    desc.textContent = lord && lord.skillEffect ? lord.skillEffect : '';
-    desc.hidden = !desc.textContent;
-  }
-  watchSkillCool();
+function lordSkillRows(lord) {
+  return lord && Array.isArray(lord.skills) ? lord.skills : [];
 }
 
-let skillCoolTimer = 0;
+function skillCard(skill) {
+  const card = document.createElement('div');
+  card.className = 'mine-skill-card';
+  const side = document.createElement('div');
+  side.className = 'mine-skill-side';
+  if (skill.iconUrl) {
+    const wrap = document.createElement('span');
+    wrap.className = 'mine-skill-icon-wrap';
+    const icon = document.createElement('img');
+    icon.className = 'mine-skill-icon';
+    icon.src = skill.iconUrl;
+    icon.alt = '';
+    wrap.append(icon);
+    side.append(wrap);
+  }
+  const use = document.createElement('button');
+  use.type = 'button';
+  use.className = 'mine-skill-use';
+  use.dataset.skillUse = String(skill.id);
+  const pie = document.createElement('span');
+  pie.className = 'mine-skill-use-pie';
+  pie.hidden = true;
+  const label = document.createElement('span');
+  label.dataset.skillLabel = '1';
+  label.textContent = '使用';
+  const left = document.createElement('span');
+  left.className = 'mine-skill-use-left';
+  left.dataset.skillLeft = '1';
+  left.hidden = true;
+  use.append(pie, label, left);
+  use.addEventListener('click', () => openLordSkillModal(skill));
+  side.append(use);
+  const copy = document.createElement('div');
+  copy.className = 'mine-skill-copy';
+  const titleRow = document.createElement('div');
+  titleRow.className = 'mine-skill-title';
+  const title = document.createElement('strong');
+  title.textContent = skill.name || '技能';
+  const cool = document.createElement('span');
+  cool.className = 'mine-skill-cd';
+  cool.dataset.skillCool = String(skill.id);
+  titleRow.append(title, cool);
+  const desc = document.createElement('div');
+  desc.className = 'mine-skill-desc';
+  copy.append(titleRow, desc);
+  card.append(side, copy);
+  paintUseCooldown(skill);
+  paintSkillCoolCopy(skill);
+  paintSkillDesc(desc, skill);
+  return card;
+}
 
-function watchSkillCool() {
-  clearTimeout(skillCoolTimer);
-  if (!skillCoolingText(myLord())) return;
-  if (!refs.minePanel || refs.minePanel.classList.contains('hidden')) return;
-  skillCoolTimer = setTimeout(() => {
-    syncSkillButton();
-  }, 1000);
+function paintLordSkills() {
+  const root = document.getElementById('mineSkillList');
+  if (!root) return;
+  const lord = myLord();
+  const skills = lordSkillRows(lord);
+  root.replaceChildren();
+  if (!skills.length) {
+    const empty = document.createElement('p');
+    empty.className = 'pp-empty';
+    empty.textContent = lord ? '这位主公还没有技能' : '还没有技能';
+    root.append(empty);
+    return;
+  }
+  for (const skill of skills) root.append(skillCard(skill));
+  kickSkillPie();
+}
+
+function syncSkillButton() {
+  paintLordSkills();
+}
+
+/** 技能描述：效果保持原色，触发条件用黄色富文本放在同一框里 */
+function paintSkillDesc(desc, skill) {
+  if (!desc) return;
+  const effect = skill && skill.effect ? String(skill.effect) : '';
+  const condition = skill && skill.condition ? String(skill.condition) : '';
+  const signature = `${effect}\n${condition}`;
+  desc.hidden = !effect && !condition;
+  if (desc.dataset.skillText === signature) {
+    if (!desc.hidden && desc.dataset.fitted !== '1') requestAnimationFrame(fitSkillDesc);
+    return;
+  }
+  desc.dataset.skillText = signature;
+  desc.dataset.fitted = '';
+  desc.replaceChildren();
+  if (effect) {
+    const body = document.createElement('span');
+    body.className = 'mine-skill-effect';
+    body.textContent = effect;
+    desc.append(body);
+  }
+  if (condition) {
+    const trigger = document.createElement('span');
+    trigger.className = 'mine-skill-trigger';
+    const label = document.createElement('span');
+    label.textContent = '触发条件';
+    trigger.append(label, document.createTextNode(` ${condition}`));
+    desc.append(trigger);
+  }
+  desc.style.fontSize = '';
+  if (!desc.hidden) requestAnimationFrame(() => fitSkillDesc(desc));
+}
+
+/** 描述一换行就缩小字号，固定外框的高度不被撑开 */
+function fitSkillDesc(el) {
+  if (!el || el.hidden || !el.textContent || !el.clientHeight) return;
+  const max = 12;
+  const min = 10;
+  let size = max;
+  el.style.fontSize = `${size}px`;
+  const metrics = () => {
+    const styles = getComputedStyle(el);
+    const font = Number.parseFloat(styles.fontSize) || size;
+    const rawLine = Number.parseFloat(styles.lineHeight);
+    const line = Number.isFinite(rawLine) ? rawLine : font * 1.35;
+    const pad = (Number.parseFloat(styles.paddingTop) || 0) + (Number.parseFloat(styles.paddingBottom) || 0);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const textHeight = range.getBoundingClientRect().height;
+    return { line, room: el.clientHeight - pad, textHeight };
+  };
+  while (size > min) {
+    const { line, room, textHeight } = metrics();
+    if (textHeight <= line + 1 && textHeight <= room + 1) break;
+    size -= 0.5;
+    el.style.fontSize = `${size}px`;
+  }
+  if (el.clientHeight) el.dataset.fitted = '1';
+}
+
+let skillPieRaf = 0;
+let skillPieSettling = false;
+
+/** 冷却中每帧按已经过去的毫秒重算扇形，避免隔一段时间才跳一块 */
+function stepSkillPie() {
+  skillPieRaf = 0;
+  const panelOpen = refs.minePanel && !refs.minePanel.classList.contains('hidden');
+  const modalOpen = !!document.getElementById('lordSkillMask');
+  if (!panelOpen && !modalOpen) return;
+  const skills = lordSkillRows(myLord());
+  let left = 0;
+  for (const skill of skills) {
+    left = Math.max(left, skillLeftMs(skill));
+    paintSkillCoolCopy(skill);
+  }
+  const mask = document.getElementById('lordSkillMask');
+  const modalSkill = skills.find((skill) => mask && String(skill.id) === String(mask.dataset.skillId));
+  if (modalSkill) paintSkillPies(modalSkill);
+  if (left > 0) {
+    skillPieRaf = requestAnimationFrame(stepSkillPie);
+    return;
+  }
+  if (skillPieSettling) return;
+  skillPieSettling = true;
+  syncSkillButton();
+  skillPieSettling = false;
+}
+
+function kickSkillPie() {
+  if (skillPieRaf || skillPieSettling) return;
+  const pending = lordSkillRows(myLord()).some((skill) => skillLeftMs(skill) > 0);
+  if (!pending) return;
+  const panelOpen = refs.minePanel && !refs.minePanel.classList.contains('hidden');
+  const modalOpen = !!document.getElementById('lordSkillMask');
+  if (!panelOpen && !modalOpen) return;
+  skillPieRaf = requestAnimationFrame(stepSkillPie);
 }
 
 function paintLordSkillModal() {
   const mask = document.getElementById('lordSkillMask');
   if (!mask) return;
-  const cooling = mask.querySelector('[data-skill-cooling]');
-  const use = mask.querySelector('[data-skill-ok]');
-  const text = skillCoolingText(myLord());
-  if (cooling) cooling.textContent = text;
-  if (use) use.disabled = !!text;
+  const skill = lordSkillRows(myLord()).find((row) => String(row.id) === String(mask.dataset.skillId));
+  if (!skill) return;
+  paintSkillCoolCopy(skill);
+  paintSkillPies(skill);
+  kickSkillPie();
 }
 
 function rosterCities(predicate) {
@@ -297,9 +556,9 @@ function onLordHexKey(event) {
 function startLordHexPick() {
   lordHexPick.active = true;
   if (refs.canvas) refs.canvas.style.cursor = 'crosshair';
-  if (refs.opsHint) refs.opsHint.textContent = '愿者上钩：点击地图上的一个格子（Esc 取消）';
+  if (refs.opsHint) refs.opsHint.textContent = '愿者上钩：点击地图格子设伏。每个格子只能有一支伏兵，城池核心点也可以（Esc 取消）';
   document.addEventListener('keydown', onLordHexKey);
-  showGameToast('请点击地图格子设下伏兵');
+  showGameToast('请点击地图格子设下伏兵，每个格子只能放一支');
 }
 
 export function handleLordHexPick(hit) {
@@ -309,33 +568,40 @@ export function handleLordHexPick(hit) {
     return true;
   }
   cancelLordHexPick();
-  net.send({ t: 'lord-skill-use', x: hit.x, y: hit.y });
+  net.send({ t: 'lord-skill-use', skillId: lordHexPick.skillId, x: hit.x, y: hit.y });
   return true;
 }
 
-function openLordSkillModal() {
+function openLordSkillModal(skill) {
   document.getElementById('lordSkillMask')?.remove();
   const lord = myLord();
-  if (!lord || !lord.skillName) {
+  if (!skill || !skill.name) {
     showGameToast(lord ? '这位主公还没有技能' : '还没有主公');
     return;
   }
-  const kind = lordSkillKind(lord);
+  const kind = lordSkillKind(skill);
   if (kind.key === 'passive') return;
   const mask = document.createElement('div');
   mask.id = 'lordSkillMask';
+  mask.dataset.skillId = String(skill.id);
   mask.className = 'modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('div');
   card.className = 'modal-card';
   const title = document.createElement('h2');
-  title.textContent = lord.skillName;
-  if (lord.skillIconUrl) {
+  title.textContent = skill.name;
+  if (skill.iconUrl) {
+    const wrap = document.createElement('span');
+    wrap.className = 'lord-skill-icon-wrap';
     const icon = document.createElement('img');
     icon.className = 'lord-skill-icon';
-    icon.src = lord.skillIconUrl;
+    icon.src = skill.iconUrl;
     icon.alt = '';
-    card.append(icon);
+    const pie = document.createElement('span');
+    pie.className = 'mine-skill-pie';
+    pie.dataset.skillPie = '1';
+    wrap.append(icon, pie);
+    card.append(wrap);
   }
   card.append(title);
   const badge = document.createElement('p');
@@ -343,12 +609,13 @@ function openLordSkillModal() {
   badge.textContent = kind.key === 'passive' ? '被动技能' : kind.key === 'toggle' ? '切换技能' : '主动技能';
   const effect = document.createElement('p');
   effect.className = 'attack-desc';
-  effect.textContent = lord.skillEffect || '';
+  effect.textContent = skill.effect || '';
   const detail = [];
-  if (lord.skillCostText) detail.push(`消耗 ${lord.skillCostText}`);
-  if (lord.skillCondition) detail.push(lord.skillCondition);
-  if (lord.skillCooldownText && lord.skillCooldownText !== '无') detail.push(`冷却 ${lord.skillCooldownText}`);
-  if (lord.skillStatus) detail.push(lord.skillStatus);
+  if (skill.costText) detail.push(`消耗 ${skill.costText}`);
+  if (skill.condition) detail.push(skill.condition);
+  const duration = skillDurationText(skill);
+  if (duration) detail.push(duration);
+  if (skill.status) detail.push(skill.status);
   const meta = document.createElement('p');
   meta.className = 'attack-desc';
   meta.textContent = detail.join('。');
@@ -372,10 +639,10 @@ function openLordSkillModal() {
   mask.addEventListener('click', (event) => {
     if (event.target === mask) close();
   });
-  const targetMode = SKILL_TARGET[lord.skillName] || '';
+  const targetMode = SKILL_TARGET[skill.name] || '';
   let targetSelect = null;
   if (targetMode && targetMode !== 'hex') {
-    const rows = skillTargetRows(lord.skillName);
+    const rows = skillTargetRows(skill.name);
     targetSelect = document.createElement('select');
     targetSelect.className = 'attack-desc';
     const empty = document.createElement('option');
@@ -399,10 +666,11 @@ function openLordSkillModal() {
       error.textContent = '';
       if (targetMode === 'hex') {
         close();
+        lordHexPick.skillId = skill.id;
         startLordHexPick();
         return;
       }
-      const payload = { t: 'lord-skill-use' };
+      const payload = { t: 'lord-skill-use', skillId: skill.id };
       const picked = targetSelect ? targetSelect.value : '';
       if (targetMode && !picked) {
         error.textContent = '请先选择目标';
@@ -2186,16 +2454,16 @@ export function initMinePanel() {
     refs.mineFamilyHelp.dataset.bound = '1';
     refs.mineFamilyHelp.append(npcHelp());
   }
-  if (refs.mineSkillUseBtn && refs.mineSkillUseBtn.dataset.bound !== '1') {
-    refs.mineSkillUseBtn.dataset.bound = '1';
-    refs.mineSkillUseBtn.addEventListener('click', openLordSkillModal);
-  }
   net.on('lord-skill-result', (msg) => {
     const text = msg && msg.text ? String(msg.text) : '';
     const lord = myLord();
-    if (lord && msg) {
-      if ('readyDay' in msg) lord.skillReadyDay = Number(msg.readyDay) || 0;
-      if ('readyAt' in msg) lord.skillReadyAt = Number(msg.readyAt) || 0;
+    const skill = lord && Array.isArray(lord.skills)
+      ? lord.skills.find((row) => Number(row.id) === Number(msg && msg.skillId))
+      : null;
+    if (skill && msg) {
+      if ('readyDay' in msg) skill.readyDay = Number(msg.readyDay) || 0;
+      if ('readyAt' in msg) skill.readyAt = Number(msg.readyAt) || 0;
+      if ('cooldownTotalMs' in msg) skill.cooldownTotalMs = Number(msg.cooldownTotalMs) || 0;
     }
     if (msg && msg.ok) {
       document.getElementById('lordSkillMask')?.remove();
@@ -2205,9 +2473,10 @@ export function initMinePanel() {
     }
     const error = document.querySelector('#lordSkillMask [data-skill-error]');
     if (error) error.textContent = text || '技能没有使用';
+    else showGameToast(text || '技能没有使用');
     paintLordSkillModal();
     const use = document.querySelector('#lordSkillMask [data-skill-ok]');
-    if (use && !skillCoolingText(myLord())) use.disabled = false;
+    if (use && skill && !skillCoolingText(skill)) use.disabled = false;
   });
   if (refs.mineDrawBtn && refs.mineDrawBtn.dataset.bound !== '1') {
     refs.mineDrawBtn.dataset.bound = '1';

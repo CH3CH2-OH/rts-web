@@ -2,9 +2,9 @@
  * 主公名单。后台在 /api/admin/lords 里改，这里负责读档、玩家选用，并挂到房间上下文。
  */
 
-import { loadGeneralRecord, loadLordPicks, loadLords as dbLoadLords, saveLordPicks, saveLords as dbSaveLords } from '../db/index.js';
+import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, setMetaValue } from '../db/index.js';
 import { classifyLordSkill, skillGains, skillUseKind } from '../lord-skills.js';
-import { defaultLordCatalog, lordAvatarUrl, lordBackgroundUrl, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, normalizeLordCatalog } from '../lords.js';
+import { defaultLordCatalog, defaultLordSkillCatalog, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordHasSkillName, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, migrateEmbeddedLordSkills, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, rebindLordSkillIds } from '../lords.js';
 import { api, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
 
 function withStoredPortraits(raw, list) {
@@ -17,19 +17,89 @@ function withStoredPortraits(raw, list) {
   });
 }
 
+const LORD_SHEET_FLAG = 'lords_sheet_v13_x10';
+
+function sheetCatalog(previous) {
+  const portraitByName = new Map();
+  const nameById = new Map();
+  for (const row of Array.isArray(previous) ? previous : []) {
+    if (!row || !row.name) continue;
+    nameById.set(Number(row.id), String(row.name));
+    if (row.portrait && lordPortraitUrl(row.portrait)) portraitByName.set(String(row.name), String(row.portrait));
+  }
+  const list = defaultLordCatalog();
+  for (const row of list) {
+    const kept = portraitByName.get(row.name);
+    if (kept) row.portrait = kept;
+  }
+  return { list, nameById };
+}
+
 const rawLords = dbLoadLords();
-const stored = normalizeLordCatalog(rawLords);
-let lordCatalog = stored.ok && stored.list.length
-  ? withStoredPortraits(rawLords, stored.list)
-  : defaultLordCatalog();
-if (!stored.ok || !stored.list.length || JSON.stringify(lordCatalog) !== JSON.stringify(stored.list)) {
+let lordCatalog;
+let lordSkillCatalog = [];
+let pickNames = null;
+
+function skillIdSet() {
+  return new Set(lordSkillCatalog.map((row) => Number(row.id)));
+}
+
+function installSkills(raw) {
+  const source = Array.isArray(raw) ? raw : [];
+  const stored = normalizeLordSkillCatalog(dbLoadLordSkills());
+  if (stored.ok && stored.list.length) {
+    lordSkillCatalog = stored.list;
+    const rebound = rebindLordSkillIds(source, lordSkillCatalog);
+    const parsed = normalizeLordCatalog(rebound.lords, skillIdSet());
+    if (parsed.ok && parsed.list.length) {
+      lordCatalog = withStoredPortraits(rebound.lords, parsed.list);
+      if (rebound.changed || JSON.stringify(lordCatalog) !== JSON.stringify(parsed.list)) dbSaveLords(lordCatalog);
+    }
+    return;
+  }
+  const migrated = migrateEmbeddedLordSkills(source);
+  const parsedSkills = normalizeLordSkillCatalog(migrated.skills);
+  lordSkillCatalog = parsedSkills.ok && parsedSkills.list.length
+    ? parsedSkills.list
+    : defaultLordSkillCatalog();
+  const parsedLords = normalizeLordCatalog(migrated.lords, skillIdSet());
+  if (parsedLords.ok && parsedLords.list.length) {
+    lordCatalog = withStoredPortraits(migrated.lords, parsedLords.list);
+  }
   dbSaveLords(lordCatalog);
+  dbSaveLordSkills(lordSkillCatalog);
+}
+
+if (!metaValue(LORD_SHEET_FLAG)) {
+  const installed = sheetCatalog(rawLords);
+  lordCatalog = installed.list;
+  pickNames = installed.nameById;
+  dbSaveLords(lordCatalog);
+  setMetaValue(LORD_SHEET_FLAG, String(Date.now()));
+  console.log(`[主公] 已按武将表 V1.3 全量更新 ${lordCatalog.length} 名`);
+  installSkills(lordCatalog);
+} else {
+  lordCatalog = defaultLordCatalog();
+  installSkills(rawLords);
 }
 
 const picks = new Map();
 for (const [uid, lordId] of Object.entries(loadLordPicks())) {
   const id = Number(lordId);
   if (Number.isInteger(id) && id > 0) picks.set(Number(uid), id);
+}
+if (pickNames) {
+  const idByName = new Map(lordCatalog.map((row) => [row.name, row.id]));
+  let changed = false;
+  for (const [uid, lordId] of picks) {
+    const name = pickNames.get(lordId);
+    const nextId = name ? idByName.get(name) : 0;
+    if (nextId && nextId !== lordId) {
+      picks.set(uid, nextId);
+      changed = true;
+    }
+  }
+  if (changed) persistPicks();
 }
 
 function persistPicks() {
@@ -69,12 +139,15 @@ function skillCostText(skill) {
 function publicSkill(skill) {
   const row = skill && typeof skill === 'object' ? skill : {};
   return {
-    skillName: row.name || '',
-    skillEffect: row.effect || '',
-    skillType: row.type || '',
-    skillCondition: row.condition || '',
-    skillCooldownText: row.cooldown_text || '',
-    skillCostText: skillCostText(row),
+    id: Number(row.id) || 0,
+    name: row.name || '',
+    effect: row.effect || '',
+    type: row.type || '',
+    condition: row.condition || '',
+    cooldownText: row.cooldown_text || '',
+    cooldownMs: lordCooldownMsOf(row.cooldown, 10),
+    costText: skillCostText(row),
+    iconUrl: lordSkillIconUrl(row.icon),
   };
 }
 
@@ -102,13 +175,9 @@ function publicLord(row, owned, tokens) {
     portrait,
     portraitUrl: lordPortraitUrl(portrait),
     avatarUrl: lordAvatarUrl(portrait),
-    skillIconUrl: lordSkillIconUrl(portrait),
     backgroundUrl: lordBackgroundUrl(portrait),
     figureUrl: lordFigureUrl(portrait),
-    skillName: row.skill && row.skill.name ? row.skill.name : '',
-    skillEffect: row.skill && row.skill.effect ? row.skill.effect : '',
-    skillCooldownText: row.skill && row.skill.cooldown_text ? row.skill.cooldown_text : '',
-    skillType: row.skill && row.skill.type ? row.skill.type : '',
+    skills: lordSkillsOf(row, lordSkillCatalog).map(publicSkill),
     owned: !!(owned && owned.has(portrait)),
     tokenCount: Math.max(0, Number(tokens && tokens.get(portrait)) || 0),
     enhanceNeed: ENHANCE_TOKEN_COST,
@@ -156,6 +225,7 @@ function pushPick(uid) {
 }
 
 publishBinding('lordCatalog', () => lordCatalog, (value) => { lordCatalog = value; });
+publishBinding('lordSkillCatalog', () => lordSkillCatalog, (value) => { lordSkillCatalog = value; });
 
 const STOCK_KEYS = { 金币: 'money', 钱: 'money', 粮食: 'food', 粮: 'food', 兵: 'troops' };
 const STOCK_LABELS = { money: '钱', food: '粮', troops: '兵', honor: '荣誉' };
@@ -201,19 +271,26 @@ function runtimeOf(uid) {
   return row;
 }
 
-function skillReadyKey(uid) {
-  return roomUidKey(uid);
-}
-
 function roundLord(uid) {
   const profile = state.roundProfiles.get(uid) || state.roundProfiles.get(Number(uid));
   const lordId = profile && profile.lordId ? profile.lordId : (picks.get(Number(uid)) || 0);
   return lordById(lordId);
 }
 
-function skillNameOf(uid) {
-  const lord = roundLord(uid);
-  return lord && lord.skill && lord.skill.name ? lord.skill.name : '';
+function skillReadyKey(uid, skillId) {
+  return lordSkillReadyKey(currentRoomId(), uid, skillId);
+}
+
+function boundSkills(uid) {
+  return lordSkillsOf(roundLord(uid), lordSkillCatalog);
+}
+
+function skillOf(uid, skillId) {
+  return boundSkills(uid).find((row) => Number(row.id) === Number(skillId)) || null;
+}
+
+function lordHasSkill(uid, name) {
+  return lordHasSkillName(boundSkills(uid), name);
 }
 
 function withCabinet(uid) {
@@ -257,12 +334,206 @@ function clearSkillTimers() {
   skillTimers.clear();
 }
 
+function cityAtCore(x, y) {
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  if (!map || !Array.isArray(map.cities) || typeof api.cityCore !== 'function') return null;
+  for (const city of map.cities) {
+    const core = api.cityCore(map, city);
+    if (core && core.x === x && core.y === y) return city;
+  }
+  return null;
+}
+
+function cityOwnerUid(cityId) {
+  if (!cityId) return 0;
+  return state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId) || 0;
+}
+
+function ambushOnCell(x, y) {
+  for (const uid of state.roundPlayers) {
+    const trap = runtimeOf(uid).ambushes.find((item) => item && item.x === x && item.y === y);
+    if (trap) return { ...trap, uid };
+  }
+  return null;
+}
+
+function takeAmbushAt(x, y, accept) {
+  for (const uid of state.roundPlayers) {
+    const pack = runtimeOf(uid);
+    const index = pack.ambushes.findIndex((item) => item && item.x === x && item.y === y && (!accept || accept(item)));
+    if (index < 0) continue;
+    const [trap] = pack.ambushes.splice(index, 1);
+    return { ...trap, uid: Number(uid) };
+  }
+  return null;
+}
+
+function damageMarchByAmbush(march, trap, casterText, targetText) {
+  march.troops = Math.max(0, Math.round(Number(march.troops) || 0) - 4);
+  const caster = playerOf(trap.uid);
+  const target = playerOf(march.uid);
+  if (caster && target) noteLordSkillHit(trap.uid, target.uid, casterText, targetText);
+  if (march.troops <= 0) state.marches.delete(march.id);
+  else if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+}
+
+/** 非己方城池核心上的伏兵：只有从这座城派出去的部队会踩中，守军不算 */
+function applyOutboundCoreAmbushes() {
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  if (!map || typeof api.cityCore !== 'function' || !Array.isArray(map.cities)) return false;
+  let changed = false;
+  const spent = new Set();
+  for (const march of [...state.marches.values()]) {
+    if (!march || march.departAmbushChecked || march.status !== 'marching') continue;
+    const originId = String(march.originCityId || '');
+    const city = map.cities.find((item) => item && String(item.id) === originId);
+    const core = city ? api.cityCore(map, city) : null;
+    if (!core || core.x !== march.from?.x || core.y !== march.from?.y) {
+      march.departAmbushChecked = true;
+      continue;
+    }
+    if (march.targetCityId && String(march.targetCityId) === originId) {
+      march.departAmbushChecked = true;
+      continue;
+    }
+    march.departAmbushChecked = true;
+    const owner = cityOwnerUid(city.id);
+    const trap = takeAmbushAt(core.x, core.y, (item) => !owner || !sameFaction(item.uid, owner));
+    if (!trap) continue;
+    const cityName = city.name || '这座城';
+    damageMarchByAmbush(
+      march,
+      trap,
+      `你的「愿者上钩」在「${cityName}」触发，派出的部队失去 4 兵`,
+      `「${cityName}」核心的伏兵触发，你派出的部队失去 4 兵`,
+    );
+    changed = true;
+    spent.add(trap.uid);
+  }
+  for (const uid of spent) pushLordAmbushes(uid);
+  return changed;
+}
+
+/** 己方城池核心上的伏兵：非己方开始攻打时先结算，再进入交战 */
+function triggerCityAttackAmbush(march) {
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  if (!march || !map || typeof api.cityCore !== 'function' || !Array.isArray(map.cities)) return false;
+  const cityId = String(march.targetCityId || '');
+  const city = map.cities.find((item) => item && String(item.id) === cityId);
+  const core = city ? api.cityCore(map, city) : null;
+  if (!core) return false;
+  const owner = cityOwnerUid(city.id);
+  if (!owner || sameFaction(march.uid, owner)) return false;
+  const trap = takeAmbushAt(core.x, core.y, (item) => sameFaction(item.uid, owner));
+  if (!trap) return false;
+  const cityName = (city && city.name) || march.targetCityName || '这座城';
+  damageMarchByAmbush(
+    march,
+    trap,
+    `你的「愿者上钩」在「${cityName}」先触发，攻方失去 4 兵，然后交战`,
+    `「${cityName}」核心的伏兵先触发，你的攻城部队失去 4 兵`,
+  );
+  pushLordAmbushes(trap.uid);
+  return true;
+}
+
+function ambushRows(uid) {
+  const list = [];
+  for (const trap of runtimeOf(uid).ambushes) {
+    if (!trap) continue;
+    const x = Math.round(Number(trap.x));
+    const y = Math.round(Number(trap.y));
+    if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+    list.push({ x, y });
+  }
+  return list;
+}
+
+function vassalInfoOf(uid) {
+  if (!state.vassalInfo || uid === undefined || uid === null || uid === '') return null;
+  return state.vassalInfo.get(uid) || state.vassalInfo.get(Number(uid)) || state.vassalInfo.get(String(uid)) || null;
+}
+
+/** 领主加上他的内阁。内阁成员用的是自己领主的这一圈 */
+function cabinetCircle(uid) {
+  const info = vassalInfoOf(uid);
+  const head = info && info.cabinet === true ? Number(info.lordUid) : Number(uid);
+  return withCabinet(head);
+}
+
+function ambushOwnerUids() {
+  const ids = new Set();
+  for (const uid of state.roundPlayers || []) {
+    const n = Number(uid);
+    if (n) ids.add(n);
+  }
+  const prefix = `${currentRoomId() || ''}:`;
+  for (const key of skillRuntime.keys()) {
+    if (!String(key).startsWith(prefix)) continue;
+    const uid = Number(String(key).slice(prefix.length));
+    if (uid) ids.add(uid);
+  }
+  return ids;
+}
+
+/** 设伏者本人、他的领主，以及同一内阁的成员，能看到这些伏兵 */
+function visibleAmbushRows(viewerUid) {
+  const viewer = Number(viewerUid);
+  const list = [];
+  const seen = new Set();
+  for (const ownerUid of ambushOwnerUids()) {
+    if (!cabinetCircle(ownerUid).includes(viewer)) continue;
+    for (const row of ambushRows(ownerUid)) {
+      const key = `${row.x},${row.y}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(row);
+    }
+  }
+  return list;
+}
+
+function ambushSkillCopy(viewerUid) {
+  const viewer = Number(viewerUid);
+  const prefer = cabinetCircle(viewer).filter((uid) => uid === viewer || cabinetCircle(uid).includes(viewer));
+  for (const uid of prefer) {
+    const skill = boundSkills(uid).find((row) => row.name === '愿者上钩');
+    if (skill) return skill;
+  }
+  return null;
+}
+
+function sendAmbushView(viewerUid) {
+  const player = playerOf(viewerUid);
+  if (!player || !player.ws) return;
+  const skill = ambushSkillCopy(viewerUid);
+  send(player.ws, {
+    t: 'lord-ambushes',
+    ambushes: visibleAmbushRows(viewerUid),
+    name: skill ? skill.name : '愿者上钩',
+    effect: skill && skill.effect ? skill.effect : '',
+  });
+}
+
+function pushLordAmbushes(uid) {
+  for (const viewer of cabinetCircle(uid)) sendAmbushView(viewer);
+}
+
 function resetLordSkills() {
   const prefix = `${currentRoomId() || ''}:`;
+  const uids = [];
+  for (const key of skillRuntime.keys()) {
+    if (!String(key).startsWith(prefix)) continue;
+    const uid = Number(String(key).slice(prefix.length));
+    if (uid) uids.push(uid);
+  }
   for (const key of [...skillReady.keys()]) if (String(key).startsWith(prefix)) skillReady.delete(key);
   for (const key of [...skillRuntime.keys()]) if (String(key).startsWith(prefix)) skillRuntime.delete(key);
   for (const key of [...wallShields.keys()]) if (String(key).startsWith(prefix)) wallShields.delete(key);
+  const viewers = new Set();
+  for (const uid of uids) for (const viewer of cabinetCircle(uid)) viewers.add(Number(viewer));
   clearSkillTimers();
+  for (const viewer of viewers) sendAmbushView(viewer);
 }
 
 function playerOf(ref) {
@@ -283,6 +554,21 @@ function mainCityId(uid) {
     if (id) return String(id);
   }
   return typeof api.designatedMainCityId === 'function' ? String(api.designatedMainCityId(playerOf(uid)) || '') : '';
+}
+
+const MONEY_RESOURCES = new Set(['钱', '金币']);
+
+function paidAmount(skill, resources, fallback) {
+  const cost = skill && skill.cost;
+  if (!cost || !resources.has(cost.resource)) return fallback;
+  const amount = Math.round(Number(cost.amount) || 0);
+  return amount > 0 ? amount : fallback;
+}
+
+function boatsFoodLoss(effect) {
+  const match = String(effect || '').match(/粮食-(\d+)/);
+  const amount = match ? Math.round(Number(match[1])) : 0;
+  return amount > 0 ? amount : 1000;
 }
 
 function payStock(cityId, key, amount) {
@@ -327,32 +613,51 @@ function shieldRow(cityId, create) {
 
 function lordWallShield(cityId) {
   const owner = state.cityOwners.get(String(cityId || '')) || state.cityOwners.get(cityId);
-  if (!owner || skillNameOf(owner) !== '据江设防') return 0;
+  if (!owner || !lordHasSkill(owner, '据江设防')) return 0;
   const row = shieldRow(cityId, false);
   if (!row) return 0;
   return Math.max(0, Math.min(shieldCap(cityId), Math.round(Number(row.hp) || 0)));
 }
 
-function coolingText(ready) {
-  if (!ready) return '';
-  const day = Number(state.day) || 0;
-  const now = Date.now();
-  if ((Number(ready.day) || 0) > day) return `冷却到第 ${ready.day} 天`;
-  if ((Number(ready.at) || 0) > now) {
-    const seconds = Math.max(1, Math.ceil((ready.at - now) / 1000));
-    return `冷却还剩 ${seconds} 秒`;
-  }
-  return '';
+function daySecondsNow() {
+  const cfg = typeof api.cfg === 'function' ? api.cfg() : null;
+  return Math.max(1, Number(cfg && cfg.daySeconds) || 10);
 }
 
-function nextReady(skill) {
-  const cooldown = skill.cooldown || {};
-  const days = Math.max(0, Math.round(Number(cooldown.days) || 0));
-  const seconds = Math.max(0, Math.round(Number(cooldown.seconds) || 0));
-  return {
-    day: (Number(state.day) || 0) + days,
-    at: seconds > 0 ? Date.now() + seconds * 1000 : 0,
-  };
+function dayLengthMs() {
+  return Math.max(1000, daySecondsNow() * 1000);
+}
+
+/** 把真实毫秒折成游戏天。不足 0.1 天但仍在冷却时显示 0.1 天，避免写成 0 天。 */
+function formatCooldownDays(ms) {
+  const days = Math.max(0, Number(ms) || 0) / dayLengthMs();
+  if (days <= 0) return '0天';
+  const rounded = Math.round(days * 10) / 10;
+  const shown = rounded > 0 ? rounded : 0.1;
+  const text = Number.isInteger(shown) ? String(shown) : shown.toFixed(1);
+  return `${text}天`;
+}
+
+function readyLeftMs(ready) {
+  if (!ready) return 0;
+  const now = Date.now();
+  const at = Number(ready.at) || 0;
+  if (at > now) return at - now;
+  const readyDay = Number(ready.day) || 0;
+  const day = Number(state.day) || 0;
+  if (readyDay > day) {
+    const dayMs = dayLengthMs();
+    const started = Number(state.dayStartedAt) || 0;
+    const into = started > 0 ? Math.max(0, Math.min(dayMs - 1, now - started)) : 0;
+    return Math.max(0, (readyDay - day) * dayMs - into);
+  }
+  return 0;
+}
+
+function coolingText(ready) {
+  const left = readyLeftMs(ready);
+  if (left <= 0) return '';
+  return `冷却还剩 ${formatCooldownDays(left)}`;
 }
 
 function simpleCast(skill) {
@@ -400,31 +705,51 @@ function applySimple(p, skill) {
   return { ok: true, text: `已使用「${skill.name}」：${parts.join('，')}` };
 }
 
-function replySkill(p, body) {
-  const ready = skillReady.get(skillReadyKey(p.uid));
+function noteLordSkillHit(fromUid, toUid, casterText, targetText) {
+  if (!toUid || Number(fromUid) === Number(toUid)) return;
+  const tell = (uid, text) => {
+    const player = playerOf(uid);
+    if (!player || !player.ws || !text) return;
+    send(player.ws, { t: 'toast', tone: 'warn', category: 'warn', text });
+    send(player.ws, { t: 'player-notice', kind: 'warn', at: Date.now(), text });
+  };
+  tell(fromUid, casterText);
+  tell(toUid, targetText);
+}
+
+function replySkill(p, skillId, body) {
+  const ready = skillReady.get(skillReadyKey(p.uid, skillId));
   send(p.ws, {
     t: 'lord-skill-result',
-    readyDay: ready ? ready.day : 0,
-    readyAt: ready ? ready.at : 0,
+    skillId: Number(skillId) || 0,
+    readyDay: ready && ready.day ? ready.day : 0,
+    readyAt: ready && ready.at ? ready.at : 0,
+    cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
     ...body,
   });
 }
 
 function markReady(p, skill, extra = {}) {
-  const until = extra.days || extra.seconds
-    ? {
-      day: (Number(state.day) || 0) + Math.max(0, Math.round(Number(extra.days) || 0)),
-      at: extra.seconds > 0 ? Date.now() + extra.seconds * 1000 : 0,
-    }
-    : nextReady(skill);
-  skillReady.set(skillReadyKey(p.uid), until);
+  const now = Date.now();
+  let ms = 0;
+  if (extra.ms != null && extra.ms !== '') {
+    ms = Math.max(0, Math.round(Number(extra.ms) || 0));
+  } else if (extra.days || extra.seconds) {
+    ms = lordCooldownMsOf({ days: extra.days, seconds: extra.seconds }, daySecondsNow());
+  } else {
+    ms = lordCooldownMsOf(skill && skill.cooldown, daySecondsNow());
+  }
+  const until = ms > 0
+    ? { at: now + ms, totalMs: ms, startedAt: now }
+    : { at: 0, totalMs: 0, startedAt: now };
+  skillReady.set(skillReadyKey(p.uid, skill && skill.id), until);
 }
 
 function finishSkill(p, skill, text, extra) {
   markReady(p, skill, extra);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
   if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
-  return replySkill(p, { ok: true, text });
+  return replySkill(p, skill && skill.id, { ok: true, text });
 }
 
 function cityById(cityId) {
@@ -458,6 +783,16 @@ function castIntel(p, skill, msg) {
   if (!cityId) return { ok: false, text: '请选择一座城池' };
   const ran = api.runSchemeAction(p, 'intel', { cityId, buildingKey: office, lordFree: true });
   if (ran === false) return { ok: false, text: `「${skill.name}」没有结算成功` };
+  const owner = state.cityOwners.get(cityId) || state.cityOwners.get(Number(cityId));
+  const target = owner ? playerOf(owner) : null;
+  if (target) {
+    noteLordSkillHit(
+      p.uid,
+      target.uid,
+      `你的「${skill.name}」命中了 ${target.name}`,
+      `${p.name} 的「${skill.name}」侦察了你的城池`,
+    );
+  }
   return { ok: true, text: `已使用「${skill.name}」，情报立即结算` };
 }
 
@@ -471,7 +806,8 @@ function castTwinSchemes(p, skill, msg) {
   if (!office || !cityId) return { ok: false, text: '请选择一座目标城池' };
   const mainId = mainCityId(p.uid);
   if (!mainId) return { ok: false, text: '还没有主城，技能无法结算' };
-  if (!payStock(mainId, 'money', 50)) return { ok: false, text: '主城钱不够，不能使用「多计并施」' };
+  const cost = paidAmount(skill, MONEY_RESOURCES, 500);
+  if (!payStock(mainId, 'money', cost)) return { ok: false, text: '主城钱不够，不能使用「多计并施」' };
   const kinds = SCHEME_KINDS.slice();
   for (let i = kinds.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -483,7 +819,23 @@ function castTwinSchemes(p, skill, msg) {
     api.runSchemeAction(p, kind, { cityId, buildingKey: office, lordFree: true, lordRandomFire: true });
     names.push(typeof api.schemeSkillLabel === 'function' ? api.schemeSkillLabel(kind) : kind);
   }
+  const owner = state.cityOwners.get(cityId) || state.cityOwners.get(Number(cityId));
+  const target = owner ? playerOf(owner) : null;
+  if (target) {
+    noteLordSkillHit(
+      p.uid,
+      target.uid,
+      `你的「${skill.name}」命中了 ${target.name}，对其发动${names.join('、')}`,
+      `${p.name} 的「${skill.name}」命中了你，发动了${names.join('、')}`,
+    );
+  }
   return { ok: true, text: `已使用「${skill.name}」：对目标发动${names.join('、')}` };
+}
+
+function assassinationCooldownMs(skill) {
+  const configured = lordCooldownMsOf(skill && skill.cooldown, daySecondsNow());
+  if (configured > 0) return configured;
+  return 7 * dayLengthMs();
 }
 
 function castAssassination(p, skill, msg) {
@@ -496,7 +848,8 @@ function castAssassination(p, skill, msg) {
   if (ref.own || !ref.target) return { ok: false, text: '暗杀只能对有人占领的城池使用' };
   const mainId = mainCityId(p.uid);
   if (!mainId) return { ok: false, text: '还没有主城，技能无法结算' };
-  if (!payStock(mainId, 'money', 300)) return { ok: false, text: '主城钱不够，不能使用「图穷匕见」' };
+  const cost = paidAmount(skill, MONEY_RESOURCES, 3000);
+  if (!payStock(mainId, 'money', cost)) return { ok: false, text: '主城钱不够，不能使用「图穷匕见」' };
   const blocked = typeof api.targetHasBlock === 'function' && api.targetHasBlock(ref.target);
   if (blocked) {
     const city = cityById(mainId);
@@ -508,7 +861,13 @@ function castAssassination(p, skill, msg) {
       target: city ? { x: city.x, y: city.y } : null,
       garrisonMarchIds: [],
     }, ref.target.uid);
-    return { ok: true, text: `暗杀被阻断，「${ref.city.name}」的城主视为攻破了你的主城`, days: 7 };
+    noteLordSkillHit(
+      p.uid,
+      ref.target.uid,
+      `你的「${skill.name}」被 ${ref.target.name} 阻断，对方视为攻破了你的主城`,
+      `你阻断了 ${p.name} 的「${skill.name}」，视为攻破了对方主城`,
+    );
+    return { ok: true, text: `暗杀被阻断，「${ref.city.name}」的城主视为攻破了你的主城`, ms: assassinationCooldownMs(skill) };
   }
   api.openVassalOffer({
     neutral: false,
@@ -518,7 +877,13 @@ function castAssassination(p, skill, msg) {
     target: { x: ref.city.x, y: ref.city.y },
     garrisonMarchIds: [],
   }, p.uid);
-  return { ok: true, text: `暗杀成功，视为攻破「${ref.city.name}」`, days: 7 };
+  noteLordSkillHit(
+    p.uid,
+    ref.target.uid,
+    `你的「${skill.name}」命中了 ${ref.target.name}，视为攻破「${ref.city.name}」`,
+    `${p.name} 的「${skill.name}」命中了你，视为攻破「${ref.city.name}」`,
+  );
+  return { ok: true, text: `暗杀成功，视为攻破「${ref.city.name}」`, ms: assassinationCooldownMs(skill) };
 }
 
 function castGift(p, skill, msg) {
@@ -530,10 +895,16 @@ function castGift(p, skill, msg) {
   const fromId = mainCityId(p.uid);
   const toId = mainCityId(target.uid);
   if (!fromId || !toId) return { ok: false, text: '双方都要有主城，才能完成投资' };
-  if (!payStock(fromId, 'money', 100)) return { ok: false, text: '主城钱不够，不能使用「囤积居奇」' };
-  api.addCityStock(toId, 'money', 100);
-  if (target.ws) send(target.ws, { t: 'toast', text: `${p.name} 向你投资了 100 钱` });
-  return { ok: true, text: `已使用「${skill.name}」：把 100 钱投资给 ${target.name}` };
+  const amount = paidAmount(skill, MONEY_RESOURCES, 1000);
+  if (!payStock(fromId, 'money', amount)) return { ok: false, text: '主城钱不够，不能使用「囤积居奇」' };
+  api.addCityStock(toId, 'money', amount);
+  noteLordSkillHit(
+    p.uid,
+    target.uid,
+    `你的「${skill.name}」已把 ${amount} 钱投资给 ${target.name}`,
+    `${p.name} 的「${skill.name}」命中了你，向你投资了 ${amount} 钱`,
+  );
+  return { ok: true, text: `已使用「${skill.name}」：把 ${amount} 钱投资给 ${target.name}` };
 }
 
 function castTimed(p, skill, field, ms, text) {
@@ -553,7 +924,8 @@ function castWallRepair(p, skill) {
     return { ok: false, text: '交战中不能修复城防' };
   }
   if (cur.hp >= cur.max) return { ok: false, text: '主城城墙耐久已满' };
-  if (!payStock(mainId, 'money', 20)) return { ok: false, text: '主城钱不够，不能使用「北筑长城」' };
+  const cost = paidAmount(skill, MONEY_RESOURCES, 200);
+  if (!payStock(mainId, 'money', cost)) return { ok: false, text: '主城钱不够，不能使用「北筑长城」' };
   api.writeCityDefense(mainId, cur.level, Math.min(cur.max, cur.hp + 5));
   return { ok: true, text: `已使用「${skill.name}」：主城城墙恢复 5 点耐久` };
 }
@@ -584,6 +956,28 @@ function castBridge(p, skill, msg) {
   armTimedBuff(60000);
   restampMarches();
   const city = cityById(cityId);
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  if (map && typeof api.marchCellAt === 'function' && typeof api.cityIndexAt === 'function') {
+    const seen = new Set();
+    const now = Date.now();
+    for (const march of state.marches.values()) {
+      if (!march || sameFaction(march.uid, p.uid) || seen.has(Number(march.uid))) continue;
+      const cell = api.marchCellAt(march, now);
+      if (!cell) continue;
+      const index = api.cityIndexAt(map, cell.x, cell.y);
+      const here = index >= 0 && map.cities ? map.cities[index] : null;
+      if (!here || String(here.id) !== String(cityId)) continue;
+      seen.add(Number(march.uid));
+      const target = playerOf(march.uid);
+      if (!target) continue;
+      noteLordSkillHit(
+        p.uid,
+        target.uid,
+        `你的「${skill.name}」命中了 ${target.name}，对方军队在「${city ? city.name : '这座城'}」无法移动`,
+        `${p.name} 的「${skill.name}」命中了你，军队在「${city ? city.name : '这座城'}」无法移动`,
+      );
+    }
+  }
   return { ok: true, text: `已使用「${skill.name}」：60 秒内非本势力军队在「${city ? city.name : '这座城'}」领地无法移动` };
 }
 
@@ -605,11 +999,13 @@ function castAmbush(p, skill, msg) {
   if (!map || !Number.isInteger(x) || !Number.isInteger(y) || y < 0 || x < 0 || y >= height || x >= width) {
     return { ok: false, text: '请在地图上选择一个格子' };
   }
+  if (ambushOnCell(x, y)) return { ok: false, text: '这个格子已经有伏兵，不能再放一支' };
   const mainId = mainCityId(p.uid);
   if (!mainId) return { ok: false, text: '还没有主城，技能无法结算' };
   if (!payStock(mainId, 'troops', 2)) return { ok: false, text: '主城兵不够，不能使用「愿者上钩」' };
   runtimeOf(p.uid).ambushes.push({ x, y, uid: p.uid });
-  return { ok: true, text: `已使用「${skill.name}」：在 (${x}, ${y}) 设下伏兵，敌人踩上失去 4 兵` };
+  pushLordAmbushes(p.uid);
+  return { ok: true, text: `已使用「${skill.name}」：在 (${x}, ${y}) 设下伏兵` };
 }
 
 function castFlood(p, skill) {
@@ -618,6 +1014,7 @@ function castFlood(p, skill) {
     return { ok: false, text: '当前地图不可用' };
   }
   let hit = 0;
+  const losses = new Map();
   const now = Date.now();
   for (const march of [...state.marches.values()]) {
     if (!march || sameFaction(march.uid, p.uid)) continue;
@@ -630,8 +1027,19 @@ function castFlood(p, skill) {
     if (!owner || !sameFaction(owner, p.uid)) continue;
     march.troops = Math.max(0, Math.round(Number(march.troops) || 0) - 1);
     hit += 1;
+    losses.set(Number(march.uid), (losses.get(Number(march.uid)) || 0) + 1);
     if (march.troops <= 0) state.marches.delete(march.id);
     else if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+  }
+  for (const [uid, count] of losses) {
+    const target = playerOf(uid);
+    if (!target) continue;
+    noteLordSkillHit(
+      p.uid,
+      target.uid,
+      `你的「${skill.name}」命中了 ${target.name}，对方军队损失 ${count} 兵`,
+      `${p.name} 的「${skill.name}」命中了你，军队损失 ${count} 兵`,
+    );
   }
   return { ok: true, text: `已使用「${skill.name}」：势力领土上的非本势力军队共损失 ${hit} 兵` };
 }
@@ -669,36 +1077,37 @@ function castNamed(p, skill, msg) {
     pack.starveNext = true;
     pack.boatsUntil = Date.now() + 60000;
     armTimedBuff(60000);
-    return { ok: true, text: '已使用「破釜沉舟」：下一次结算主城和直辖城粮 -100；60 秒内无增援伤害翻倍，且不能被增援' };
+    const loss = boatsFoodLoss(skill.effect);
+    return { ok: true, text: `已使用「破釜沉舟」：下一次结算主城和直辖城粮 -${loss}；60 秒内无增援伤害翻倍，且不能被增援` };
   }
   return null;
 }
 
 function onLordSkillUse(p, msg) {
   if (!p) return;
+  const skillId = msg && msg.skillId;
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
-    return replySkill(p, { ok: false, text: '不在本局对局中，不能使用技能' });
+    return replySkill(p, skillId, { ok: false, text: '不在本局对局中，不能使用技能' });
   }
-  const lord = roundLord(p.uid);
-  const skill = lord && lord.skill;
-  if (!lord || !skill || !skill.name) {
-    return replySkill(p, { ok: false, text: '还没有可以使用的主公技能' });
+  const skill = skillOf(p.uid, skillId);
+  if (!skill || !skill.name) {
+    return replySkill(p, skillId, { ok: false, text: '还没有可以使用的主公技能' });
   }
   const kind = skillUseKind(skill.name, skill.type);
   if (kind === 'passive') {
-    return replySkill(p, { ok: false, text: `「${skill.name}」是被动技能，不能手动使用` });
+    return replySkill(p, skill.id, { ok: false, text: `「${skill.name}」是被动技能，不能手动使用` });
   }
-  const cooling = coolingText(skillReady.get(skillReadyKey(p.uid)));
-  if (cooling) return replySkill(p, { ok: false, text: `「${skill.name}」${cooling}` });
+  const cooling = coolingText(skillReady.get(skillReadyKey(p.uid, skill.id)));
+  if (cooling) return replySkill(p, skill.id, { ok: false, text: `「${skill.name}」${cooling}` });
   const named = classifyLordSkill(skill.name) === 'active' || skill.name === '变法'
     ? castNamed(p, skill, msg || {})
     : null;
   const result = named || (classifyLordSkill(skill.name) === 'simple' ? applySimple(p, skill) : null);
   if (!result) {
     const extra = skill.condition ? ` ${skill.condition}` : '';
-    return replySkill(p, { ok: false, text: `「${skill.name}」还不能结算。${extra}`.trim() });
+    return replySkill(p, skill.id, { ok: false, text: `「${skill.name}」还不能结算。${extra}`.trim() });
   }
-  if (!result.ok) return replySkill(p, result);
+  if (!result.ok) return replySkill(p, skill.id, result);
   return finishSkill(p, skill, result.text, result);
 }
 
@@ -758,14 +1167,15 @@ export function handleHttp(req, res, url) {
 
 function applyOpeningLordSkills(p, cityId) {
   if (!p || !cityId) return;
-  const name = skillNameOf(p.uid);
-  if (name === '积谷屯粮') api.addCityStock(cityId, 'food', 20);
-  if (name === '取之有道') api.addCityStock(cityId, 'money', 20);
-  if (name === '揭竿而起') api.addCityStock(cityId, 'troops', 2);
-  if (name === '据江设防') {
-    const row = shieldRow(cityId, true);
-    row.hp = shieldCap(cityId);
-    row.lastDay = Number(state.day) || 0;
+  const opening = openingContributions(boundSkills(p.uid));
+  for (const row of opening.gains) {
+    const key = STOCK_KEYS[row.token];
+    if (key) api.addCityStock(cityId, key, row.amount);
+  }
+  if (opening.shield) {
+    const shield = shieldRow(cityId, true);
+    shield.hp = shieldCap(cityId);
+    shield.lastDay = Number(state.day) || 0;
   }
 }
 
@@ -773,9 +1183,8 @@ function lordYieldScales(uid) {
   let money = 1;
   let food = 1;
   for (const playerUid of state.roundPlayers) {
-    const name = skillNameOf(playerUid);
-    if (name === '宽农安民' && coveredBy(playerUid, uid)) food *= 1.1;
-    if (Number(playerUid) === Number(uid) && name === '变法') {
+    if (lordHasSkill(playerUid, '宽农安民') && coveredBy(playerUid, uid)) food *= 1.1;
+    if (Number(playerUid) === Number(uid) && lordHasSkill(uid, '变法')) {
       const mode = runtimeOf(uid).reform;
       if (mode === 'food') {
         money *= 0.8;
@@ -791,7 +1200,7 @@ function lordYieldScales(uid) {
 
 function timedScale(uid, skill, field) {
   for (const playerUid of state.roundPlayers) {
-    if (skillNameOf(playerUid) !== skill) continue;
+    if (!lordHasSkill(playerUid, skill)) continue;
     if (!(runtimeOf(playerUid)[field] > Date.now())) continue;
     if (coveredBy(playerUid, uid)) return 1 / 1.2;
   }
@@ -800,7 +1209,7 @@ function timedScale(uid, skill, field) {
 
 function lordMarchHopScale(uid, cell) {
   let scale = 1;
-  if (skillNameOf(uid) === '万里奔袭' && runtimeOf(uid).marchUntil > Date.now()) scale *= 0.5;
+  if (lordHasSkill(uid, '万里奔袭') && runtimeOf(uid).marchUntil > Date.now()) scale *= 0.5;
   if (!cell || typeof api.roomMap !== 'function' || typeof api.cityIndexAt !== 'function') return scale;
   const map = api.roomMap();
   if (!map) return scale;
@@ -817,28 +1226,30 @@ function lordMarchHopScale(uid, cell) {
 }
 
 function lordTributeRates(lordUid, rates) {
-  if (skillNameOf(lordUid) !== '横征暴敛' || !runtimeOf(lordUid).taxNext) return rates;
+  if (!lordHasSkill(lordUid, '横征暴敛') || !runtimeOf(lordUid).taxNext) return rates;
   return { money: 150, food: 150 };
 }
 
 function finishLordTribute() {
   for (const uid of state.roundPlayers) {
-    if (skillNameOf(uid) === '横征暴敛') runtimeOf(uid).taxNext = false;
+    if (lordHasSkill(uid, '横征暴敛')) runtimeOf(uid).taxNext = false;
   }
 }
 
 function applyLordFoodPenalty(p) {
-  if (!p || skillNameOf(p.uid) !== '破釜沉舟' || !runtimeOf(p.uid).starveNext) return;
+  if (!p || !lordHasSkill(p.uid, '破釜沉舟') || !runtimeOf(p.uid).starveNext) return;
   runtimeOf(p.uid).starveNext = false;
+  const skill = boundSkills(p.uid).find((row) => row.name === '破釜沉舟');
+  const loss = boatsFoodLoss(skill && skill.effect);
   for (const city of api.playerCities(p)) {
     const stock = api.cityStockOf(city.id);
-    stock.food = Math.max(0, Math.floor(Number(stock.food) || 0) - 100);
+    stock.food = Math.max(0, Math.floor(Number(stock.food) || 0) - loss);
   }
 }
 
 function onLordDay() {
   for (const uid of state.roundPlayers) {
-    if (skillNameOf(uid) !== '据江设防') continue;
+    if (!lordHasSkill(uid, '据江设防')) continue;
     const player = playerOf(uid);
     if (!player || typeof api.playerCities !== 'function') continue;
     for (const city of api.playerCities(player)) {
@@ -860,7 +1271,8 @@ function settleLordWallShield(cityId, kept, defenseStart, left) {
   const dealt = Math.max(0, Math.round(Number(defenseStart) || 0) - Math.round(Number(left) || 0));
   const shieldDmg = Math.min(shield, dealt);
   const row = shieldRow(cityId, false);
-  if (row && skillNameOf(state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId)) === '据江设防') {
+  const ownerUid = state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId);
+  if (row && lordHasSkill(ownerUid, '据江设防')) {
     row.hp = Math.max(0, shield - shieldDmg);
   }
   const wallLeft = Math.max(0, wall - Math.max(0, dealt - shieldDmg));
@@ -887,30 +1299,43 @@ function lordMarchVisible(march, viewerUid) {
 }
 
 function applyLordAmbushes(now) {
-  let changed = false;
+  let changed = applyOutboundCoreAmbushes();
+  const spent = new Set();
   const stamp = Number(now) || Date.now();
-  if (typeof api.marchCellAt !== 'function') return false;
+  if (typeof api.marchCellAt !== 'function') return changed;
   for (const march of [...state.marches.values()]) {
     if (!march || march.status === 'fighting') continue;
     const cell = api.marchCellAt(march, stamp);
-    if (!cell) continue;
+    if (!cell || cityAtCore(cell.x, cell.y)) continue;
     for (const uid of state.roundPlayers) {
       const pack = runtimeOf(uid);
       const next = [];
+      let removed = false;
       for (const trap of pack.ambushes) {
         const hit = trap && trap.x === cell.x && trap.y === cell.y && !sameFaction(march.uid, trap.uid);
         if (!hit) {
           next.push(trap);
           continue;
         }
-        march.troops = Math.max(0, Math.round(Number(march.troops) || 0) - 4);
+        removed = true;
+        const target = playerOf(march.uid);
+        const caster = playerOf(uid);
+        damageMarchByAmbush(
+          march,
+          { ...trap, uid: Number(uid) },
+          `你的「愿者上钩」命中了 ${target ? target.name : '对方'}，对方失去 4 兵`,
+          `${caster ? caster.name : '对方'} 的「愿者上钩」命中了你，军队失去 4 兵`,
+        );
         changed = true;
-        if (march.troops <= 0) state.marches.delete(march.id);
       }
-      pack.ambushes = next;
+      if (removed) {
+        pack.ambushes = next;
+        spent.add(Number(uid));
+      }
       if (!state.marches.has(march.id)) break;
     }
   }
+  for (const uid of spent) pushLordAmbushes(uid);
   return changed;
 }
 
@@ -927,6 +1352,14 @@ function onLordFireSuccess(p, detail) {
       const burned = api.burnRandomBuilding(pick.id, { ignoreBlock: false });
       if (burned && burned.ok) {
         api.sendTo(api.roundPlayerList(), { t: 'sys', text: `火牛破敌：额外烧毁「${burned.cityName}」的「${burned.name}」` });
+        if (owner && owner.uid) {
+          noteLordSkillHit(
+            p.uid,
+            owner.uid,
+            `你的「火牛破敌」命中了 ${owner.name}，额外烧毁「${burned.cityName}」的「${burned.name}」`,
+            `${p.name} 的「火牛破敌」命中了你，烧毁「${burned.cityName}」的「${burned.name}」`,
+          );
+        }
       }
     }
   }
@@ -942,22 +1375,33 @@ function onLordFireSuccess(p, detail) {
     const burned = api.burnRandomBuilding(other.id, { ignoreBlock: true });
     if (burned && burned.ok) {
       api.sendTo(api.roundPlayerList(), { t: 'sys', text: `火烧赤壁：波及「${burned.cityName}」，烧毁「${burned.name}」` });
+      const target = owner ? playerOf(owner) : null;
+      if (target) {
+        noteLordSkillHit(
+          p.uid,
+          target.uid,
+          `你的「火烧赤壁」命中了 ${target.name}，烧毁「${burned.cityName}」的「${burned.name}」`,
+          `${p.name} 的「火烧赤壁」命中了你，烧毁「${burned.cityName}」的「${burned.name}」`,
+        );
+      }
     }
   }
 }
 
-function lordSkillStatus(uid) {
-  const name = skillNameOf(uid);
+function lordSkillStatus(uid, name) {
   const pack = runtimeOf(uid);
   const parts = [];
   if (name === '变法' && pack.reform === 'food') parts.push('当前：钱 -20%，粮 +30%');
   if (name === '变法' && pack.reform === 'money') parts.push('当前：粮 -20%，钱 +30%');
-  if (pack.decoys > 0) parts.push(`疑兵 ${pack.decoys}`);
-  if (pack.ambushes.length) parts.push(`伏兵 ${pack.ambushes.length} 处`);
-  if (pack.fireOx) parts.push('下一次火攻触发火牛');
-  if (pack.fireWall) parts.push('下一次火攻触发赤壁');
-  if (pack.taxNext) parts.push('下一次结算附庸税率 150%');
-  if (pack.starveNext) parts.push('下一次结算粮 -100');
+  if (name === '疑兵慑敌' && pack.decoys > 0) parts.push(`疑兵 ${pack.decoys}`);
+  if (name === '愿者上钩' && pack.ambushes.length) parts.push(`伏兵 ${pack.ambushes.length} 处`);
+  if (name === '火牛破敌' && pack.fireOx) parts.push('下一次火攻触发火牛');
+  if (name === '火烧赤壁' && pack.fireWall) parts.push('下一次火攻触发赤壁');
+  if (name === '横征暴敛' && pack.taxNext) parts.push('下一次结算附庸税率 150%');
+  if (name === '破釜沉舟' && pack.starveNext) {
+    const skill = boundSkills(uid).find((row) => row.name === '破釜沉舟');
+    parts.push(`下一次结算粮 -${boatsFoodLoss(skill && skill.effect)}`);
+  }
   return parts.join('；');
 }
 
@@ -1000,12 +1444,11 @@ Object.assign(api, {
       military: lord.military,
       portraitUrl: lordPortraitUrl(lord.portrait),
       avatarUrl: lordAvatarUrl(lord.portrait),
-      skillIconUrl: lordSkillIconUrl(lord.portrait),
-      ...publicSkill(lord.skill),
+      skills: lordSkillsOf(lord, lordSkillCatalog).map(publicSkill),
     };
   },
-  lordSkillReadyOf(uid) {
-    return skillReady.get(skillReadyKey(uid)) || null;
+  lordSkillReadyOf(uid, skillId) {
+    return skillReady.get(skillReadyKey(uid, skillId)) || null;
   },
   lordSkillStatus,
   resetLordSkills,
@@ -1020,11 +1463,11 @@ Object.assign(api, {
   lordMarchHopScale,
   lordRaidHonorCost(uid) {
     const base = api.raidHonorCost();
-    return skillNameOf(uid) === '纵兵劫掠' ? Math.max(0, base - 1) : base;
+    return lordHasSkill(uid, '纵兵劫掠') ? Math.max(0, base - 1) : base;
   },
   lordRaidPercent(uid) {
     const base = api.raidLootPercent();
-    return skillNameOf(uid) === '纵兵劫掠' ? Math.min(100, base * 2) : base;
+    return lordHasSkill(uid, '纵兵劫掠') ? Math.min(100, base * 2) : base;
   },
   lordTributeRates,
   finishLordTribute,
@@ -1035,14 +1478,18 @@ Object.assign(api, {
   attachLordDecoys,
   lordMarchVisible,
   applyLordAmbushes,
+  triggerCityAttackAmbush,
+  pushLordAmbushes,
+  refreshAmbushView: sendAmbushView,
+  noteLordSkillHit,
   onLordFireSuccess,
   lordBattleHit(uid, supported) {
     if (supported) return 1;
-    if (skillNameOf(uid) !== '破釜沉舟' || !(runtimeOf(uid).boatsUntil > Date.now())) return 1;
+    if (!lordHasSkill(uid, '破釜沉舟') || !(runtimeOf(uid).boatsUntil > Date.now())) return 1;
     return 2;
   },
   lordRejectsReinforcement(uid) {
-    return skillNameOf(uid) === '破釜沉舟' && runtimeOf(uid).boatsUntil > Date.now();
+    return lordHasSkill(uid, '破釜沉舟') && runtimeOf(uid).boatsUntil > Date.now();
   },
 });
 /* END API */

@@ -419,12 +419,18 @@ function playerInfoRow(p) {
       const lordId = roundLordId(p);
       const lord = typeof api.lordPublicOf === 'function' ? api.lordPublicOf(lordId) : null;
       if (!lord) return null;
-      const ready = typeof api.lordSkillReadyOf === 'function' ? api.lordSkillReadyOf(p.uid) : null;
       return {
         ...lord,
-        skillReadyDay: ready && ready.day ? ready.day : 0,
-        skillReadyAt: ready && ready.at ? ready.at : 0,
-        skillStatus: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid) : '',
+        skills: (lord.skills || []).map((skill) => {
+          const ready = typeof api.lordSkillReadyOf === 'function' ? api.lordSkillReadyOf(p.uid, skill.id) : null;
+          return {
+            ...skill,
+            readyDay: ready && ready.day ? ready.day : 0,
+            readyAt: ready && ready.at ? ready.at : 0,
+            cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
+            status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.name) : '',
+          };
+        }),
       };
     })(),
     city: city ? { id: city.id, name: city.name, color: city.color, level: city.level, x: city.x, y: city.y } : null,

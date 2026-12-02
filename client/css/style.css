@@ -3606,24 +3606,44 @@ button.pp-office-slot {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 20px;
 }
 .mine-skill-title strong {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   color: var(--text);
   font-size: 14px;
   line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.mine-skill-use {
+.mine-skill-cd {
   flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
+}
+.mine-skill-cd[hidden] { display: none; }
+.mine-skill-use {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
   height: 26px;
-  padding: 0 12px;
+  padding: 0 2px;
   border: 1px solid rgba(232, 180, 90, 0.7);
   border-radius: 4px;
   background: rgba(232, 180, 90, 0.16);
   color: #f0c26a;
   font-size: 12px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   cursor: pointer;
 }
 .mine-skill-use:hover:not(:disabled) { background: rgba(232, 180, 90, 0.28); }
@@ -3635,39 +3655,118 @@ button.pp-office-slot {
   opacity: 0.55;
   filter: grayscale(1);
 }
+.mine-skill-use.is-cooling {
+  font-size: 11px;
+}
+.mine-skill-use.is-cooling:disabled {
+  opacity: 1;
+  filter: none;
+  color: #fff6df;
+  cursor: default;
+}
+.mine-skill-use-pie {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(from -90deg, rgba(6, 10, 12, 0.72) var(--pie, 0deg), transparent 0);
+  pointer-events: none;
+}
+.mine-skill-use-pie[hidden] { display: none; }
+.mine-skill-use-left,
+#mineSkillUseLabel {
+  position: relative;
+  z-index: 1;
+}
+.mine-skill-use-left[hidden] { display: none; }
 .mine-skill-card {
   display: flex;
-  align-items: flex-start;
   gap: 10px;
+  align-items: stretch;
 }
-.mine-skill-icon {
-  width: 64px;
-  height: 64px;
+.mine-skill-list { display: flex; flex-direction: column; gap: 8px; }
+.mine-skill-list .mine-skill-card { width: 100%; }
+.mine-skill-side {
+  display: flex;
+  flex: 0 0 72px;
+  align-self: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 72px;
+}
+.mine-skill-icon-wrap {
+  position: relative;
+  width: 72px;
+  height: 72px;
   flex: 0 0 auto;
-  border-radius: 8px;
+}
+.mine-skill-icon-wrap[hidden] { display: none; }
+.mine-skill-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 6px;
   object-fit: cover;
   background: #102022;
 }
-.mine-skill-icon[hidden] { display: none; }
+.mine-skill-pie {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: conic-gradient(from -90deg, rgba(6, 10, 12, 0.72) var(--pie, 0deg), transparent 0);
+  pointer-events: none;
+}
+.mine-skill-pie[hidden] { display: none; }
 .mine-skill-copy {
   min-width: 0;
+  min-height: 0;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: stretch;
 }
+.mine-skill-desc {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  margin-top: 8px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid rgba(232, 180, 90, 0.35);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.mine-skill-desc[hidden] { display: none; }
+.mine-skill-effect,
+.mine-skill-trigger { display: block; }
+.mine-skill-trigger { color: var(--amber); }
 .mine-skill-sub {
   color: var(--dim);
   font-size: 12px;
   line-height: 1.4;
 }
+.mine-skill-copy .mine-skill-sub { margin-top: 6px; }
 .mine-skill-sub[hidden] { display: none; }
-.lord-skill-icon {
+.lord-skill-icon-wrap {
+  position: relative;
   width: 36px;
   height: 36px;
   flex: 0 0 auto;
+}
+.lord-skill-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
   border-radius: 6px;
   object-fit: cover;
+}
+.lord-skill-icon-wrap .mine-skill-pie {
+  border-radius: 6px;
 }
 
 .mine-skill-kind {
