@@ -8,3 +8,6 @@ logs/
 *.db-wal
 *.db-shm
 accounts.json
+
+# 变更日志目录，不入库
+/changelog/

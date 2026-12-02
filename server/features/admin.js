@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { DECOR_LIST, createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
-import { TERRAIN_LIST } from '../../client/js/terrain.js';
+import { TERRAIN_LIST, terrainReplaceTargets } from '../../client/js/terrain.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -287,11 +287,16 @@ function findMap(id) {
 
 const CLIENT_IMG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/img');
 
-function replaceMapAsset(kind, file, dataUrl) {
+function replaceMapAsset(kind, file, dataUrl, code) {
   const list = kind === 'terrain' ? TERRAIN_LIST : kind === 'decor' ? DECOR_LIST : null;
   if (!list) return { error: '素材类型不正确' };
-  const item = list.find((row) => row.file === file);
-  if (!item || !/^[A-Za-z0-9._-]+\.png$/.test(item.file)) return { error: '素材不存在' };
+  const item = kind === 'terrain'
+    ? list.find((row) => row.code === String(code || '').charAt(0))
+    : list.find((row) => row.file === file);
+  const targets = kind === 'terrain'
+    ? terrainReplaceTargets(item && item.code)
+    : item && /^[A-Za-z0-9._-]+\.png$/.test(item.file) ? [`decor/${item.file}`] : [];
+  if (!item || !targets.length) return { error: '素材不存在' };
   const match = String(dataUrl || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) return { error: '请上传 PNG 图片' };
   const buf = Buffer.from(match[1].replace(/\s/g, ''), 'base64');
@@ -299,13 +304,16 @@ function replaceMapAsset(kind, file, dataUrl) {
   if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
     return { error: '请上传 PNG 图片' };
   }
-  const folder = kind === 'terrain' ? 'terrain' : 'decor';
-  const root = path.resolve(CLIENT_IMG_DIR, folder);
-  const dest = path.resolve(root, item.file);
-  if (!dest.startsWith(root + path.sep)) return { error: '素材路径不正确' };
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(dest, buf);
-  return { ok: true, kind, file: item.file, code: item.code, name: item.name };
+  const root = path.resolve(CLIENT_IMG_DIR);
+  const dests = targets.map((rel) => path.resolve(root, rel));
+  if (dests.some((dest) => dest !== root && !dest.startsWith(root + path.sep))) {
+    return { error: '素材路径不正确' };
+  }
+  for (const dest of dests) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, buf);
+  }
+  return { ok: true, kind, file: targets[0], code: item.code, name: item.name };
 }
 
 function commitMapBody(map, body) {
@@ -1335,7 +1343,7 @@ async function handleAdminApi(req, res, url) {
 
     if (method === 'POST' && p === '/map-assets') {
       const body = await readJsonBody(req, 4 * 1024 * 1024);
-      const result = replaceMapAsset(body && body.kind, body && body.file, body && body.dataUrl);
+      const result = replaceMapAsset(body && body.kind, body && body.file, body && body.dataUrl, body && body.code);
       if (result.error) return sendJson(res, 400, { error: result.error });
       console.log(`[后台] 已更换${result.kind === 'terrain' ? '地形' : '装饰'}素材 ${result.name}`);
       return sendJson(res, 200, result);
