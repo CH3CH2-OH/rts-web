@@ -23,6 +23,7 @@ import {
   lobby,
   marchView,
   me,
+  myAmbushes,
   myBuildingCount,
   myBuildings,
   myCities,
@@ -1128,6 +1129,9 @@ export function initSession() {
     lobby.phase = msg.phase || 'playing';
     // 本局玩家基础信息（含城池分配）整包收下，聊天区里把分城结果提示一遍
     roundRoster.players = Array.isArray(msg.players) ? msg.players : [];
+    myAmbushes.list = [];
+    myAmbushes.name = '';
+    myAmbushes.effect = '';
     neutralCities.list = Array.isArray(msg.neutralCities) ? msg.neutralCities : [];
     relations.list = Array.isArray(msg.relations) ? msg.relations : [];
     if (msg.vassalCosts) setVassalCosts(msg.vassalCosts);
@@ -1281,6 +1285,16 @@ export function initSession() {
   });
 
   net.on('march-troops', applyTroopPatch);
+
+  net.on('lord-ambushes', (msg) => {
+    const rows = Array.isArray(msg && msg.ambushes) ? msg.ambushes : [];
+    myAmbushes.list = rows
+      .filter((row) => row && Number.isFinite(Number(row.x)) && Number.isFinite(Number(row.y)))
+      .map((row) => ({ x: Math.round(Number(row.x)), y: Math.round(Number(row.y)) }));
+    myAmbushes.name = msg && msg.name ? String(msg.name) : '愿者上钩';
+    myAmbushes.effect = msg && msg.effect ? String(msg.effect) : '';
+    window.dispatchEvent(new Event('rts:redraw'));
+  });
 
   // 服务端确认建造开始 / 完成
   net.on('build-started', (msg) => {

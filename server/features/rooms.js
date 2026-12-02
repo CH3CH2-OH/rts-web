@@ -3257,6 +3257,7 @@ function handleRoomConnection(ws, req) {
   if (inGame && state.phase === 'playing') {
     // 回到房间时把缺席期间的资源与部队状态补一遍
     send(ws, api.resourcesPayload());
+    if (typeof api.pushLordAmbushes === 'function') api.pushLordAmbushes(client.uid);
     send(ws, api.marchesPayload(client.uid));
     send(ws, api.marchStatePayload(client.uid));
     send(ws, api.npcViewFor(client.uid));

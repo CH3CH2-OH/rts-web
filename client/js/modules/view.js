@@ -22,6 +22,7 @@ import {
   inGameView,
   lobby,
   lordHexPick,
+  myAmbushes,
   marchServerNow,
   marchView,
   me,
@@ -2073,6 +2074,136 @@ function drawCityNameLabel(name, cx, topY) {
   g.restore();
 }
 
+const ambushHits = [];
+let ambushHoverKey = '';
+
+function clearAmbushHover() {
+  if (!ambushHoverKey) return;
+  ambushHoverKey = '';
+  markSceneDirty();
+}
+
+function drawAmbushMarkers(layout, gameMap) {
+  ambushHits.length = 0;
+  const traps = myAmbushes.list;
+  if (!inGameView() || !layout || !gameMap || !traps.length) return;
+  const hex = layout.hex;
+  const iconSize = Math.max(22, layout.radius * 1.15);
+  const pixelSize = iconSize * (camera.scale || 1) * (dpr || 1);
+  const sprite = troopMarkerSprite('ambush', pixelSize, 24);
+  for (const trap of traps) {
+    const x = Math.round(Number(trap.x));
+    const y = Math.round(Number(trap.y));
+    if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+    if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) continue;
+    const cx = layout.ox + hex.centerX(x, y);
+    const cy = layout.oy + hex.centerY(y);
+    if (sprite) {
+      const t = g.getTransform();
+      const rect = crispSpriteRect(
+        t.a * cx + t.c * cy + t.e,
+        t.b * cx + t.d * cy + t.f,
+        sprite.width,
+        sprite.height,
+      );
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalAlpha = 1;
+      g.imageSmoothingEnabled = false;
+      g.drawImage(sprite, rect.x, rect.y);
+      g.restore();
+    } else {
+      const r = iconSize * 0.28;
+      g.save();
+      g.beginPath();
+      g.moveTo(cx, cy - r);
+      g.lineTo(cx + r, cy);
+      g.lineTo(cx, cy + r);
+      g.lineTo(cx - r, cy);
+      g.closePath();
+      g.fillStyle = '#f5d785';
+      g.fill();
+      g.lineWidth = 1.5 / camera.scale;
+      g.strokeStyle = '#1a1206';
+      g.stroke();
+      g.restore();
+    }
+    const sx = cx * camera.scale + camera.panX;
+    const sy = cy * camera.scale + camera.panY;
+    const reach = sprite ? Math.max(14, sprite.width / (2 * (dpr || 1))) : 16;
+    ambushHits.push({ key: `${x},${y}`, sx, sy, r: reach });
+  }
+}
+
+function ambushAtPointer(clientX, clientY) {
+  if (!ambushHits.length || !inGameView()) return null;
+  const { px, py } = pointerOnCanvas(clientX, clientY);
+  let best = null;
+  let bestDist = Infinity;
+  for (const hit of ambushHits) {
+    const dist = Math.hypot(px - hit.sx, py - hit.sy);
+    if (dist <= hit.r && dist < bestDist) {
+      bestDist = dist;
+      best = hit;
+    }
+  }
+  return best;
+}
+
+function wrapCanvasLine(text, maxWidth) {
+  const source = String(text || '');
+  const lines = [];
+  let line = '';
+  for (const ch of source) {
+    const next = line + ch;
+    if (line && g.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+function drawAmbushHoverOverlay() {
+  if (!ambushHoverKey || !inGameView()) return;
+  const hit = ambushHits.find((item) => item.key === ambushHoverKey);
+  if (!hit) {
+    ambushHoverKey = '';
+    return;
+  }
+  const name = myAmbushes.name || '愿者上钩';
+  const effect = myAmbushes.effect || '敌人走到该格子时失去 4 兵';
+  g.save();
+  g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  const maxText = 220;
+  const effectLines = wrapCanvasLine(`技能作用：${effect}`, maxText);
+  const titleWidth = g.measureText(name).width;
+  const bodyWidth = Math.max(...effectLines.map((line) => g.measureText(line).width));
+  const bw = Math.max(titleWidth, bodyWidth) + 18;
+  const lineH = 16;
+  const bh = 14 + lineH + effectLines.length * lineH;
+  const bx = Math.max(4, Math.min(refs.canvas.clientWidth - bw - 4, hit.sx - bw / 2));
+  const by = Math.max(4, hit.sy - bh - 12);
+  roundedRectPath(g, bx, by, bw, bh, 4);
+  g.fillStyle = 'rgba(5, 12, 13, 0.95)';
+  g.fill();
+  g.lineWidth = 1;
+  g.strokeStyle = 'rgba(245, 215, 133, 0.8)';
+  g.stroke();
+  g.fillStyle = '#f5d785';
+  g.fillText(name, bx + 9, by + 14);
+  g.fillStyle = '#f6fbf9';
+  effectLines.forEach((line, index) => {
+    g.fillText(line, bx + 9, by + 14 + lineH * (index + 1));
+  });
+  g.restore();
+}
+
 /** hover 命中任何行军/驻军标记（包括自己的部队） */
 function pointerOnCanvas(clientX, clientY) {
   const c = refs.canvas;
@@ -2584,6 +2715,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   marchDrawMode.skipTraveled = false;
   marchDrawMode.clip = mode.clip || null;
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
+  drawAmbushMarkers(layout, gameMap);
 
   drawAttackHover(gameMap, radius, ox, oy, hex);
   drawAttackCellFlash(gameMap, radius, ox, oy, hex, now);
@@ -2797,6 +2929,7 @@ export function drawScene(now) {
       g.restore();
 
       drawMarchHoverOverlay(now);
+      drawAmbushHoverOverlay();
       drawBattleHoverOverlay();
       updateOps();
       const zoomText = camera.scale.toFixed(2);
@@ -3065,11 +3198,13 @@ function onCanvasPointerMove(e) {
     return;
   }
   if (attackState.active) {
+    clearAmbushHover();
     refs.canvas.style.cursor = 'crosshair';
     syncAttackHover(cellFromPointer(e.clientX, e.clientY, true));
     return;
   }
   if (reinforcePick.active || retargetPick.active || lordHexPick.active) {
+    clearAmbushHover();
     refs.canvas.style.cursor = 'crosshair';
     return;
   }
@@ -3085,6 +3220,7 @@ function onCanvasPointerMove(e) {
     markSceneDirty();
   }
   if (battleHit) {
+    clearAmbushHover();
     if (marchHoverId) {
       marchHoverId = '';
       markSceneDirty();
@@ -3092,6 +3228,20 @@ function onCanvasPointerMove(e) {
     refs.canvas.style.cursor = 'pointer';
     return;
   }
+  const ambushHit = ambushAtPointer(e.clientX, e.clientY);
+  if (ambushHit) {
+    if (ambushHoverKey !== ambushHit.key) {
+      ambushHoverKey = ambushHit.key;
+      markSceneDirty();
+    }
+    if (marchHoverId) {
+      marchHoverId = '';
+      markSceneDirty();
+    }
+    refs.canvas.style.cursor = 'pointer';
+    return;
+  }
+  clearAmbushHover();
   const hovered = marchHoverAtPointer(e.clientX, e.clientY);
   const hoverId = hovered ? hovered.id : '';
   if (hoverId !== marchHoverId) {

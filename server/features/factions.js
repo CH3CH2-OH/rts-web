@@ -641,7 +641,11 @@ function detachVassal(vassalUid) {
     }
   }
   if (typeof api.cancelReliefForVassal === 'function') api.cancelReliefForVassal(vassalUid);
-  if (wasCabinet) refreshCabinetMarchPace(vassalUid, lordUid);
+  if (wasCabinet) {
+    refreshCabinetMarchPace(vassalUid, lordUid);
+    if (typeof api.refreshAmbushView === 'function') api.refreshAmbushView(vassalUid);
+    if (typeof api.pushLordAmbushes === 'function') api.pushLordAmbushes(lordUid);
+  }
 }
 
 function vassalSecondaryText(names) {
@@ -1238,6 +1242,7 @@ function resolveCabinetApply(p, msg) {
     api.reconcileAllegianceMarches(p.uid, request.fromUid, { attacks: false });
   }
   refreshCabinetMarchPace(request.fromUid, p.uid);
+  if (typeof api.pushLordAmbushes === 'function') api.pushLordAmbushes(p.uid);
   broadcastRelations();
   send(p.ws, { t: 'toast', text: `${applicantName} 已成为内阁，税收为 0` });
   sendCabinetApplyState(request.fromUid);
@@ -1278,6 +1283,14 @@ function collectDailyTribute(days = 1) {
     const rates = typeof api.lordTributeRates === 'function'
       ? api.lordTributeRates(info.lordUid, baseRates)
       : baseRates;
+    if (rates !== baseRates && typeof api.noteLordSkillHit === 'function') {
+      api.noteLordSkillHit(
+        info.lordUid,
+        vassalUid,
+        `你的「横征暴敛」命中了 ${vassal.name}，本轮税率按 150% 征收`,
+        `${lord.name} 的「横征暴敛」命中了你，本轮税率按 150% 征收`,
+      );
+    }
     const moneyRate = rates.money / 100;
     const foodRate = rates.food / 100;
     const moneyTax = Math.max(0, Math.min(Math.floor(Number(vassalRes.money) || 0), Math.floor((Number(out.money) || 0) * moneyRate * period)));
@@ -2256,6 +2269,7 @@ function setVassalCabinet(p, msg) {
     api.reconcileAllegianceMarches(p.uid, found.vassal.uid, { attacks: false });
   }
   refreshCabinetMarchPace(found.vassal.uid, p.uid);
+  if (typeof api.pushLordAmbushes === 'function') api.pushLordAmbushes(p.uid);
   broadcastRelations();
   const text = `${found.vassal.name} 已成为内阁，税收为 0`;
   send(p.ws, { t: 'vassal-action-result', ok: true, action: 'cabinet', text });

@@ -3498,6 +3498,12 @@ function startBattle(march, now) {
   const neutral = !defender ? state.neutralCities.get(march.targetCityId) || null : null;
   if (march.reliefCounterattack) parkReturningAttackerAsGarrison(march);
   api.cancelCapitalMoveOnCityAttack(march.targetCityId);
+  if (typeof api.triggerCityAttackAmbush === 'function') api.triggerCityAttackAmbush(march);
+  if ((Number(march.troops) || 0) <= 0) {
+    state.marches.delete(march.id);
+    broadcastMarchState();
+    return;
+  }
   // 守军只算被打这座城自己的兵，不把玩家其他城的兵力算进来
   const defenderTroops = defender ? api.troopsOfCity(march.targetCityId) : api.neutralCityTroops(march.targetCityId);
   const wall = api.cityDefenseState(march.targetCityId);

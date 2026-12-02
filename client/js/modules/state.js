@@ -386,6 +386,9 @@ export const reinforcePick = { active: false, marchId: '' };
 /** 愿者上钩：点地图格子设伏兵 */
 export const lordHexPick = { active: false };
 
+/** 自己设下的伏兵。只存在于使用者客户端，别人看不到这些格子。 */
+export const myAmbushes = { list: [], name: '', effect: '' };
+
 /** 所有玩家的行军路线与交战快照（服务端 march-state 广播） */
 export const marchView = {
   marches: [],
