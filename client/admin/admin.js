@@ -15,6 +15,7 @@ import {
   loadTerrainImages,
   normalizeTerrainGrid,
   normalizeWildTerrain,
+  reloadTerrainImage,
   terrainCodeAt,
   terrainImage,
   terrainSpriteCover,
@@ -34,6 +35,7 @@ import {
   levelMarkerCodeOf,
   loadDecorImages,
   normalizeDecorGrid,
+  reloadDecorImage,
 } from '../js/decor.js';
 import { troopMarkerCatalog } from '../js/troopMarkers.js';
 import { avatarFrameCatalog } from '../js/avatarFrames.js';
@@ -4565,7 +4567,7 @@ function renderLevelMarkers() {
     pick.className = 'level-marker-chip';
     if (item) {
       const img = document.createElement('img');
-      img.src = `/img/decor/${item.file}`;
+      img.src = decorAssetSrc(item.file);
       img.alt = '';
       pick.append(img);
     }
@@ -4646,7 +4648,7 @@ function renderLevelMarkerPalette() {
       sw.className = `decor-swatch${current === item.code ? ' active' : ''}`;
       sw.title = `${item.name}（${item.id}）`;
       const img = document.createElement('img');
-      img.src = `/img/decor/${item.file}`;
+      img.src = decorAssetSrc(item.file);
       img.alt = item.name;
       sw.append(img);
       sw.addEventListener('click', () => {
@@ -5242,6 +5244,132 @@ function sliceDecor(map, left, top, width, height) {
   return grid;
 }
 
+let assetStamp = Date.now();
+let pendingAsset = null;
+let pendingAssetData = '';
+
+function terrainAssetSrc(file) {
+  return `/img/terrain/${file}?v=${assetStamp}`;
+}
+
+function decorAssetSrc(file) {
+  return `/img/decor/${file}?v=${assetStamp}`;
+}
+
+function selectedTerrainTile() {
+  if (editor.tool !== 'terrain') return null;
+  return TERRAIN_LIST.find((tile) => tile.code === editor.terrainCode) || null;
+}
+
+function selectedWildTile() {
+  const code = normalizeWildTerrain(editor.map && editor.map.wildTerrain);
+  return TERRAIN_LIST.find((tile) => tile.code === code) || null;
+}
+
+function selectedDecorItem() {
+  if (editor.tool !== 'decor') return null;
+  return DECOR_LIST.find((item) => item.code === editor.decorCode) || null;
+}
+
+function selectedMarkerItem() {
+  if (!editor.map) return null;
+  const code = levelMarkerCodeOf(editor.map.levelMarkers, editor.markerLevel);
+  return DECOR_LIST.find((item) => item.code === code) || null;
+}
+
+function closeAssetModal() {
+  const modal = document.getElementById('assetUploadModal');
+  if (modal) modal.hidden = true;
+  pendingAsset = null;
+  pendingAssetData = '';
+  const file = document.getElementById('assetUploadFile');
+  if (file) file.value = '';
+}
+
+function openAssetModal(asset) {
+  pendingAsset = asset;
+  pendingAssetData = '';
+  const modal = document.getElementById('assetUploadModal');
+  const title = document.getElementById('assetUploadTitle');
+  const hint = document.getElementById('assetUploadHint');
+  const current = document.getElementById('assetUploadCurrent');
+  const next = document.getElementById('assetUploadNext');
+  const nextLabel = document.getElementById('assetUploadNextLabel');
+  const file = document.getElementById('assetUploadFile');
+  if (!modal || !current) return;
+  if (title) title.textContent = `更换${asset.label}`;
+  if (hint) hint.textContent = `将替换「${asset.name}」的素材图片。上传 PNG 后，地图编辑和之后打开的对局都会用新图。`;
+  current.src = asset.kind === 'terrain' ? terrainAssetSrc(asset.file) : decorAssetSrc(asset.file);
+  current.alt = asset.name;
+  if (next) {
+    next.hidden = true;
+    next.removeAttribute('src');
+  }
+  if (nextLabel) nextLabel.textContent = '尚未选择新图片';
+  if (file) file.value = '';
+  modal.hidden = false;
+}
+
+function requestAssetReplace(section) {
+  const picked = section === 'terrain'
+    ? selectedTerrainTile()
+    : section === 'wild'
+      ? selectedWildTile()
+      : section === 'decor'
+        ? selectedDecorItem()
+        : selectedMarkerItem();
+  if (!picked) {
+    const text = section === 'terrain'
+      ? '请先在地形里点选一张要更换的图片。'
+      : section === 'wild'
+        ? '请先选中一种非城池区地形，再更换它的图片。'
+        : section === 'decor'
+          ? '请先在装饰里点选一张要更换的图片。'
+          : '请先给当前等级选好核心点标志，再更换它的图片。';
+    if (refs.mapStatus) {
+      refs.mapStatus.className = 'status-line warn';
+      refs.mapStatus.textContent = text;
+    }
+    toast(text, 'error');
+    return;
+  }
+  openAssetModal({
+    kind: section === 'terrain' || section === 'wild' ? 'terrain' : 'decor',
+    file: picked.file,
+    code: picked.code,
+    name: picked.name,
+    label: section === 'terrain' ? '地形' : section === 'wild' ? '非城池区地形' : section === 'decor' ? '装饰' : '核心点标志',
+  });
+}
+
+async function confirmAssetReplace() {
+  if (!pendingAsset || !pendingAssetData) {
+    toast('请先选择一张 PNG 图片', 'error');
+    return;
+  }
+  const asset = pendingAsset;
+  const data = await api('/map-assets', {
+    method: 'POST',
+    body: JSON.stringify({ kind: asset.kind, file: asset.file, dataUrl: pendingAssetData }),
+  });
+  assetStamp = Date.now();
+  const reloaded = asset.kind === 'terrain'
+    ? await reloadTerrainImage(data.code || asset.code)
+    : await reloadDecorImage(data.code || asset.code);
+  spriteEpoch += 1;
+  renderTerrainPalette();
+  renderDecorPalette();
+  renderLevelMarkers();
+  if (editor.map) drawMap();
+  closeAssetModal();
+  const text = reloaded ? `已更换「${asset.name}」的素材图片。` : `「${asset.name}」已写入，预览没能马上刷新，请重新打开页面。`;
+  if (refs.mapStatus) {
+    refs.mapStatus.className = reloaded ? 'status-line ok' : 'status-line warn';
+    refs.mapStatus.textContent = text;
+  }
+  toast(reloaded ? `已更换 ${asset.name}` : text, reloaded ? 'ok' : 'error');
+}
+
 function renderDecorPalette() {
   const box = document.getElementById('decorPalette');
   if (!box) return;
@@ -5284,7 +5412,7 @@ function renderDecorPalette() {
       btn.setAttribute('aria-label', item.name);
       const img = document.createElement('img');
       img.alt = item.name;
-      img.src = `/img/decor/${item.file}`;
+      img.src = decorAssetSrc(item.file);
       btn.append(img);
       btn.addEventListener('click', () => {
         editor.decorCode = item.code;
@@ -5328,7 +5456,7 @@ function renderTerrainPalette() {
     btn.setAttribute('aria-label', tile.name);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain/${tile.file}`;
+    img.src = terrainAssetSrc(tile.file);
     btn.append(img);
     btn.addEventListener('click', () => {
       editor.terrainCode = tile.code;
@@ -5389,7 +5517,7 @@ function renderWildTerrainPalette() {
     btn.setAttribute('aria-label', `非城池区${tile.name}`);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain/${tile.file}`;
+    img.src = terrainAssetSrc(tile.file);
     btn.append(img);
     btn.addEventListener('click', () => {
       if (!editor.map) return;
@@ -6108,17 +6236,108 @@ function renderMapList() {
   refs.mapList.innerHTML = '';
   if (!snapshot) return;
   for (const m of snapshot.maps) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `map-item${editor.map && editor.map.id === m.id ? ' active' : ''}`;
+    const item = document.createElement('li');
+    item.className = `map-item${editor.map && editor.map.id === m.id ? ' active' : ''}`;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'map-item-open';
     const name = document.createElement('span');
     name.textContent = m.name;
     const meta = document.createElement('small');
     meta.textContent = `${m.id} · ${m.width}×${m.height}`;
-    btn.append(name, meta);
-    btn.addEventListener('click', () => loadMap(m.id));
-    refs.mapList.append(btn);
+    open.append(name, meta);
+    open.addEventListener('click', () => loadMap(m.id).catch((e) => toast(e.message, 'error')));
+    const exp = document.createElement('button');
+    exp.type = 'button';
+    exp.className = 'map-item-export';
+    exp.textContent = '导出';
+    exp.title = `导出「${m.name}」`;
+    exp.addEventListener('click', () => exportMap(m.id).catch((e) => toast(e.message, 'error')));
+    item.append(open, exp);
+    refs.mapList.append(item);
   }
+}
+
+async function exportMap(id) {
+  let map = editor.map && editor.map.id === id ? editor.map : null;
+  if (!map) {
+    const data = await api(`/maps/${encodeURIComponent(id)}`);
+    map = data.map;
+  }
+  const payload = {
+    name: map.name,
+    width: map.width,
+    height: map.height,
+    grid: map.grid,
+    terrain: map.terrain || [],
+    wildTerrain: map.wildTerrain || '',
+    decor: map.decor || [],
+    levelMarkers: map.levelMarkers || {},
+    cities: map.cities || [],
+    levels: map.levels || [],
+  };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  const safeName = String(map.name || '地图').replace(/[\\/:*?"<>|]/g, '_');
+  link.href = url;
+  link.download = `${safeName}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  toast(`已导出 ${map.name}`);
+}
+
+async function importMapFile(file) {
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('地图文件不是合法 JSON');
+  }
+  const source = data && data.map && typeof data.map === 'object' && !Array.isArray(data.map) ? data.map : data;
+  if (!source || typeof source !== 'object' || !Array.isArray(source.grid)) {
+    throw new Error('这不是可导入的地图文件');
+  }
+  // 先建一张空地图，再写入文件内容。不走 /maps/某id，避免把「导入」当成地图 id。
+  const created = await api('/maps', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: source.name,
+      width: source.width,
+      height: source.height,
+    }),
+  });
+  const id = created.map && created.map.id;
+  if (!id) throw new Error('导入失败');
+  try {
+    await api(`/maps/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: source.name,
+        width: source.width,
+        height: source.height,
+        grid: source.grid,
+        terrain: source.terrain || [],
+        wildTerrain: source.wildTerrain || '',
+        decor: source.decor || [],
+        levelMarkers: source.levelMarkers || {},
+        cities: source.cities || [],
+        levels: source.levels || [],
+      }),
+    });
+  } catch (err) {
+    await api(`/maps/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    throw err;
+  }
+  await refresh();
+  await loadMap(id);
+  const importedName = created.map ? created.map.name : '地图';
+  if (refs.mapStatus) {
+    refs.mapStatus.className = 'status-line ok';
+    refs.mapStatus.textContent = `已导入「${importedName}」，并显示在地图列表中。`;
+  }
+  toast(`已导入 ${importedName}`);
 }
 
 async function loadMap(id) {
@@ -7788,6 +8007,59 @@ if (refs.ruleBuildingGrid) {
   refs.ruleBuildingGrid.addEventListener('change', markRuleDirty);
 }
 el('newMapBtn').addEventListener('click', () => createMap().catch((e) => toast(e.message, 'error')));
+document.getElementById('importMapBtn')?.addEventListener('click', () => {
+  document.getElementById('importMapFile')?.click();
+});
+document.getElementById('importMapFile')?.addEventListener('change', (event) => {
+  const input = event.currentTarget;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  importMapFile(file).catch((e) => toast(e.message, 'error'));
+});
+document.getElementById('replaceTerrainAssetBtn')?.addEventListener('click', () => requestAssetReplace('terrain'));
+document.getElementById('replaceWildAssetBtn')?.addEventListener('click', () => requestAssetReplace('wild'));
+document.getElementById('replaceDecorAssetBtn')?.addEventListener('click', () => requestAssetReplace('decor'));
+document.getElementById('replaceMarkerAssetBtn')?.addEventListener('click', () => requestAssetReplace('marker'));
+document.getElementById('assetUploadCancel')?.addEventListener('click', () => closeAssetModal());
+document.getElementById('assetUploadModal')?.addEventListener('click', (event) => {
+  if (event.target && event.target.id === 'assetUploadModal') closeAssetModal();
+});
+document.getElementById('assetUploadFile')?.addEventListener('change', (event) => {
+  const file = event.currentTarget.files && event.currentTarget.files[0];
+  pendingAssetData = '';
+  const next = document.getElementById('assetUploadNext');
+  const nextLabel = document.getElementById('assetUploadNextLabel');
+  if (!file) {
+    if (next) next.hidden = true;
+    if (nextLabel) nextLabel.textContent = '尚未选择新图片';
+    return;
+  }
+  if (file.type !== 'image/png' && !/\.png$/i.test(file.name)) {
+    event.currentTarget.value = '';
+    toast('请上传 PNG 图片', 'error');
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    event.currentTarget.value = '';
+    toast('图片需小于 2MB', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingAssetData = String(reader.result || '');
+    if (next) {
+      next.hidden = false;
+      next.src = pendingAssetData;
+    }
+    if (nextLabel) nextLabel.textContent = file.name;
+  };
+  reader.onerror = () => toast('图片读取失败', 'error');
+  reader.readAsDataURL(file);
+});
+document.getElementById('assetUploadConfirm')?.addEventListener('click', () => {
+  confirmAssetReplace().catch((e) => toast(e.message, 'error'));
+});
 el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toast(e.message, 'error')));
 el('saveMapAsBtn').addEventListener('click', () => saveMapAs().catch((e) => toast(e.message, 'error')));
 el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toast(e.message, 'error')));

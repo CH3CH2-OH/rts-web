@@ -11,7 +11,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { DECOR_LIST, createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { TERRAIN_LIST } from '../../client/js/terrain.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -282,6 +283,72 @@ function adminState(roomId = '') {
 
 function findMap(id) {
   return api.maps.find((m) => m.id === String(id || ''));
+}
+
+const CLIENT_IMG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/img');
+
+function replaceMapAsset(kind, file, dataUrl) {
+  const list = kind === 'terrain' ? TERRAIN_LIST : kind === 'decor' ? DECOR_LIST : null;
+  if (!list) return { error: '素材类型不正确' };
+  const item = list.find((row) => row.file === file);
+  if (!item || !/^[A-Za-z0-9._-]+\.png$/.test(item.file)) return { error: '素材不存在' };
+  const match = String(dataUrl || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return { error: '请上传 PNG 图片' };
+  const buf = Buffer.from(match[1].replace(/\s/g, ''), 'base64');
+  if (!buf.length || buf.length > 2 * 1024 * 1024) return { error: '图片需小于 2MB' };
+  if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
+    return { error: '请上传 PNG 图片' };
+  }
+  const folder = kind === 'terrain' ? 'terrain' : 'decor';
+  const root = path.resolve(CLIENT_IMG_DIR, folder);
+  const dest = path.resolve(root, item.file);
+  if (!dest.startsWith(root + path.sep)) return { error: '素材路径不正确' };
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(dest, buf);
+  return { ok: true, kind, file: item.file, code: item.code, name: item.name };
+}
+
+function commitMapBody(map, body) {
+  const width = clampInt(body.width, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.width);
+  const height = clampInt(body.height, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.height);
+  const grid = api.normalizeGrid(body.grid, width, height);
+  const rawCities = body.cities === undefined ? map.cities : body.cities;
+  const normalized = api.normalizeCities(rawCities, width, height, grid);
+  const missing = normalized.cities.filter((c) => c.x === null || c.y === null);
+  if (missing.length) {
+    return { error: `${missing.map((c) => `「${c.name}」`).join('、')} 还没有设置核心点，不能保存` };
+  }
+  map.name = api.sanitizeMapName(body.name, map.name);
+  map.width = width;
+  map.height = height;
+  map.grid = normalized.grid;
+  map.terrain = api.normalizeTerrainGrid(
+    body.terrain === undefined ? map.terrain : body.terrain,
+    width,
+    height,
+  );
+  map.wildTerrain = api.normalizeWildTerrain(
+    body.wildTerrain === undefined ? map.wildTerrain : body.wildTerrain,
+  );
+  map.decor = normalizeDecorGrid(
+    body.decor === undefined ? map.decor : body.decor,
+    width,
+    height,
+  );
+  map.levelMarkers = ensureLevelMarkers(
+    body.levelMarkers === undefined ? map.levelMarkers : body.levelMarkers,
+    normalized.cities,
+  );
+  const allowedLevels = createdLevelNumbers(map.levelMarkers);
+  const allowedSet = new Set(allowedLevels);
+  for (const city of normalized.cities) {
+    const level = clampInt(city.level, 1, 10, allowedLevels[0]);
+    city.level = allowedSet.has(level) ? level : allowedLevels[0];
+  }
+  map.cities = normalized.cities;
+  map.levels = allowedLevels.map((level) => ({ level }));
+  map.updatedAt = Date.now();
+  return { map };
 }
 
 function npcAdminPayload() {
@@ -1266,7 +1333,31 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, adminState(target.id));
     }
 
+    if (method === 'POST' && p === '/map-assets') {
+      const body = await readJsonBody(req, 4 * 1024 * 1024);
+      const result = replaceMapAsset(body && body.kind, body && body.file, body && body.dataUrl);
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      console.log(`[后台] 已更换${result.kind === 'terrain' ? '地形' : '装饰'}素材 ${result.name}`);
+      return sendJson(res, 200, result);
+    }
+
     if (method === 'GET' && p === '/maps') return sendJson(res, 200, { maps: adminState().maps });
+
+    if (method === 'POST' && (p === '/map-import' || p === '/maps/import')) {
+      const body = await readJsonBody(req, 8 * 1024 * 1024);
+      const source = body && body.map && typeof body.map === 'object' && !Array.isArray(body.map) ? body.map : body;
+      if (!source || typeof source !== 'object' || Array.isArray(source) || !Array.isArray(source.grid)) {
+        return sendJson(res, 400, { error: '这不是可导入的地图文件' });
+      }
+      const id = `map-${Date.now().toString(36)}${api.nextMapSeq++}`;
+      const map = api.makeMap(id, source.name, source.width, source.height);
+      const written = commitMapBody(map, source);
+      if (written.error) return sendJson(res, 400, { error: written.error });
+      api.maps.push(map);
+      dbSaveMaps(api.maps);
+      console.log(`[后台] 导入地图 ${map.name} ${map.width}x${map.height}`);
+      return sendJson(res, 200, { map, maps: adminState().maps });
+    }
 
     if (method === 'POST' && p === '/maps') {
       const body = await readJsonBody(req);
@@ -1290,52 +1381,11 @@ async function handleAdminApi(req, res, url) {
       }
 
       if (method === 'PUT') {
-        const body = await readJsonBody(req);
-        const width = clampInt(body.width, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.width);
-        const height = clampInt(body.height, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.height);
-        const grid = api.normalizeGrid(body.grid, width, height);
-        const rawCities = body.cities === undefined ? map.cities : body.cities;
-        const normalized = api.normalizeCities(rawCities, width, height, grid);
-
+        const body = await readJsonBody(req, 8 * 1024 * 1024);
         // 保存前校验：每座城都必须有核心点（核心是否在本城领地，归一化时已校验）。
         // 跨海世界地图允许海洋隔断：不再强制每城与他城领地接壤，隔海国家可独立成块。
-        const missing = normalized.cities.filter((c) => c.x === null || c.y === null);
-        if (missing.length) {
-          return sendJson(res, 400, {
-            error: `${missing.map((c) => `「${c.name}」`).join('、')} 还没有设置核心点，不能保存`,
-          });
-        }
-
-        map.name = api.sanitizeMapName(body.name, map.name);
-        map.width = width;
-        map.height = height;
-        map.grid = normalized.grid;
-        map.terrain = api.normalizeTerrainGrid(
-          body.terrain === undefined ? map.terrain : body.terrain,
-          width,
-          height,
-        );
-        map.wildTerrain = api.normalizeWildTerrain(
-          body.wildTerrain === undefined ? map.wildTerrain : body.wildTerrain,
-        );
-        map.decor = normalizeDecorGrid(
-          body.decor === undefined ? map.decor : body.decor,
-          width,
-          height,
-        );
-        map.levelMarkers = ensureLevelMarkers(
-          body.levelMarkers === undefined ? map.levelMarkers : body.levelMarkers,
-          normalized.cities,
-        );
-        const allowedLevels = createdLevelNumbers(map.levelMarkers);
-        const allowedSet = new Set(allowedLevels);
-        for (const city of normalized.cities) {
-          const level = clampInt(city.level, 1, 10, allowedLevels[0]);
-          city.level = allowedSet.has(level) ? level : allowedLevels[0];
-        }
-        map.cities = normalized.cities;
-        map.levels = allowedLevels.map((level) => ({ level }));
-        map.updatedAt = Date.now();
+        const written = commitMapBody(map, body);
+        if (written.error) return sendJson(res, 400, { error: written.error });
         dbSaveMaps(api.maps);
         api.pushMapToRooms(map);
         return sendJson(res, 200, { map, maps: adminState().maps });
@@ -1461,7 +1511,12 @@ async function handleAdminApi(req, res, url) {
     return sendJson(res, 404, { error: '未知接口' });
   } catch (err) {
     const code = err.message === 'too-large' ? 413 : 400;
-    return sendJson(res, code, { error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '请求处理失败' });
+    const error = err.message === 'bad-json'
+      ? '请求体不是合法 JSON'
+      : err.message === 'too-large'
+        ? '文件过大'
+        : '请求处理失败';
+    return sendJson(res, code, { error });
   }
 }
 

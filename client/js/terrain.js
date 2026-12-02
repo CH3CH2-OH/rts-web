@@ -26,7 +26,23 @@ export const TERRAIN_LIST = Object.freeze([
 
 const byCode = new Map(TERRAIN_LIST.map((tile) => [tile.code, tile]));
 const images = new Map();
+const imageTokens = new Map();
 let loading = null;
+
+function putTerrainImage(code, file) {
+  const token = (imageTokens.get(code) || 0) + 1;
+  imageTokens.set(code, token);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (imageTokens.get(code) !== token) return resolve(false);
+      images.set(code, img);
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = `/img/terrain/${file}?v=${Date.now()}`;
+  });
+}
 
 export function terrainOf(code) {
   return byCode.get(code) || null;
@@ -58,18 +74,18 @@ export function normalizeTerrainGrid(raw, width, height) {
 }
 
 export function loadTerrainImages() {
+  if (typeof Image === 'undefined') return Promise.resolve();
   if (!loading) {
-    loading = Promise.all(TERRAIN_LIST.map((tile) => new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        images.set(tile.code, img);
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = `/img/terrain/${tile.file}`;
-    })));
+    loading = Promise.all(TERRAIN_LIST.map((tile) => putTerrainImage(tile.code, tile.file)));
   }
   return loading;
+}
+
+/** 素材文件被替换后重新读取这一张，后完成的旧请求不会盖掉新图。 */
+export function reloadTerrainImage(code) {
+  const tile = byCode.get(code);
+  if (!tile || typeof Image === 'undefined') return Promise.resolve(false);
+  return putTerrainImage(tile.code, tile.file);
 }
 
 export function terrainImage(code) {

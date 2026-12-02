@@ -1656,7 +1656,23 @@ export const DECOR_LIST = Object.freeze([
 
 const byCode = new Map(DECOR_LIST.map((item) => [item.code, item]));
 const images = new Map();
+const imageTokens = new Map();
 let loading = null;
+
+function putDecorImage(code, file) {
+  const token = (imageTokens.get(code) || 0) + 1;
+  imageTokens.set(code, token);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (imageTokens.get(code) !== token) return resolve(false);
+      images.set(code, img);
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = `/img/decor/${file}?v=${Date.now()}`;
+  });
+}
 
 /** 城池等级标志只从这三组里选。地图里没有单独的「城池」组，城池外观在村庄和城堡里。 */
 export const LEVEL_MARKER_GROUPS = Object.freeze(['工坊', '村庄', '城堡']);
@@ -1755,17 +1771,16 @@ export function normalizeDecorGrid(raw, width, height) {
 export function loadDecorImages() {
   if (typeof Image === 'undefined') return Promise.resolve();
   if (!loading) {
-    loading = Promise.all(DECOR_LIST.map((item) => new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        images.set(item.code, img);
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = `/img/decor/${item.file}`;
-    })));
+    loading = Promise.all(DECOR_LIST.map((item) => putDecorImage(item.code, item.file)));
   }
   return loading;
+}
+
+/** 素材文件被替换后重新读取这一张，后完成的旧请求不会盖掉新图。 */
+export function reloadDecorImage(code) {
+  const item = byCode.get(code);
+  if (!item || typeof Image === 'undefined') return Promise.resolve(false);
+  return putDecorImage(item.code, item.file);
 }
 
 export function decorImage(code) {

@@ -827,7 +827,11 @@
 
       <div class="map-layout">
         <aside class="panel map-list">
-          <h3>地图列表</h3>
+          <div class="map-list-head">
+            <h3>地图列表</h3>
+            <button type="button" class="btn ghost small" id="importMapBtn">导入地图</button>
+          </div>
+          <input id="importMapFile" type="file" accept="application/json,.json" hidden />
           <ul id="mapList"></ul>
         </aside>
 
@@ -860,24 +864,36 @@
         </div>
 
         <aside class="panel city-panel">
-          <h3>地形</h3>
+          <div class="asset-section-head">
+            <h3>地形</h3>
+            <button type="button" class="btn ghost small" id="replaceTerrainAssetBtn">更换素材</button>
+          </div>
           <div class="terrain-palette" id="terrainPalette"></div>
-          <p class="city-tip">选中一种地形后，只能在已有格子上涂刷。地形只是贴图，不会增加格子，也不改城池领地。擦除地形只清贴图，不会清掉装饰。</p>
-          <h3>非城池区地形</h3>
+          <p class="city-tip">选中一种地形后，只能在已有格子上涂刷。地形只是贴图，不会增加格子，也不改城池领地。擦除地形只清贴图，不会清掉装饰。点「更换素材」会替换当前选中的地形图片。</p>
+          <div class="asset-section-head">
+            <h3>非城池区地形</h3>
+            <button type="button" class="btn ghost small" id="replaceWildAssetBtn">更换素材</button>
+          </div>
           <div class="terrain-palette" id="wildTerrainPalette"></div>
-          <p class="city-tip">选一种地形后，地图范围内不属于任何城池、又没有单独涂过地形的格子，客户端都会画成这种地形。某一格涂过的地形仍然优先。选「无」则城池外不铺默认地形。保存后对局里正在用这张地图的房间会一起更新。</p>
-          <h3>装饰</h3>
+          <p class="city-tip">选一种地形后，地图范围内不属于任何城池、又没有单独涂过地形的格子，客户端都会画成这种地形。某一格涂过的地形仍然优先。选「无」则城池外不铺默认地形。保存后对局里正在用这张地图的房间会一起更新。点「更换素材」会替换当前选中的非城池区地形图片。</p>
+          <div class="asset-section-head">
+            <h3>装饰</h3>
+            <button type="button" class="btn ghost small" id="replaceDecorAssetBtn">更换素材</button>
+          </div>
           <input id="decorFilter" class="decor-filter" type="search" placeholder="搜索装饰" />
           <div class="decor-palette" id="decorPalette"></div>
-          <p class="city-tip">装饰叠在地形上面。放在已有格子上，不会增加格子，也不会改城池领地。涂地形不会清掉装饰。</p>
-          <h3>核心点标志</h3>
+          <p class="city-tip">装饰叠在地形上面。放在已有格子上，不会增加格子，也不会改城池领地。涂地形不会清掉装饰。点「更换素材」会替换当前选中的装饰图片。</p>
+          <div class="asset-section-head">
+            <h3>核心点标志</h3>
+            <button type="button" class="btn ghost small" id="replaceMarkerAssetBtn">更换素材</button>
+          </div>
           <div class="city-tools">
             <button type="button" class="btn ghost small" id="addLevelMarkerBtn">＋ 新增等级</button>
           </div>
           <div id="levelMarkerList" class="level-marker-list"></div>
           <input id="levelMarkerFilter" class="decor-filter" type="search" placeholder="搜索工坊、村庄、城堡" />
           <div id="levelMarkerPalette" class="level-marker-palette"></div>
-          <p class="city-tip">核心点标志就是城池等级标志。先新增等级，再从工坊、村庄、城堡里给这一级选标志。城池等级只能选这里建好的等级，选中后核心点显示这个标志。1 级保留。删掉更高等级后，正在用它的城改回 1 级。</p>
+          <p class="city-tip">核心点标志就是城池等级标志。先新增等级，再从工坊、村庄、城堡里给这一级选标志。城池等级只能选这里建好的等级，选中后核心点显示这个标志。1 级保留。删掉更高等级后，正在用它的城改回 1 级。点「更换素材」会替换当前等级已选标志的图片。</p>
           <h3>城池</h3>
           <div class="city-tools">
             <button type="button" class="tile-btn" id="brushErase">空地（擦除）</button>
@@ -1254,6 +1270,31 @@
     </section>
   </section>
 </main>
+
+<div class="asset-modal" id="assetUploadModal" hidden>
+  <div class="asset-modal-card" role="dialog" aria-modal="true" aria-labelledby="assetUploadTitle">
+    <h3 id="assetUploadTitle">更换素材</h3>
+    <p class="hint" id="assetUploadHint"></p>
+    <div class="asset-modal-previews">
+      <figure>
+        <img id="assetUploadCurrent" alt="当前素材" />
+        <figcaption>当前素材</figcaption>
+      </figure>
+      <figure>
+        <img id="assetUploadNext" alt="新素材" hidden />
+        <figcaption id="assetUploadNextLabel">尚未选择新图片</figcaption>
+      </figure>
+    </div>
+    <label class="btn ghost small asset-file-label">
+      选择 PNG
+      <input id="assetUploadFile" type="file" accept="image/png,.png" hidden />
+    </label>
+    <div class="asset-modal-actions">
+      <button type="button" class="btn ghost small" id="assetUploadCancel">取消</button>
+      <button type="button" class="btn primary small" id="assetUploadConfirm">上传并替换</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast" hidden></div>
 <script type="module" src="/admin/admin.js"></script>
