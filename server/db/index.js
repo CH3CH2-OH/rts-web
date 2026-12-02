@@ -735,6 +735,33 @@ export function saveLords(payload) {
   );
 }
 
+export function loadLordSkills() {
+  const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'lord_skills'").get();
+  if (!row) return null;
+  try {
+    return JSON.parse(row.payload);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLordSkills(payload) {
+  const body = Array.isArray(payload) ? payload : [];
+  db.prepare('INSERT OR REPLACE INTO game_rules (scope, payload) VALUES (?, ?)').run(
+    'lord_skills',
+    JSON.stringify(body),
+  );
+}
+
+export function metaValue(key) {
+  const row = db.prepare('SELECT v FROM app_meta WHERE k = ?').get(String(key || ''));
+  return row ? String(row.v) : '';
+}
+
+export function setMetaValue(key, value) {
+  db.prepare('INSERT OR REPLACE INTO app_meta (k, v) VALUES (?, ?)').run(String(key || ''), String(value ?? ''));
+}
+
 /** 每个账号当前选用的主公编号。空对象表示还没选。 */
 export function loadLordPicks() {
   const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'lord_picks'").get();
