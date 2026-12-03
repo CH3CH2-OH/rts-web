@@ -53,6 +53,11 @@ const HIDE_SKILL_EFFECT_OLD = new Set([
   '使你的一支军队隐身，只对自己和内阁成员可见，接战时解除',
   '使你派出的全部部队隐身，城池守军不受影响。只对你、领主和内阁可见，附庸和其他势力看不见。开始交战后解除，留下来的部队也不再隐身',
 ]);
+const FLOOD_SKILL_EFFECT = '只有在你势力（包括附庸和内阁）城池范围内的非本势力军队损失1兵';
+const FLOOD_SKILL_EFFECT_OLD = new Set([
+  '所有在你势力（包括附庸和内阁）领土下的非本势力军队损失1兵',
+  '你势力（包括附庸和内阁）领土上的非本势力军队，以及正在攻打该势力城池的非本势力军队，各损失1兵',
+]);
 const FIRE_OX_SKILL_EFFECT = '下一次使用放火时，会额外烧毁目标城池的一座建筑';
 const FIRE_OX_SKILL_EFFECT_OLD = new Set([
   '下一次使用火攻时，会额外烧毁目标一座随机城池',
@@ -76,6 +81,11 @@ function refreshSkillCopy() {
       if (row.effect === FIRE_OX_SKILL_EFFECT) continue;
       if (row.effect && !FIRE_OX_SKILL_EFFECT_OLD.has(row.effect)) continue;
       row.effect = FIRE_OX_SKILL_EFFECT;
+      changed = true;
+    } else if (row.name === '水淹七军') {
+      if (row.effect === FLOOD_SKILL_EFFECT) continue;
+      if (row.effect && !FLOOD_SKILL_EFFECT_OLD.has(row.effect)) continue;
+      row.effect = FLOOD_SKILL_EFFECT;
       changed = true;
     }
   }
@@ -1276,41 +1286,77 @@ function castAmbush(p, skill, msg) {
   return { ok: true, text: `已使用「${skill.name}」：在 (${x}, ${y}) 设下伏兵` };
 }
 
+function marchOnFactionLand(march, uid, map, now) {
+  const cell = api.marchCellAt(march, now);
+  if (!cell) return false;
+  const index = api.cityIndexAt(map, cell.x, cell.y);
+  const city = index >= 0 && map.cities ? map.cities[index] : null;
+  if (!city) return false;
+  const owner = cityOwnerUid(city.id);
+  return !!(owner && sameFaction(owner, uid));
+}
+
+function floodEffectCity(march, uid, map, now) {
+  if (!marchOnFactionLand(march, uid, map, now)) return null;
+  const cell = api.marchCellAt(march, now);
+  const index = cell ? api.cityIndexAt(map, cell.x, cell.y) : -1;
+  return index >= 0 && map.cities ? map.cities[index] : null;
+}
+
+function sendLossNotice(player, text) {
+  if (!player || !player.ws || !text) return;
+  send(player.ws, { t: 'toast', tone: 'danger', category: 'loss', text });
+  send(player.ws, { t: 'player-notice', kind: 'loss', at: Date.now(), text });
+}
+
 function castFlood(p, skill) {
   const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
   if (!map || typeof api.cityIndexAt !== 'function' || typeof api.marchCellAt !== 'function') {
     return { ok: false, text: '当前地图不可用' };
   }
   let hit = 0;
-  const losses = new Map();
   const now = Date.now();
+  const summary = '己方势力城池范围内的非本势力军队';
+  const byCity = new Map();
   for (const march of [...state.marches.values()]) {
     if (!march || sameFaction(march.uid, p.uid)) continue;
-    const cell = api.marchCellAt(march, now);
-    if (!cell) continue;
-    const index = api.cityIndexAt(map, cell.x, cell.y);
-    const city = index >= 0 && map.cities ? map.cities[index] : null;
+    const city = floodEffectCity(march, p.uid, map, now);
     if (!city) continue;
-    const owner = state.cityOwners.get(String(city.id)) || state.cityOwners.get(city.id);
-    if (!owner || !sameFaction(owner, p.uid)) continue;
-    march.troops = Math.max(0, Math.round(Number(march.troops) || 0) - 1);
+    const before = typeof api.aliveTroopsOfMarch === 'function'
+      ? api.aliveTroopsOfMarch(march, now)
+      : Math.max(0, Math.round(Number(march.troops) || 0));
+    const next = Math.max(0, before - 1);
+    const inBattle = march.battleId && state.battles.has(march.battleId);
+    if (inBattle && typeof api.applyFoodLossToMarch === 'function') {
+      api.applyFoodLossToMarch(march, next, now);
+    } else {
+      march.troops = next;
+      if (march.troops <= 0) state.marches.delete(march.id);
+      else if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+    }
     hit += 1;
-    losses.set(Number(march.uid), (losses.get(Number(march.uid)) || 0) + 1);
-    if (march.troops <= 0) state.marches.delete(march.id);
-    else if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
+    const cityId = String(city.id);
+    const bucket = byCity.get(cityId) || {
+      name: city.name || '城池',
+      ownerUid: cityOwnerUid(city.id),
+      troops: new Map(),
+      total: 0,
+    };
+    bucket.total += 1;
+    const troopUid = Number(march.uid);
+    bucket.troops.set(troopUid, (bucket.troops.get(troopUid) || 0) + 1);
+    byCity.set(cityId, bucket);
   }
-  for (const [uid, count] of losses) {
-    const target = playerOf(uid);
-    if (!target) continue;
-    noteLordSkillHit(
-      p.uid,
-      target.uid,
-      `你的「${skill.name}」命中了 ${target.name}，对方军队损失 ${count} 兵`,
-      `${p.name} 的「${skill.name}」命中了你，军队损失 ${count} 兵`,
-    );
+  for (const bucket of byCity.values()) {
+    const owner = playerOf(bucket.ownerUid);
+    sendLossNotice(owner, `${p.name} 的「${skill.name}」在「${bucket.name}」造成战损，非本势力军队损失 ${bucket.total} 兵`);
+    for (const [uid, count] of bucket.troops) {
+      const target = playerOf(uid);
+      sendLossNotice(target, `${p.name} 的「${skill.name}」命中了你在「${bucket.name}」的军队，损失 ${count} 兵`);
+    }
   }
-  noteSharedSkill(p, cabinetCircle(p.uid), skill.name, `势力领土上的非本势力军队共损失 ${hit} 兵`, 'battle');
-  return { ok: true, text: `已使用「${skill.name}」：势力领土上的非本势力军队共损失 ${hit} 兵` };
+  noteSharedSkill(p, cabinetCircle(p.uid), skill.name, `${summary}共损失 ${hit} 兵`, 'battle');
+  return { ok: true, text: `已使用「${skill.name}」：${summary}共损失 ${hit} 兵` };
 }
 
 function castNamed(p, skill, msg) {

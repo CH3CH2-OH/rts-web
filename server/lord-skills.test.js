@@ -12,6 +12,12 @@ test('横征暴敛 raises tax on the next round settlement, not the current one'
   assert.equal(nextExtortStage(''), '');
 });
 
+test('水淹七军只作用于己方势力城池范围内的非本势力军队', () => {
+  const skill = defaultLordSkillCatalog().find((row) => row.name === '水淹七军');
+  assert.equal(skill.effect.includes('城池范围内'), true);
+  assert.equal(skill.effect.includes('正在攻打'), false);
+});
+
 test('火牛破敌 burns one more building in the chosen city', () => {
   const skill = defaultLordSkillCatalog().find((row) => row.name === '火牛破敌');
   assert.equal(skill.effect.includes('目标城池的一座建筑'), true);
