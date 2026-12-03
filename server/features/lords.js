@@ -668,12 +668,62 @@ function shieldRow(cityId, create) {
   return row || null;
 }
 
-function lordWallShield(cityId) {
+function cityHasWallShield(cityId) {
   const owner = state.cityOwners.get(String(cityId || '')) || state.cityOwners.get(cityId);
-  if (!owner || !lordHasSkill(owner, '据江设防')) return 0;
+  return !!(owner && lordHasSkill(owner, '据江设防'));
+}
+
+function lordWallShieldCap(cityId) {
+  if (!cityHasWallShield(cityId)) return 0;
+  return shieldCap(cityId);
+}
+
+function lordWallShield(cityId) {
+  if (!cityHasWallShield(cityId)) return 0;
   const row = shieldRow(cityId, false);
   if (!row) return 0;
   return Math.max(0, Math.min(shieldCap(cityId), Math.round(Number(row.hp) || 0)));
+}
+
+function grantLordWallShield(cityId) {
+  if (!cityHasWallShield(cityId) || shieldRow(cityId, false)) return;
+  const row = shieldRow(cityId, true);
+  row.hp = shieldCap(cityId);
+  row.lastDay = Number(state.day) || 0;
+}
+
+function clearLordWallShield(cityId) {
+  wallShields.delete(roomCityKey(cityId));
+}
+
+function lordWallShieldSnapshot() {
+  const prefix = `${currentRoomId() || ''}:`;
+  const rows = [];
+  for (const [key, row] of wallShields) {
+    if (!String(key).startsWith(prefix)) continue;
+    rows.push([String(key).slice(prefix.length), {
+      hp: Math.max(0, Math.round(Number(row && row.hp) || 0)),
+      lastDay: Math.max(0, Math.round(Number(row && row.lastDay) || 0)),
+    }]);
+  }
+  return rows;
+}
+
+function restoreLordWallShields(rows) {
+  if (!Array.isArray(rows)) return;
+  const prefix = `${currentRoomId() || ''}:`;
+  for (const key of [...wallShields.keys()]) {
+    if (String(key).startsWith(prefix)) wallShields.delete(key);
+  }
+  for (const pair of rows) {
+    const cityId = String(pair && pair[0] || '');
+    const row = pair && pair[1] && typeof pair[1] === 'object' ? pair[1] : null;
+    if (!cityId || !row) continue;
+    wallShields.set(`${prefix}${cityId}`, {
+      hp: Math.max(0, Math.round(Number(row.hp) || 0)),
+      lastDay: Math.max(0, Math.round(Number(row.lastDay) || 0)),
+    });
+  }
 }
 
 function daySecondsNow() {
@@ -1567,33 +1617,59 @@ function applyLordFoodPenalty(p) {
 }
 
 function onLordDay() {
+  let battleChanged = false;
+  const day = Number(state.day) || 0;
   for (const uid of state.roundPlayers) {
     if (!lordHasSkill(uid, '据江设防')) continue;
     const player = playerOf(uid);
     if (!player || typeof api.playerCities !== 'function') continue;
     for (const city of api.playerCities(player)) {
-      const row = shieldRow(city.id, false);
-      if (!row) continue;
-      const cap = shieldCap(city.id);
-      if ((Number(state.day) || 0) - (Number(row.lastDay) || 0) >= 2) {
-        row.hp = Math.min(cap, Math.max(0, Math.round(Number(row.hp) || 0)) + 1);
-        row.lastDay = Number(state.day) || 0;
+      let row = shieldRow(city.id, false);
+      if (!row) {
+        row = shieldRow(city.id, true);
+        row.hp = shieldCap(city.id);
+        row.lastDay = day;
+        if (typeof api.writeBattleExtraDefense === 'function' && api.writeBattleExtraDefense(city.id, row.hp)) {
+          battleChanged = true;
+        }
+        continue;
       }
-      row.hp = Math.min(cap, Math.max(0, Math.round(Number(row.hp) || 0)));
+      const live = typeof api.readBattleExtraDefense === 'function' ? api.readBattleExtraDefense(city.id) : null;
+      if (live !== null && live !== undefined) row.hp = Math.max(0, Math.round(Number(live) || 0));
+      const cap = shieldCap(city.id);
+      const stored = Math.max(0, Math.round(Number(row.hp) || 0));
+      const before = Math.min(cap, stored);
+      if (day - (Number(row.lastDay) || 0) >= 2) {
+        row.hp = Math.min(cap, before + (before < cap ? 1 : 0));
+        row.lastDay = day;
+      } else {
+        row.hp = before;
+      }
+      if (row.hp !== stored && typeof api.writeBattleExtraDefense === 'function' && api.writeBattleExtraDefense(city.id, row.hp)) {
+        battleChanged = true;
+      }
     }
   }
+  if (battleChanged && typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
 }
 
-function settleLordWallShield(cityId, kept, defenseStart, left) {
+function settleLordWallShield(cityId, kept, defenseStart, left, split) {
+  const hasSplit = split && split.extraLeft !== undefined && split.wallLeft !== undefined;
+  if (hasSplit) {
+    const wallLeft = Math.max(0, Math.round(Number(split.wallLeft) || 0));
+    api.writeCityDefense(cityId, kept ? kept.level : 0, wallLeft);
+    if (cityHasWallShield(cityId)) {
+      const row = shieldRow(cityId, true);
+      row.hp = Math.max(0, Math.min(shieldCap(cityId), Math.round(Number(split.extraLeft) || 0)));
+    }
+    return;
+  }
   const shield = lordWallShield(cityId);
   const wall = Math.max(0, Math.round(Number(kept && kept.hp) || 0));
   const dealt = Math.max(0, Math.round(Number(defenseStart) || 0) - Math.round(Number(left) || 0));
   const shieldDmg = Math.min(shield, dealt);
   const row = shieldRow(cityId, false);
-  const ownerUid = state.cityOwners.get(String(cityId)) || state.cityOwners.get(cityId);
-  if (row && lordHasSkill(ownerUid, '据江设防')) {
-    row.hp = Math.max(0, shield - shieldDmg);
-  }
+  if (row && cityHasWallShield(cityId)) row.hp = Math.max(0, shield - shieldDmg);
   const wallLeft = Math.max(0, wall - Math.max(0, dealt - shieldDmg));
   api.writeCityDefense(cityId, kept ? kept.level : 0, wallLeft);
 }
@@ -2078,6 +2154,12 @@ Object.assign(api, {
   applyLordFoodPenalty,
   onLordDay,
   lordWallShield,
+  lordWallShieldCap,
+  cityHasWallShield,
+  grantLordWallShield,
+  clearLordWallShield,
+  lordWallShieldSnapshot,
+  restoreLordWallShields,
   settleLordWallShield,
   attachLordDecoys,
   lordDecoyCount,

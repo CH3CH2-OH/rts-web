@@ -84,6 +84,7 @@ export const refs = {
   ppCtxUpkeep: document.getElementById('ppCtxUpkeep'),
   ppCtxDefenseIntegrity: document.getElementById('ppCtxDefenseIntegrity'),
   ppCtxDefenseLevel: document.getElementById('ppCtxDefenseLevel'),
+  ppCtxExtraDefense: document.getElementById('ppCtxExtraDefense'),
   ppCtxDecay: document.getElementById('ppCtxDecay'),
   ppViewTabs: document.getElementById('ppViewTabs'),
   ppCityDetail: document.getElementById('ppCityDetail'),

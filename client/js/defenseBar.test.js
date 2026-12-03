@@ -20,3 +20,13 @@ test('城防点数决定块数，总长度不变', () => {
     assert.ok(Math.abs(five[i].w - five[0].w) < 1e-9);
   }
 });
+
+test('额外城防单独成条，和普通城防一样铺满总长度', () => {
+  const extra = defenseBarBlocks(2, 100, 4);
+  const wall = defenseBarBlocks(3, 100, 4);
+  const span = (blocks) => blocks[blocks.length - 1].x + blocks[blocks.length - 1].w;
+  assert.equal(extra.length, 2);
+  assert.equal(wall.length, 3);
+  assert.ok(Math.abs(span(extra) - 100) < 1e-9);
+  assert.ok(Math.abs(span(wall) - 100) < 1e-9);
+});

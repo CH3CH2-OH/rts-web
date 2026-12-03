@@ -446,6 +446,7 @@ function bindCityToPlayer(p, cityId) {
   if (!Array.isArray(p.cityIds)) p.cityIds = [];
   if (p.cityId && !p.cityIds.includes(p.cityId)) p.cityIds.unshift(p.cityId);
   state.cityOwners.set(cityId, p.uid);
+  if (typeof api.grantLordWallShield === 'function') api.grantLordWallShield(cityId);
   if (!state.cityResources.has(cityId)) {
     state.cityResources.set(cityId, { money: 0, food: 0, troops: 0 });
   }
@@ -458,6 +459,7 @@ function bindCityToPlayer(p, cityId) {
 }
 
 function unbindCityFromPlayer(cityId) {
+  if (typeof api.clearLordWallShield === 'function') api.clearLordWallShield(cityId);
   const oldUid = state.cityOwners.get(cityId);
   if (!oldUid) return null;
   state.cityOwners.delete(cityId);
@@ -1383,6 +1385,19 @@ function defenseRepairCost(cur) {
   return scaled;
 }
 
+function extraDefensePublic(cityId) {
+  if (typeof api.cityHasWallShield !== 'function' || !api.cityHasWallShield(cityId)) return null;
+  const live = typeof api.readBattleExtraDefense === 'function' ? api.readBattleExtraDefense(cityId) : null;
+  const current = live !== null && live !== undefined
+    ? Math.max(0, Math.round(Number(live) || 0))
+    : (typeof api.lordWallShield === 'function' ? api.lordWallShield(cityId) : 0);
+  const max = typeof api.lordWallShieldCap === 'function' ? api.lordWallShieldCap(cityId) : current;
+  return {
+    current: Math.max(0, Math.min(max, current)),
+    max,
+  };
+}
+
 function publicCityDefense(cityId) {
   const cur = cityDefenseState(cityId);
   const rules = defenseRules();
@@ -1392,6 +1407,14 @@ function publicCityDefense(cityId) {
     hp: cur.hp,
     max: cur.max,
     inBattle: cityInCombat(cityId),
+    extraDefense: (() => {
+      const extra = extraDefensePublic(cityId);
+      return extra ? extra.current : null;
+    })(),
+    extraDefenseMax: (() => {
+      const extra = extraDefensePublic(cityId);
+      return extra ? extra.max : null;
+    })(),
     next: next
       ? { level: Number(next.level), absorb: Math.max(0, Math.round(Number(next.absorb) || 0)), cost: api.costObjectOf(next.cost) }
       : null,

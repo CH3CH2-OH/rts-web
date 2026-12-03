@@ -389,13 +389,12 @@ function skillCard(skill) {
 function paintLordSkills() {
   const root = document.getElementById('mineSkillList');
   if (!root) return;
-  watchSkillDescFit(root);
   const lord = myLord();
   const skills = lordSkillRows(lord);
   const signature = skillListSignature(lord, skills);
   if (signature === mineSkillSignature && root.childElementCount) {
     for (const skill of skills) paintSkillCoolCopy(skill);
-    for (const desc of root.querySelectorAll('.mine-skill-desc')) fitSkillDesc(desc);
+    for (const desc of root.querySelectorAll('.mine-skill-desc')) desc.style.fontSize = '';
     kickSkillPie();
     return;
   }
@@ -423,75 +422,25 @@ function paintSkillDesc(desc, skill) {
   const condition = skill && skill.condition ? String(skill.condition) : '';
   const signature = `${effect}\n${condition}`;
   desc.hidden = !effect && !condition;
-  const width = String(desc.clientWidth || 0);
-  if (
-    desc.dataset.skillText === signature
-    && desc.dataset.fitted === '1'
-    && desc.dataset.fitWidth === width
-    && width !== '0'
-  ) return;
-  if (desc.dataset.skillText !== signature) {
-    desc.dataset.skillText = signature;
-    desc.replaceChildren();
-    if (effect) {
-      const body = document.createElement('span');
-      body.className = 'mine-skill-effect';
-      body.textContent = effect;
-      desc.append(body);
-    }
-    if (condition) {
-      const trigger = document.createElement('span');
-      trigger.className = 'mine-skill-trigger';
-      const label = document.createElement('span');
-      label.textContent = '触发条件';
-      trigger.append(label, document.createTextNode(` ${condition}`));
-      desc.append(trigger);
-    }
-    desc.style.fontSize = '';
+  desc.style.fontSize = '';
+  if (desc.dataset.skillText === signature) return;
+  desc.dataset.skillText = signature;
+  desc.replaceChildren();
+  desc.scrollTop = 0;
+  if (effect) {
+    const body = document.createElement('span');
+    body.className = 'mine-skill-effect';
+    body.textContent = effect;
+    desc.append(body);
   }
-  desc.dataset.fitted = '';
-  if (!desc.hidden) requestAnimationFrame(() => fitSkillDesc(desc));
-}
-
-/** 描述装进固定高度的框里；装不下就继续缩小字号，直到文字不被截断 */
-function skillDescOverflows(el) {
-  if (el.scrollHeight > el.clientHeight + 1) return true;
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  const rect = range.getBoundingClientRect();
-  const box = el.getBoundingClientRect();
-  const style = getComputedStyle(el);
-  const limit = box.bottom - (Number.parseFloat(style.paddingBottom) || 0) - (Number.parseFloat(style.borderBottomWidth) || 0);
-  return rect.height > 0 && rect.bottom > limit + 0.5;
-}
-
-function fitSkillDesc(el) {
-  if (!el || el.hidden || !el.isConnected || !el.textContent) return;
-  if (!el.clientHeight || !el.clientWidth) {
-    el.dataset.fitted = '';
-    return;
+  if (condition) {
+    const trigger = document.createElement('span');
+    trigger.className = 'mine-skill-trigger';
+    const label = document.createElement('span');
+    label.textContent = '触发条件';
+    trigger.append(label, document.createTextNode(` ${condition}`));
+    desc.append(trigger);
   }
-  const width = String(el.clientWidth);
-  if (el.dataset.fitted === '1' && el.dataset.fitWidth === width) return;
-  const max = 12;
-  const min = 1;
-  let size = max;
-  el.style.fontSize = `${size}px`;
-  while (size > min && skillDescOverflows(el)) {
-    size = Math.round((size - 0.5) * 10) / 10;
-    el.style.fontSize = `${size}px`;
-  }
-  el.dataset.fitWidth = width;
-  el.dataset.fitted = '1';
-}
-
-function watchSkillDescFit(root) {
-  if (!root || root.dataset.fitWatch === '1' || typeof ResizeObserver === 'undefined') return;
-  root.dataset.fitWatch = '1';
-  const observer = new ResizeObserver(() => {
-    for (const desc of root.querySelectorAll('.mine-skill-desc')) fitSkillDesc(desc);
-  });
-  observer.observe(root);
 }
 
 let skillPieRaf = 0;
@@ -2561,14 +2510,6 @@ function toggleMinePanel() {
 }
 
 export function initMinePanel() {
-  watchSkillDescFit(document.getElementById('mineSkillList'));
-  window.addEventListener('resize', () => {
-    for (const el of document.querySelectorAll('#mineSkillList .mine-skill-desc')) {
-      if (el.hidden) continue;
-      el.dataset.fitted = '';
-      fitSkillDesc(el);
-    }
-  });
   onPanelOpen((source) => {
     if (source !== 'mine') setPanelOpen(false);
   });

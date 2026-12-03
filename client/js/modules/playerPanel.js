@@ -735,6 +735,49 @@ function fillCityOutputTip(selected) {
   add('粮耗', `每日 ${numberOrZero(daily.foodUpkeep)}。主公军事加成只计入主城的粮耗和招兵时间`);
 }
 
+function extraDefenseNow(city) {
+  const defense = city && city.defense && typeof city.defense === 'object' ? city.defense : {};
+  if (defense.extraDefense === undefined || defense.extraDefense === null) return null;
+  const max = Math.max(0, Math.round(Number(defense.extraDefenseMax) || 0));
+  const battle = (marchView.battles || []).find((row) => row
+    && !row.field
+    && String(row.cityId || '') === String(city.id)
+    && row.defenseExtraLeft !== undefined
+    && row.defenseExtraLeft !== null);
+  const current = battle
+    ? Math.max(0, Math.round(Number(battle.defenseExtraLeft) || 0))
+    : Math.max(0, Math.round(Number(defense.extraDefense) || 0));
+  return { current: max > 0 ? Math.min(max, current) : current, max };
+}
+
+function cityBattleOf(city) {
+  if (!city) return null;
+  return (marchView.battles || []).find((row) => row
+    && !row.field
+    && String(row.cityId || '') === String(city.id)) || null;
+}
+
+function paintCityStats(selected) {
+  const defense = selected && selected.defense && typeof selected.defense === 'object' ? selected.defense : {};
+  const level = Math.max(0, Math.round(Number(defense.level) || 0));
+  const max = Math.max(0, Math.round(Number(defense.max) || 0));
+  const battle = cityBattleOf(selected);
+  let hp = Math.max(0, Math.round(Number(defense.hp) || 0));
+  if (battle) {
+    if (battle.defenseWallLeft !== undefined && battle.defenseWallLeft !== null) {
+      hp = Math.max(0, Math.round(Number(battle.defenseWallLeft) || 0));
+    } else if (battle.defenseExtraLeft == null && battle.defenseLeft !== undefined && battle.defenseLeft !== null) {
+      hp = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
+    }
+  }
+  if (max > 0) hp = Math.min(max, hp);
+  if (refs.ppCtxDefenseLevel) refs.ppCtxDefenseLevel.textContent = `${level}级城防：${hp}/${max}`;
+  if (!refs.ppCtxExtraDefense) return;
+  const extra = selected ? extraDefenseNow(selected) : null;
+  refs.ppCtxExtraDefense.classList.toggle('hidden', extra === null);
+  if (extra !== null) refs.ppCtxExtraDefense.textContent = `额外城防：${extra.current}/${extra.max}`;
+}
+
 /** 常驻的当前城池信息条：城名 / 主副城 / 产出详情 + 本城库存与每日产出 */
 function renderCityContext(selected, cities) {
   if (!refs.ppCityContext) return;
@@ -752,31 +795,9 @@ function renderCityContext(selected, cities) {
   }
   fillCityOutputTip(selected);
   const daily = selected.daily || {};
-  const defense = selected.defense && typeof selected.defense === 'object' ? selected.defense : {};
-  const defenseLevel = Math.max(0, Math.round(Number(defense.level) || 0));
-  const defenseHp = Math.max(0, Math.round(Number(defense.hp) || 0));
-  const defenseMax = Math.max(0, Math.round(Number(defense.max) || 0));
-  const defenseIntegrity = defenseMax > 0
-    ? Math.max(0, Math.min(100, Math.round((defenseHp / defenseMax) * 100)))
-    : 0;
-  if (refs.ppCtxUpkeep) refs.ppCtxUpkeep.textContent = `粮耗 ${numberOrZero(daily.foodUpkeep)}/天`;
-  if (refs.ppCtxDefenseIntegrity) {
-    refs.ppCtxDefenseIntegrity.classList.toggle('hidden', defenseHp <= 0);
-    refs.ppCtxDefenseIntegrity.textContent = `城防完整度 ${defenseIntegrity}%`;
-  }
-  if (refs.ppCtxDefenseLevel) refs.ppCtxDefenseLevel.textContent = `城防等级 ${defenseLevel}`;
-  const secondary = isVassal ? selected.ownerIsMain !== true : !isMain;
-  if (refs.ppCtxDecay) {
-    refs.ppCtxDecay.classList.toggle('hidden', !secondary);
-    if (secondary) {
-      const multiplier = Number(selected.incomeMultiplier);
-      const decay = Number.isFinite(multiplier)
-        ? Math.max(0, Math.min(100, Math.round((1 - multiplier) * 100)))
-        : 0;
-      refs.ppCtxDecay.textContent = `副城衰减 ${decay}%`;
-      refs.ppCtxDecay.classList.toggle('is-none', decay <= 0);
-    }
-  }
+  if (refs.ppCtxUpkeep) refs.ppCtxUpkeep.textContent = `粮耗：${numberOrZero(daily.foodUpkeep)}/天`;
+  paintCityStats(selected);
+  if (refs.ppCtxDecay) refs.ppCtxDecay.classList.add('hidden');
 }
 
 /** 切换子视图：同步标签选中态，以及管理 / 建造 / 计谋 / 官员 的显隐 */
@@ -3678,6 +3699,11 @@ export function initPlayerPanel() {
     if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
     const selected = cityList().find((city) => city && city.id === selectedCityId) || null;
     renderManageActions(selected);
+  });
+  window.addEventListener('rts:redraw', () => {
+    if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
+    const selected = panelCities().find((city) => city && city.id === selectedCityId) || null;
+    paintCityStats(selected);
   });
   registerCityView('npc', renderNpcView);
   onNpcState(() => {

@@ -1289,6 +1289,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.pp-ctx-extra {
+  color: #c084fc;
+}
+
 .pp-ctx-output.is-decayed {
   color: var(--danger);
 }
@@ -3808,7 +3812,10 @@ button.pp-office-slot {
   max-height: 76px;
   margin-top: 8px;
   padding: 6px 8px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 180, 90, 0.65) transparent;
   border: 1px solid rgba(232, 180, 90, 0.35);
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.22);
@@ -3817,6 +3824,12 @@ button.pp-office-slot {
   line-height: 1.35;
 }
 .mine-skill-desc[hidden] { display: none; }
+.mine-skill-desc::-webkit-scrollbar { width: 6px; }
+.mine-skill-desc::-webkit-scrollbar-track { background: transparent; }
+.mine-skill-desc::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(232, 180, 90, 0.65);
+}
 .mine-skill-effect,
 .mine-skill-trigger { display: block; }
 .mine-skill-trigger { color: var(--amber); }

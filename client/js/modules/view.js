@@ -1112,13 +1112,23 @@ function cityBattleOf(city) {
 
 function battleSideRows(battle, side) {
   const key = side === 'defender' ? 'defenderPlayers' : 'attackerPlayers';
+  let rows = [];
   if (Array.isArray(battle[key])) {
-    return battle[key].filter((row) => row && (Number(row.troops) || 0) > 0);
+    rows = battle[key].filter((row) => row && (Number(row.troops) || 0) > 0);
+  } else {
+    const who = battle[side];
+    const troops = Math.max(0, Number(side === 'defender' ? battle.defenderTroops : battle.attackerTroops) || 0);
+    if (who && troops > 0) rows = [{ id: who.id, name: who.name, troops }];
   }
-  const who = battle[side];
-  const troops = Math.max(0, Number(side === 'defender' ? battle.defenderTroops : battle.attackerTroops) || 0);
-  if (!who || troops <= 0) return [];
-  return [{ id: who.id, name: who.name, troops }];
+  // 城池没有守军时兵力为 0，仍要画出城主头像。无主城没有玩家头像。
+  if (side === 'defender' && battle && battle.field !== true && battle.cityId) {
+    const who = battle.defender;
+    const id = who && who.id ? String(who.id) : '';
+    if (id && id !== 'NEUTRAL' && !rows.some((row) => String(row.id) === id)) {
+      rows = rows.concat([{ id: who.id, name: who.name || '守方', troops: 0 }]);
+    }
+  }
+  return rows;
 }
 
 function battlePartyRows(battle) {
@@ -1198,7 +1208,15 @@ function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0)
   g.restore();
 }
 
-function drawBattleKindIcon(kind, cx, cy, size) {
+const DEFENSE_BAR_COLOR = '#8fd4ff';
+const EXTRA_DEFENSE_BAR_COLOR = '#c084fc';
+
+function defenseInk(tone) {
+  if (tone === 'extra') return EXTRA_DEFENSE_BAR_COLOR;
+  return DEFENSE_BAR_COLOR;
+}
+
+function drawBattleKindIcon(kind, cx, cy, size, tone = '') {
   const s = Math.max(6.5 / camera.scale, size * 0.2);
   const x = cx - size * 0.2;
   const y = cy + size * 0.24;
@@ -1206,7 +1224,7 @@ function drawBattleKindIcon(kind, cx, cy, size) {
   g.translate(x, y);
   g.lineWidth = Math.max(1, 1.1 / camera.scale);
   g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
-  g.fillStyle = kind === 'defense' ? '#8fd4ff' : '#f0c26a';
+  g.fillStyle = kind === 'defense' ? defenseInk(tone) : '#f0c26a';
   if (kind === 'defense') {
     g.beginPath();
     g.moveTo(0, -s * 0.58);
@@ -1232,23 +1250,80 @@ function drawBattleKindIcon(kind, cx, cy, size) {
 
 function defenderStat(battle, row) {
   if (!battle || battle.field === true || !battle.cityId) return null;
-  const defense = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
-  if (defense > 0) return { kind: 'defense', value: defense };
+  const usesExtra = battle.defenseExtraLeft !== undefined && battle.defenseExtraLeft !== null
+    && battle.defenseWallLeft !== undefined && battle.defenseWallLeft !== null;
+  if (usesExtra) {
+    const extra = Math.max(0, Math.round(Number(battle.defenseExtraLeft) || 0));
+    const wall = Math.max(0, Math.round(Number(battle.defenseWallLeft) || 0));
+    if (extra + wall > 0) return { kind: 'defense', value: extra + wall, extra, wall, extraMode: true };
+  } else {
+    const defense = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
+    if (defense > 0) return { kind: 'defense', value: defense, extra: 0, wall: defense, extraMode: false };
+  }
   return { kind: 'garrison', value: Math.max(0, Math.round(Number(row && row.troops) || 0)) };
 }
 
-/** 守方头像框内部底边的城防剩余条。总长度固定，块数等于剩余城防。 */
-function drawCityDefenseBar(cx, top, totalWidth, height, defense) {
-  const blocks = defenseBarBlocks(defense, totalWidth, totalWidth * 0.06);
+function defenseTone(stat) {
+  if (!stat || stat.kind !== 'defense') return '';
+  if (stat.extraMode && stat.extra > 0) return 'extra';
+  return 'plain';
+}
+
+/** 一条城防剩余条。总长度固定，块数等于剩余点数。 */
+function drawDefensePointBar(cx, top, totalWidth, height, points, color) {
+  const blocks = defenseBarBlocks(points, totalWidth, totalWidth * 0.06);
   if (!blocks.length) return;
   const left = cx - totalWidth / 2;
   g.save();
   g.fillStyle = 'rgba(6, 13, 14, 0.88)';
   g.fillRect(left, top, totalWidth, height);
-  g.fillStyle = '#8fd4ff';
-  for (const block of blocks) {
-    g.fillRect(left + block.x, top, block.w, height);
+  g.fillStyle = color;
+  for (const block of blocks) g.fillRect(left + block.x, top, block.w, height);
+  g.restore();
+}
+
+/** 守方头像底边的城防条。普通城防在下，额外城防用同样的条叠在上面，只是紫色。 */
+function drawCityDefenseBars(cx, bottom, totalWidth, height, gap, stat) {
+  const extra = stat && stat.extraMode ? Math.max(0, Math.round(Number(stat.extra) || 0)) : 0;
+  const wall = stat && stat.kind === 'defense'
+    ? Math.max(0, Math.round(Number(stat.extraMode ? stat.wall : stat.value) || 0))
+    : 0;
+  const rows = [];
+  if (extra > 0) rows.push({ points: extra, color: EXTRA_DEFENSE_BAR_COLOR });
+  if (wall > 0) rows.push({ points: wall, color: DEFENSE_BAR_COLOR });
+  if (!rows.length) return;
+  let top = bottom - rows.length * height - (rows.length - 1) * gap;
+  for (const row of rows) {
+    drawDefensePointBar(cx, top, totalWidth, height, row.points, row.color);
+    top += height + gap;
   }
+}
+
+function drawSplitDefenseCount(cx, cy, size, extra, wall, flashing) {
+  const leftText = String(Math.max(0, Math.round(Number(extra) || 0)));
+  const rightText = String(Math.max(0, Math.round(Number(wall) || 0)));
+  const fontSize = Math.max(8 / camera.scale, Math.min(size * 0.28, size * 0.62 / Math.max(leftText.length, rightText.length, 1)));
+  const y = cy + size * 0.24;
+  const blink = flashing ? 0.5 + 0.5 * Math.sin(performance.now() / 70) : 1;
+  g.save();
+  g.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.globalAlpha = flashing ? 0.35 + 0.65 * blink : 1;
+  g.lineWidth = 3 / camera.scale;
+  const gap = fontSize * 0.28;
+  const leftW = g.measureText(leftText).width;
+  const rightW = g.measureText(rightText).width;
+  let x = cx + size * 0.04 - (leftW + gap + rightW) / 2;
+  const paint = (text, color) => {
+    g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
+    g.strokeText(text, x, y);
+    g.fillStyle = flashing && blink > 0.65 ? '#fff4b0' : color;
+    g.fillText(text, x, y);
+    x += g.measureText(text).width + gap;
+  };
+  paint(leftText, EXTRA_DEFENSE_BAR_COLOR);
+  paint(rightText, DEFENSE_BAR_COLOR);
   g.restore();
 }
 
@@ -1262,22 +1337,32 @@ function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashi
   const color = battleCountColor(row);
   const showTail = Number.isFinite(tailTipY);
   const centerY = showTail ? tailTipY - size * 0.17 - size / 2 : cy;
-  const defensePoints = stat && stat.kind === 'defense'
-    ? Math.max(0, Math.round(Number(stat.value) || 0))
+  const extraPoints = stat && stat.extraMode ? Math.max(0, Math.round(Number(stat.extra) || 0)) : 0;
+  const wallPoints = stat && stat.kind === 'defense'
+    ? Math.max(0, Math.round(Number(stat.extraMode ? stat.wall : stat.value) || 0))
     : 0;
-  const showDefenseBar = defensePoints > 0;
+  const defenseBars = (extraPoints > 0 ? 1 : 0) + (wallPoints > 0 ? 1 : 0);
+  const showDefenseBar = defenseBars > 0;
+  const tone = defenseTone(stat);
   drawAvatarFrame(person, cx, centerY, size, showTail ? tailTipY : null, color, showTail);
   drawBattleRoleBadge(cx, centerY, size, role);
-  const contentY = showDefenseBar ? centerY - size * 0.08 : centerY;
-  if (stat) drawBattleKindIcon(stat.kind, cx, contentY, size);
-  drawBattleTroopCount(cx, contentY, size, stat ? stat.value : row.troops, color, flashing, stat ? size * 0.12 : 0);
+  const contentY = showDefenseBar ? centerY - size * (defenseBars > 1 ? 0.16 : 0.08) : centerY;
+  if (stat) drawBattleKindIcon(stat.kind, cx, contentY, size, tone);
+  if (stat && stat.kind === 'defense' && stat.extraMode && stat.extra > 0 && stat.wall > 0) {
+    drawSplitDefenseCount(cx, contentY, size, stat.extra, stat.wall, flashing);
+  } else if (stat && stat.kind === 'defense') {
+    drawBattleTroopCount(cx, contentY, size, stat.value, defenseInk(tone), flashing, size * 0.12);
+  } else {
+    drawBattleTroopCount(cx, contentY, size, stat ? stat.value : row.troops, color, flashing, stat ? size * 0.12 : 0);
+  }
   if (!showDefenseBar) return;
   const scale = camera.scale || 1;
   const insetX = 4 / scale;
   const insetBottom = 3 / scale;
-  const barH = Math.max(5 / scale, size * 0.16);
-  const barTop = centerY + size / 2 - barH - insetBottom;
-  drawCityDefenseBar(cx, barTop, size - insetX * 2, barH, defensePoints);
+  const barH = Math.max(4 / scale, size * (defenseBars > 1 ? 0.11 : 0.16));
+  const barGap = 2 / scale;
+  const barBottom = centerY + size / 2 - insetBottom;
+  drawCityDefenseBars(cx, barBottom, size - insetX * 2, barH, barGap, stat);
 }
 
 function drawSwordGlyph(len) {

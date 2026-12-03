@@ -3876,6 +3876,12 @@ export function initMarch() {
       if (row.defenseLeft !== undefined && row.defenseLeft !== null) {
         battle.defenseLeft = Math.max(0, Math.round(Number(row.defenseLeft) || 0));
       }
+      if (row.defenseExtraLeft !== undefined && row.defenseExtraLeft !== null) {
+        battle.defenseExtraLeft = Math.max(0, Math.round(Number(row.defenseExtraLeft) || 0));
+      }
+      if (row.defenseWallLeft !== undefined && row.defenseWallLeft !== null) {
+        battle.defenseWallLeft = Math.max(0, Math.round(Number(row.defenseWallLeft) || 0));
+      }
       if (Array.isArray(row.attackerPlayers)) battle.attackerPlayers = row.attackerPlayers;
       if (Array.isArray(row.defenderPlayers)) battle.defenderPlayers = row.defenderPlayers;
       if (Array.isArray(row.parties) && Array.isArray(battle.parties)) {

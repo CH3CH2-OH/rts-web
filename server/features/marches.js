@@ -719,6 +719,17 @@ function battlePlayerPayload(battle) {
   };
 }
 
+function defenseFields(battle) {
+  if (!battle || battle.field) return { defenseLeft: 0 };
+  const usesExtra = battle.defenseExtraStart !== undefined || battle.defenseWallStart !== undefined;
+  if (!usesExtra) {
+    return { defenseLeft: Math.max(0, Math.round(Number(battle.defenseLeft) || 0)) };
+  }
+  const extra = Math.max(0, Math.round(Number(battle.defenseExtraLeft) || 0));
+  const wall = Math.max(0, Math.round(Number(battle.defenseWallLeft) || 0));
+  return { defenseLeft: extra + wall, defenseExtraLeft: extra, defenseWallLeft: wall };
+}
+
 function battleRow(battle) {
   const players = battlePlayerPayload(battle);
   return {
@@ -734,7 +745,7 @@ function battleRow(battle) {
     encounter: battle.encounter === true,
     attackerTroops: Math.max(0, Number(battle.attackerTroops) || 0),
     defenderTroops: Math.max(0, Number(battle.defenderTroops) || 0),
-    defenseLeft: battle.field ? 0 : Math.max(0, Math.round(Number(battle.defenseLeft) || 0)),
+    ...defenseFields(battle),
     attackerPlayers: players.attackerPlayers,
     defenderPlayers: players.defenderPlayers,
     parties: (Array.isArray(battle.parties) ? battle.parties : []).map((party) => ({
@@ -859,6 +870,9 @@ function rememberMarchBroadcast() {
       attacker: Math.max(0, Math.round(Number(battle.attackerTroops) || 0)),
       defender: Math.max(0, Math.round(Number(battle.defenderTroops) || 0)),
       parties: partyTroopList(battle),
+      defense: defenseFields(battle).defenseLeft,
+      extra: defenseFields(battle).defenseExtraLeft ?? null,
+      wall: defenseFields(battle).defenseWallLeft ?? null,
     });
   }
 }
@@ -900,13 +914,18 @@ function broadcastMarchProgress() {
           }
         }
       }
-      if (prev.attacker !== attacker || prev.defender !== defender || partyChanged) {
+      const defense = defenseFields(battle);
+      const defenseChanged = !prev
+        || prev.defense !== defense.defenseLeft
+        || (prev.extra ?? null) !== (defense.defenseExtraLeft ?? null)
+        || (prev.wall ?? null) !== (defense.defenseWallLeft ?? null);
+      if (prev.attacker !== attacker || prev.defender !== defender || partyChanged || defenseChanged) {
         const players = battlePlayerPayload(battle);
         battleTroops.push({
           id: battle.id,
           attackerTroops: attacker,
           defenderTroops: defender,
-          defenseLeft: battle.field ? 0 : Math.max(0, Math.round(Number(battle.defenseLeft) || 0)),
+          ...defense,
           parties: partyTroopList(battle),
           attackerPlayers: players.attackerPlayers,
           defenderPlayers: players.defenderPlayers,
@@ -2087,11 +2106,32 @@ function battleHits(battle) {
   return { attacker, defender };
 }
 
+function defensePools(battle) {
+  if (!battle || battle.field) return { extra: 0, wall: 0, total: 0 };
+  const split = battle.defenseExtraStart !== undefined || battle.defenseWallStart !== undefined;
+  if (!split) {
+    const wall = Math.max(0, Math.round(Number(battle.defenseStart) || 0));
+    return { extra: 0, wall, total: wall };
+  }
+  const extra = Math.max(0, Math.round(Number(battle.defenseExtraStart) || 0));
+  const wall = Math.max(0, Math.round(Number(battle.defenseWallStart) || 0));
+  return { extra, wall, total: extra + wall };
+}
+
+function finishDefense(battle, row) {
+  const pools = defensePools(battle);
+  const left = Math.max(0, Math.min(pools.total, Math.round(Number(row.defenseLeft) || 0)));
+  const dealt = pools.total - left;
+  const extraLeft = Math.max(0, pools.extra - dealt);
+  const wallLeft = Math.max(0, pools.wall - Math.max(0, dealt - pools.extra));
+  return { ...row, defenseLeft: extraLeft + wallLeft, extraLeft, wallLeft };
+}
+
 function battleCountsAt(battle, now) {
   const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
   const interval = battleLossIntervalMs(battle);
   const parties = Array.isArray(battle.parties) ? battle.parties : EMPTY_NUMBERS;
-  const shield = battle && !battle.field ? Math.max(0, Math.round(Number(battle.defenseStart) || 0)) : 0;
+  const shield = defensePools(battle).total;
   const hits = parties.length ? { attacker: 1, defender: 1 } : battleHits(battle);
   if (parties.length) {
     const counts = multiSideLossCounts(elapsed, interval, [
@@ -2099,7 +2139,7 @@ function battleCountsAt(battle, now) {
       battle.initialDefender,
       ...parties.map((party) => party.initial),
     ]);
-    return {
+    return finishDefense(battle, {
       attacker: counts.troops[0] || 0,
       defender: counts.troops[1] || 0,
       parties: counts.troops.slice(2),
@@ -2108,14 +2148,15 @@ function battleCountsAt(battle, now) {
       eliminatedDefender: counts.eliminated[1] === true,
       eliminatedParties: counts.eliminated.slice(2),
       defenseLeft: shield,
-    };
+    });
   }
   // 城防先被消耗：每个折损间隔攻方减 1，城防剩的点数先抵消，抵消完才减守军。
+  // 额外城防排在普通城防前面，先被打掉。
   if (shield > 0 && hits.attacker === 1 && hits.defender === 1) {
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
     const defender0 = Math.max(0, Math.round(Number(battle.initialDefender) || 0));
     const ticks = Math.min(Math.floor(elapsed / interval), attacker0, defender0 + shield);
-    return {
+    return finishDefense(battle, {
       attacker: Math.max(0, attacker0 - ticks),
       defender: Math.max(0, defender0 - Math.max(0, ticks - shield)),
       parties: EMPTY_NUMBERS,
@@ -2124,7 +2165,7 @@ function battleCountsAt(battle, now) {
       eliminatedDefender: false,
       eliminatedParties: EMPTY_NUMBERS,
       defenseLeft: Math.max(0, shield - ticks),
-    };
+    });
   }
   if (shield > 0) {
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
@@ -2135,7 +2176,7 @@ function battleCountsAt(battle, now) {
     const ticksToDefense = atkHit > 0 ? Math.ceil((defender0 + shield) / atkHit) : Infinity;
     const ticks = Math.min(Math.floor(elapsed / interval), ticksToAttacker, ticksToDefense);
     const absorbed = ticks * atkHit;
-    return {
+    return finishDefense(battle, {
       attacker: Math.max(0, attacker0 - ticks * defHit),
       defender: Math.max(0, defender0 - Math.max(0, absorbed - shield)),
       parties: EMPTY_NUMBERS,
@@ -2144,7 +2185,7 @@ function battleCountsAt(battle, now) {
       eliminatedDefender: false,
       eliminatedParties: EMPTY_NUMBERS,
       defenseLeft: Math.max(0, shield - absorbed),
-    };
+    });
   }
   if (hits.attacker !== 1 || hits.defender !== 1) {
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
@@ -2154,7 +2195,7 @@ function battleCountsAt(battle, now) {
     const ticksToAttacker = defHit > 0 ? Math.ceil(attacker0 / defHit) : Infinity;
     const ticksToDefender = atkHit > 0 ? Math.ceil(defender0 / atkHit) : Infinity;
     const ticks = Math.min(Math.floor(elapsed / interval), ticksToAttacker, ticksToDefender);
-    return {
+    return finishDefense(battle, {
       attacker: Math.max(0, attacker0 - ticks * defHit),
       defender: Math.max(0, defender0 - ticks * atkHit),
       parties: EMPTY_NUMBERS,
@@ -2163,7 +2204,7 @@ function battleCountsAt(battle, now) {
       eliminatedDefender: false,
       eliminatedParties: EMPTY_NUMBERS,
       defenseLeft: 0,
-    };
+    });
   }
   // 双方按折损速度各减 1 兵，较少的一方归零即停，不再按固定时长截断。
   const counts = battleLossCounts(
@@ -2172,7 +2213,7 @@ function battleCountsAt(battle, now) {
     battle.initialAttacker,
     battle.initialDefender,
   );
-  return {
+  return finishDefense(battle, {
     attacker: counts.attacker,
     defender: counts.defender,
     parties: EMPTY_NUMBERS,
@@ -2181,7 +2222,7 @@ function battleCountsAt(battle, now) {
     eliminatedDefender: false,
     eliminatedParties: EMPTY_NUMBERS,
     defenseLeft: 0,
-  };
+  });
 }
 
 function ensureGroupArmies(battle) {
@@ -2485,9 +2526,15 @@ function commitGroupArmies(battle, counts, now) {
   battle.initialDefender = preview.defender.troops.reduce((sum, n) => sum + n, 0);
   battle.attackerTroops = battle.initialAttacker;
   battle.defenderTroops = battle.initialDefender;
-  if (counts && counts.defenseLeft !== undefined) {
+    if (counts && counts.defenseLeft !== undefined) {
     if (battle.defenseOrigin === undefined) {
       battle.defenseOrigin = Math.max(0, Math.round(Number(battle.defenseStart) || 0));
+    }
+    if (battle.defenseExtraStart !== undefined || battle.defenseWallStart !== undefined) {
+      battle.defenseExtraStart = Math.max(0, Math.round(Number(counts.extraLeft) || 0));
+      battle.defenseWallStart = Math.max(0, Math.round(Number(counts.wallLeft) || 0));
+      battle.defenseExtraLeft = battle.defenseExtraStart;
+      battle.defenseWallLeft = battle.defenseWallStart;
     }
     battle.defenseStart = Math.max(0, Math.round(Number(counts.defenseLeft) || 0));
     battle.defenseLeft = battle.defenseStart;
@@ -2758,11 +2805,15 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
     if (neutral) neutral.troops = Math.max(0, defenderShare);
   }
   if (!battle.field && battle.cityId && battle.defenseStart !== undefined) {
-    const left = attackerWon ? 0 : Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
+    const fresh = battleCountsAt(battle, now);
+    const left = attackerWon ? 0 : Math.max(0, Math.round(Number(fresh.defenseLeft) || 0));
     const kept = api.cityDefenseState(battle.cityId);
     const origin = battle.defenseOrigin !== undefined ? battle.defenseOrigin : battle.defenseStart;
-    if (typeof api.settleLordWallShield === 'function') api.settleLordWallShield(battle.cityId, kept, origin, left);
-    else api.writeCityDefense(battle.cityId, kept.level, left);
+    const split = attackerWon
+      ? { extraLeft: 0, wallLeft: 0 }
+      : { extraLeft: fresh.extraLeft, wallLeft: fresh.wallLeft };
+    if (typeof api.settleLordWallShield === 'function') api.settleLordWallShield(battle.cityId, kept, origin, left, split);
+    else api.writeCityDefense(battle.cityId, kept.level, split.wallLeft);
   }
 
   if (attackerMarch && state.marches.has(attackerMarch.id)) {
@@ -3537,8 +3588,12 @@ function startBattle(march, now) {
   // 守军只算被打这座城自己的兵，不把玩家其他城的兵力算进来
   const defenderTroops = defender ? api.troopsOfCity(march.targetCityId) : api.neutralCityTroops(march.targetCityId);
   const wall = api.cityDefenseState(march.targetCityId);
-  const shieldBonus = typeof api.lordWallShield === 'function' ? api.lordWallShield(march.targetCityId) : 0;
-  const defenseHp = wall.hp + Math.max(0, Math.round(Number(shieldBonus) || 0));
+  const usesExtra = typeof api.cityHasWallShield === 'function' && api.cityHasWallShield(march.targetCityId);
+  const extraHp = usesExtra && typeof api.lordWallShield === 'function'
+    ? Math.max(0, Math.round(Number(api.lordWallShield(march.targetCityId)) || 0))
+    : 0;
+  const wallHp = Math.max(0, Math.round(Number(wall.hp) || 0));
+  const defenseHp = wallHp + extraHp;
   if (!defender && defenderTroops <= 0 && defenseHp <= 0) {
     const claimUid = march.claimUid || march.uid;
     const ownCity = marchFromOwnCity(march, claimUid);
@@ -3586,6 +3641,12 @@ function startBattle(march, now) {
     defenseStart: defenseHp,
     defenseOrigin: defenseHp,
     defenseLeft: defenseHp,
+    ...(usesExtra ? {
+      defenseExtraStart: extraHp,
+      defenseWallStart: wallHp,
+      defenseExtraLeft: extraHp,
+      defenseWallLeft: wallHp,
+    } : {}),
     initialAttacker: march.troops,
     initialDefender: defenderTroops,
     attackerOwnInitial: march.troops,
@@ -3613,7 +3674,9 @@ function startBattle(march, now) {
     finishBattle(battle, march.troops, 0, now);
     return;
   }
-  const defenseText = defenseHp > 0 ? `，城防可抵消 ${defenseHp} 兵` : '';
+  const defenseText = usesExtra
+    ? `，额外城防 ${extraHp}，城防 ${wallHp}`
+    : (defenseHp > 0 ? `，城防可抵消 ${defenseHp} 兵` : '');
   api.sendTo(api.roundPlayerList(), {
     t: 'sys',
     text: `「${march.targetCityName}」交战开始：${march.playerName} ${march.troops} 兵 对阵 ${
@@ -3864,6 +3927,10 @@ function tickMarchEngine() {
     battle.attackerTroops = counts.attacker;
     battle.defenderTroops = counts.defender;
     if (counts.defenseLeft !== undefined) battle.defenseLeft = counts.defenseLeft;
+    if (battle.defenseExtraStart !== undefined || battle.defenseWallStart !== undefined) {
+      battle.defenseExtraLeft = Math.max(0, Math.round(Number(counts.extraLeft) || 0));
+      battle.defenseWallLeft = Math.max(0, Math.round(Number(counts.wallLeft) || 0));
+    }
     rememberPartyTroops(battle, counts);
     syncBattleMarchTroops(battle, counts);
     const multi = Array.isArray(battle.parties) && battle.parties.length > 0;
@@ -4983,6 +5050,29 @@ function dispatchPledgedVassalOrders(p, city, target, map, group) {
     api.saveRoundSnapshotNow();
   }
   return any;
+}
+
+function readBattleExtraDefense(cityId) {
+  const battle = cityBattleOf(cityId);
+  if (!battle || battle.defenseExtraStart === undefined) return null;
+  return Math.max(0, Math.round(Number(battleCountsAt(battle, Date.now()).extraLeft) || 0));
+}
+
+function writeBattleExtraDefense(cityId, hp) {
+  const battle = cityBattleOf(cityId);
+  if (!battle) return false;
+  const now = Date.now();
+  const counts = battleCountsAt(battle, now);
+  commitGroupArmies(battle, counts, now);
+  const extra = Math.max(0, Math.round(Number(hp) || 0));
+  const wall = Math.max(0, Math.round(Number(counts.wallLeft) || 0));
+  battle.defenseExtraStart = extra;
+  battle.defenseWallStart = wall;
+  battle.defenseExtraLeft = extra;
+  battle.defenseWallLeft = wall;
+  battle.defenseStart = extra + wall;
+  battle.defenseLeft = extra + wall;
+  return true;
 }
 
 function cityBattleOf(cityId) {
@@ -6685,6 +6775,8 @@ Object.assign(api, {
   battleLossMsOf,
   battleLossIntervalMs,
   battleCountsAt,
+  readBattleExtraDefense,
+  writeBattleExtraDefense,
   sameCell,
   appendMarchTrail,
   traveledSegment,
