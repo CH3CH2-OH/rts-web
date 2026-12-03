@@ -439,10 +439,10 @@ function playerInfoRow(p) {
             readyDay: ready && ready.day ? ready.day : 0,
             readyAt: ready && ready.at ? ready.at : 0,
             cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
-            status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.name) : '',
-            fireOx: skill.name === '火牛破敌' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
-            fireWall: skill.name === '火烧赤壁' && typeof api.lordFireWallArmed === 'function' && api.lordFireWallArmed(p.uid),
-            dagger: skill.name === '图穷匕见' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
+            status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.behavior || skill.name) : '',
+            fireOx: skill.behavior === '火牛破敌' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
+            fireWall: skill.behavior === '火烧赤壁' && typeof api.lordFireWallArmed === 'function' && api.lordFireWallArmed(p.uid),
+            dagger: skill.behavior === '图穷匕见' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
           };
         }),
       };
