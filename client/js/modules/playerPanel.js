@@ -107,7 +107,7 @@ export function selectedCityForBuild() {
 const CHINESE_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
 
 /** 1 起的中文序号：一、二、十、十一 */
-function chineseOrdinal(value) {
+export function chineseOrdinal(value) {
   const n = Math.max(1, Math.round(Number(value) || 1));
   if (n <= 10) return ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][n];
   if (n < 20) return `十${n === 10 ? '' : CHINESE_DIGITS[n - 10]}`;
@@ -130,9 +130,7 @@ export function buildingInstanceName(cityId, entry) {
   for (const item of [...completed, ...pending]) {
     if (((item && item.name) || '建筑') !== base) continue;
     count += 1;
-    const sameKey = entry && entry.key && item.key === entry.key;
-    const sameRef = item === entry;
-    if (sameKey || sameRef) return `${base}${chineseOrdinal(count)}`;
+    if (item === entry) return `${base}${chineseOrdinal(count)}`;
   }
   return `${base}${chineseOrdinal(Math.max(1, count))}`;
 }
@@ -357,8 +355,39 @@ function ownCityDailyTotals() {
 
 function taxRateOf(row, key) {
   if (!row) return 0;
+  if (row.cabinet !== true && row.levyBlink === true && row.levyRate != null) return numberOrZero(row.levyRate);
   if (key === 'money') return numberOrZero(row.taxMoneyRate !== undefined ? row.taxMoneyRate : row.taxRate);
   return numberOrZero(row.taxFoodRate !== undefined ? row.taxFoodRate : row.taxRate);
+}
+
+function extortTipLines() {
+  const rows = Array.isArray(relations.list) ? relations.list : [];
+  const lines = [];
+  const seen = new Set();
+  const take = (row) => {
+    const text = row && row.levyText ? String(row.levyText) : '';
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    lines.push(text);
+  };
+  take(rows.find((row) => row && String(row.vassalId) === String(me.id)));
+  for (const row of rows) {
+    if (row && String(row.lordId) === String(me.id)) take(row);
+  }
+  return lines;
+}
+
+function appendExtortTip(tip) {
+  const lines = extortTipLines();
+  if (!lines.length) return;
+  const name = document.createElement('b');
+  name.textContent = '横征暴敛';
+  tip.append(name);
+  for (const text of lines) {
+    const line = document.createElement('span');
+    line.textContent = text;
+    tip.append(line);
+  }
 }
 
 /** 税收按自己全部城池的每日产出合计计算，再从库存里扣，不按当前这一座城单独乘。 */
@@ -488,11 +517,52 @@ function amountBeforeYieldSkill(detail, kind) {
   return scaleCountLikeServer(after, factor);
 }
 
+function lordYieldApplied(detail, kind) {
+  const row = detail && detail.lordYield;
+  if (!row) return null;
+  const scale = Number(kind === 'money' ? row.moneyScale : row.foodScale);
+  if (!Number.isFinite(scale) || scale === 1) return null;
+  return {
+    scale,
+    before: numberOrZero(row.before && row.before[kind]),
+    reform: row.reform === 'food' || row.reform === 'money' ? row.reform : '',
+  };
+}
+
 function lordSkillClause(detail, selected, kind) {
+  const applied = lordYieldApplied(detail, kind);
+  if (applied) {
+    const names = [];
+    if (applied.reform) names.push('变法');
+    const kuannong = yieldSkillRow(selected, kind);
+    if (kuannong) names.push(kuannong.skill);
+    const title = names.join('·') || '主公技能';
+    return `，再向下取整(${applied.before} × ${title} ${factorText(applied.scale)})`;
+  }
   const row = yieldSkillRow(selected, kind);
   if (!row || !detail) return '';
   const before = amountBeforeYieldSkill(detail, kind);
   return `，再向下取整(${before} × ${lordSkillTitle(row)} ${factorText(1 + row.percent / 100)})`;
+}
+
+function reformModeOf(selected, detail) {
+  if (detail && detail.lordYield) {
+    const mode = detail.lordYield.reform;
+    return mode === 'food' || mode === 'money' ? mode : '';
+  }
+  if (!selected || selected.isMain !== true) return '';
+  const skill = skillByName(rosterPlayer(cityOwnerId(selected)), '变法');
+  const status = String(skill && skill.status || '');
+  if (status.includes('降低20%钱收入以提升30%粮收入')) return 'food';
+  if (status.includes('降低20%粮收入以提升30%钱收入')) return 'money';
+  return '';
+}
+
+function reformTipText(selected, detail) {
+  const mode = reformModeOf(selected, detail);
+  if (mode === 'food') return '降低20%钱收入以提升30%粮收入。只作用在主城：钱 ×0.8，粮 ×1.3，打在官员加成之后并向下取整。释放后一直生效';
+  if (mode === 'money') return '降低20%粮收入以提升30%钱收入。只作用在主城：粮 ×0.8，钱 ×1.3，打在官员加成之后并向下取整。释放后一直生效';
+  return '';
 }
 
 function lordSkillTipText(selected) {
@@ -553,8 +623,8 @@ function appendTaxTip(tip) {
     tip.append(name, line);
   };
   if (mine) {
-    const rateMoney = numberOrZero(mine.taxMoneyRate !== undefined ? mine.taxMoneyRate : mine.taxRate);
-    const rateFood = numberOrZero(mine.taxFoodRate !== undefined ? mine.taxFoodRate : mine.taxRate);
+    const rateMoney = taxRateOf(mine, 'money');
+    const rateFood = taxRateOf(mine, 'food');
     addColored(
       '税收支持',
       mine.cabinet
@@ -606,6 +676,9 @@ function fillCityOutputTip(selected) {
     add('每日产出', `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`);
     const skillText = lordSkillTipText(selected);
     if (skillText) add('主公技能', skillText);
+    const reformText = reformTipText(selected, null);
+    if (reformText) add('变法', reformText);
+    appendExtortTip(tip);
     appendCityFormula(tip, daily, null, selected);
     appendTaxTip(tip);
     return;
@@ -650,6 +723,9 @@ function fillCityOutputTip(selected) {
   );
   const skillText = lordSkillTipText(selected);
   if (skillText) add('主公技能', skillText);
+  const reformText = reformTipText(selected, detail);
+  if (reformText) add('变法', reformText);
+  appendExtortTip(tip);
   add(
     '每日产出',
     `钱 ${numberOrZero(daily.money)} · 粮 ${numberOrZero(daily.food)} · 兵 ${numberOrZero(daily.troops)} · 计谋 ${numberOrZero(daily.stratagem)}`,
@@ -1338,11 +1414,22 @@ function onTransportMapCity(event) {
   }
 }
 
+function transportOutListElement() {
+  let list = document.getElementById('ppTransportOutList');
+  if (list) return list;
+  list = document.createElement('ul');
+  list.id = 'ppTransportOutList';
+  list.className = 'pp-task-list';
+  return list;
+}
+
 function openTransportTaskModal() {
   stopTransportDestPick();
-  document.getElementById('transportTaskMask')?.remove();
   const current = cityList().find((city) => city.id === selectedCityId) || null;
   if (!current || current.isVassal) return;
+  const list = transportOutListElement();
+  list.remove();
+  document.getElementById('transportTaskMask')?.remove();
   const mask = document.createElement('div');
   mask.id = 'transportTaskMask';
   mask.className = 'modal-mask';
@@ -1446,6 +1533,7 @@ function openTransportTaskModal() {
   actions.append(cancel, ok);
   card.append(head, form, actions);
   mask.append(card);
+  mask.__transportOutList = list;
   const close = () => mask.remove();
   cancel.addEventListener('click', close);
   mask.addEventListener('click', (event) => {
@@ -1621,6 +1709,9 @@ function transportActionIcon(kind) {
 
 function closeTransportForm() {
   clearTransportNoteTimers();
+  const pane = document.getElementById('ppTransportOutPane');
+  const list = document.getElementById('ppTransportOutList');
+  if (list && pane) pane.append(list);
   const mask = document.getElementById('transportTaskMask');
   if (mask) mask.remove();
   transportFormCityId = '';
@@ -1633,7 +1724,7 @@ function presentTransportForm(mask) {
   mask.addEventListener('click', (event) => {
     if (event.target === mask) event.stopPropagation();
   }, true);
-  const list = document.getElementById('ppTransportOutList');
+  const list = mask.__transportOutList || transportOutListElement();
   const card = mask.querySelector('.transport-task-card');
   const actions = card && card.querySelector(':scope > .modal-actions');
   pane.replaceChildren(mask);
@@ -1811,8 +1902,9 @@ function renderTransportView() {
   }
   renderOutgoingList(city);
   const pane = document.getElementById('ppTransportOutPane');
-  if (pane && transportFormCityId === city.id && pane.querySelector('#transportTaskMask')) return;
+  if (pane && String(transportFormCityId) === String(city.id) && pane.querySelector('#transportTaskMask')) return;
   openTransportTaskModal();
+  renderOutgoingList(city);
 }
 
 let recruitModalMask = null;
@@ -3763,6 +3855,8 @@ export function initPlayerPanel() {
     }
     if (ok) ok.disabled = false;
     showTransportSuccessNote(mask);
+    const city = cityList().find((item) => item && item.id === selectedCityId) || null;
+    renderOutgoingList(city);
   });
   const meBtns = refs.gameOps ? refs.gameOps.querySelectorAll('[data-action="me"]') : [];
   for (const meBtn of meBtns) {

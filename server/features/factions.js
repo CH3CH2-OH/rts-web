@@ -494,8 +494,13 @@ function relationsPayload() {
     const out = api.dailyProductionOf(vassal);
     const rates = api.vassalTaxOf(info);
     const tribute = api.tributeRatesOf(vassalUid, info);
-    const vassalCity = api.playerCity(vassal);
     const cabinet = isCabinetMember(vassalUid);
+    const extort = typeof api.lordExtortView === 'function' ? api.lordExtortView(lordUid) : null;
+    const showExtort = !cabinet && !!extort;
+    // 卡片上的钱税、粮税只在下一轮开始到该轮结算前改成技能税率。释放当轮仍显示原税率。
+    const showLevy = showExtort && extort.blink === true;
+    const charge = showLevy ? { money: extort.rate, food: extort.rate } : tribute;
+    const vassalCity = api.playerCity(vassal);
     const lordBadge = effectiveFactionBadgeOf(lordUid);
     rows.push({
       lordUid,
@@ -520,8 +525,11 @@ function relationsPayload() {
       dailyMoney: Math.max(0, Math.round(Number(out.money) || 0)),
       dailyFood: Math.max(0, Math.round(Number(out.food) || 0)),
       dailyTroops: Math.max(0, Math.round(Number(out.troops) || 0)),
-      taxMoney: Math.max(0, Math.floor((Number(out.money) || 0) * tribute.money / 100)),
-      taxFood: Math.max(0, Math.floor((Number(out.food) || 0) * tribute.food / 100)),
+      taxMoney: Math.max(0, Math.floor((Number(out.money) || 0) * charge.money / 100)),
+      taxFood: Math.max(0, Math.floor((Number(out.food) || 0) * charge.food / 100)),
+      levyRate: showLevy ? extort.rate : null,
+      levyBlink: showLevy,
+      levyText: showExtort ? extort.text : '',
       cabinet,
       rebelLevel: rebelPriceOf(lordUid)[cabinet ? 'cabinet' : 'vassal'],
       rebelCost: rebelPriceLevelCost(api.cfg(), cabinet ? 'cabinet' : 'vassal', rebelPriceOf(lordUid)[cabinet ? 'cabinet' : 'vassal']),
@@ -1281,14 +1289,15 @@ function collectDailyTribute(days = 1) {
     const lordRes = api.ensureRoundResources(info.lordUid);
     const baseRates = api.tributeRatesOf(vassalUid, info);
     const rates = typeof api.lordTributeRates === 'function'
-      ? api.lordTributeRates(info.lordUid, baseRates)
+      ? api.lordTributeRates(info.lordUid, baseRates, vassalUid)
       : baseRates;
     if (rates !== baseRates && typeof api.noteLordSkillHit === 'function') {
+      const rate = Math.round(Number(rates.money) || 0);
       api.noteLordSkillHit(
         info.lordUid,
         vassalUid,
-        `你的「横征暴敛」命中了 ${vassal.name}，本轮税率按 150% 征收`,
-        `${lord.name} 的「横征暴敛」命中了你，本轮税率按 150% 征收`,
+        `你的「横征暴敛」在本轮结算命中了 ${vassal.name}，税率按 ${rate}% 征收`,
+        `${lord.name} 的「横征暴敛」在本轮结算命中了你，税率按 ${rate}% 征收`,
       );
     }
     const moneyRate = rates.money / 100;
@@ -1904,7 +1913,7 @@ function performSeize(p, offer, msg, reason) {
     if (p.ws) replySeizeFailure(p, '守方已不在本局');
     return false;
   }
-  if (captureAllowsVassal(defender, offer.cityId)) {
+  if (!offer.daggerSeize && captureAllowsVassal(defender, offer.cityId)) {
     if (p.ws) replySeizeFailure(p, '这是对方主城，请选择收为附庸或劫掠');
     return false;
   }
@@ -2004,6 +2013,7 @@ function vassalOfferPayload(offer) {
     defenderId: offer.defenderId || (defender && defender.id) || '',
     defenderName: offer.neutral ? '无主' : (offer.defenderName || (defender && defender.name) || '守方'),
     canVassal: offer.canVassal !== false,
+    daggerSeize: offer.daggerSeize === true,
     neutral: offer.neutral === true,
     expiresAt: offer.expiresAt,
     seizeGarrisonSeconds: seizeGarrisonSeconds(),
@@ -2031,6 +2041,7 @@ function defenderBreakPayload(offer) {
     cityName: offer.cityName,
     attackerName: offer.attackerName || (attacker && attacker.name) || '攻方',
     canVassal: offer.canVassal !== false,
+    daggerSeize: offer.daggerSeize === true,
     expiresAt: offer.expiresAt,
   };
 }
@@ -2131,7 +2142,8 @@ function openVassalOffer(battle, attackerUid) {
   }
   const offerId = `V-${state.nextVassalOfferId++}`;
   const defenderProfile = defender ? relationProfile(defender.uid) : null;
-  const canVassal = neutral ? false : captureAllowsVassal(defenderProfile, battle.cityId);
+  const daggerSeize = !!(battle && battle.daggerSeize);
+  const canVassal = neutral || daggerSeize ? false : captureAllowsVassal(defenderProfile, battle.cityId);
   const offer = {
     id: offerId,
     neutral,
@@ -2152,6 +2164,7 @@ function openVassalOffer(battle, attackerUid) {
     returnCityId: '',
     originCityId: '',
     originCityName: '',
+    daggerSeize,
     timer: null,
   };
   if (!canVassal) {
@@ -2214,6 +2227,7 @@ function openVassalOffer(battle, attackerUid) {
         defenderId: '',
         defenderName: offer.neutral ? '无主' : (offer.defenderName || '守方'),
         canVassal: offer.canVassal !== false,
+        daggerSeize: offer.daggerSeize === true,
         neutral: offer.neutral === true,
         expiresAt: offer.expiresAt,
         npcs: [],

@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultLordSkillCatalog } from './lords.js';
-import { classifyLordSkill, skillGains, skillUseKind } from './lord-skills.js';
+import { classifyLordSkill, extortCollects, nextExtortStage, skillGains, skillUseKind } from './lord-skills.js';
+
+test('横征暴敛 raises tax on the next round settlement, not the current one', () => {
+  assert.equal(extortCollects('shown'), false);
+  assert.equal(nextExtortStage('shown'), 'live');
+  assert.equal(extortCollects('live'), true);
+  assert.equal(nextExtortStage('live'), '');
+  assert.equal(extortCollects(''), false);
+  assert.equal(nextExtortStage(''), '');
+});
+
+test('火牛破敌 burns one more building in the chosen city', () => {
+  const skill = defaultLordSkillCatalog().find((row) => row.name === '火牛破敌');
+  assert.equal(skill.effect.includes('目标城池的一座建筑'), true);
+  assert.equal(skill.effect.includes('随机城池'), false);
+});
+
+test('白衣渡江 targets one dispatched army and cannot hide a garrison', () => {
+  const skill = defaultLordSkillCatalog().find((row) => row.name === '白衣渡江');
+  assert.equal(skill.effect.includes('派出的一支军队'), true);
+  assert.equal(skill.effect.includes('守军不能指定'), true);
+  assert.equal(skill.effect.includes('全部部队'), false);
+});
 
 test('every default lord skill has a settlement class', () => {
   const names = defaultLordSkillCatalog().map((row) => row.name);
@@ -11,7 +33,11 @@ test('every default lord skill has a settlement class', () => {
 });
 
 test('图穷匕见 can be used even though the sheet marks it passive', () => {
+  const skill = defaultLordSkillCatalog().find((row) => row.name === '图穷匕见');
+  assert.equal(skill.effect.includes('幕府获得计谋'), true);
+  assert.equal(skill.effect.includes('放出计谋的这座城'), true);
   assert.equal(skillUseKind('图穷匕见', '被动'), 'active');
+  assert.equal(skill.successRate, 50);
   assert.equal(skillUseKind('宽农安民', '被动'), 'passive');
   assert.equal(skillUseKind('变法', '切换'), 'toggle');
 });

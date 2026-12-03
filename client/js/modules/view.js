@@ -1578,7 +1578,31 @@ function drawTroopMarker(item, layout, dotRadius) {
   }
   const hitRadius = sprite ? sprite.width / (2 * (dpr || 1)) : 16 / divisor;
   addMarkerHit(item.march, item.x * camera.scale + camera.panX, item.y * camera.scale + camera.panY, hitRadius);
-  if (item.rush) drawRushBadge(item.x, item.y, sprite ? iconSize * 0.5 : markerRadius);
+  const badgeRadius = sprite ? iconSize * 0.5 : markerRadius;
+  if (item.hidden) drawStealthBadge(item.x, item.y, badgeRadius);
+  if (item.rush) drawRushBadge(item.x, item.y, badgeRadius);
+}
+
+/** 隐身部队标记左上角的闭眼标志。只有能看到这支部队的人会画到。 */
+function drawStealthBadge(x, y, radius) {
+  const badge = Math.max(8 / camera.scale, radius * 0.72);
+  const bx = x - radius * 0.72;
+  const by = y - radius * 0.72;
+  const s = badge * 0.28;
+  g.save();
+  g.beginPath();
+  g.arc(bx, by, badge * 0.58, 0, Math.PI * 2);
+  g.fillStyle = '#312e81';
+  g.fill();
+  g.lineWidth = 1.15 / camera.scale;
+  g.strokeStyle = '#e9d5ff';
+  g.stroke();
+  g.beginPath();
+  g.ellipse(bx, by, s * 1.15, s * 0.68, 0, 0, Math.PI * 2);
+  g.moveTo(bx - s * 1.25, by + s * 0.9);
+  g.lineTo(bx + s * 1.25, by - s * 0.9);
+  g.stroke();
+  g.restore();
 }
 
 /** 万里奔袭作用期内，部队标记右上角的双箭加速标志。 */
@@ -1699,6 +1723,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         iconCode: troopIconOf(march),
         crowd: crowdOf ? crowdOf.get(String(march.id)) || 1 : 1,
         rush: marchRushActive(march),
+        hidden: march.hidden === true,
       });
     }
   }

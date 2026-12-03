@@ -583,6 +583,7 @@ function marchRow(march) {
     travelMs: Math.max(0, arriveAt - startAt),
     troops: Math.max(0, Number(march.troops) || 0),
     initialTroops: Math.max(0, Number(march.initialTroops ?? march.troops) || 0),
+    hidden: march.hidden === true,
     recallUsed: march.recallUsed === true,
     recalledAt: Number(march.recalledAt) || 0,
     battleId: march.battleId || '',
@@ -3063,12 +3064,15 @@ function rejectLordReinforcement(uid, march, now) {
   return true;
 }
 
+function revealHiddenMarch(march) {
+  if (!march || march.hidden !== true) return;
+  march.hidden = false;
+  bumpMarchStruct(march);
+}
+
 function prepareMarchContact(march) {
   if (!march) return 0;
-  if (march.hidden) {
-    march.hidden = false;
-    bumpMarchStruct(march);
-  }
+  revealHiddenMarch(march);
   const decoy = Math.max(0, Math.round(Number(march.decoyTroops) || 0));
   if (decoy > 0) {
     march.decoyTroops = 0;
@@ -3098,6 +3102,7 @@ function addSupportToBattle(march, battle, now) {
   appendGroupArmy(battle, 'defender', march);
   battle.attackerTroops = battle.initialAttacker;
   battle.defenderTroops = battle.initialDefender;
+  revealHiddenMarch(march);
   march.status = 'fighting';
   bumpMarchStruct(march);
   march.battleId = battle.id;
@@ -3132,6 +3137,7 @@ function addAttackerSupportToBattle(march, battle, now) {
   appendGroupArmy(battle, 'attacker', march);
   battle.attackerTroops = battle.initialAttacker;
   battle.defenderTroops = battle.initialDefender;
+  revealHiddenMarch(march);
   march.status = 'fighting';
   bumpMarchStruct(march);
   march.battleId = battle.id;
@@ -3395,6 +3401,7 @@ function addPartyToBattle(march, battle, now) {
   party.initial = Math.max(0, Number(party.initial) || 0) + Math.max(0, Math.round(Number(march.troops) || 0));
   party.troops = party.initial;
   party.marchIds.push(march.id);
+  revealHiddenMarch(march);
   march.status = 'fighting';
   bumpMarchStruct(march);
   march.battleId = battle.id;

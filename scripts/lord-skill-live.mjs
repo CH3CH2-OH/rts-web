@@ -116,9 +116,9 @@ function stockOf(player) {
 
 const NEED_PLAYER = new Set(['囤积居奇']);
 const NEED_MARCH = new Set(['白衣渡江']);
-const NEED_CITY = new Set(['据水断桥', '知己知彼', '多计并施', '图穷匕见']);
+const NEED_CITY = new Set(['据水断桥', '知己知彼', '多计并施']);
 const NEED_HEX = new Set(['愿者上钩']);
-const NEED_OFFICE = new Set(['知己知彼', '多计并施', '图穷匕见']);
+const NEED_OFFICE = new Set(['知己知彼', '多计并施']);
 
 function skillBody(name, self, others, marches) {
   const body = { t: 'lord-skill-use' };

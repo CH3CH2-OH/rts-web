@@ -182,6 +182,23 @@ function schemeSkillLabel(key) {
   return SCHEME_LABEL[key] || key;
 }
 
+/** 主公代放计谋时免掉计谋资源消耗。「多计并施」仍占用幕府冷却，结果和普通计谋一样立刻送达。 */
+function schemeCastPlan(msg) {
+  const lordFree = !!(msg && msg.lordFree);
+  const followCooldown = !!(msg && msg.followCooldown);
+  return {
+    lordFree,
+    respectCooldown: !lordFree || followCooldown,
+    payCost: !lordFree,
+    startCooldown: !lordFree || followCooldown,
+  };
+}
+
+/** 计谋结果立刻送达。冷却结束时刻只决定何时能再次使用，不推迟结果。 */
+function schemeOutcomeReadyAt(now) {
+  return Number(now) || Date.now();
+}
+
 function shogunateDefinition() {
   return api.roomBuildings().find((b) => b && b.id === 'shogunate') || null;
 }
@@ -272,11 +289,12 @@ function anyBlockActive(p) {
 }
 
 function playerShogunates(p) {
+  const list = api.buildingsOf(p);
+  if (typeof api.ensureShogunateKeys === 'function') api.ensureShogunateKeys(list);
   const cities = new Map((api.playerCities(p) || []).map((city) => [city && city.id, city && city.name]));
   const offices = [];
-  for (const entry of api.buildingsOf(p)) {
+  for (const entry of list) {
     if (!entry || typeof entry !== 'object' || api.buildingIdOf(entry) !== 'shogunate') continue;
-    if (!entry.key) entry.key = `sg${offices.length + 1}`;
     const cityId = entry.cityId || (api.playerCity(p) && api.playerCity(p).id) || '';
     offices.push({
       key: entry.key,
@@ -386,6 +404,7 @@ function schemeResultPublic(result) {
     reward: result.reward ? { ...result.reward } : null,
     intel: result.intel || null,
     building: result.building || null,
+    fireOxSpent: result.fireOxSpent === true,
     claimable: !!result.claimable,
     claimed: !!result.claimed,
     readyAt: Number(result.readyAt) || 0,
@@ -439,6 +458,8 @@ function schemeStatePayload(p) {
     blocks: blockMap,
     cooldowns,
     pendingClaims: data.results.filter((item) => item.claimable && !item.claimed).length,
+    daggerCities: typeof api.lordDaggerCities === 'function' ? api.lordDaggerCities(p.uid) : [],
+    daggerSuccessRate: typeof api.lordDaggerSuccessRate === 'function' ? api.lordDaggerSuccessRate(p.uid) : 50,
   };
 }
 
@@ -563,8 +584,10 @@ function deliverSchemeResult(uid, resultId, replay = false) {
 function flushSchemeResults(p) {
   if (!p || !p.ws) return;
   const data = schemeStateOf(p.uid);
+  const now = Date.now();
   for (const result of [...data.results]) {
     if (!result.delivered) {
+      if ((Number(result.readyAt) || 0) > now) continue;
       deliverSchemeResult(p.uid, result.id);
     } else if (result.claimable && !result.claimed && !result.replay) {
       // 断线重连后把还没领取的结果再弹一次，避免玩家错过领取
@@ -757,11 +780,12 @@ function runSchemeAction(p, kind, msg) {
   if (!office) {
     return schemeFailToast(p, requestedKey ? '这座幕府不存在' : '请选择一座幕府后再使用技能');
   }
-  const lordFree = !!(msg && msg.lordFree);
+  const plan = schemeCastPlan(msg);
+  const lordFree = plan.lordFree;
   if (lordFree) {
     if (!hasShogunate(p)) return schemeFailToast(p, '需要先建造谋略府');
   } else if (schemeDenySkill(p, kind, office.cityId)) return false;
-  if (!lordFree) {
+  if (plan.respectCooldown) {
     const leftMs = schemeCooldownMsLeft(p.uid, kind, office.key);
     if (leftMs > 0) {
       return schemeFailToast(p, `${schemeSkillLabel(kind)}冷却中，还需 ${leftMs} 毫秒`);
@@ -792,18 +816,16 @@ function runSchemeAction(p, kind, msg) {
       return schemeFailToast(p, '请选择要焚毁的建筑');
     }
   }
-  let cooling;
   let cost = null;
-  if (lordFree) {
-    const now = Date.now();
-    cooling = { readyAt: now, totalMs: 0, startedAt: now };
-  } else {
-    cost = schemeCostOf(kind);
-    if (!api.canAffordCost(p.uid, cost)) {
-      return schemeFailToast(p, `资源不足，${schemeSkillLabel(kind)}需要 ${api.costTextOf(cost)}`);
+  if (plan.startCooldown) {
+    if (plan.payCost) {
+      cost = schemeCostOf(kind);
+      if (!api.canAffordCost(p.uid, cost)) {
+        return schemeFailToast(p, `资源不足，${schemeSkillLabel(kind)}需要 ${api.costTextOf(cost)}`);
+      }
+      api.payCost(p.uid, cost);
     }
-    api.payCost(p.uid, cost);
-    cooling = startSchemeCooldown(p.uid, kind, office.key);
+    startSchemeCooldown(p.uid, kind, office.key);
   }
   api.broadcastResources();
   sendSchemeState(p);
@@ -857,7 +879,7 @@ function runSchemeAction(p, kind, msg) {
             kind,
             ok: true,
             title: '盗窃得手',
-            text: `从 ${cityName} 偷到 ${stealKind === 'money' ? '钱' : '粮'} ${amount}（目标的 ${percent}%），冷却结束后可领取`,
+            text: `从 ${cityName} 偷到 ${stealKind === 'money' ? '钱' : '粮'} ${amount}（目标的 ${percent}%），可立即领取`,
             cityName,
             targetName,
             targetCityId: city.id,
@@ -894,7 +916,7 @@ function runSchemeAction(p, kind, msg) {
           kind,
           ok: true,
           title: '策反成功',
-          text: `从 ${cityName} 策反 ${amount} 名兵，冷却结束后可领取`,
+          text: `从 ${cityName} 策反 ${amount} 名兵，可立即领取`,
           cityName,
           targetName,
           targetCityId: city.id,
@@ -944,7 +966,15 @@ function runSchemeAction(p, kind, msg) {
           claimable: false,
         };
         notifySchemeTarget(target, `你的城池 ${cityName} 的「${buildingName}」被焚毁`);
-        if (typeof api.onLordFireSuccess === 'function') api.onLordFireSuccess(p, { city, target, neutral });
+        const extra = typeof api.onLordFireSuccess === 'function'
+          ? api.onLordFireSuccess(p, { city, target, neutral })
+          : null;
+        if (extra && extra.spent) {
+          result.fireOxSpent = true;
+          result.text = extra.burned && extra.burned.name
+            ? `${result.text}，火牛破敌额外烧毁「${extra.burned.name}」`
+            : `${result.text}，火牛破敌没有再找到可烧毁的建筑`;
+        }
       }
     }
   } else {
@@ -953,13 +983,103 @@ function runSchemeAction(p, kind, msg) {
 
   result.buildingKey = office.key;
   result.officeLabel = `幕府 ${office.index}`;
-  result.readyAt = cooling.readyAt;
+  result.readyAt = schemeOutcomeReadyAt(Date.now());
   scheduleSchemeResult(p.uid, result);
   sendSchemeState(p);
   console.log(
     `[计谋] ${p.name} 对 ${targetName} 的 ${cityName} 使用 ${schemeSkillLabel(kind)}：${
       result.ok ? '成功' : '失败'
     }（${cost ? api.costTextOf(cost) : '主公技能'}）`,
+  );
+  return true;
+}
+
+function mapCityById(cityId) {
+  const id = String(cityId || '');
+  if (!id || typeof api.mapCities !== 'function') return null;
+  return api.mapCities().find((item) => item && String(item.id) === id) || null;
+}
+
+/** 主公技能放进幕府的一次性计谋。按技能库成功率命中则攻破目标；未命中或被阻断时，放出计谋的这座城被目标攻破。 */
+function runDaggerScheme(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return schemeFailToast(p, '不在本局对局中，不能使用计谋');
+  }
+  if (typeof api.lordDaggerArmed !== 'function' || !api.lordDaggerArmed(p.uid)) {
+    return schemeFailToast(p, '幕府里还没有「图穷匕见」');
+  }
+  const requestedKey = String((msg && msg.buildingKey) || '');
+  const office = requestedKey
+    ? officeOf(p, requestedKey)
+    : playerShogunates(p).filter((item) => item.cityId === String((msg && msg.sourceCityId) || '')).length === 1
+      ? playerShogunates(p).find((item) => item.cityId === String((msg && msg.sourceCityId) || ''))
+      : null;
+  if (!office) return schemeFailToast(p, requestedKey ? '这座幕府不存在' : '请选择一座幕府后再使用技能');
+  if (!cityHasShogunate(p, office.cityId)) return schemeFailToast(p, '只有建造了幕府的城池才能使用幕府技能');
+  if (typeof api.lordDaggerOnCity !== 'function' || !api.lordDaggerOnCity(p.uid, office.cityId)) {
+    return schemeFailToast(p, '这座城的幕府没有「图穷匕见」');
+  }
+  const targetRef = schemeTargetByCity(p, String((msg && (msg.cityId || msg.targetCityId)) || ''));
+  if (!targetRef || !targetRef.city) return schemeFailToast(p, '找不到目标城池，请重新选择');
+  if (targetRef.own || !targetRef.target) return schemeFailToast(p, '图穷匕见只能对有人占领的城池使用');
+  const source = mapCityById(office.cityId);
+  const sourceName = office.cityName || (source && source.name) || '城池';
+  const blocked = targetHasBlock(targetRef.target);
+  const rate = typeof api.lordDaggerSuccessRate === 'function' ? api.lordDaggerSuccessRate(p.uid) : 50;
+  const missed = !blocked && !rollPercent(rate);
+  const failed = blocked || missed;
+  const mainId = typeof api.mainCityIdOf === 'function' ? api.mainCityIdOf(p.uid) : '';
+  const sourceIsMain = !!mainId && String(mainId) === String(office.cityId);
+  if (typeof api.openVassalOffer !== 'function') return schemeFailToast(p, '破城结算还没准备好');
+  const opened = failed
+    ? api.openVassalOffer({
+      neutral: false,
+      cityId: office.cityId,
+      cityName: sourceName,
+      defender: { uid: p.uid, id: p.id, name: p.name },
+      target: source ? { x: source.x, y: source.y } : null,
+      garrisonMarchIds: [],
+      daggerSeize: !sourceIsMain,
+    }, targetRef.target.uid)
+    : api.openVassalOffer({
+      neutral: false,
+      cityId: targetRef.city.id,
+      cityName: targetRef.city.name,
+      defender: { uid: targetRef.target.uid, id: targetRef.target.id, name: targetRef.target.name },
+      target: { x: targetRef.city.x, y: targetRef.city.y },
+      garrisonMarchIds: [],
+    }, p.uid);
+  if (!opened) return schemeFailToast(p, '破城提示没有弹出');
+  if (failed) {
+    if (typeof api.noteLordSkillHit === 'function') {
+      api.noteLordSkillHit(
+        p.uid,
+        targetRef.target.uid,
+        blocked
+          ? `你的「图穷匕见」被 ${targetRef.target.name} 阻断，「${sourceName}」视为被其攻破`
+          : `你的「图穷匕见」没有命中 ${targetRef.target.name}，「${sourceName}」视为被其攻破`,
+        blocked
+          ? `你阻断了 ${p.name} 的「图穷匕见」，视为攻破「${sourceName}」`
+          : `${p.name} 的「图穷匕见」没有命中，视为攻破「${sourceName}」`,
+      );
+    }
+  } else {
+    if (typeof api.noteLordSkillHit === 'function') {
+      api.noteLordSkillHit(
+        p.uid,
+        targetRef.target.uid,
+        `你的「图穷匕见」命中了 ${targetRef.target.name}，视为攻破「${targetRef.city.name}」`,
+        `${p.name} 的「图穷匕见」命中了你，视为攻破「${targetRef.city.name}」`,
+      );
+    }
+  }
+  if (typeof api.spendLordDagger === 'function') api.spendLordDagger(p.uid);
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  sendSchemeState(p);
+  console.log(
+    `[计谋] ${p.name} 从 ${sourceName} 对 ${targetRef.target.name} 的 ${targetRef.city.name} 使用图穷匕见：${
+      failed ? (blocked ? '失败，被阻断，放出城池视为被攻破' : `失败，未命中（成功率 ${rate}%），放出城池视为被攻破`) : '成功'
+    }`,
   );
   return true;
 }
@@ -1003,6 +1123,9 @@ Object.assign(api, {
   schemeConfigOf,
   schemeCostOf,
   schemeSkillLabel,
+  schemeCastPlan,
+  schemeOutcomeReadyAt,
+  schemeCooldownMsLeft,
   shogunateDefinition,
   hasShogunate,
   schemeSkillConfigured,
@@ -1017,6 +1140,7 @@ Object.assign(api, {
   schemeStatePayload,
   sendSchemeState,
   schemeFailToast,
+  playerShogunates,
   schemeTargetByCity,
   targetHasBlock,
   scheduleSchemeResult,
@@ -1032,6 +1156,7 @@ Object.assign(api, {
   randomOf,
   failureResult,
   runSchemeAction,
+  runDaggerScheme,
   burnRandomBuilding,
   claimSchemeResult,
   onSchemeBlock,
@@ -1058,27 +1183,28 @@ function runPublicity(p, msg) {
     return schemeFailToast(p, `资源不足，宣传需要 ${api.costTextOf(cost)}`);
   }
   api.payCost(p.uid, cost);
-  const cooling = startSchemeCooldown(p.uid, 'publicity', office.key);
+  startSchemeCooldown(p.uid, 'publicity', office.key);
   const honor = Math.max(0, Math.round(Number(schemeConfigOf('publicity').honor) || 0));
   scheduleSchemeResult(p.uid, {
     kind: 'publicity',
     ok: true,
     title: '宣传完成',
-    text: honor > 0 ? `宣传结束，获得荣誉 ${honor}` : '宣传结束',
+    text: honor > 0 ? `宣传完成，获得荣誉 ${honor}` : '宣传完成',
     honor,
     claimable: false,
     buildingKey: office.key,
     officeLabel: `幕府 ${office.index}`,
-    readyAt: cooling.readyAt,
+    readyAt: schemeOutcomeReadyAt(Date.now()),
   });
   api.broadcastResources();
   sendSchemeState(p);
-  send(p.ws, { t: 'toast', text: honor > 0 ? `宣传已开始，冷却结束后获得荣誉 ${honor}` : '宣传已开始' });
+  send(p.ws, { t: 'toast', text: honor > 0 ? `宣传完成，获得荣誉 ${honor}` : '宣传完成' });
 }
 
 function onSchemeAction(p, msg) {
   const kind = String(msg.t || '').slice('scheme-'.length);
   if (kind === 'publicity') return runPublicity(p, msg);
+  if (kind === 'dagger') return runDaggerScheme(p, msg);
   return runSchemeAction(p, kind, msg);
 }
 
@@ -1092,6 +1218,7 @@ export const wsHandlers = {
   'scheme-steal': onSchemeAction,
   'scheme-incite': onSchemeAction,
   'scheme-fire': onSchemeAction,
+  'scheme-dagger': onSchemeAction,
   'scheme-publicity': onSchemeAction,
   'scheme-claim': onSchemeClaim,
 };

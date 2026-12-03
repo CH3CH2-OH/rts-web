@@ -46,8 +46,56 @@ test('trade messages are registered once', async () => {
 test('scheme messages are registered once', async () => {
   const schemes = await import('./features/schemes.js');
   assert.deepEqual(Object.keys(mergeWsHandlers([schemes.wsHandlers])).sort(), [
-    'scheme-block', 'scheme-claim', 'scheme-fire', 'scheme-incite', 'scheme-intel', 'scheme-publicity', 'scheme-steal',
+    'scheme-block', 'scheme-claim', 'scheme-dagger', 'scheme-fire', 'scheme-incite', 'scheme-intel', 'scheme-publicity', 'scheme-steal',
   ]);
+});
+
+test('scheme results arrive immediately and cooldown only blocks the next cast', async () => {
+  await import('./features/schemes.js');
+  const { api } = await import('./runtime.js');
+  const now = 5_000_000;
+  assert.equal(api.schemeOutcomeReadyAt(now, now + 30000), now);
+});
+
+test('two shogunates in one city keep separate scheme cooldowns', async () => {
+  await import('./features/buildings.js');
+  await import('./features/schemes.js');
+  const { api } = await import('./runtime.js');
+  const list = [
+    { id: 'shogunate', key: 'sg1', cityId: 'ningxia', name: '幕府' },
+    { id: 'shogunate', key: 'sg1', cityId: 'ningxia', name: '幕府' },
+  ];
+  api.ensureShogunateKeys(list);
+  assert.notEqual(list[0].key, list[1].key);
+
+  const shared = { id: 'shogunate', key: 'sg1', cityId: 'ningxia', name: '幕府' };
+  const aliased = [shared, shared];
+  api.ensureShogunateKeys(aliased);
+  assert.notEqual(aliased[0], aliased[1]);
+  assert.notEqual(String(aliased[0].key), String(aliased[1].key));
+});
+
+test('twin schemes follow shogunate cooldown without paying scheme cost', async () => {
+  await import('./features/schemes.js');
+  const { api } = await import('./runtime.js');
+  assert.deepEqual(api.schemeCastPlan({ lordFree: true, followCooldown: true }), {
+    lordFree: true,
+    respectCooldown: true,
+    payCost: false,
+    startCooldown: true,
+  });
+  assert.deepEqual(api.schemeCastPlan({ lordFree: true }), {
+    lordFree: true,
+    respectCooldown: false,
+    payCost: false,
+    startCooldown: false,
+  });
+  assert.deepEqual(api.schemeCastPlan({}), {
+    lordFree: false,
+    respectCooldown: true,
+    payCost: true,
+    startCooldown: true,
+  });
 });
 
 test('building messages are registered once', async () => {
@@ -147,7 +195,7 @@ test('duplicate http claim throws before listen', () => {
 const MESSAGE_NAMES = [
   'name', 'color', 'ready', 'start-room', 'kick-player', 'leave-round', 'stop', 'round-return', 'ping', 'load-progress', 'toggle-seat',
   'build', 'cancel-build', 'demolish-building',
-  'scheme-block', 'scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-fire', 'scheme-publicity', 'scheme-claim',
+  'scheme-block', 'scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-fire', 'scheme-dagger', 'scheme-publicity', 'scheme-claim',
   'hegemony-choice', 'enfeoff', 'vassal-request', 'vassal-response', 'vassal-choice', 'vassal-notice-close',
   'vassal-garrison-start', 'vassal-garrison-cancel', 'lord-skill-use',
   'vassal-refresh', 'vassal-tax', 'vassal-cabinet', 'vassal-cabinet-apply', 'vassal-cabinet-apply-reply', 'vassal-cabinet-clear', 'vassal-gift-city', 'vassal-gift-reply', 'vassal-deprive',
@@ -354,6 +402,167 @@ test('ranked room keeps the chosen lord when refreshing an online profile', asyn
   } finally {
     rooms.delete(room.id);
     gate.fallbackState = previousFallback;
+    for (const [name, value] of Object.entries(stubs)) {
+      if (value === undefined) delete api[name];
+      else api[name] = value;
+    }
+  }
+});
+
+test('图穷匕见失败时由目标获得放出城的破城，成功后所有幕府移除该计谋', async () => {
+  const lords = await import('./features/lords.js');
+  await import('./features/schemes.js');
+  const { api, createRoomState, rooms, inRoom } = await import('./runtime.js');
+  let skillId = 0;
+  let lordId = 0;
+  for (let id = 1; id <= 40; id += 1) {
+    const lord = typeof api.lordPublicOf === 'function' ? api.lordPublicOf(id) : null;
+    const skill = lord && Array.isArray(lord.skills) ? lord.skills.find((row) => row.name === '图穷匕见') : null;
+    if (!skill) continue;
+    skillId = skill.id;
+    lordId = id;
+    break;
+  }
+  assert.ok(skillId, '图穷匕见技能不在主公库里');
+
+  const roomState = createRoomState();
+  roomState.phase = 'playing';
+  const room = { id: 'room-dagger', state: roomState };
+  const stock = { money: 20000 };
+  const offers = [];
+  const stubNames = [
+    'buildingsOf', 'buildingsOfCity', 'playerCities', 'playerCity', 'buildingIdOf', 'mapCities',
+    'activeRoundParticipants', 'cityLevelOf', 'mainCityIdOf', 'cityStockOf', 'addCityStock',
+    'broadcastResources', 'broadcastMarchState', 'openVassalOffer', 'cfg', 'runtimeOf', 'lordDaggerSuccessRate',
+  ];
+  const stubs = Object.fromEntries(stubNames.map((name) => [name, api[name]]));
+  const listen = (player) => {
+    const box = [];
+    player.ws = {
+      readyState: 1,
+      send(raw) { box.push(JSON.parse(raw)); },
+    };
+    player.heard = box;
+    return player;
+  };
+  const caster = listen({
+    uid: 91001, id: 'jing', name: '荆轲',
+    cities: [{ id: 'c1', name: '蓟城', x: 1, y: 1 }, { id: 'c3', name: '副城', x: 2, y: 2 }],
+    buildings: [
+      { id: 'shogunate', key: 'sg-main', cityId: 'c1' },
+      { id: 'shogunate', key: 'sg-sub', cityId: 'c3' },
+    ],
+  });
+  const blocked = listen({
+    uid: 91002, id: 'qin', name: '秦王',
+    cities: [{ id: 'c2', name: '咸阳', x: 3, y: 3 }],
+    buildings: [{ id: 'shogunate', key: 'sg-qin', cityId: 'c2' }],
+  });
+  const other = listen({
+    uid: 91003, id: 'jing2', name: '荆轲二',
+    cities: [{ id: 'b1', name: '易水', x: 4, y: 4 }],
+    buildings: [{ id: 'shogunate', key: 'sg-b', cityId: 'b1' }],
+  });
+  const openTarget = listen({
+    uid: 91004, id: 'zhao', name: '赵王',
+    cities: [{ id: 'b2', name: '邯郸', x: 5, y: 5 }],
+    buildings: [],
+  });
+  const people = [caster, blocked, other, openTarget];
+  api.buildingsOf = (player) => player.buildings || [];
+  api.buildingsOfCity = (player, cityId) => (player.buildings || []).filter((entry) => String(entry.cityId) === String(cityId));
+  api.playerCities = (player) => player.cities || [];
+  api.playerCity = (player) => (player.cities || [])[0] || null;
+  api.buildingIdOf = (entry) => (entry && entry.id) || '';
+  api.mapCities = () => people.flatMap((player) => player.cities);
+  api.activeRoundParticipants = () => people;
+  api.cityLevelOf = () => 1;
+  api.mainCityIdOf = (uid) => (Number(uid) === other.uid ? 'b1' : 'c1');
+  api.cityStockOf = () => stock;
+  api.addCityStock = (_id, key, delta) => { stock[key] = (Number(stock[key]) || 0) + delta; };
+  api.broadcastResources = () => {};
+  api.broadcastMarchState = () => {};
+  api.openVassalOffer = (battle, uid) => { offers.push({ battle, uid }); return true; };
+  const previousCfg = api.cfg;
+  api.cfg = () => {
+    const base = typeof previousCfg === 'function' ? previousCfg() : {};
+    return { ...base, daySeconds: base.daySeconds || 10, scheme: base.scheme || {} };
+  };
+  api.runtimeOf = () => ({ scheme: {} });
+  let daggerRate = 100;
+  api.lordDaggerSuccessRate = () => daggerRate;
+  rooms.set(room.id, room);
+  try {
+    inRoom(room, () => {
+      for (const player of people) {
+        roomState.players.set(player.uid, player);
+        roomState.roundPlayers.add(player.uid);
+      }
+      roomState.roundProfiles.set(caster.uid, { uid: caster.uid, lordId });
+      roomState.roundProfiles.set(other.uid, { uid: other.uid, lordId });
+      roomState.schemeState.set(blocked.uid, {
+        blockActive: false,
+        blocks: { 'sg-qin': { active: true, since: 1, paidDay: 1 } },
+        cooldowns: {},
+        byBuilding: {},
+        results: [],
+      });
+
+      lords.wsHandlers['lord-skill-use'](caster, { skillId });
+      const armed = caster.heard.find((msg) => msg.t === 'scheme-state');
+      assert.deepEqual((armed && armed.daggerCities || []).slice().sort(), ['c1', 'c3']);
+      assert.equal(armed && armed.daggerSuccessRate, 100);
+      assert.equal(offers.length, 0);
+
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c1' }), false);
+      assert.equal(offers.length, 0);
+      assert.deepEqual(api.lordDaggerCities(caster.uid).slice().sort(), ['c1', 'c3']);
+
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-sub', cityId: 'c2' }), true);
+      assert.equal(offers.length, 1);
+      assert.equal(offers[0].uid, blocked.uid);
+      assert.equal(offers[0].battle.cityId, 'c3');
+      assert.equal(offers[0].battle.daggerSeize, true);
+      assert.equal(offers[0].battle.defender.uid, caster.uid);
+      assert.ok(caster.heard.some((msg) => msg.t === 'toast' && msg.category === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(caster.heard.some((msg) => msg.t === 'player-notice' && msg.kind === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(blocked.heard.some((msg) => msg.t === 'toast' && msg.category === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(blocked.heard.some((msg) => msg.t === 'player-notice' && msg.kind === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.deepEqual(api.lordDaggerCities(caster.uid), []);
+
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.equal(offers.length, 1);
+
+      lords.wsHandlers['lord-skill-use'](other, { skillId });
+      assert.deepEqual(api.lordDaggerCities(other.uid), ['b1']);
+      daggerRate = 0;
+      assert.equal(api.runDaggerScheme(other, { buildingKey: 'sg-b', cityId: 'b2' }), true);
+      assert.equal(offers.length, 2);
+      assert.equal(offers[1].uid, openTarget.uid);
+      assert.equal(offers[1].battle.cityId, 'b1');
+      assert.notEqual(offers[1].battle.daggerSeize, true);
+      assert.equal(offers[1].battle.defender.uid, other.uid);
+      assert.deepEqual(api.lordDaggerCities(other.uid), []);
+
+      daggerRate = 100;
+      api.resetLordSkills();
+      lords.wsHandlers['lord-skill-use'](other, { skillId });
+      assert.deepEqual(api.lordDaggerCities(other.uid), ['b1']);
+      assert.equal(api.runDaggerScheme(other, { buildingKey: 'sg-b', cityId: 'b2' }), true);
+      assert.equal(offers.length, 3);
+      assert.equal(offers[2].uid, other.uid);
+      assert.equal(offers[2].battle.cityId, 'b2');
+      assert.notEqual(offers[2].battle.daggerSeize, true);
+      assert.equal(offers[2].battle.defender.uid, openTarget.uid);
+      assert.ok(other.heard.some((msg) => msg.t === 'toast' && msg.category === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(other.heard.some((msg) => msg.t === 'player-notice' && msg.kind === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(openTarget.heard.some((msg) => msg.t === 'toast' && msg.category === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.ok(openTarget.heard.some((msg) => msg.t === 'player-notice' && msg.kind === 'warn' && String(msg.text).includes('图穷匕见')));
+      assert.deepEqual(api.lordDaggerCities(other.uid), []);
+      assert.equal(stock.money, 11000);
+    });
+  } finally {
+    rooms.delete(room.id);
     for (const [name, value] of Object.entries(stubs)) {
       if (value === undefined) delete api[name];
       else api[name] = value;

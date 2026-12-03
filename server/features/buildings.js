@@ -189,6 +189,41 @@ function buildingCountOfCity(p, cityId) {
   return buildingsOfCity(p, cityId).length + pendingBuildingsOfCity(p, cityId).length;
 }
 
+function ensureShogunateKeys(list) {
+  if (!Array.isArray(list)) return;
+  const taken = new Set();
+  for (const entry of list) {
+    if (entry && entry.key) taken.add(String(entry.key));
+  }
+  const seenKeys = new Set();
+  const seenObjects = new Set();
+  let seq = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    let entry = list[i];
+    if (!entry || typeof entry !== 'object' || buildingIdOf(entry) !== 'shogunate') continue;
+    const duplicateObject = seenObjects.has(entry);
+    if (duplicateObject) {
+      entry = { ...entry, key: '' };
+      list[i] = entry;
+    }
+    const key = entry.key ? String(entry.key) : '';
+    if (key && !seenKeys.has(key)) {
+      seenKeys.add(key);
+      seenObjects.add(entry);
+      continue;
+    }
+    let fresh = '';
+    do {
+      seq += 1;
+      fresh = `sg${seq}`;
+    } while (taken.has(fresh) || seenKeys.has(fresh));
+    entry.key = fresh;
+    taken.add(fresh);
+    seenKeys.add(fresh);
+    seenObjects.add(entry);
+  }
+}
+
 function buildingIdOf(entry) {
   return typeof entry === 'string' ? entry : entry && entry.id;
 }
@@ -525,6 +560,7 @@ Object.assign(api, {
   pendingBuildingsOfCity,
   buildingCountOfCity,
   buildingIdOf,
+  ensureShogunateKeys,
   buildingTypeCountOf,
   buildingTypeCountOfCity,
   clearBuildTimers,

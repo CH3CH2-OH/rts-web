@@ -2825,7 +2825,7 @@ const SCHEME_ADMIN_SPEC = [
     key: 'intel',
     name: '情报',
     badge: '侦查情报',
-    note: '侦查目标城池；目标开启阻断则失败。执行后进入冷却，冷却结束弹出侦查结果。',
+    note: '侦查目标城池；目标开启阻断则失败。结果立即弹出，冷却结束前不能再次使用。',
   },
   {
     key: 'steal',
@@ -2840,7 +2840,7 @@ const SCHEME_ADMIN_SPEC = [
     key: 'incite',
     name: '策反',
     badge: '按配置数量',
-    note: '成功后从目标城池转移兵力到自己；目标开启阻断则失败。成功或失败都会在冷却结束弹出结果。',
+    note: '成功后从目标城池转移兵力到自己；目标开启阻断则失败。成功或失败都会立即弹出结果，冷却结束前不能再次使用。',
     rate: true,
     amount: true,
   },
@@ -2848,7 +2848,7 @@ const SCHEME_ADMIN_SPEC = [
     key: 'fire',
     name: '放火',
     badge: '指定焚毁',
-    note: '按玩家指定焚毁目标城池的一座已建成建筑；目标开启阻断则失败。冷却结束弹出报告。',
+    note: '按玩家指定焚毁目标城池的一座已建成建筑；目标开启阻断则失败。结果立即弹出，冷却结束前不能再次使用。',
     rate: true,
   },
 ];
@@ -8872,6 +8872,23 @@ function appendLordSkillBinds(grid, row) {
   grid.append(wrap);
 }
 
+function daggerSuccessField(row, index) {
+  if (row.successRate === '' || row.successRate == null) row.successRate = 50;
+  const input = bindLordInput(row, 'successRate', lordControl('input', row.successRate, {
+    type: 'number',
+    min: '0',
+    max: '100',
+    step: '1',
+  }), index);
+  const unit = document.createElement('span');
+  unit.className = 'lord-cooldown-unit';
+  unit.textContent = '%';
+  const line = document.createElement('span');
+  line.className = 'lord-cooldown-line';
+  line.append(input, unit);
+  return lordField('成功率', line, 2);
+}
+
 function lordCooldownField(row, index) {
   const input = bindLordInput(row, 'cooldownMs', lordControl('input', row.cooldownMs, {
     type: 'number',
@@ -9024,6 +9041,7 @@ function blankSkill(id) {
     costAmount: '',
     costText: '',
     cooldownMs: '',
+    successRate: '',
     icon: '',
   };
 }
@@ -9041,6 +9059,9 @@ function flattenSkill(skill) {
     costAmount: cost && cost.amount != null ? cost.amount : '',
     costText: skill.costText ?? '',
     cooldownMs: lordCooldownMsFromStored(skill.cooldown),
+    successRate: String(skill.name || '').trim() === '图穷匕见'
+      ? (skill.successRate == null || skill.successRate === '' ? 50 : skill.successRate)
+      : (skill.successRate ?? ''),
     icon: skill.icon ?? '',
   };
 }
@@ -9048,7 +9069,7 @@ function flattenSkill(skill) {
 function packSkill(row) {
   const costResource = String(row.costResource || '').trim();
   const ms = Math.round(Number(row.cooldownMs) || 0);
-  return {
+  const packed = {
     id: row.id,
     name: row.name,
     effect: row.effect,
@@ -9063,6 +9084,11 @@ function packSkill(row) {
     } : null,
     cooldown: ms > 0 ? { ms: Math.min(219000000, ms) } : null,
   };
+  if (String(row.name || '').trim() === '图穷匕见') {
+    const rate = Math.round(Number(row.successRate));
+    packed.successRate = Number.isFinite(rate) ? Math.max(0, Math.min(100, rate)) : 50;
+  }
+  return packed;
 }
 
 function skillLabel(row, index) {
@@ -9128,10 +9154,18 @@ function renderSkillEditor(editor, row, index) {
   paintIcon();
   iconRow.append(iconPreview, iconSelect);
   iconWrap.append(iconTitle, iconRow);
-  grid.append(
+  const showingDagger = String(row.name || '').trim() === '图穷匕见';
+  const nameInput = bindLordInput(row, 'name', lordControl('input', row.name, { maxlength: '16' }), index);
+  nameInput.addEventListener('input', () => {
+    const now = String(row.name || '').trim() === '图穷匕见';
+    if (now === showingDagger) return;
+    if (now && (row.successRate === '' || row.successRate == null)) row.successRate = 50;
+    renderSkillEditor(editor, row, index);
+  });
+  const fields = [
     iconWrap,
     num('id', '编号', 1, 9999),
-    text('name', '名称', 16),
+    lordField('名称', nameInput),
     text('type', '类型', 16),
     text('costResource', '消耗资源', 8),
     num('costAmount', '消耗数量', 0, 1000000),
@@ -9139,8 +9173,10 @@ function renderSkillEditor(editor, row, index) {
     lordCooldownField(row, index),
     text('cooldown_text', '冷却文案', 24, 2),
     text('condition', '条件', 80, 3),
-    area('effect', '效果', 200),
-  );
+  ];
+  if (showingDagger) fields.push(daggerSuccessField(row, index));
+  fields.push(area('effect', '效果', 200));
+  grid.append(...fields);
   editor.append(title, grid);
 }
 
@@ -9167,7 +9203,10 @@ function renderSkillAdmin() {
       name.textContent = `#${row.id ?? ''} ${skillLabel(row, index)}`;
       const meta = document.createElement('span');
       meta.className = 'lord-admin-card-meta';
-      meta.textContent = row.type || '';
+      const daggerRate = row.successRate == null || row.successRate === '' ? 50 : row.successRate;
+      meta.textContent = String(row.name || '').trim() === '图穷匕见'
+        ? `${row.type || ''} · 成功率 ${daggerRate}%`
+        : (row.type || '');
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'btn ghost small lord-admin-remove';

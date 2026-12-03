@@ -124,7 +124,7 @@ export const DEFAULT_SCHEME_CONFIG = Object.freeze({
   publicity: Object.freeze({
     cost: Object.freeze(emptyVassalCost()),
     cooldownMs: 20000, // 宣传读条，真实毫秒。0 = 不冷却。默认相当于旧规则 2 天且一天 10 秒
-    honor: 5, // 冷却结束后获得的荣誉
+    honor: 5, // 使用时立即获得的荣誉
   }),
 });
 
@@ -942,7 +942,7 @@ export function normalizeBuilding(input, base, sanitize) {
 /* 商店（独立于房间规则，运行时可变）                                   */
 /* ------------------------------------------------------------------ */
 
-// 商品固定为钱 / 粮；兵在「游戏规则」的招兵配置里，荣誉由幕府「宣传」冷却结束后获得
+// 商品固定为钱 / 粮；兵在「游戏规则」的招兵配置里，荣誉由幕府「宣传」使用时立即获得
 // channel = 这件商品在客户端哪个面板购买
 export const SHOP_PRODUCT_KINDS = Object.freeze([
   Object.freeze({ id: 'money', name: '钱', channel: 'shop' }),

@@ -793,6 +793,7 @@ function collectMarchSources(map, city, hit, marching) {
         decoyArmy,
         decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
         conscripting: !!(march && march.conscripting),
+        hidden: march.hidden === true,
         troops,
         steps: plan.steps,
         ms: plan.ms,
@@ -851,6 +852,7 @@ function collectOwnedMarchSources() {
       decoyArmy: march.decoyArmy === true,
       decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
+      hidden: march.hidden === true,
       troops,
       steps: 0,
       ms: 0,
@@ -887,6 +889,7 @@ function collectOwnedMarchSources() {
       troopKind: '驻军',
       decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
+      hidden: march.hidden === true,
       troops,
       steps: 0,
       ms: 0,
@@ -2590,9 +2593,47 @@ function attackSourceAmount(src, saved) {
   return String(Math.max(0, Math.min(src.troops, n)));
 }
 
+const STEALTH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.6-6 9-6 9 6 9 6-3.6 6-9 6-9-6-9-6Z"/><path d="M4.5 5.5 19.5 18.5"/></svg>';
+
+function placeStealthTip(mark, tip) {
+  const rect = mark.getBoundingClientRect();
+  tip.style.position = 'fixed';
+  tip.style.left = `${Math.max(8, rect.left)}px`;
+  tip.style.top = `${rect.bottom + 6}px`;
+  tip.style.right = 'auto';
+  tip.style.zIndex = '40';
+}
+
+/** 隐身部队在名称后面加图标。悬停时说明隐身状态只对内阁和领主可见。 */
+function paintSourceName(name, text, hidden) {
+  if (!name) return;
+  const label = text || '';
+  if (name.textContent !== label) name.textContent = label;
+  const icon = name.nextElementSibling;
+  const has = !!(icon && icon.classList.contains('ap-stealth-icon'));
+  if (hidden && !has) {
+    const mark = document.createElement('span');
+    mark.className = 'ap-stealth-icon';
+    mark.tabIndex = 0;
+    mark.setAttribute('aria-label', '状态：隐身 ，对内阁成员/领主可见');
+    mark.innerHTML = STEALTH_ICON;
+    const tip = document.createElement('span');
+    tip.className = 'pp-help-tip ap-stealth-tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.textContent = '状态：隐身 ，对内阁成员/领主可见';
+    mark.append(tip);
+    const place = () => placeStealthTip(mark, tip);
+    mark.addEventListener('mouseenter', place);
+    mark.addEventListener('focus', place);
+    name.after(mark);
+    return;
+  }
+  if (!hidden && has) icon.remove();
+}
+
 function paintAttackSourceText(row, src) {
   const name = row.querySelector('.ap-source-name');
-  if (name && name.textContent !== (src.name || '')) name.textContent = src.name || '';
+  paintSourceName(name, src.name || '', src.hidden === true);
   const detail = attackSourceDetail(src);
   const station = row.querySelector('.ap-source-station');
   const stock = row.querySelector('.ap-source-stock');
@@ -3001,7 +3042,7 @@ function renderAttackSources(reset) {
     titleRow.className = 'ap-source-title';
     const name = document.createElement('span');
     name.className = 'ap-source-name';
-    name.textContent = src.name;
+    name.textContent = src.name || '';
     let decoyInput = null;
     if (src.showDecoy) {
       decoyInput = document.createElement('input');

@@ -94,6 +94,17 @@ function rowTaxRates(row) {
   return { money: clampRate(moneySrc, 'money'), food: clampRate(foodSrc, 'food') };
 }
 
+/** 横征暴敛临时税率。技能税率可以超过后台上下限，不走 clamp。 */
+function levyTaxRates(row) {
+  if (!row || row.cabinet === true || row.levyRate == null) return null;
+  const rate = numberOrZero(row.levyRate);
+  return { money: rate, food: rate, blink: row.levyBlink === true };
+}
+
+function cardTaxRates(row) {
+  return levyTaxRates(row) || rowTaxRates(row);
+}
+
 /* 附庸事务消耗：五项货币（钱 / 粮 / 兵 / 元宝 / 荣誉），0 = 不消耗该项 */
 const COST_NAMES = [
   ['money', '钱'],
@@ -316,6 +327,14 @@ function infoGrid() {
   return grid;
 }
 
+function appendTaxPair(grid, row) {
+  const rates = cardTaxRates(row);
+  const flash = !!(levyTaxRates(row) && levyTaxRates(row).blink);
+  const klass = flash ? 'is-tax is-flash' : 'is-tax';
+  appendInfo(grid, '钱税', `${rates.money}%`, klass);
+  appendInfo(grid, '粮税', `${rates.food}%`, klass);
+}
+
 function appendInfo(grid, label, value, className) {
   const cell = document.createElement('div');
   cell.className = className ? `vassal-info-card ${className}` : 'vassal-info-card';
@@ -381,26 +400,28 @@ function buildRecordButton(row, li) {
 }
 
 function buildRosterStats(row) {
-  const rates = rowTaxRates(row);
   const cabinet = row.cabinet === true;
   const line = document.createElement('div');
   line.className = 'vassal-stat-row';
-  const cell = (label, value, tax) => {
+  const cell = (label, value, tax, flash) => {
     const item = document.createElement('div');
     item.className = tax ? 'vassal-stat is-tax' : 'vassal-stat';
     const name = document.createElement('span');
     name.textContent = label;
     const main = document.createElement('b');
     main.textContent = value;
+    if (flash) main.classList.add('is-flash');
     item.append(name, main);
     line.append(item);
   };
+  const shown = cardTaxRates(row);
+  const flash = !cabinet && !!(levyTaxRates(row) && levyTaxRates(row).blink);
   cell('主城', row.cityName || '无');
   cell('钱', String(numberOrZero(row.money)));
   cell('粮', String(numberOrZero(row.food)));
   cell('兵', String(numberOrZero(row.troops)));
-  cell('钱税', cabinet ? '0%' : `${rates.money}%`, true);
-  cell('粮税', cabinet ? '0%' : `${rates.food}%`, true);
+  cell('钱税', cabinet ? '0%' : `${shown.money}%`, true, flash);
+  cell('粮税', cabinet ? '0%' : `${shown.food}%`, true, flash);
   return line;
 }
 
@@ -773,9 +794,10 @@ export function renderVassalPanel() {
     if (lordRow) {
       if (refs.vassalLordName) refs.vassalLordName.textContent = lordRow.lordName || lordRow.lordId || '领主';
       if (refs.vassalLordTax) {
+        const shown = cardTaxRates(lordRow);
         refs.vassalLordTax.textContent = lordRow.cabinet
           ? '内阁 · 税收 0'
-          : `税率 ${taxText(rowTaxRates(lordRow))}`;
+          : `钱税 ${shown.money}% · 粮税 ${shown.food}%`;
       }
       const payHint = document.getElementById('vassalLordPayHint');
       if (payHint) {
@@ -869,8 +891,8 @@ function buildMemberLordCard(row) {
     appendInfo(facts, '税收', '0', 'is-wide is-tax');
     facts.title = '钱和粮都不再上缴。领主获胜时你一并视为胜利。';
   } else {
-    appendInfo(facts, '税率', taxText(rowTaxRates(row)), 'is-wide is-tax');
-    facts.title = '你每天按这个税率向领主缴纳税钱与税粮。';
+    appendTaxPair(facts, row);
+    facts.title = row.levyText || '你每天按这个税率向领主缴纳税钱与税粮。';
   }
   li.append(buildIdentity(row.lordId, row.lordName, row.lordAvatar), facts);
   const actions = document.createElement('div');
@@ -894,7 +916,7 @@ function buildPeerCard(row, self) {
   appendInfo(facts, '城', row.cityName || '无');
   appendInfo(facts, '身份', row.cabinet ? '内阁' : '附庸');
   if (row.cabinet) appendInfo(facts, '税收', '0', 'is-wide is-tax');
-  else appendInfo(facts, '税率', taxText(rowTaxRates(row)), 'is-wide is-tax');
+  else appendTaxPair(facts, row);
   li.append(buildIdentity(row.vassalId, row.vassalName, row.vassalAvatar, title, row.online), facts);
   if (row.cabinet === true && !self) {
     const actions = document.createElement('div');
@@ -1071,7 +1093,9 @@ function openDefenderNotice(msg) {
   title.textContent = '城破提示';
   const desc = document.createElement('p');
   desc.className = 'attack-desc';
-  desc.textContent = `你的副城「${msg.cityName || '目标城池'}」被 ${msg.attackerName || '攻方'} 攻破。`;
+  desc.textContent = msg.daggerSeize
+    ? `你放出「图穷匕见」的「${msg.cityName || '目标城池'}」被 ${msg.attackerName || '攻方'} 阻断，视为被其攻破。`
+    : `你的副城「${msg.cityName || '目标城池'}」被 ${msg.attackerName || '攻方'} 攻破。`;
   const actions = document.createElement('div');
   actions.className = 'modal-actions';
   const close = document.createElement('button');
@@ -1124,11 +1148,13 @@ function openChoice(msg) {
 
   const desc = document.createElement('p');
   desc.className = 'attack-desc';
-  desc.textContent = msg.neutral
-    ? `攻下无主城「${msg.cityName || '目标城池'}」，需要选择劫掠或占领。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
-    : msg.canVassal === false
-      ? `击败 ${msg.defenderName || '守方'}，需要选择劫掠或占领「${msg.cityName || '目标城池'}」。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
-      : `击败 ${msg.defenderName || '守方'}，占领「${msg.cityName || '目标城池'}」后需要选择战后处理方式。`;
+  desc.textContent = msg.daggerSeize
+    ? `「图穷匕见」失败，你视为攻破「${msg.cityName || '目标城池'}」。需要选择劫掠或占领。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
+    : msg.neutral
+      ? `攻下无主城「${msg.cityName || '目标城池'}」，需要选择劫掠或占领。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
+      : msg.canVassal === false
+        ? `击败 ${msg.defenderName || '守方'}，需要选择劫掠或占领「${msg.cityName || '目标城池'}」。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
+        : `击败 ${msg.defenderName || '守方'}，占领「${msg.cityName || '目标城池'}」后需要选择战后处理方式。`;
 
   const raidPercent = Math.max(0, Math.min(100, Math.round(Number(msg.raidPercent))));
   const raidRate = Number.isFinite(raidPercent) ? raidPercent : 40;
@@ -1144,7 +1170,9 @@ function openChoice(msg) {
   const vassalLine = myLord
     ? `附庸：对方成为你的领主 ${myLord.lordName} 的附庸，主城和副城都仍归对方，按天向 ${myLord.lordName} 缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归 ${myLord.lordName}。`
     : '附庸：对方成为你的附庸，主城和副城都仍归对方，按天缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归你。';
-  const explain = canVassal
+  const explain = msg.daggerSeize
+    ? `这座城按占领处理，不能收为附庸。占领：这座城归你；没有出征部队时不设置留守。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，不拆建筑。${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
+    : canVassal
     ? `${vassalLine}主城战败不能占领，只能劫掠或附庸。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，不拆建筑。${honorLine}副城和附庸的城不受影响。守城的兵不参与劫掠，对方荣誉与元宝保留。这座城原有的俘虏改由攻方持有，守方不再持有这些人。城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
     : neutral
       ? `无主城不能附庸，只能劫掠或占领。占领：这座城归你；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城的库存，设置后剩余兵力才开始回城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，城仍无主，不拆建筑。${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`

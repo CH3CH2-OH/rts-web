@@ -1,7 +1,7 @@
 /**
  * 「计谋」子视图（城池面板内）+ 幕府技能
  *
- * 已建成的每座幕府单独一页，标题右侧用数字按钮切换。每座幕府的技能冷却各自计算。
+ * 当前城池已建成的每座幕府单独一页，左侧竖排按钮用幕府名称切换。每座幕府的技能冷却各自计算。
  * 情报、盗窃、策反、放火、宣传的冷却都按真实毫秒计算。宣传结束时获得游戏规则里配置的荣誉。
  *
  * 技能执行统一由服务端校验和结算；客户端只负责目标选择、冷却扇形和结果弹窗。
@@ -21,11 +21,12 @@ import {
   roundRoster,
 } from './state.js';
 import { focusBuildConstruct } from './buildPanel.js';
-import { registerCityView, selectedCity } from './playerPanel.js';
+import { chineseOrdinal, registerCityView, selectedCity } from './playerPanel.js';
 import { showNotice } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 
-let selectedOfficeKey = '';
+let selectedOfficeCityId = '';
+let selectedOfficeSlot = 0;
 
 const COST_LABELS = {
   money: '钱',
@@ -44,7 +45,7 @@ const SKILL_META = {
   steal: { mark: '盗', name: '盗窃', desc: '按后台配置比例偷取目标城池的钱或粮' },
   intel: { mark: '情', name: '情报', desc: '侦察目标城池资源、建筑与产出' },
   block: { mark: '阻', name: '阻断', desc: '开启后阻挡其他玩家对你使用计谋' },
-  publicity: { mark: '宣', name: '宣传', desc: '开始读条，冷却结束后获得荣誉' },
+  publicity: { mark: '宣', name: '宣传', desc: '立即获得荣誉，冷却结束前不能再次使用' },
 };
 
 const runtime = {
@@ -52,6 +53,9 @@ const runtime = {
   cooldowns: {},
   block: { active: false, since: 0, paidDay: 0 },
   blocks: {},
+  offices: [],
+  daggerCities: [],
+  daggerSuccessRate: 50,
   day: 0,
   offset: 0,
   observedAt: 0,
@@ -75,6 +79,23 @@ function viewVisible() {
 
 function isShogunateEntry(entry) {
   return Boolean(entry) && (entry.id === 'shogunate' || entry.name === '幕府');
+}
+
+/** 火牛破敌已释放、还没在下一次放火成功时用掉 */
+function fireOxArmed() {
+  const mine = roundRoster.players.find((player) => player && player.id === me.id);
+  const skills = mine && mine.lord && Array.isArray(mine.lord.skills) ? mine.lord.skills : [];
+  return skills.some((row) => row && row.name === '火牛破敌' && (row.fireOx === true || String(row.status || '').includes('额外烧毁')));
+}
+
+function clearFireOx() {
+  const mine = roundRoster.players.find((player) => player && player.id === me.id);
+  const skills = mine && mine.lord && Array.isArray(mine.lord.skills) ? mine.lord.skills : [];
+  for (const row of skills) {
+    if (!row || row.name !== '火牛破敌') continue;
+    row.fireOx = false;
+    if (String(row.status || '').includes('额外烧毁')) row.status = '';
+  }
 }
 
 /** 旧建筑没有 cityId 时归当前主城，和城池面板、服务端同一口径 */
@@ -130,10 +151,19 @@ function panelSkills() {
   const conf = configOf('publicity');
   if (publicity && conf && (conf.cooldownMs !== undefined || conf.cooldownDays !== undefined || conf.honor !== undefined)) {
     const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
-    const ms = publicityConfiguredMs(conf);
-    const gain = ms > 0 ? `结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+    const gain = `立即获得荣誉 ${honor}`;
     const pay = costText(costOf('publicity'));
     publicity.desc = pay === '免费' ? gain : `消耗 ${pay}，${gain}`;
+  }
+  const office = selectedOffice();
+  const here = office && runtime.daggerCities.includes(String(office.cityId));
+  if (here) {
+    skills.push({
+      key: 'dagger',
+      mark: '匕',
+      name: '图穷匕见',
+      desc: `对有人占领的城池使用。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标；未命中或被阻断则放出计谋的这座城视为被目标攻破。主城弹出是否成为附庸的城破提示，副城由对方占有并弹出破城提示。`,
+    });
   }
   return skills;
 }
@@ -148,15 +178,19 @@ function cityNameById(id) {
   return '';
 }
 
-/** 玩家已建成的全部幕府，顺序就是按钮上的数字 */
-function shogunateOffices() {
+/** 建筑清单里的幕府。服务端还没下发办公室列表时先用它占位 */
+function localShogunateOffices(cityId) {
   const completed = Array.isArray(myBuildings.completed) ? myBuildings.completed : [];
   const offices = [];
+  const used = new Set();
   for (const entry of completed) {
     if (!isShogunateEntry(entry)) continue;
-    const cityId = shogunateCityId(entry);
+    if (shogunateCityId(entry) !== cityId) continue;
+    let key = entry && entry.key ? String(entry.key) : '';
+    if (!key || used.has(key)) key = `local-sg${offices.length + 1}`;
+    used.add(key);
     offices.push({
-      key: entry.key || `sg${offices.length + 1}`,
+      key,
       cityId,
       cityName: cityNameById(cityId) || '城池',
     });
@@ -164,9 +198,32 @@ function shogunateOffices() {
   return offices;
 }
 
+/** 当前城池的幕府。冷却和阻断都跟着服务端下发的这座幕府自己的 key */
+function shogunateOffices() {
+  const city = actingCity();
+  const wanted = city ? String(city.id) : '';
+  if (selectedOfficeCityId !== wanted) {
+    selectedOfficeCityId = wanted;
+    selectedOfficeSlot = 0;
+  }
+  const fromServer = runtime.offices.filter((office) => office && String(office.cityId || '') === wanted);
+  const source = fromServer.length ? fromServer : localShogunateOffices(wanted);
+  return source.map((office, slot) => ({
+    slot,
+    key: String(office.key || ''),
+    cityId: wanted,
+    cityName: office.cityName || cityNameById(wanted) || '城池',
+    name: `幕府${chineseOrdinal(slot + 1)}`,
+  }));
+}
+
+function officeButtonLabel(office) {
+  return office.name || '幕府';
+}
+
 function selectedOffice() {
   const offices = shogunateOffices();
-  return offices.find((office) => office.key === selectedOfficeKey) || offices[0] || null;
+  return offices.find((office) => office.slot === selectedOfficeSlot) || offices[0] || null;
 }
 
 function officeCooldowns() {
@@ -297,6 +354,20 @@ function applySchemeState(msg) {
   };
   const cooldowns = msg.cooldowns && typeof msg.cooldowns === 'object' ? msg.cooldowns : {};
   runtime.cooldowns = cooldowns;
+  if (Array.isArray(msg.offices)) {
+    runtime.offices = msg.offices
+      .filter((office) => office && office.key)
+      .map((office) => ({
+        key: String(office.key),
+        cityId: String(office.cityId || ''),
+        cityName: office.cityName || '',
+      }));
+  }
+  runtime.daggerCities = Array.isArray(msg.daggerCities) ? msg.daggerCities.map((id) => String(id)) : [];
+  const daggerRate = Number(msg.daggerSuccessRate);
+  runtime.daggerSuccessRate = Number.isFinite(daggerRate)
+    ? Math.max(0, Math.min(100, Math.round(daggerRate)))
+    : 50;
   if (viewVisible()) {
     renderSchemePanel();
   } else {
@@ -305,6 +376,7 @@ function applySchemeState(msg) {
 }
 
 function statusText(kind) {
+  if (kind === 'dagger') return '可使用';
   if (kind === 'block') return officeBlockActive() ? '阻断中' : '可使用';
   return cooldownLeftMs(kind) > 0 ? '冷却中' : '可使用';
 }
@@ -368,7 +440,7 @@ function renderSkillCards(skills) {
 
 function updateBlockBanner() {
   if (!refs.schemeBlockBanner) return;
-  const active = !!runtime.block.active;
+  const active = officeBlockActive();
   refs.schemeBlockBanner.classList.toggle('hidden', !active);
   if (active) {
     const cost = costText(costOf('block'));
@@ -394,33 +466,40 @@ function updateCooldownUI() {
 function renderOfficeSwitch(offices) {
   if (!refs.schemeOfficeSwitch) return;
   const current = selectedOffice();
-  selectedOfficeKey = current ? current.key : '';
+  selectedOfficeSlot = current ? current.slot : 0;
+  refs.schemeOfficeSwitch.classList.toggle('hidden', offices.length === 0);
   refs.schemeOfficeSwitch.replaceChildren();
-  offices.forEach((office, index) => {
+  for (const office of offices) {
+    const label = officeButtonLabel(office);
+    const active = office.slot === selectedOfficeSlot;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `pp-city-page-btn scheme-office-btn${office.key === selectedOfficeKey ? ' active' : ''}`;
-    button.textContent = String(index + 1);
-    button.title = `幕府 ${index + 1} · ${office.cityName}`;
+    button.className = `pp-transport-btn scheme-office-btn${active ? ' is-active' : ''}`;
+    button.textContent = label;
+    button.title = `${office.cityName} · ${label}`;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
     button.addEventListener('click', () => {
-      selectedOfficeKey = office.key;
+      selectedOfficeCityId = office.cityId;
+      selectedOfficeSlot = office.slot;
       renderSchemePanel();
     });
     refs.schemeOfficeSwitch.append(button);
-  });
+  }
 }
 
-/** 列出玩家全部幕府，并用数字按钮切换当前这座的技能 */
+/** 只列出当前城池的幕府，并用左侧竖排名称切换 */
 export function renderSchemePanel() {
   if (!refs.schemePanel) return;
   const inRound = hasEnteredGame();
   const offices = inRound ? shogunateOffices() : [];
-  const pending = (Array.isArray(myBuildings.pending) ? myBuildings.pending : []).some((entry) => isShogunateEntry(entry));
+  const city = actingCity();
+  const pending = city ? cityShogunateState(city.id).pending : false;
   const canUse = offices.length > 0;
 
   if (refs.schemeLockSection) refs.schemeLockSection.classList.toggle('hidden', canUse);
   if (refs.schemeSkillsSection) refs.schemeSkillsSection.classList.toggle('hidden', !canUse);
-  if (refs.schemeBlockBanner) refs.schemeBlockBanner.classList.toggle('hidden', !canUse || !runtime.block.active);
+  if (refs.schemeBlockBanner) refs.schemeBlockBanner.classList.toggle('hidden', !canUse || !officeBlockActive());
   renderOfficeSwitch(offices);
 
   if (!canUse) {
@@ -558,11 +637,15 @@ function openTargetModal(skill) {
     showNotice(`${skill.name}冷却中，还需 ${Math.ceil(cooldownLeftMs(skill.key))} 毫秒`);
     return;
   }
-  const targets = targetCities();
+  const targets = skill.key === 'dagger'
+    ? targetCities().filter((item) => item.ownerId)
+    : targetCities();
   const body = document.createElement('div');
   const intro = document.createElement('p');
   intro.className = 'scheme-modal-tip';
-  intro.textContent = skill.desc;
+  intro.textContent = skill.key === 'dagger'
+    ? `在「${office.cityName || '这座城'}」的幕府释放。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标城池；未命中或被阻断则这座城视为被目标攻破。${actingCity() && actingCity().role === '主城' ? '主城弹出是否成为附庸的城破提示。' : '副城由对方占有并弹出破城提示。'}释放后所有城池的幕府都会移除该计谋。`
+    : skill.desc;
   body.append(intro);
 
   const costLine = document.createElement('p');
@@ -742,21 +825,24 @@ function openTargetModal(skill) {
   const hint = document.createElement('p');
   hint.className = 'scheme-modal-hint';
   hint.textContent =
-    skill.key === 'block'
+    skill.key === 'block' || skill.key === 'dagger'
       ? ''
       : skill.key === 'intel'
-        ? '目标开启阻断时侦查会失败；执行后进入冷却。'
+        ? '目标开启阻断时侦查会失败。结果立即弹出，冷却结束前不能再次使用。'
         : skill.key === 'steal'
-          ? '从后台勾选的种类中随机偷取一种，数量按后台配置的目标当前资源百分比结算；目标开启阻断时盗窃会失败。'
+          ? '从后台勾选的种类中随机偷取一种，数量按后台配置的目标当前资源百分比结算。目标开启阻断时盗窃会失败。结果立即弹出，冷却结束前不能再次使用。'
           : skill.key === 'incite'
-            ? '成功后目标扣兵、你获得兵；成功或失败都会在冷却结束弹出结果。'
-            : '指定焚毁目标城池的一座已建成建筑；目标开启阻断时放火会失败。';
+            ? '成功后目标扣兵、你获得兵。成功或失败都会立即弹出结果，冷却结束前不能再次使用。'
+            : skill.key === 'fire' && fireOxArmed()
+              ? '指定焚毁目标城池的一座已建成建筑。火牛破敌会再烧毁这座城的另一座建筑。目标开启阻断时放火会失败。结果立即弹出，冷却结束前不能再次使用。'
+              : '指定焚毁目标城池的一座已建成建筑。目标开启阻断时放火会失败。结果立即弹出，冷却结束前不能再次使用。';
   if (hint.textContent) body.append(hint);
 
+  const fireOx = skill.key === 'fire' && fireOxArmed();
   const actions = [
     { label: '取消', className: 'ghost', onClick: closeSchemeModal },
     {
-      label: '执行',
+      label: fireOx ? '火牛破敌' : '执行',
       className: 'primary',
       onClick: () => {
         const cityId = selectedCityId;
@@ -777,7 +863,12 @@ function openTargetModal(skill) {
         const payload = { t: `scheme-${skill.key}`, cityId, sourceCityId: office.cityId, buildingKey: office.key };
         if (skill.key === 'fire') payload.buildingIndex = selectedFireBuildingIndex;
         net.send(payload);
-        showNotice(`已执行${skill.name}，冷却结束后查看结果`);
+        if (skill.key === 'dagger') return;
+        showNotice(
+          fireOx
+            ? '已执行火牛破敌，结果已结算，冷却结束前不能再次使用'
+            : `已执行${skill.name}，结果已结算，冷却结束前不能再次使用`,
+        );
       },
     },
   ];
@@ -848,8 +939,8 @@ function openPublicityModal() {
   const costLine = document.createElement('p');
   costLine.className = 'scheme-modal-cost';
   costLine.textContent = !known
-    ? '冷却结束后获得荣誉'
-    : ms > 0 ? `读条 ${ms} 毫秒，结束后获得荣誉 ${honor}` : `立即获得荣誉 ${honor}`;
+    ? '立即获得荣誉'
+    : `立即获得荣誉 ${honor}${ms > 0 ? `，${ms} 毫秒内不能再次使用` : ''}`;
   body.append(intro, costLine);
   const pay = costText(costOf('publicity'));
   if (pay !== '免费') {
@@ -871,7 +962,7 @@ function openPublicityModal() {
         }
         closeSchemeModal();
         net.send({ t: 'scheme-publicity', sourceCityId: current.cityId, buildingKey: current.key });
-        showNotice('宣传已开始');
+        showNotice('宣传已结算');
       },
     },
   ]);
@@ -1025,7 +1116,10 @@ export function initSchemePanel() {
   }
 
   net.on('scheme-state', applySchemeState);
-  net.on('scheme-result', (msg) => showSchemeResult(msg));
+  net.on('scheme-result', (msg) => {
+    if (msg && msg.fireOxSpent) clearFireOx();
+    showSchemeResult(msg);
+  });
   net.on('scheme-config', (msg) => {
     if (!msg || !msg.scheme) return;
     runtime.config = msg.scheme;
@@ -1048,6 +1142,8 @@ export function initSchemePanel() {
     runtime.cooldowns = {};
     runtime.block = { active: false, since: 0, paidDay: 0 };
     runtime.blocks = {};
+    runtime.offices = [];
+    runtime.daggerCities = [];
     pendingResults.length = 0;
     resultVisible = false;
     visibleResultId = '';

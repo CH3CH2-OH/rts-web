@@ -431,6 +431,8 @@ function playerInfoRow(p) {
             readyAt: ready && ready.at ? ready.at : 0,
             cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
             status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.name) : '',
+            fireOx: skill.name === '火牛破敌' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
+            dagger: skill.name === '图穷匕见' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
           };
         }),
       };
@@ -602,13 +604,14 @@ function cityDailyOutputOf(p, city) {
   const beforeNpc = { money: out.money, food: out.food, troops: out.troops, stratagem: out.stratagem };
   out.money = scaleCountByFactor(out.money, npcMoneyFactor);
   out.food = scaleCountByFactor(out.food, npcFoodFactor);
-  if (typeof api.lordYieldScales === 'function') {
-    const scales = api.lordYieldScales(p.uid) || {};
-    const moneyScale = Number(scales.money);
-    const foodScale = Number(scales.food);
-    if (Number.isFinite(moneyScale) && moneyScale !== 1) out.money = Math.max(0, Math.floor(out.money * moneyScale));
-    if (Number.isFinite(foodScale) && foodScale !== 1) out.food = Math.max(0, Math.floor(out.food * foodScale));
-  }
+  const beforeLord = { money: out.money, food: out.food };
+  const mainId = api.designatedMainCityId(p);
+  const isMain = !!(mainId && city && String(city.id) === String(mainId));
+  const lordScales = typeof api.lordYieldScales === 'function' ? (api.lordYieldScales(p.uid, { mainCity: isMain }) || {}) : {};
+  const moneyScale = Number(lordScales.money);
+  const foodScale = Number(lordScales.food);
+  if (Number.isFinite(moneyScale) && moneyScale !== 1) out.money = Math.max(0, Math.floor(out.money * moneyScale));
+  if (Number.isFinite(foodScale) && foodScale !== 1) out.food = Math.max(0, Math.floor(out.food * foodScale));
   out.foodUpkeep = cityTroopFoodOf(p, city.id);
   // 告诉客户端：钱粮已经含每座城的每日最低系统产出，详情不要再加一次，也不要当成 0
   out.systemFloor = true;
@@ -669,6 +672,12 @@ function cityDailyOutputOf(p, city) {
     }),
     npcMoneyFactor,
     npcFoodFactor,
+    lordYield: {
+      before: beforeLord,
+      moneyScale: Number.isFinite(moneyScale) ? moneyScale : 1,
+      foodScale: Number.isFinite(foodScale) ? foodScale : 1,
+      reform: lordScales.reform === 'food' || lordScales.reform === 'money' ? lordScales.reform : '',
+    },
   };
   return out;
 }
@@ -726,7 +735,10 @@ function totalDailyOutputOf(p) {
     const vassal = participantObject(vassalUid);
     if (!vassal) continue;
     const out = dailyProductionOf(vassal);
-    const rates = api.tributeRatesOf(vassalUid, info);
+    const baseRates = api.tributeRatesOf(vassalUid, info);
+    const rates = typeof api.lordTributeRates === 'function'
+      ? api.lordTributeRates(p.uid, baseRates, vassalUid)
+      : baseRates;
     taxMoney += Math.floor((Number(out.money) || 0) * rates.money / 100);
     taxFood += Math.floor((Number(out.food) || 0) * rates.food / 100);
   }
@@ -1507,12 +1519,9 @@ function resourcePlayerSnapshot(p, cityFilter) {
       const daily = p.dailyOutput || api.dailyProductionOf(p);
       const factionBadge = api.effectiveFactionBadgeOf(p.uid);
       const primaryCityId = api.playerCity(p)?.id || '';
-      let shogunateSeq = 0;
-      const completed = api.buildingsOf(p).map((entry) => {
-        if (entry && typeof entry === 'object' && api.buildingIdOf(entry) === 'shogunate' && !entry.key) {
-          shogunateSeq += 1;
-          entry.key = `sg${shogunateSeq}`;
-        }
+      const built = api.buildingsOf(p);
+      if (typeof api.ensureShogunateKeys === 'function') api.ensureShogunateKeys(built);
+      const completed = built.map((entry) => {
         return {
           key: entry && entry.key ? entry.key : '',
           id: api.buildingIdOf(entry) || '',

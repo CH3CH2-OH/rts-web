@@ -38,6 +38,26 @@ test('default lords match the general sheet', () => {
   assert.equal(skill(4).costText, '免费');
   assert.deepEqual(skill(4).cooldown, { ms: 60000 });
   assert.equal(skill(1).icon, 'zao-zhi');
+  assert.equal(skill(23).name, '图穷匕见');
+  assert.equal(skill(23).successRate, 50);
+  const blankRate = normalizeLordSkillCatalog([{
+    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: '',
+  }]);
+  assert.equal(blankRate.ok, true);
+  assert.equal(blankRate.list[0].successRate, 50);
+  const customRate = normalizeLordSkillCatalog([{
+    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: 80,
+  }]);
+  assert.equal(customRate.list[0].successRate, 80);
+  const badRate = normalizeLordSkillCatalog([{
+    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: 101,
+  }]);
+  assert.equal(badRate.ok, false);
+  const other = normalizeLordSkillCatalog([{
+    id: 1, name: '积谷屯粮', effect: '效果', type: '主动', successRate: 80,
+  }]);
+  assert.equal(other.ok, true);
+  assert.equal(other.list[0].successRate, undefined);
   const liu = list.find((row) => row.name === '刘备');
   assert.equal(liu.id, 24);
   assert.equal(liu.commerce, 10);

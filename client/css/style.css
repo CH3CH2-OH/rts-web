@@ -1318,14 +1318,20 @@ body {
 
 #ppViewTransport:not(.hidden) {
   flex: 1 1 auto;
-  height: 100%;
   min-height: 0;
   overflow: hidden;
   gap: 0;
 }
 
+#ppViewTransport:not(.hidden) > .pp-manage-layout {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
 #ppTransportOutPane {
-  height: 100%;
+  flex: 1 1 auto;
+  height: auto;
   min-height: 0;
   overflow: hidden;
 }
@@ -1333,14 +1339,15 @@ body {
 #ppTransportOutPane > .modal-mask.pp-manage-embedded {
   flex: 1 1 auto;
   min-height: 0;
-  height: 100%;
+  height: auto;
 }
 
 #ppTransportOutPane .pp-manage-embedded .modal-card,
 #ppTransportOutPane .pp-manage-embedded .modal-card.manage-action-modal {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) 44px;
-  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: auto;
   min-height: 0;
   overflow: hidden;
 }
@@ -1881,14 +1888,16 @@ body {
 
 #ppTransportOutPane .transport-task-head,
 #ppTransportOutPane .transport-task-form {
+  flex: 0 0 auto;
   overflow: hidden;
 }
 
 #ppTransportOutPane .transport-task-card > #ppTransportOutList {
   align-self: stretch;
-  height: 100%;
+  flex: 1 1 auto;
+  height: auto;
   min-height: 0;
-  max-height: 100%;
+  max-height: none;
   margin-top: 8px;
   overflow: auto;
 }
@@ -2042,12 +2051,13 @@ body {
 
 #ppTransportOutPane .transport-task-card > .modal-actions {
   position: static;
-  align-self: end;
+  flex: 0 0 auto;
+  align-self: stretch;
   align-items: center;
   height: 36px;
   min-height: 36px;
   max-height: 36px;
-  margin-top: 8px;
+  margin-top: auto;
   justify-content: center;
 }
 
@@ -3171,14 +3181,30 @@ button.pp-office-slot {
   gap: 7px;
 }
 
-.scheme-office-switch {
-  display: inline-flex;
-  gap: 4px;
+#ppViewScheme:not(.hidden) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
 }
-.scheme-office-btn.active {
-  color: var(--amber);
-  border-color: rgba(232, 180, 90, 0.7);
-  background: rgba(232, 180, 90, 0.16);
+
+#ppViewScheme .pp-manage-pane {
+  overflow: auto;
+}
+
+#schemeOfficeSwitch.pp-manage-tabs {
+  flex: 0 0 36px;
+  width: 36px;
+  overflow: auto;
+}
+
+#schemeOfficeSwitch.pp-manage-tabs > .pp-transport-btn {
+  flex: 0 0 auto;
+  width: 100%;
+  height: auto;
+  min-height: 64px;
+  overflow: hidden;
+  position: relative;
 }
 
 .scheme-skill-card {
@@ -3776,9 +3802,10 @@ button.pp-office-slot {
 .mine-skill-desc {
   box-sizing: border-box;
   width: 100%;
-  flex: 1 1 auto;
-  height: auto;
-  min-height: 0;
+  flex: 0 0 76px;
+  height: 76px;
+  min-height: 76px;
+  max-height: 76px;
   margin-top: 8px;
   padding: 6px 8px;
   overflow: hidden;
@@ -3839,6 +3866,25 @@ button.pp-office-slot {
 .mine-skill-kind.is-toggle {
   color: var(--accent);
   border: 1px solid rgba(63, 224, 200, 0.65);
+}
+
+.lord-reform-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.lord-reform-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.lord-reform-choice input {
+  margin-top: 3px;
 }
 
 .mine-trait-head h2::before {
@@ -5712,6 +5758,16 @@ span.pp-office-avatar {
 
 .vassal-stat.is-tax b {
   color: var(--amber);
+}
+
+.vassal-stat.is-tax b.is-flash,
+.vassal-info-card.is-tax.is-flash b {
+  animation: vassal-tax-flash 0.9s ease-in-out infinite;
+}
+
+@keyframes vassal-tax-flash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
 }
 
 .vassal-actions {
@@ -10295,6 +10351,41 @@ button.tiny {
   white-space: nowrap;
 }
 
+.ap-stealth-icon {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: #c4b5fd;
+  cursor: help;
+}
+
+.ap-stealth-icon .ap-stealth-tip {
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: 220px;
+  white-space: normal;
+}
+
+.ap-stealth-icon:hover .ap-stealth-tip,
+.ap-stealth-icon:focus .ap-stealth-tip,
+.ap-stealth-icon:focus-within .ap-stealth-tip {
+  display: block;
+}
+
+.ap-stealth-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .ap-source-amount {
   flex: 0 0 42px;
   width: 42px;
@@ -14609,7 +14700,7 @@ button.tiny {
   top: 8px;
   left: 0;
   right: 0;
-  z-index: 40;
+  z-index: 70;
   pointer-events: none;
 }
 

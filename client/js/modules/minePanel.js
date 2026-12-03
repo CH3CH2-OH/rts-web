@@ -148,7 +148,6 @@ function lordSkillKind(skill) {
 const SKILL_TARGET = {
   知己知彼: 'city',
   多计并施: 'city',
-  图穷匕见: 'occupied-city',
   囤积居奇: 'player',
   据水断桥: 'bridge-city',
   白衣渡江: 'march',
@@ -390,11 +389,13 @@ function skillCard(skill) {
 function paintLordSkills() {
   const root = document.getElementById('mineSkillList');
   if (!root) return;
+  watchSkillDescFit(root);
   const lord = myLord();
   const skills = lordSkillRows(lord);
   const signature = skillListSignature(lord, skills);
   if (signature === mineSkillSignature && root.childElementCount) {
     for (const skill of skills) paintSkillCoolCopy(skill);
+    for (const desc of root.querySelectorAll('.mine-skill-desc')) fitSkillDesc(desc);
     kickSkillPie();
     return;
   }
@@ -422,56 +423,75 @@ function paintSkillDesc(desc, skill) {
   const condition = skill && skill.condition ? String(skill.condition) : '';
   const signature = `${effect}\n${condition}`;
   desc.hidden = !effect && !condition;
-  if (desc.dataset.skillText === signature) {
-    if (!desc.hidden && desc.dataset.fitted !== '1') requestAnimationFrame(fitSkillDesc);
-    return;
+  const width = String(desc.clientWidth || 0);
+  if (
+    desc.dataset.skillText === signature
+    && desc.dataset.fitted === '1'
+    && desc.dataset.fitWidth === width
+    && width !== '0'
+  ) return;
+  if (desc.dataset.skillText !== signature) {
+    desc.dataset.skillText = signature;
+    desc.replaceChildren();
+    if (effect) {
+      const body = document.createElement('span');
+      body.className = 'mine-skill-effect';
+      body.textContent = effect;
+      desc.append(body);
+    }
+    if (condition) {
+      const trigger = document.createElement('span');
+      trigger.className = 'mine-skill-trigger';
+      const label = document.createElement('span');
+      label.textContent = '触发条件';
+      trigger.append(label, document.createTextNode(` ${condition}`));
+      desc.append(trigger);
+    }
+    desc.style.fontSize = '';
   }
-  desc.dataset.skillText = signature;
   desc.dataset.fitted = '';
-  desc.replaceChildren();
-  if (effect) {
-    const body = document.createElement('span');
-    body.className = 'mine-skill-effect';
-    body.textContent = effect;
-    desc.append(body);
-  }
-  if (condition) {
-    const trigger = document.createElement('span');
-    trigger.className = 'mine-skill-trigger';
-    const label = document.createElement('span');
-    label.textContent = '触发条件';
-    trigger.append(label, document.createTextNode(` ${condition}`));
-    desc.append(trigger);
-  }
-  desc.style.fontSize = '';
   if (!desc.hidden) requestAnimationFrame(() => fitSkillDesc(desc));
 }
 
-/** 描述一换行就缩小字号，固定外框的高度不被撑开 */
+/** 描述装进固定高度的框里；装不下就继续缩小字号，直到文字不被截断 */
+function skillDescOverflows(el) {
+  if (el.scrollHeight > el.clientHeight + 1) return true;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const rect = range.getBoundingClientRect();
+  const box = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  const limit = box.bottom - (Number.parseFloat(style.paddingBottom) || 0) - (Number.parseFloat(style.borderBottomWidth) || 0);
+  return rect.height > 0 && rect.bottom > limit + 0.5;
+}
+
 function fitSkillDesc(el) {
-  if (!el || el.hidden || !el.textContent || !el.clientHeight) return;
+  if (!el || el.hidden || !el.isConnected || !el.textContent) return;
+  if (!el.clientHeight || !el.clientWidth) {
+    el.dataset.fitted = '';
+    return;
+  }
+  const width = String(el.clientWidth);
+  if (el.dataset.fitted === '1' && el.dataset.fitWidth === width) return;
   const max = 12;
-  const min = 10;
+  const min = 1;
   let size = max;
   el.style.fontSize = `${size}px`;
-  const metrics = () => {
-    const styles = getComputedStyle(el);
-    const font = Number.parseFloat(styles.fontSize) || size;
-    const rawLine = Number.parseFloat(styles.lineHeight);
-    const line = Number.isFinite(rawLine) ? rawLine : font * 1.35;
-    const pad = (Number.parseFloat(styles.paddingTop) || 0) + (Number.parseFloat(styles.paddingBottom) || 0);
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const textHeight = range.getBoundingClientRect().height;
-    return { line, room: el.clientHeight - pad, textHeight };
-  };
-  while (size > min) {
-    const { line, room, textHeight } = metrics();
-    if (textHeight <= line + 1 && textHeight <= room + 1) break;
-    size -= 0.5;
+  while (size > min && skillDescOverflows(el)) {
+    size = Math.round((size - 0.5) * 10) / 10;
     el.style.fontSize = `${size}px`;
   }
-  if (el.clientHeight) el.dataset.fitted = '1';
+  el.dataset.fitWidth = width;
+  el.dataset.fitted = '1';
+}
+
+function watchSkillDescFit(root) {
+  if (!root || root.dataset.fitWatch === '1' || typeof ResizeObserver === 'undefined') return;
+  root.dataset.fitWatch = '1';
+  const observer = new ResizeObserver(() => {
+    for (const desc of root.querySelectorAll('.mine-skill-desc')) fitSkillDesc(desc);
+  });
+  observer.observe(root);
 }
 
 let skillPieRaf = 0;
@@ -537,6 +557,31 @@ function rosterCities(predicate) {
   return rows;
 }
 
+function marchOnCityCore(cell) {
+  const map = getGameMap();
+  if (!map || !cell || !Array.isArray(map.cities)) return !cell;
+  return map.cities.some((city) => {
+    const core = city && (city.core || city);
+    return core && core.x === cell.x && core.y === cell.y;
+  });
+}
+
+/** 白衣渡江只能选自己已经派出的部队。城池核心上的守军不出现。 */
+function dispatchedOwnMarch(march) {
+  if (!march || march.abandoned === true || !(Number(march.troops) > 0)) return false;
+  const mine = march.isOwn === true
+    || String(march.playerId) === String(me.id)
+    || String(march.uid) === String(me.uid);
+  if (!mine) return false;
+  if (march.hidden === true) return false;
+  if (march.status === 'fighting' || march.battleId) return false;
+  if (march.status === 'garrison') {
+    const cell = march.target || march.from;
+    return !!cell && !marchOnCityCore(cell);
+  }
+  return march.status === 'marching' || march.status === 'returning';
+}
+
 function skillTargetRows(name) {
   const mode = SKILL_TARGET[name];
   if (mode === 'player') {
@@ -558,7 +603,7 @@ function skillTargetRows(name) {
   }
   if (mode === 'march') {
     return (marchView.marches || [])
-      .filter((march) => march && (String(march.playerId) === String(me.id) || String(march.uid) === String(me.uid)))
+      .filter(dispatchedOwnMarch)
       .map((march) => ({
         id: String(march.id),
         label: `${march.name || '军队'} · ${march.troops || 0} 兵 · ${march.targetCityName || march.status || ''}`,
@@ -669,6 +714,46 @@ function openLordSkillModal(skill) {
   });
   const targetMode = SKILL_TARGET[skill.name] || '';
   let targetSelect = null;
+  let reformField = null;
+  if (skill.name === '变法') {
+    const status = String(skill.status || '');
+    const current = status.includes('降低20%钱收入以提升30%粮收入')
+      ? 'food'
+      : status.includes('降低20%粮收入以提升30%钱收入')
+        ? 'money'
+        : '';
+    const options = current
+      ? [
+        current === 'food'
+          ? { id: 'money', label: '降低20%粮收入以提升30%钱收入' }
+          : { id: 'food', label: '降低20%钱收入以提升30%粮收入' },
+        { id: 'clear', label: '取消当前方案' },
+      ]
+      : [
+        { id: 'food', label: '降低20%钱收入以提升30%粮收入' },
+        { id: 'money', label: '降低20%粮收入以提升30%钱收入' },
+      ];
+    reformField = document.createElement('div');
+    reformField.className = 'lord-reform-choices';
+    if (current) {
+      const now = document.createElement('p');
+      now.className = 'attack-desc';
+      now.textContent = current === 'food'
+        ? '当前方案：降低20%钱收入以提升30%粮收入。不能再次选择这一方案。'
+        : '当前方案：降低20%粮收入以提升30%钱收入。不能再次选择这一方案。';
+      reformField.append(now);
+    }
+    for (const option of options) {
+      const label = document.createElement('label');
+      label.className = 'lord-reform-choice';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = `reform-${skill.id}`;
+      input.value = option.id;
+      label.append(input, document.createTextNode(option.label));
+      reformField.append(label);
+    }
+  }
   if (targetMode && targetMode !== 'hex') {
     const rows = skillTargetRows(skill.name);
     targetSelect = document.createElement('select');
@@ -700,6 +785,11 @@ function openLordSkillModal(skill) {
       }
       const payload = { t: 'lord-skill-use', skillId: skill.id };
       const picked = targetSelect ? targetSelect.value : '';
+      const reform = reformField ? reformField.querySelector('input[type="radio"]:checked') : null;
+      if (reformField && !(reform && (reform.value === 'food' || reform.value === 'money' || reform.value === 'clear'))) {
+        error.textContent = '请选择变法方案';
+        return;
+      }
       if (targetMode && !picked) {
         error.textContent = '请先选择目标';
         return;
@@ -707,6 +797,7 @@ function openLordSkillModal(skill) {
       if (targetMode === 'player') payload.playerId = picked;
       else if (targetMode === 'march') payload.marchId = picked;
       else if (targetMode) payload.cityId = picked;
+      if (reform) payload.reform = reform.value;
       use.disabled = true;
       net.send(payload);
     });
@@ -716,6 +807,7 @@ function openLordSkillModal(skill) {
   if (meta.textContent) card.append(meta);
   if (note.textContent) card.append(note);
   if (targetSelect) card.append(targetSelect);
+  if (reformField) card.append(reformField);
   card.append(cooling, error, actions);
   mask.append(card);
   mountMapModal(mask);
@@ -2469,6 +2561,14 @@ function toggleMinePanel() {
 }
 
 export function initMinePanel() {
+  watchSkillDescFit(document.getElementById('mineSkillList'));
+  window.addEventListener('resize', () => {
+    for (const el of document.querySelectorAll('#mineSkillList .mine-skill-desc')) {
+      if (el.hidden) continue;
+      el.dataset.fitted = '';
+      fitSkillDesc(el);
+    }
+  });
   onPanelOpen((source) => {
     if (source !== 'mine') setPanelOpen(false);
   });
@@ -2503,6 +2603,9 @@ export function initMinePanel() {
       if ('readyDay' in msg) skill.readyDay = Number(msg.readyDay) || 0;
       if ('readyAt' in msg) skill.readyAt = Number(msg.readyAt) || 0;
       if ('cooldownTotalMs' in msg) skill.cooldownTotalMs = Number(msg.cooldownTotalMs) || 0;
+      if ('status' in msg) skill.status = String(msg.status || '');
+      if (skill.name === '火牛破敌' && 'fireOx' in msg) skill.fireOx = msg.fireOx === true;
+      if (skill.name === '图穷匕见' && 'daggerCities' in msg) skill.dagger = Array.isArray(msg.daggerCities) && msg.daggerCities.length > 0;
     }
     if (msg && msg.ok) {
       document.getElementById('lordSkillMask')?.remove();

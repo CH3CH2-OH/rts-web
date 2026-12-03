@@ -313,6 +313,9 @@
 
           <!-- 计谋：只保留幕府技能。没建成幕府时仍提示去建造。 -->
           <section id="ppViewScheme" class="pp-view scheme-panel hidden" aria-label="幕府">
+            <div class="pp-manage-layout">
+            <div id="schemeOfficeSwitch" class="pp-manage-tabs scheme-office-switch" role="tablist" aria-label="幕府"></div>
+            <div class="pp-manage-pane">
             <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
               <h2>尚未建成幕府</h2>
               <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」中建造幕府。</p>
@@ -322,13 +325,14 @@
             <section id="schemeSkillsSection" class="pp-section">
               <div class="pp-city-head">
                 <h2>幕府技能 <span id="schemeSkillCount" class="pp-city-count">0</span></h2>
-                <div id="schemeOfficeSwitch" class="pp-city-tools scheme-office-switch"></div>
               </div>
               <div id="schemeBlockBanner" class="scheme-block-banner hidden">阻断已开启，其他玩家的计谋无法命中你的城池</div>
               <div id="schemeSkills" class="scheme-skills">
                 <div class="pp-empty">暂无可用的幕府技能</div>
               </div>
             </section>
+            </div>
+            </div>
           </section>
 
           <section id="ppViewNpc" class="pp-view hidden" aria-label="城池官员">
@@ -1261,7 +1265,7 @@
       </div>
     </div>
 
-    <!-- 计谋：冷却结束后的结果与领取 -->
+    <!-- 计谋：释放后立即弹出的结果与领取 -->
     <div id="schemeResultModal" class="modal-mask hidden" role="dialog" aria-modal="true">
       <div class="modal-card scheme-modal-card">
         <h2 id="schemeResultTitle">计谋结果</h2>
