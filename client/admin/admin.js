@@ -8527,6 +8527,7 @@ let lordAdminPage = 0;
 let lordAdminIndex = 0;
 let skillDraft = [];
 let skillPortraits = [];
+let skillBehaviors = [];
 let skillLoaded = false;
 let skillAdminIndex = 0;
 
@@ -8872,23 +8873,6 @@ function appendLordSkillBinds(grid, row) {
   grid.append(wrap);
 }
 
-function daggerSuccessField(row, index) {
-  if (row.successRate === '' || row.successRate == null) row.successRate = 50;
-  const input = bindLordInput(row, 'successRate', lordControl('input', row.successRate, {
-    type: 'number',
-    min: '0',
-    max: '100',
-    step: '1',
-  }), index);
-  const unit = document.createElement('span');
-  unit.className = 'lord-cooldown-unit';
-  unit.textContent = '%';
-  const line = document.createElement('span');
-  line.className = 'lord-cooldown-line';
-  line.append(input, unit);
-  return lordField('成功率', line, 2);
-}
-
 function lordCooldownField(row, index) {
   const input = bindLordInput(row, 'cooldownMs', lordControl('input', row.cooldownMs, {
     type: 'number',
@@ -9034,14 +9018,13 @@ function blankSkill(id) {
     id,
     name: '新技能',
     type: '主动',
-    effect: '效果',
-    condition: '',
+    behavior: '',
+    params: {},
     cooldown_text: '无',
     costResource: '',
     costAmount: '',
     costText: '',
     cooldownMs: '',
-    successRate: '',
     icon: '',
   };
 }
@@ -9052,16 +9035,13 @@ function flattenSkill(skill) {
     id: skill.id,
     name: skill.name ?? '',
     type: skill.type ?? '',
-    effect: skill.effect ?? '',
-    condition: skill.condition ?? '',
+    behavior: skill.behavior || '',
+    params: skill.params && typeof skill.params === 'object' ? { ...skill.params } : {},
     cooldown_text: skill.cooldown_text ?? '',
     costResource: cost && cost.resource ? cost.resource : '',
     costAmount: cost && cost.amount != null ? cost.amount : '',
     costText: skill.costText ?? '',
     cooldownMs: lordCooldownMsFromStored(skill.cooldown),
-    successRate: String(skill.name || '').trim() === '图穷匕见'
-      ? (skill.successRate == null || skill.successRate === '' ? 50 : skill.successRate)
-      : (skill.successRate ?? ''),
     icon: skill.icon ?? '',
   };
 }
@@ -9069,12 +9049,12 @@ function flattenSkill(skill) {
 function packSkill(row) {
   const costResource = String(row.costResource || '').trim();
   const ms = Math.round(Number(row.cooldownMs) || 0);
-  const packed = {
+  return {
     id: row.id,
     name: row.name,
-    effect: row.effect,
     type: row.type,
-    condition: row.condition,
+    behavior: row.behavior || '',
+    params: row.params && typeof row.params === 'object' ? { ...row.params } : {},
     cooldown_text: row.cooldown_text,
     costText: row.costText,
     icon: row.icon || '',
@@ -9084,11 +9064,26 @@ function packSkill(row) {
     } : null,
     cooldown: ms > 0 ? { ms: Math.min(219000000, ms) } : null,
   };
-  if (String(row.name || '').trim() === '图穷匕见') {
-    const rate = Math.round(Number(row.successRate));
-    packed.successRate = Number.isFinite(rate) ? Math.max(0, Math.min(100, rate)) : 50;
+}
+
+function skillSecondsText(ms) {
+  const rounded = Math.round((Number(ms) || 0) / 100) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function previewSkill(row) {
+  const def = skillBehaviors.find((item) => item.behavior === row.behavior);
+  if (!def) return { effect: '', condition: '' };
+  const params = row.params || {};
+  const fill = (template) => String(template || '').replace(/\{([^}]+)\}/g, (_, key) => (
+    key === '秒' ? `${skillSecondsText(params.durationMs)}秒` : String(params[key] ?? '')
+  ));
+  const parts = [];
+  for (const part of def.conditionParts || []) {
+    if (part.when && params[part.when] !== true) continue;
+    parts.push(part.text);
   }
-  return packed;
+  return { effect: fill(def.effect), condition: parts.join('；') };
 }
 
 function skillLabel(row, index) {
@@ -9116,11 +9111,6 @@ function renderSkillEditor(editor, row, index) {
     label,
     bindLordInput(row, key, lordControl('input', row[key], { maxlength: String(maxLength) }), index),
     span,
-  );
-  const area = (key, label, maxLength) => lordField(
-    label,
-    bindLordInput(row, key, lordControl('textarea', row[key], { maxlength: String(maxLength), rows: '2' }), index),
-    6,
   );
   const portraits = skillPortraits.length ? skillPortraits : lordPortraits;
   const iconWrap = document.createElement('label');
@@ -9154,12 +9144,24 @@ function renderSkillEditor(editor, row, index) {
   paintIcon();
   iconRow.append(iconPreview, iconSelect);
   iconWrap.append(iconTitle, iconRow);
-  const showingDagger = String(row.name || '').trim() === '图穷匕见';
   const nameInput = bindLordInput(row, 'name', lordControl('input', row.name, { maxlength: '16' }), index);
-  nameInput.addEventListener('input', () => {
-    const now = String(row.name || '').trim() === '图穷匕见';
-    if (now === showingDagger) return;
-    if (now && (row.successRate === '' || row.successRate == null)) row.successRate = 50;
+  const behaviorSelect = document.createElement('select');
+  const emptyBehavior = document.createElement('option');
+  emptyBehavior.value = '';
+  emptyBehavior.textContent = '无';
+  behaviorSelect.append(emptyBehavior);
+  for (const item of skillBehaviors) {
+    const option = document.createElement('option');
+    option.value = item.behavior;
+    option.textContent = item.behavior;
+    behaviorSelect.append(option);
+  }
+  behaviorSelect.value = skillBehaviors.some((item) => item.behavior === row.behavior) ? row.behavior : '';
+  behaviorSelect.addEventListener('change', () => {
+    row.behavior = behaviorSelect.value;
+    const def = skillBehaviors.find((item) => item.behavior === row.behavior);
+    row.params = {};
+    for (const field of (def && def.fields) || []) row.params[field.key] = field.default;
     renderSkillEditor(editor, row, index);
   });
   const fields = [
@@ -9167,17 +9169,48 @@ function renderSkillEditor(editor, row, index) {
     num('id', '编号', 1, 9999),
     lordField('名称', nameInput),
     text('type', '类型', 16),
+    lordField('行为', behaviorSelect),
     text('costResource', '消耗资源', 8),
     num('costAmount', '消耗数量', 0, 1000000),
     text('costText', '消耗说明', 16),
     lordCooldownField(row, index),
     text('cooldown_text', '冷却文案', 24, 2),
-    text('condition', '条件', 80, 3),
   ];
-  if (showingDagger) fields.push(daggerSuccessField(row, index));
-  fields.push(area('effect', '效果', 200));
+  const def = skillBehaviors.find((item) => item.behavior === row.behavior);
+  for (const field of (def && def.fields) || []) {
+    if (field.kind === 'bool') {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = row.params[field.key] === true;
+      box.addEventListener('change', () => {
+        row.params[field.key] = box.checked;
+        renderSkillEditor(editor, row, index);
+      });
+      fields.push(lordField(field.label, box));
+      continue;
+    }
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(field.min);
+    input.max = String(field.max);
+    input.step = '1';
+    input.value = row.params[field.key] == null ? '' : String(row.params[field.key]);
+    input.addEventListener('input', () => {
+      row.params[field.key] = Math.round(Number(input.value));
+      const preview = editor.querySelector('.skill-param-preview');
+      if (!preview) return;
+      const text = previewSkill(row);
+      preview.textContent = `效果：${text.effect || '无'}\n条件：${text.condition || '无'}`;
+    });
+    fields.push(lordField(field.label, input));
+  }
   grid.append(...fields);
-  editor.append(title, grid);
+  const preview = document.createElement('p');
+  preview.className = 'skill-param-preview hint';
+  preview.style.whiteSpace = 'pre-line';
+  const shown = previewSkill(row);
+  preview.textContent = `效果：${shown.effect || '无'}\n条件：${shown.condition || '无'}`;
+  editor.append(title, grid, preview);
 }
 
 function renderSkillAdmin() {
@@ -9203,10 +9236,7 @@ function renderSkillAdmin() {
       name.textContent = `#${row.id ?? ''} ${skillLabel(row, index)}`;
       const meta = document.createElement('span');
       meta.className = 'lord-admin-card-meta';
-      const daggerRate = row.successRate == null || row.successRate === '' ? 50 : row.successRate;
-      meta.textContent = String(row.name || '').trim() === '图穷匕见'
-        ? `${row.type || ''} · 成功率 ${daggerRate}%`
-        : (row.type || '');
+      meta.textContent = row.behavior ? `${row.type || ''} · ${row.behavior}` : (row.type || '');
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'btn ghost small lord-admin-remove';
@@ -9231,12 +9261,13 @@ function renderSkillAdmin() {
 }
 
 async function loadSkillAdmin() {
-  if (skillLoaded) {
+  if (skillLoaded && skillBehaviors.length) {
     renderSkillAdmin();
     return;
   }
   const data = await api('/skills');
   skillPortraits = Array.isArray(data.portraits) ? data.portraits : [];
+  skillBehaviors = Array.isArray(data.behaviors) ? data.behaviors : [];
   skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
   if (Array.isArray(data.lords)) {
     lordDraft = data.lords.map(flattenLord);
