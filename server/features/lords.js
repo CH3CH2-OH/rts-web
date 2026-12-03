@@ -3,6 +3,7 @@
  */
 
 import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, setMetaValue } from '../db/index.js';
+import { migrateLegacySkill } from '../lord-skill-behaviors.js';
 import { classifyLordSkill, extortCollects, nextExtortStage, skillGains, skillUseKind } from '../lord-skills.js';
 import { defaultLordCatalog, defaultLordSkillCatalog, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordHasSkillName, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, migrateEmbeddedLordSkills, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, rebindLordSkillIds } from '../lords.js';
 import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
@@ -44,60 +45,25 @@ function skillIdSet() {
   return new Set(lordSkillCatalog.map((row) => Number(row.id)));
 }
 
-const EXTORT_SKILL_EFFECT = '下一轮结算时，你的附庸的钱税和粮税提升到150%';
-const EXTORT_SKILL_EFFECT_OLD = new Set([
-  '下一次结算时，你的附庸的税率提升到150%',
-]);
-const HIDE_SKILL_EFFECT = '指定你派出的一支军队隐身，守军不能指定。只对你、领主和内阁可见，附庸和其他势力看不见。开始交战后解除，留下来的部队也不再隐身';
-const HIDE_SKILL_EFFECT_OLD = new Set([
-  '使你的一支军队隐身，只对自己和内阁成员可见，接战时解除',
-  '使你派出的全部部队隐身，城池守军不受影响。只对你、领主和内阁可见，附庸和其他势力看不见。开始交战后解除，留下来的部队也不再隐身',
-]);
-const FLOOD_SKILL_EFFECT = '只有在你势力（包括附庸和内阁）城池范围内的非本势力军队损失1兵';
-const FLOOD_SKILL_EFFECT_OLD = new Set([
-  '所有在你势力（包括附庸和内阁）领土下的非本势力军队损失1兵',
-  '你势力（包括附庸和内阁）领土上的非本势力军队，以及正在攻打该势力城池的非本势力军队，各损失1兵',
-]);
-const FIRE_OX_SKILL_EFFECT = '下一次使用放火时，会额外烧毁目标城池的一座建筑';
-const FIRE_OX_SKILL_EFFECT_OLD = new Set([
-  '下一次使用火攻时，会额外烧毁目标一座随机城池',
-]);
-
-function refreshSkillCopy() {
+function migrateStoredSkills(raw) {
+  const source = Array.isArray(raw) ? raw : [];
   let changed = false;
-  for (const row of lordSkillCatalog) {
-    if (!row) continue;
-    if (row.name === '白衣渡江') {
-      if (row.effect === HIDE_SKILL_EFFECT) continue;
-      if (row.effect && !HIDE_SKILL_EFFECT_OLD.has(row.effect)) continue;
-      row.effect = HIDE_SKILL_EFFECT;
-      changed = true;
-    } else if (row.name === '横征暴敛') {
-      if (row.effect === EXTORT_SKILL_EFFECT) continue;
-      if (row.effect && !EXTORT_SKILL_EFFECT_OLD.has(row.effect)) continue;
-      row.effect = EXTORT_SKILL_EFFECT;
-      changed = true;
-    } else if (row.name === '火牛破敌') {
-      if (row.effect === FIRE_OX_SKILL_EFFECT) continue;
-      if (row.effect && !FIRE_OX_SKILL_EFFECT_OLD.has(row.effect)) continue;
-      row.effect = FIRE_OX_SKILL_EFFECT;
-      changed = true;
-    } else if (row.name === '水淹七军') {
-      if (row.effect === FLOOD_SKILL_EFFECT) continue;
-      if (row.effect && !FLOOD_SKILL_EFFECT_OLD.has(row.effect)) continue;
-      row.effect = FLOOD_SKILL_EFFECT;
-      changed = true;
-    }
-  }
-  if (changed) dbSaveLordSkills(lordSkillCatalog);
+  const list = source.map((row) => {
+    const migrated = migrateLegacySkill(row);
+    if (migrated.changed) changed = true;
+    return migrated.skill;
+  });
+  return { list, changed };
 }
 
 function installSkills(raw) {
   const source = Array.isArray(raw) ? raw : [];
-  const stored = normalizeLordSkillCatalog(dbLoadLordSkills());
+  const storedRaw = dbLoadLordSkills();
+  const migratedStored = migrateStoredSkills(storedRaw);
+  const stored = normalizeLordSkillCatalog(migratedStored.list);
   if (stored.ok && stored.list.length) {
     lordSkillCatalog = stored.list;
-    refreshSkillCopy();
+    if (migratedStored.changed) dbSaveLordSkills(lordSkillCatalog);
     const rebound = rebindLordSkillIds(source, lordSkillCatalog);
     const parsed = normalizeLordCatalog(rebound.lords, skillIdSet());
     if (parsed.ok && parsed.list.length) {
@@ -106,15 +72,14 @@ function installSkills(raw) {
     }
     return;
   }
-  const migrated = migrateEmbeddedLordSkills(source);
-  const parsedSkills = normalizeLordSkillCatalog(migrated.skills);
+  const embedded = migrateEmbeddedLordSkills(source);
+  const parsedSkills = normalizeLordSkillCatalog(embedded.skills);
   lordSkillCatalog = parsedSkills.ok && parsedSkills.list.length
     ? parsedSkills.list
     : defaultLordSkillCatalog();
-  refreshSkillCopy();
-  const parsedLords = normalizeLordCatalog(migrated.lords, skillIdSet());
+  const parsedLords = normalizeLordCatalog(embedded.lords, skillIdSet());
   if (parsedLords.ok && parsedLords.list.length) {
-    lordCatalog = withStoredPortraits(migrated.lords, parsedLords.list);
+    lordCatalog = withStoredPortraits(embedded.lords, parsedLords.list);
   }
   dbSaveLords(lordCatalog);
   dbSaveLordSkills(lordSkillCatalog);
