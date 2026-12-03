@@ -1430,6 +1430,7 @@ function gameStartPayload(extra = {}) {
     loading: !state.loadGoSent,
     marches: [...state.marches.values()].map(api.marchRow),
     battles: [...state.battles.values()].map(api.battleRow),
+    bridges: typeof api.lordBridgeWindows === 'function' ? api.lordBridgeWindows() : [],
   };
 }
 

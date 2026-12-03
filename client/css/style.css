@@ -10388,7 +10388,8 @@ button.tiny {
   display: block;
 }
 
-.ap-stealth-icon svg {
+.ap-stealth-icon svg,
+.ap-slow-icon svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -10397,6 +10398,30 @@ button.tiny {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.ap-slow-icon {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: #7ec8ff;
+  cursor: help;
+}
+
+.ap-slow-icon .ap-slow-tip {
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: 260px;
+  white-space: normal;
+}
+
+.ap-slow-icon:hover .ap-slow-tip,
+.ap-slow-icon:focus .ap-slow-tip,
+.ap-slow-icon:focus-within .ap-slow-tip {
+  display: block;
 }
 
 .ap-source-amount {

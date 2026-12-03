@@ -6,6 +6,7 @@
  * - 本模块同时接收 march-state，供 view.js 绘制所有玩家的行军路线
  */
 
+import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
 import { net } from '../net.js';
 import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand, syncInspectCell } from './troopPanel.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
@@ -420,6 +421,26 @@ function namedArmyTitle(march, cityName) {
   return defenderArmyTitle(cityName);
 }
 
+function marchFactionKey(march) {
+  const id = String((march && march.playerId) || '');
+  if (!id) return '';
+  const player = (roundRoster.players || []).find((row) => row && String(row.id) === id);
+  if (player && player.factionRootId !== undefined && player.factionRootId !== null && String(player.factionRootId) !== '') {
+    return `f:${player.factionRootId}`;
+  }
+  const parent = new Map();
+  for (const row of relations.list || []) {
+    if (row && row.vassalId && row.lordId) parent.set(String(row.vassalId), String(row.lordId));
+  }
+  let cursor = id;
+  const seen = new Set();
+  while (parent.has(cursor) && !seen.has(cursor)) {
+    seen.add(cursor);
+    cursor = parent.get(cursor);
+  }
+  return `f:${cursor}`;
+}
+
 function marchClockNow() {
   if (marchView.serverNow && marchView.receivedAt) {
     return marchView.serverNow + (Date.now() - marchView.receivedAt);
@@ -440,7 +461,20 @@ function marchStandCell(march) {
   const steps = Array.isArray(march.stepMs) && march.stepMs.length === path.length - 1 ? march.stepMs : null;
   const startAt = Number(march.startAt) || 0;
   const arriveAt = Number(march.arriveAt) || startAt;
-  const t = Math.max(0, Math.min(1, (marchClockNow() - startAt) / Math.max(1, arriveAt - startAt)));
+  const now = marchClockNow();
+  const windows = mergeBridgeWindows(march.bridgeHolds, marchView.bridges);
+  const map = getGameMap();
+  if (windows.length && bridgeTouches(path, windows, (cell) => {
+    const city = cell && map ? cityAtCell(map, cell.x, cell.y) : null;
+    return city && city.id ? String(city.id) : '';
+  }, marchFactionKey(march))) {
+    const sim = bridgeHopState(path, steps, startAt, now, windows, (cell) => {
+      const city = cell && map ? cityAtCell(map, cell.x, cell.y) : null;
+      return city && city.id ? String(city.id) : '';
+    }, marchFactionKey(march));
+    return path[sim.done ? path.length - 1 : sim.index] || path[0];
+  }
+  const t = Math.max(0, Math.min(1, (now - startAt) / Math.max(1, arriveAt - startAt)));
   let index = Math.min(path.length - 1, Math.floor(t * (path.length - 1)));
   if (steps) {
     const total = steps.reduce((sum, ms) => sum + Math.max(1, Number(ms) || 1), 0);
@@ -2594,6 +2628,48 @@ function attackSourceAmount(src, saved) {
 }
 
 const STEALTH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.6-6 9-6 9 6 9 6-3.6 6-9 6-9-6-9-6Z"/><path d="M4.5 5.5 19.5 18.5"/></svg>';
+const SLOW_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.5 12 12.5 18 6.5"/><path d="M6 13 12 19 18 13"/></svg>';
+
+function bridgeSlowTip(percent) {
+  return `【据水断桥】影响，部队移动速度减少${percent}%`;
+}
+
+/** 这支部队当前所在城正被非本势力的据水断桥覆盖时，返回减速百分比。 */
+function sourceSlowPercent(src) {
+  if (!src) return 0;
+  const now = marchClockNow();
+  let cityId = '';
+  let faction = '';
+  if (src.type === 'city') {
+    cityId = String(src.cityId || '');
+    faction = marchFactionKey({ playerId: me.id });
+  } else {
+    const march = marchOfAttackSource(src);
+    if (!march) return 0;
+    const cell = marchStandCell(march);
+    const city = cell ? cityAtCell(getGameMap(), cell.x, cell.y) : null;
+    cityId = city && city.id ? String(city.id) : '';
+    faction = marchFactionKey(march);
+  }
+  if (!cityId) return 0;
+  let percent = 0;
+  for (const row of marchView.bridges || []) {
+    if (!row || String(row.cityId) !== cityId) continue;
+    const from = Number(row.from) || 0;
+    const until = Number(row.until) || 0;
+    if (now < from || now >= until) continue;
+    const key = row.factionKey || (
+      row.factionRootId !== undefined && row.factionRootId !== null && String(row.factionRootId) !== ''
+        ? `f:${row.factionRootId}`
+        : ''
+    );
+    if (key && key === faction) continue;
+    const rate = Math.round(Number(row.slowPercent));
+    const next = Number.isFinite(rate) && rate > 0 ? Math.min(100, rate) : 100;
+    if (next > percent) percent = next;
+  }
+  return percent;
+}
 
 function placeStealthTip(mark, tip) {
   const rect = mark.getBoundingClientRect();
@@ -2604,14 +2680,28 @@ function placeStealthTip(mark, tip) {
   tip.style.zIndex = '40';
 }
 
+function nameMark(name, className) {
+  let node = name.nextElementSibling;
+  while (node && node.classList && (node.classList.contains('ap-stealth-icon') || node.classList.contains('ap-slow-icon'))) {
+    if (node.classList.contains(className)) return node;
+    node = node.nextElementSibling;
+  }
+  return null;
+}
+
+function bindNameTip(mark, tip) {
+  const place = () => placeStealthTip(mark, tip);
+  mark.addEventListener('mouseenter', place);
+  mark.addEventListener('focus', place);
+}
+
 /** 隐身部队在名称后面加图标。悬停时说明隐身状态只对内阁和领主可见。 */
-function paintSourceName(name, text, hidden) {
+function paintSourceName(name, text, hidden, slowPercent = 0) {
   if (!name) return;
   const label = text || '';
   if (name.textContent !== label) name.textContent = label;
-  const icon = name.nextElementSibling;
-  const has = !!(icon && icon.classList.contains('ap-stealth-icon'));
-  if (hidden && !has) {
+  const stealth = nameMark(name, 'ap-stealth-icon');
+  if (hidden && !stealth) {
     const mark = document.createElement('span');
     mark.className = 'ap-stealth-icon';
     mark.tabIndex = 0;
@@ -2622,18 +2712,56 @@ function paintSourceName(name, text, hidden) {
     tip.setAttribute('role', 'tooltip');
     tip.textContent = '状态：隐身 ，对内阁成员/领主可见';
     mark.append(tip);
-    const place = () => placeStealthTip(mark, tip);
-    mark.addEventListener('mouseenter', place);
-    mark.addEventListener('focus', place);
-    name.after(mark);
+    bindNameTip(mark, tip);
+    const slow = nameMark(name, 'ap-slow-icon');
+    if (slow) slow.after(mark);
+    else name.after(mark);
+  } else if (!hidden && stealth) stealth.remove();
+  paintSourceSlow(name, slowPercent);
+}
+
+/** 据水断桥作用中的部队，名称后面加减速标识。离开城池或技能结束后去掉。 */
+function paintSourceSlow(name, slowPercent) {
+  if (!name) return;
+  const rate = Math.round(Number(slowPercent) || 0);
+  const mark = nameMark(name, 'ap-slow-icon');
+  if (rate <= 0) {
+    if (mark) mark.remove();
     return;
   }
-  if (!hidden && has) icon.remove();
+  const text = bridgeSlowTip(rate);
+  if (mark) {
+    if (mark.getAttribute('aria-label') !== text) mark.setAttribute('aria-label', text);
+    const tip = mark.querySelector('.ap-slow-tip');
+    if (tip && tip.textContent !== text) tip.textContent = text;
+    return;
+  }
+  const made = document.createElement('span');
+  made.className = 'ap-slow-icon';
+  made.tabIndex = 0;
+  made.setAttribute('aria-label', text);
+  made.innerHTML = SLOW_ICON;
+  const tip = document.createElement('span');
+  tip.className = 'pp-help-tip ap-slow-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = text;
+  made.append(tip);
+  bindNameTip(made, tip);
+  name.after(made);
+}
+
+/** 部队走进或离开据水断桥的城时，己方标签页上的减速标识要跟着变。 */
+export function syncAttackSlowMarks() {
+  if (!attackPanelState.open || normalizeAttackTab(attackPanelState.tab) !== 'own') return;
+  for (const entry of attackPanelState.rows) {
+    const name = entry.row.querySelector('.ap-source-name');
+    paintSourceSlow(name, sourceSlowPercent(entry.src));
+  }
 }
 
 function paintAttackSourceText(row, src) {
   const name = row.querySelector('.ap-source-name');
-  paintSourceName(name, src.name || '', src.hidden === true);
+  paintSourceName(name, src.name || '', src.hidden === true, sourceSlowPercent(src));
   const detail = attackSourceDetail(src);
   const station = row.querySelector('.ap-source-station');
   const stock = row.querySelector('.ap-source-stock');
@@ -3844,6 +3972,7 @@ export function initMarch() {
     if (!msg) return;
     replaceMarchSnapshot(msg.marches);
     marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
+    marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
     syncMarchClock(msg.serverNow);
     updateCityAlertGlow(marchView.marches, marchView.battles);
     syncAttackCellFlash();
@@ -3999,11 +4128,13 @@ function paintAttackResources() {
         || String(row.uid) === String(me.uid));
       replaceMarchSnapshot(msg.marches.filter(Boolean).map((row) => ({ ...row, isOwn: isOwnRow(row) })));
       marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
+      marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
       syncMarchClock(numberOrZero(msg.serverNow) || Date.now());
       updateCityAlertGlow(marchView.marches, marchView.battles);
     } else {
       marchView.marches = [];
       marchView.battles = [];
+      marchView.bridges = [];
       marchView.routeSignature = 0;
       marchView.routeVersion += 1;
       resetMarchClock();

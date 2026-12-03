@@ -301,6 +301,7 @@ function blankRuntime() {
     buildCovered: [],
     marchUntil: 0,
     bridgeCityId: '',
+    bridgeFrom: 0,
     bridgeUntil: 0,
     boatsUntil: 0,
     starveNext: false,
@@ -911,14 +912,78 @@ function ownsCity(uid, cityId) {
   return !!owner && Number(owner) === Number(uid);
 }
 
+/** 附庸只选自己的主城和副城。内阁选领主和全体内阁的主城、副城。领主再加全体附庸的主城、副城。 */
+function bridgePickOwners(uid) {
+  const info = vassalInfoOf(uid);
+  const cabinet = !!(info && info.cabinet);
+  const isLeader = !info || !Number(info.lordUid);
+  const owners = new Set();
+  if (!isLeader && !cabinet) {
+    owners.add(Number(uid));
+    return owners;
+  }
+  const lordUid = isLeader ? Number(uid) : Number(info.lordUid);
+  owners.add(lordUid);
+  for (const [vassalUid, row] of state.vassalInfo) {
+    if (!row || Number(row.lordUid) !== lordUid) continue;
+    if (!isLeader && row.cabinet !== true) continue;
+    owners.add(Number(vassalUid));
+  }
+  return owners;
+}
+
 function canPickBridgeCity(p, cityId) {
   const owner = state.cityOwners.get(String(cityId || '')) || state.cityOwners.get(cityId);
-  if (!owner || !sameFaction(owner, p.uid)) return false;
-  const info = state.vassalInfo.get(p.uid);
-  const cabinet = !!(info && info.cabinet);
-  const isLeader = !info || !info.lordUid;
-  if (!isLeader && !cabinet) return ownsCity(p.uid, cityId);
-  return true;
+  if (!owner) return false;
+  return bridgePickOwners(p.uid).has(Number(owner));
+}
+
+function bridgeSlowPercent(uid) {
+  const skill = boundSkills(uid).find((row) => row && row.name === '据水断桥');
+  const match = String((skill && skill.effect) || '').match(/(\d+(?:\.\d+)?)\s*%/);
+  const rate = match ? Math.round(Number(match[1])) : 100;
+  return rate > 0 ? Math.min(100, rate) : 100;
+}
+
+function bridgeWindowOf(uid, pack) {
+  const until = Number(pack && pack.bridgeUntil) || 0;
+  const storedFrom = Number(pack && pack.bridgeFrom) || 0;
+  const from = storedFrom > 0 ? storedFrom : Math.max(0, until - 60000);
+  const root = typeof api.factionRootUid === 'function' ? api.factionRootUid(uid) : Number(uid);
+  return {
+    cityId: String(pack.bridgeCityId),
+    from,
+    until,
+    factionRootId: root,
+    factionKey: `f:${root}`,
+    slowPercent: bridgeSlowPercent(uid),
+  };
+}
+
+function lordBridgeWindows() {
+  const rows = [];
+  for (const uid of state.roundPlayers) {
+    const pack = runtimeOf(uid);
+    if (!pack.bridgeCityId || !(Number(pack.bridgeUntil) > 0)) continue;
+    const row = bridgeWindowOf(uid, pack);
+    if (row.until > row.from) rows.push(row);
+  }
+  return rows;
+}
+
+/** 到点的据水断桥从运行时拿走。行军模块把它记到还在走的部队上，路线仍然不动。 */
+function takeExpiredLordBridges(now) {
+  const expired = [];
+  for (const uid of state.roundPlayers) {
+    const pack = runtimeOf(uid);
+    if (!pack.bridgeCityId || !(Number(pack.bridgeUntil) > 0) || Number(pack.bridgeUntil) > now) continue;
+    const row = bridgeWindowOf(uid, pack);
+    pack.bridgeCityId = '';
+    pack.bridgeFrom = 0;
+    pack.bridgeUntil = 0;
+    if (row.until > row.from) expired.push(row);
+  }
+  return expired;
 }
 
 function castIntel(p, skill, msg) {
@@ -1215,17 +1280,17 @@ function castHide(p, skill, msg) {
 function castBridge(p, skill, msg) {
   const cityId = String((msg && (msg.cityId || msg.targetCityId)) || '');
   if (!cityById(cityId)) return { ok: false, text: '请选择一座城池' };
-  if (!canPickBridgeCity(p, cityId)) return { ok: false, text: '只能指定自己势力下的城，附庸只能指定自己的城' };
+  if (!canPickBridgeCity(p, cityId)) return { ok: false, text: '附庸只能指定自己的主城和副城；内阁只能指定领主和内阁的主城、副城；领主可以指定附庸、内阁和自己的主城、副城' };
   const pack = runtimeOf(p.uid);
+  const now = Date.now();
   pack.bridgeCityId = cityId;
-  pack.bridgeUntil = Date.now() + 60000;
-  armTimedBuff(60000);
-  restampMarches();
+  pack.bridgeFrom = now;
+  pack.bridgeUntil = now + 60000;
+  // 不重算已有路线，也不把这座城写进寻路代价。部队走到城池格上时才把行军时间停住。
   const city = cityById(cityId);
   const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
   if (map && typeof api.marchCellAt === 'function' && typeof api.cityIndexAt === 'function') {
     const seen = new Set();
-    const now = Date.now();
     for (const march of state.marches.values()) {
       if (!march || sameFaction(march.uid, p.uid) || seen.has(Number(march.uid))) continue;
       const cell = api.marchCellAt(march, now);
@@ -1571,21 +1636,9 @@ function lordMarchBoostUntil(uid) {
   return end > Date.now() ? end : 0;
 }
 
-function lordMarchHopScale(uid, cell) {
-  let scale = lordMarchTimeScale(uid);
-  if (!cell || typeof api.roomMap !== 'function' || typeof api.cityIndexAt !== 'function') return scale;
-  const map = api.roomMap();
-  if (!map) return scale;
-  const index = api.cityIndexAt(map, cell.x, cell.y);
-  const city = index >= 0 && map.cities ? map.cities[index] : null;
-  if (!city) return scale;
-  for (const playerUid of state.roundPlayers) {
-    const pack = runtimeOf(playerUid);
-    if (!(pack.bridgeUntil > Date.now()) || String(pack.bridgeCityId) !== String(city.id)) continue;
-    if (sameFaction(uid, playerUid)) continue;
-    return scale * 1e6;
-  }
-  return scale;
+/** 寻路和出发时的每格耗时只看万里奔袭。据水断桥不进这条，也不改已经走出的路线。 */
+function lordMarchHopScale(uid) {
+  return lordMarchTimeScale(uid);
 }
 
 function extortPercent(uid) {
@@ -2185,6 +2238,8 @@ Object.assign(api, {
   },
   lordBuildBoostUntil,
   lordMarchHopScale,
+  lordBridgeWindows,
+  takeExpiredLordBridges,
   lordMarchBoostUntil,
   lordRaidHonorCost(uid) {
     const base = api.raidHonorCost();

@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../../client/js/bridgeMarch.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -575,6 +576,7 @@ function marchRow(march) {
     returnPath: Array.isArray(march.returnPath) ? march.returnPath : [],
     speedMs: Number(march.speedMs) || 0,
     stepMs: Array.isArray(march.stepMs) ? march.stepMs : [],
+    bridgeHolds: Array.isArray(march.bridgeHolds) ? march.bridgeHolds : [],
     rushUntil: typeof api.lordMarchBoostUntil === 'function' ? api.lordMarchBoostUntil(march.uid) : 0,
     decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
     decoyArmy: march.decoyArmy === true,
@@ -785,6 +787,7 @@ function marchStatePayload(viewerUid = null) {
       return { ...row, isOwn: mine };
     }),
     battles: [...state.battles.values()].map(battleRow),
+    bridges: typeof api.lordBridgeWindows === 'function' ? api.lordBridgeWindows() : [],
   };
 }
 
@@ -1528,10 +1531,90 @@ function marchCellAt(march, now) {
   return stateAt.path[stateAt.index] || path[0];
 }
 
-/** 当前落在路径的哪一格，以及这一跳已经走了多少（0 刚离开本格，1 到达下一格）。 */
+function bridgeFactionKey(uid) {
+  const root = typeof api.factionRootUid === 'function' ? api.factionRootUid(uid) : uid;
+  return `f:${root}`;
+}
+
+function bridgeCityIdAt(cell) {
+  const map = api.roomMap();
+  if (!map || !cell) return '';
+  const index = cityIndexAt(map, cell.x, cell.y);
+  const city = index >= 0 && map.cities ? map.cities[index] : null;
+  return city && city.id ? String(city.id) : '';
+}
+
+function bridgeWindowsFor(march) {
+  const globals = typeof api.lordBridgeWindows === 'function' ? api.lordBridgeWindows() : [];
+  const holds = march && march.bridgeHolds;
+  if ((!holds || !holds.length) && (!globals || !globals.length)) return [];
+  return mergeBridgeWindows(holds, globals);
+}
+
+function bridgeDelayApplies(march) {
+  const windows = bridgeWindowsFor(march);
+  if (!windows.length) return false;
+  return bridgeTouches(pathOfMarch(march), windows, bridgeCityIdAt, bridgeFactionKey(march.uid));
+}
+
+function bridgeSim(march, now) {
+  const path = pathOfMarch(march);
+  return bridgeHopState(
+    path,
+    march.stepMs,
+    Number(march.startAt) || 0,
+    now,
+    bridgeWindowsFor(march),
+    bridgeCityIdAt,
+    bridgeFactionKey(march.uid),
+  );
+}
+
+/** 到点后把减速窗记在还要经过这座城的部队上。不改路线，也不重算每格耗时。 */
+function absorbExpiredBridges(now) {
+  if (typeof api.takeExpiredLordBridges !== 'function') return false;
+  const expired = api.takeExpiredLordBridges(now);
+  if (!expired || !expired.length) return false;
+  for (const march of state.marches.values()) {
+    if (!march || (march.status !== 'marching' && march.status !== 'returning')) continue;
+    const path = pathOfMarch(march);
+    const faction = bridgeFactionKey(march.uid);
+    const start = Number(march.startAt) || 0;
+    if (!Array.isArray(march.bridgeHolds)) march.bridgeHolds = [];
+    let added = false;
+    for (const row of expired) {
+      if (!(Number(row.until) > start) || row.factionKey === faction) continue;
+      if (!path.some((cell) => bridgeCityIdAt(cell) === String(row.cityId))) continue;
+      const dup = march.bridgeHolds.some((hold) => (
+        hold
+        && String(hold.cityId) === String(row.cityId)
+        && Number(hold.from) === Number(row.from)
+        && Number(hold.until) === Number(row.until)
+        && hold.factionKey === row.factionKey
+      ));
+      if (dup) continue;
+      march.bridgeHolds.push(row);
+      added = true;
+    }
+    if (!added) continue;
+    bumpMarchStruct(march);
+  }
+  return true;
+}
+
+function marchArrivalDue(march, now) {
+  if (!bridgeDelayApplies(march)) return now >= (Number(march.arriveAt) || 0);
+  return bridgeSim(march, now).done;
+}
+
+/** 当前落在路径的哪一格，以及这一跳已经走了多少（0 刚离开本格，1 到达下一格）。据水断桥只停时间，不改这条路径。 */
 function marchHopState(march, now) {
   const path = pathOfMarch(march);
   if (path.length <= 1) return { path, index: 0, local: 0 };
+  if (bridgeDelayApplies(march)) {
+    const sim = bridgeSim(march, now);
+    return { path, index: sim.done ? path.length - 1 : sim.index, local: sim.done ? 1 : sim.local };
+  }
   const weights = marchStepWeights(march, path);
   const startAt = Number(march.startAt) || 0;
   const arriveAt = Number(march.arriveAt) || startAt;
@@ -3883,6 +3966,7 @@ function tickMarchEngine() {
   const garrisonBefore = epochs.garrison;
   const now = Date.now();
   tickChanged.value = false;
+  if (absorbExpiredBridges(now)) tickChanged.value = true;
   if (typeof api.applyLordAmbushes === 'function' && api.applyLordAmbushes(now)) tickChanged.value = true;
   if (repairMarchesOntoCities(now)) tickChanged.value = true;
 
@@ -3896,14 +3980,14 @@ function tickMarchEngine() {
   for (let i = 0; i < dueMarches.length; i += 1) {
     const march = dueMarches[i];
     if (!state.marches.has(march.id)) continue;
-    if (normalizeMarchClock(march, now)) changed = true;
-    if (march.status === 'marching' && now >= (march.arriveAt || 0)) {
+    if (!bridgeDelayApplies(march) && normalizeMarchClock(march, now)) changed = true;
+    if (march.status === 'marching' && marchArrivalDue(march, now)) {
       if (march.role === 'move') arriveMarchAtTile(march, now);
       else if (march.role === 'support' && march.supportSide === 'attacker') joinBattleWithAttackerSupport(march, now);
       else if (march.role === 'support') joinBattleWithSupport(march, now);
       else startBattle(march, now);
       changed = true;
-    } else if (march.status === 'returning' && now >= (march.arriveAt || 0)) {
+    } else if (march.status === 'returning' && marchArrivalDue(march, now)) {
       creditReturningTroops(march);
       state.marches.delete(march.id);
       changed = true;
@@ -6293,8 +6377,22 @@ function recallMarch(p, id, options = {}) {
   const arriveAt = Number(march.arriveAt) || startAt;
   const progress = Math.max(0, Math.min(1, (now - startAt) / Math.max(1, arriveAt - startAt)));
   const currentIndex = api.marchIndexAtProgress(path, progress, api.marchStepWeights(march, path));
-  // 从当前所在格子掉头，沿攻打路线原路返回己方核心格
-  const returnPath = path.slice(0, currentIndex + 1).reverse();
+  const here = marchCellAt(march, now) || path[currentIndex] || march.from || path[0];
+  // 从当前格子直接回到触发这次出兵的城，不先折回驻扎点
+  const map = api.roomMap();
+  const origin = march.originCityId || marchOriginCityId(march);
+  let home = null;
+  if (map && origin && Array.isArray(map.cities)) {
+    const city = map.cities.find((item) => item && String(item.id) === String(origin));
+    home = city ? cityCore(map, city) : null;
+  }
+  if (!home) home = march.home;
+  let returnPath = map && here && home
+    ? pacedPath(map, here, home, march.uid, origin, 'inside')
+    : null;
+  if (!returnPath || returnPath.length < 2) {
+    returnPath = path.slice(0, currentIndex + 1).reverse();
+  }
   const returnSteps = Math.max(0, returnPath.length - 1);
 
   march.returnPath = returnPath;
@@ -6328,8 +6426,8 @@ function recallMarch(p, id, options = {}) {
     march,
     asLord,
     asLord
-      ? `已让被征召部队返程：从当前格子沿原路返回「${march.homeCityName || '出发城池'}」`
-      : `已下令召回：部队从当前格子沿原路返回「${march.homeCityName || '本方城池'}」`,
+      ? `已让被征召部队返程：从当前格子返回「${march.homeCityName || '出发城池'}」`
+      : `已下令召回：部队从当前格子返回「${march.homeCityName || '出发城池'}」`,
   );
   api.broadcastMarchState();
 }

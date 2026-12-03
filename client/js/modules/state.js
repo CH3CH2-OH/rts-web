@@ -413,6 +413,8 @@ export const marchView = {
   /** 路线形状、颜色或显隐变了才加一。画布用这个数判断要不要重画路线，不用每帧把路径拼成字符串。 */
   routeVersion: 0,
   routeSignature: 0,
+  /** 还在生效的据水断桥。所有玩家都能看到城池闪烁，非本势力部队在城里减速。 */
+  bridges: [],
 };
 
 /**
@@ -593,6 +595,7 @@ export function exitGame() {
   attackState.target = null;
   marchView.marches = [];
   marchView.battles = [];
+  marchView.bridges = [];
   marchView.routeSignature = 0;
   marchView.routeVersion += 1;
   resetMarchClock();

@@ -4,6 +4,7 @@
  */
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
+import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
@@ -11,7 +12,7 @@ import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerS
 import { defenseBarBlocks } from '../defenseBar.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
-import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget } from './march.js';
+import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, syncAttackSlowMarks } from './march.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -1666,6 +1667,7 @@ function drawTroopMarker(item, layout, dotRadius) {
   const badgeRadius = sprite ? iconSize * 0.5 : markerRadius;
   if (item.hidden) drawStealthBadge(item.x, item.y, badgeRadius);
   if (item.rush) drawRushBadge(item.x, item.y, badgeRadius);
+  if (item.slow) drawSlowBadge(item.x, item.y, badgeRadius);
 }
 
 /** 隐身部队标记左上角的闭眼标志。只有能看到这支部队的人会画到。 */
@@ -1720,6 +1722,79 @@ function drawRushBadge(x, y, radius) {
 
 function marchRushActive(march) {
   return (Number(march && march.rushUntil) || 0) > serverNow();
+}
+
+/** 据水断桥减速：向下的双箭头，画在部队标记右下角。 */
+function drawSlowBadge(x, y, radius) {
+  const badge = Math.max(8 / camera.scale, radius * 0.72);
+  const bx = x + radius * 0.7;
+  const by = y + radius * 0.7;
+  g.save();
+  g.beginPath();
+  g.arc(bx, by, badge * 0.58, 0, Math.PI * 2);
+  g.fillStyle = '#0f3a66';
+  g.fill();
+  g.lineWidth = 1 / camera.scale;
+  g.strokeStyle = '#d7ecff';
+  g.stroke();
+  g.fillStyle = '#d7ecff';
+  const s = badge * 0.3;
+  const chevron = (offsetY) => {
+    g.beginPath();
+    g.moveTo(bx - s, by + offsetY - s * 0.45);
+    g.lineTo(bx, by + offsetY + s * 0.55);
+    g.lineTo(bx + s, by + offsetY - s * 0.45);
+    g.closePath();
+    g.fill();
+  };
+  chevron(-s * 0.55);
+  chevron(s * 0.35);
+  g.restore();
+}
+
+function mapCityIdAt(gameMap, cell) {
+  if (!gameMap || !cell) return '';
+  const index = cellCityIndex(gameMap, cell.x, cell.y);
+  const city = index >= 0 && gameMap.cities ? gameMap.cities[index] : null;
+  return city && city.id ? String(city.id) : '';
+}
+
+function markerCellAt(layout, gameMap, x, y) {
+  const hit = hexAtPoint(layout.hex, x - layout.ox, y - layout.oy);
+  if (!hit || hit.x < 0 || hit.y < 0 || hit.x >= gameMap.width || hit.y >= gameMap.height) return null;
+  return hit;
+}
+
+/** 标记落在仍生效的据水断桥城池里，并且不是释放者本势力。 */
+function markerSlowed(march, layout, gameMap, x, y) {
+  const cell = markerCellAt(layout, gameMap, x, y);
+  const cityId = mapCityIdAt(gameMap, cell);
+  if (!cityId) return false;
+  const now = serverNow();
+  const faction = factionGroupKey(march && march.playerId);
+  for (const row of marchView.bridges || []) {
+    if (!row || String(row.cityId) !== cityId) continue;
+    const from = Number(row.from) || 0;
+    const until = Number(row.until) || 0;
+    if (now < from || now >= until) continue;
+    const key = row.factionKey || (row.factionRootId !== undefined && row.factionRootId !== null ? `f:${row.factionRootId}` : '');
+    if (key && key === faction) continue;
+    return true;
+  }
+  return false;
+}
+
+function marchMoveProgress(march, path, now) {
+  const startAt = Number(march && march.startAt) || 0;
+  const arriveAt = Number(march && march.arriveAt) || startAt;
+  const duration = Math.max(1, arriveAt - startAt);
+  const plain = Math.max(0, Math.min(1, (now - startAt) / duration));
+  const windows = mergeBridgeWindows(march && march.bridgeHolds, marchView.bridges);
+  const gameMap = getGameMap();
+  const cityOf = (cell) => mapCityIdAt(gameMap, cell);
+  const faction = factionGroupKey(march && march.playerId);
+  if (!windows.length || !bridgeTouches(path, windows, cityOf, faction)) return plain;
+  return bridgeHopState(path, march.stepMs, startAt, now, windows, cityOf, faction).progress;
 }
 
 /**
@@ -1789,8 +1864,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
     }
     if (routesOnly) continue;
 
-    const duration = Math.max(1, (Number(march.arriveAt) || 0) - (Number(march.startAt) || 0));
-    const progress = Math.max(0, Math.min(1, (srvNow - (Number(march.startAt) || 0)) / duration));
+    const progress = parked ? 0 : marchMoveProgress(march, path, srvNow);
     const along = parked ? null : pointAlongGeom(
       movingGeom,
       march.stepMs,
@@ -1808,6 +1882,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         iconCode: troopIconOf(march),
         crowd: crowdOf ? crowdOf.get(String(march.id)) || 1 : 1,
         rush: marchRushActive(march),
+        slow: markerSlowed(march, layout, gameMap, marker.x, marker.y),
         hidden: march.hidden === true,
       });
     }
@@ -2398,8 +2473,7 @@ function marchHoverAtPointer(clientX, clientY) {
     if (march.status === 'garrison') {
       marker = placeMarchMarker(layout, gameMap, march, geom, null, true);
     } else {
-      const duration = Math.max(1, (Number(march.arriveAt) || 0) - (Number(march.startAt) || 0));
-      const progress = Math.max(0, Math.min(1, (srvNow - (Number(march.startAt) || 0)) / duration));
+      const progress = marchMoveProgress(march, marchRoute(march), srvNow);
       const along = pointAlongGeom(geom, march.stepMs, progress);
       marker = troopMarkerPoint(layout, gameMap, marchRoute(march), geom, along, false);
     }
@@ -2439,8 +2513,7 @@ function drawMarchHoverOverlay(now = performance.now()) {
   if (march.status === 'garrison') {
     marker = placeMarchMarker(layout, gameMap, march, geom, null, true);
   } else {
-    const duration = Math.max(1, (Number(march.arriveAt) || 0) - (Number(march.startAt) || 0));
-    const progress = Math.max(0, Math.min(1, (srvNow - (Number(march.startAt) || 0)) / duration));
+    const progress = marchMoveProgress(march, route, srvNow);
     const along = pointAlongGeom(geom, march.stepMs, progress);
     marker = troopMarkerPoint(layout, gameMap, route, geom, along, false);
   }
@@ -2730,6 +2803,40 @@ function drawTerritoryOutlines(gameMap, radius, hex, ox, oy) {
   }
 }
 
+/** 据水断桥持续期间，被选中的城池内轮廓闪烁。所有玩家都画。 */
+function drawBridgeOutlines(gameMap, radius, hex, ox, oy, now) {
+  const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  const clock = serverNow();
+  const wanted = new Set();
+  for (const row of marchView.bridges || []) {
+    if (!row || row.cityId === undefined || row.cityId === null) continue;
+    const from = Number(row.from) || 0;
+    const until = Number(row.until) || 0;
+    if (clock < from || clock >= until) continue;
+    wanted.add(String(row.cityId));
+  }
+  if (!wanted.size || radius < 2) return;
+  const groups = [];
+  for (let y = 0; y < gameMap.height; y += 1) {
+    for (let x = 0; x < gameMap.width; x += 1) {
+      const index = cellCityIndex(gameMap, x, y);
+      if (index < 0 || !cities[index] || !wanted.has(String(cities[index].id))) continue;
+      let bucket = groups[index];
+      if (!bucket) {
+        bucket = [];
+        groups[index] = bucket;
+      }
+      bucket.push({ x, y });
+    }
+  }
+  const blink = 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(now / 140));
+  for (let index = 0; index < groups.length; index += 1) {
+    const cells = groups[index];
+    if (!cells || !cells.length) continue;
+    strokeCityInnerOutline(cells, radius, hex, ox, oy, index, gameMap, '#fff4c2', 0.25 + 0.75 * blink);
+  }
+}
+
 function strokeCityInnerOutline(cells, radius, hex, ox, oy, cityIndex, gameMap, color, alpha) {
   const width = radius * 0.22;
   const inset = width * 0.5 + radius * 0.06;
@@ -2833,6 +2940,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   }
 
   drawTerritoryOutlines(gameMap, radius, hex, ox, oy);
+  drawBridgeOutlines(gameMap, radius, hex, ox, oy, now);
 
   // 城池领地闪烁。地形贴图和装饰都画完后再盖一层金色，涂了地形的格子也能看见。
   if (cityPulse.active) {
@@ -3143,8 +3251,26 @@ function rushBadgeAnimating() {
   return live || linger;
 }
 
+let bridgeVisualLive = false;
+
+/** 城池轮廓还在闪，或减速标记刚到期，需要再画一帧清掉。 */
+function bridgeVisualAnimating() {
+  const clock = serverNow();
+  let live = false;
+  for (const row of marchView.bridges || []) {
+    if (row && (Number(row.until) || 0) > clock && (Number(row.from) || 0) <= clock) {
+      live = true;
+      break;
+    }
+  }
+  const linger = bridgeVisualLive && !live;
+  bridgeVisualLive = live;
+  return live || linger;
+}
+
 function sceneMoving(now) {
   const rush = rushBadgeAnimating();
+  const bridge = bridgeVisualAnimating();
   if (!inGameView()) return true;
   if (cameraAnimating || drag) return true;
   if (cityPulse.active || cityPulse.pending) return true;
@@ -3161,7 +3287,7 @@ function sceneMoving(now) {
     }
   }
   if (Array.isArray(marchView.battles) && marchView.battles.length > 0) return true;
-  return rush;
+  return rush || bridge;
 }
 
 let last = 0;
@@ -3173,6 +3299,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   lastRafAt = performance.now();
   stepCamera();
+  if (inGameView()) syncAttackSlowMarks();
   if (inGameView() && !sceneDirty && !sceneMoving(now)) return;
   sceneDirty = false;
   try {
@@ -3238,8 +3365,7 @@ function marchMarkerAtPointer(clientX, clientY) {
     const geom = marchPathGeom(route, layout);
     const points = geom ? geom.points : [];
     if (!points.length) continue;
-    const duration = Math.max(1, (Number(march.arriveAt) || 0) - (Number(march.startAt) || 0));
-    const progress = Math.max(0, Math.min(1, (srvNow - (Number(march.startAt) || 0)) / duration));
+    const progress = marchMoveProgress(march, route, srvNow);
     const along = pointAlongGeom(geom, march.stepMs, progress);
     const marker = placeMarchMarker(layout, gameMap, march, geom, along, march.status === 'garrison');
     if (!marker) continue;

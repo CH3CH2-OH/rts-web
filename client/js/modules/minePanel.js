@@ -541,12 +541,15 @@ function skillTargetRows(name) {
   if (mode === 'occupied-city') return rosterCities((player) => player.id !== me.id);
   if (mode === 'city') return rosterCities((player) => player.id !== me.id);
   if (mode === 'bridge-city') {
-    const mine = (relations.list || []).find((row) => row && row.vassalId === me.id);
-    if (mine && !mine.cabinet) return rosterCities((player) => player.id === me.id);
-    const lordId = mine ? mine.lordId : me.id;
-    const members = new Set([String(lordId), String(me.id)]);
+    const mine = (relations.list || []).find((row) => row && String(row.vassalId) === String(me.id));
+    if (mine && mine.cabinet !== true) return rosterCities((player) => String(player.id) === String(me.id));
+    const lordId = mine && mine.lordId ? String(mine.lordId) : String(me.id);
+    const isLeader = !mine;
+    const members = new Set([lordId]);
     for (const row of relations.list || []) {
-      if (row && String(row.lordId) === String(lordId)) members.add(String(row.vassalId));
+      if (!row || String(row.lordId) !== lordId) continue;
+      if (!isLeader && row.cabinet !== true) continue;
+      members.add(String(row.vassalId));
     }
     return rosterCities((player) => members.has(String(player.id)));
   }
