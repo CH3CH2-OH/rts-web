@@ -5,7 +5,7 @@
 import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, setMetaValue } from '../db/index.js';
 import { classifyLordSkill, extortCollects, nextExtortStage, skillGains, skillUseKind } from '../lord-skills.js';
 import { defaultLordCatalog, defaultLordSkillCatalog, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordHasSkillName, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, migrateEmbeddedLordSkills, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, rebindLordSkillIds } from '../lords.js';
-import { api, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
+import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
 
 function withStoredPortraits(raw, list) {
   const defaults = new Map(defaultLordCatalog().map((row) => [row.id, row.portrait]));
@@ -873,6 +873,7 @@ function replySkill(p, skillId, body) {
     cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
     status: skill ? lordSkillStatus(p.uid, skill.name) : '',
     fireOx: runtimeOf(p.uid).fireOx === true,
+    fireWall: runtimeOf(p.uid).fireWall === true,
     daggerCities: lordDaggerCities(p.uid),
     ...body,
   });
@@ -1462,7 +1463,7 @@ function castNamed(p, skill, msg) {
     pack.boatsUntil = Date.now() + 60000;
     armTimedBuff(60000);
     const loss = boatsFoodLoss(skill.effect);
-    return { ok: true, text: `已使用「破釜沉舟」：下一次结算主城和直辖城粮 -${loss}；60 秒内无增援伤害翻倍，且不能被增援` };
+    return { ok: true, text: `已使用「破釜沉舟」：下一次结算主城和直辖城粮 -${loss}，粮可以扣成负数；60 秒内无增援伤害翻倍，不能被增援，你的部队不能作为援军或进入混战` };
   }
   return null;
 }
@@ -1711,7 +1712,7 @@ function applyLordFoodPenalty(p) {
   const loss = boatsFoodLoss(skill && skill.effect);
   for (const city of api.playerCities(p)) {
     const stock = api.cityStockOf(city.id);
-    stock.food = Math.max(0, Math.floor(Number(stock.food) || 0) - loss);
+    stock.food = Math.floor(Number(stock.food) || 0) - loss;
   }
 }
 
@@ -2089,7 +2090,7 @@ function applyLordAmbushes(now) {
 }
 
 function onLordFireSuccess(p, detail) {
-  const outcome = { spent: false, burned: null };
+  const outcome = { spent: false, burned: null, fireWallSpent: false };
   if (!p || !detail || !detail.city) return outcome;
   const pack = runtimeOf(p.uid);
   if (pack.fireOx) {
@@ -2115,17 +2116,21 @@ function onLordFireSuccess(p, detail) {
   }
   if (!pack.fireWall || typeof api.burnRandomBuilding !== 'function' || typeof api.citiesAdjacent !== 'function') return outcome;
   pack.fireWall = false;
+  outcome.fireWallSpent = true;
   const map = api.roomMap();
   if (!map || !Array.isArray(map.cities)) return outcome;
+  const flashed = [];
   for (const other of map.cities) {
     if (!other || String(other.id) === String(detail.city.id)) continue;
     if (!api.citiesAdjacent(map, detail.city, other)) continue;
     const owner = state.cityOwners.get(String(other.id)) || state.cityOwners.get(other.id);
     if (owner && sameFaction(owner, p.uid)) continue;
+    flashed.push(String(other.id));
+    const cityName = other.name || '城池';
     const burned = api.burnRandomBuilding(other.id, { ignoreBlock: true });
+    const target = owner ? playerOf(owner) : null;
     if (burned && burned.ok) {
       api.sendTo(api.roundPlayerList(), { t: 'sys', text: `火烧赤壁：波及「${burned.cityName}」，烧毁「${burned.name}」` });
-      const target = owner ? playerOf(owner) : null;
       if (target) {
         noteLordSkillHit(
           p.uid,
@@ -2134,8 +2139,16 @@ function onLordFireSuccess(p, detail) {
           `${p.name} 的「火烧赤壁」命中了你，烧毁「${burned.cityName}」的「${burned.name}」`,
         );
       }
+    } else if (target) {
+      noteLordSkillHit(
+        p.uid,
+        target.uid,
+        `你的「火烧赤壁」波及了 ${target.name} 的「${cityName}」，没有可烧毁的建筑`,
+        `${p.name} 的「火烧赤壁」波及了你的「${cityName}」，没有可烧毁的建筑`,
+      );
     }
   }
+  if (flashed.length) broadcast({ t: 'fire-wall-flash', cityIds: flashed, ms: 1500 });
   return outcome;
 }
 
@@ -2155,7 +2168,10 @@ function lordSkillStatus(uid, name) {
   }
   if (name === '破釜沉舟' && pack.starveNext) {
     const skill = boundSkills(uid).find((row) => row.name === '破釜沉舟');
-    parts.push(`下一次结算粮 -${boatsFoodLoss(skill && skill.effect)}`);
+    parts.push(`下一次结算粮 -${boatsFoodLoss(skill && skill.effect)}，可以扣成负数`);
+  }
+  if (name === '破釜沉舟' && pack.boatsUntil > Date.now()) {
+    parts.push('狂暴中：不能被增援，也不能作为援军或进入混战');
   }
   return parts.join('；');
 }
@@ -2208,6 +2224,9 @@ Object.assign(api, {
   lordSkillStatus,
   lordFireOxArmed(uid) {
     return runtimeOf(uid).fireOx === true;
+  },
+  lordFireWallArmed(uid) {
+    return runtimeOf(uid).fireWall === true;
   },
   lordDaggerCities,
   lordDaggerArmed(uid) {
@@ -2275,13 +2294,18 @@ Object.assign(api, {
   refreshAmbushView: sendAmbushView,
   noteLordSkillHit,
   onLordFireSuccess,
-  lordBattleHit(uid, supported) {
-    if (supported) return 1;
+  lordBattleHit(uid, supported, kind) {
+    if (supported || kind === 'garrison') return 1;
     if (!lordHasSkill(uid, '破釜沉舟') || !(runtimeOf(uid).boatsUntil > Date.now())) return 1;
     return 2;
   },
   lordRejectsReinforcement(uid) {
     return lordHasSkill(uid, '破釜沉舟') && runtimeOf(uid).boatsUntil > Date.now();
+  },
+  lordBoatsUntil(uid) {
+    if (!lordHasSkill(uid, '破釜沉舟')) return 0;
+    const end = Number(runtimeOf(uid).boatsUntil) || 0;
+    return end > Date.now() ? end : 0;
   },
 });
 /* END API */

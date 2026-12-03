@@ -578,6 +578,7 @@ function marchRow(march) {
     stepMs: Array.isArray(march.stepMs) ? march.stepMs : [],
     bridgeHolds: Array.isArray(march.bridgeHolds) ? march.bridgeHolds : [],
     rushUntil: typeof api.lordMarchBoostUntil === 'function' ? api.lordMarchBoostUntil(march.uid) : 0,
+    berserkUntil: typeof api.lordBoatsUntil === 'function' ? api.lordBoatsUntil(march.uid) : 0,
     decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
     decoyArmy: march.decoyArmy === true,
     startAt,
@@ -701,8 +702,10 @@ function battleSidePlayers(battle, side, troops) {
       : `i:${who.id || who.name || index}`;
     const row = rows.get(key) || {
       id: who.id || '',
+      uid: who.uid,
       name: who.name || (side === 'defender' ? '守方' : '攻方'),
       troops: 0,
+      berserkUntil: typeof api.lordBoatsUntil === 'function' ? api.lordBoatsUntil(who.uid) : 0,
     };
     row.troops += count;
     rows.set(key, row);
@@ -732,6 +735,12 @@ function defenseFields(battle) {
   return { defenseLeft: extra + wall, defenseExtraLeft: extra, defenseWallLeft: wall };
 }
 
+function battleSideWho(who) {
+  if (!who) return null;
+  const until = typeof api.lordBoatsUntil === 'function' ? api.lordBoatsUntil(who.uid) : 0;
+  return { ...who, berserkUntil: until };
+}
+
 function battleRow(battle) {
   const players = battlePlayerPayload(battle);
   return {
@@ -739,8 +748,8 @@ function battleRow(battle) {
     cityId: battle.cityId || '',
     cityName: battle.cityName || '未知城池',
     target: battle.target || null,
-    attacker: battle.attacker || null,
-    defender: battle.defender || null,
+    attacker: battleSideWho(battle.attacker),
+    defender: battleSideWho(battle.defender),
     attackerMarchId: battle.attackerMarchId || '',
     defenderMarchId: battle.defenderMarchId || '',
     field: battle.field === true,
@@ -755,6 +764,7 @@ function battleRow(battle) {
       id: party.playerId || '',
       name: party.name || '第三方',
       troops: Math.max(0, Number(party.troops != null ? party.troops : party.initial) || 0),
+      berserkUntil: typeof api.lordBoatsUntil === 'function' ? api.lordBoatsUntil(party.uid) : 0,
     })),
     initialAttacker: Math.max(0, Number(battle.initialAttacker) || 0),
     initialDefender: Math.max(0, Number(battle.initialDefender) || 0),
@@ -2181,10 +2191,12 @@ function battleHits(battle) {
   const attackerSupported = Array.isArray(battle && battle.attackerSupportMarchIds) && battle.attackerSupportMarchIds.length > 0;
   const defenderSupported = Array.isArray(battle && battle.supportMarchIds) && battle.supportMarchIds.length > 0;
   const attacker = typeof api.lordBattleHit === 'function'
-    ? Math.max(1, Math.round(Number(api.lordBattleHit(battle.attacker && battle.attacker.uid, attackerSupported)) || 1))
+    ? Math.max(1, Math.round(Number(api.lordBattleHit(battle.attacker && battle.attacker.uid, attackerSupported, 'army')) || 1))
     : 1;
+  // 城池守军不吃破釜沉舟的伤害加成。野外对阵的部队仍然可以翻倍。
+  const defenderKind = battle && battle.field ? 'army' : 'garrison';
   const defender = typeof api.lordBattleHit === 'function'
-    ? Math.max(1, Math.round(Number(api.lordBattleHit(battle.defender && battle.defender.uid, defenderSupported)) || 1))
+    ? Math.max(1, Math.round(Number(api.lordBattleHit(battle.defender && battle.defender.uid, defenderSupported, defenderKind)) || 1))
     : 1;
   return { attacker, defender };
 }
@@ -3142,7 +3154,7 @@ function spawnSupportForBattle(battle, defenderUid, now) {
   if (!map) return;
   for (const uid of relations) {
     const p = state.players.get(uid);
-    if (!p || uid === battle.attacker?.uid) continue;
+    if (!p || uid === battle.attacker?.uid || boatsActive(uid)) continue;
     const city = api.playerCity(p);
     const from = cityCore(map, city);
     if (!from) continue;
@@ -3198,6 +3210,53 @@ function rejectLordReinforcement(uid, march, now) {
   return true;
 }
 
+function boatsActive(uid) {
+  return typeof api.lordRejectsReinforcement === 'function' && api.lordRejectsReinforcement(uid);
+}
+
+function rejectBoatsMarch(march, now) {
+  if (!march || !boatsActive(march.uid)) return false;
+  beginReturn(march, march.troops, now, 'battle');
+  api.sendTo(api.roundPlayerList(), {
+    t: 'sys',
+    text: `${march.playerName || '该玩家'} 正处于破釜沉舟，部队不能作为援军或进入混战`,
+  });
+  return true;
+}
+
+/**
+ * 破釜沉舟生效时，持有者的部队不能加入已有交战。
+ * 第三方不能站到持有者一边：只攻打持有者；两边都在破釜沉舟时单独成为一方。
+ * 返回 true 表示这次到达已经处理完。
+ */
+function placeBoatsArrival(march, battle, now, alliedSide) {
+  if (rejectBoatsMarch(march, now)) return true;
+  if (alliedSide === 'party') {
+    const party = (battle.parties || []).find((item) => item && sameBattleFaction(march.uid, item.uid) && boatsActive(item.uid));
+    if (party) {
+      rejectLordReinforcement(party.uid, march, now);
+      return true;
+    }
+  }
+  if (alliedSide) return false;
+  const attackerBoats = !!(battle.attacker && boatsActive(battle.attacker.uid));
+  const defenderBoats = !!(battle.defender && boatsActive(battle.defender.uid));
+  if (attackerBoats && defenderBoats) {
+    addPartyToBattle(march, battle, now);
+    return true;
+  }
+  if (attackerBoats) {
+    addSupportToBattle(march, battle, now);
+    return true;
+  }
+  if (defenderBoats) {
+    march.reliefCounterattack = false;
+    addAttackerSupportToBattle(march, battle, now);
+    return true;
+  }
+  return false;
+}
+
 function revealHiddenMarch(march) {
   if (!march || march.hidden !== true) return;
   march.hidden = false;
@@ -3218,6 +3277,7 @@ function prepareMarchContact(march) {
 }
 
 function addSupportToBattle(march, battle, now) {
+  if (rejectBoatsMarch(march, now)) return;
   if (battle && battle.defender && rejectLordReinforcement(battle.defender.uid, march, now)) return;
   const counts = battleCountsAt(battle, now);
   battle.attackerTroops = counts.attacker;
@@ -3252,6 +3312,7 @@ function addSupportToBattle(march, battle, now) {
 }
 
 function addAttackerSupportToBattle(march, battle, now) {
+  if (rejectBoatsMarch(march, now)) return;
   if (battle && battle.attacker && rejectLordReinforcement(battle.attacker.uid, march, now)) return;
   const counts = battleCountsAt(battle, now);
   battle.attackerTroops = counts.attacker;
@@ -3508,6 +3569,7 @@ function concludeMultiBattle(battle, counts, now) {
 }
 
 function addPartyToBattle(march, battle, now) {
+  if (rejectBoatsMarch(march, now)) return;
   const counts = battleCountsAt(battle, now);
   battle.attackerTroops = counts.attacker;
   battle.defenderTroops = counts.defender;
@@ -3557,9 +3619,14 @@ function addPartyToBattle(march, battle, now) {
 }
 
 function joinOpenBattle(march, battle, now) {
+  if (rejectBoatsMarch(march, now)) return;
   notifyCombatJoin(march, battle);
   ensureGroupArmies(battle);
-  if (hostileGroup(battle, march) === 'defender') {
+  const sameAttacker = !!(battle.attacker && sameBattleFaction(march.uid, battle.attacker.uid));
+  const sameDefender = !!(battle.defender && sameBattleFaction(march.uid, battle.defender.uid));
+  if (!sameAttacker && !sameDefender && placeBoatsArrival(march, battle, now, '')) return;
+  const group = hostileGroup(battle, march);
+  if (group === 'defender') {
     addSupportToBattle(march, battle, now);
     return;
   }
@@ -3630,6 +3697,11 @@ function startBattle(march, now) {
       existingBattle.attacker && existingBattle.attacker.uid,
       side === 'attacker',
     );
+    const allied = sameSide ? 'attacker' : side === 'defender' ? 'defender' : side === 'party' ? 'party' : '';
+    if (placeBoatsArrival(march, existingBattle, now, allied)) {
+      api.cancelCapitalMoveOnCityAttack(march.targetCityId);
+      return;
+    }
     if (sameSide) {
       march.reliefCounterattack = false;
       addAttackerSupportToBattle(march, existingBattle, now);
@@ -3828,7 +3900,15 @@ function tickChases(now, changed) {
         continue;
       }
       if (ownCell && hexDistance(ownCell, battle.target) <= CHASE_CONTACT_DISTANCE) {
-        addSupportToBattle(chase, battle, now);
+        if (boatsActive(chase.uid)) rejectBoatsMarch(chase, now);
+        else if (
+          battle.defender
+          && boatsActive(battle.defender.uid)
+          && !sameBattleFaction(chase.uid, battle.defender.uid)
+        ) {
+          chase.reliefCounterattack = false;
+          addAttackerSupportToBattle(chase, battle, now);
+        } else addSupportToBattle(chase, battle, now);
         changed.value = true;
         continue;
       }
@@ -6082,6 +6162,10 @@ function changeMarchCellTarget(p, msg) {
 }
 
 function reinforceMarch(p, msg) {
+  if (boatsActive(p.uid)) {
+    send(p.ws, { t: 'toast', text: '破釜沉舟期间，你的部队不能作为援军' });
+    return;
+  }
   const march = state.marches.get(String(msg.id || ''));
   if (march && typeof api.lordRejectsReinforcement === 'function' && api.lordRejectsReinforcement(march.uid)) {
     send(p.ws, { t: 'toast', text: '破釜沉舟期间，这支军队不能被增援' });

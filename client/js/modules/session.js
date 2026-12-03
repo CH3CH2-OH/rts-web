@@ -81,7 +81,8 @@ const rewardNodes = { money: 'resMoney', food: 'resFood', troops: 'resTroops', h
 
 function rewardShown(type, value) {
   const held = Math.max(0, Number(rewardHold[type]) || 0);
-  return Math.max(0, (Number(value) || 0) - held);
+  const raw = (Number(value) || 0) - held;
+  return type === 'food' ? raw : Math.max(0, raw);
 }
 
 function foodUpkeepShort() {
@@ -155,7 +156,9 @@ function stockSourceRows(key) {
       });
       continue;
     }
-    let amount = Math.max(0, Math.floor(Number(stock[key]) || 0));
+    let amount = key === 'food'
+      ? Math.floor(Number(stock[key]) || 0)
+      : Math.max(0, Math.floor(Number(stock[key]) || 0));
     if (field.has(name)) {
       amount += field.get(name);
       used.add(name);

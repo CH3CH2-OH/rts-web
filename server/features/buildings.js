@@ -458,6 +458,7 @@ function startBuild(p, msg) {
   const typeCounts = new Map();
   const stock = api.cityStockOf(city.id);
   const honor = api.resourcesOf(p);
+  const foodDebt = Math.min(0, Math.floor(Number(stock.food) || 0));
   const remain = {
     money: Math.max(0, Math.floor(Number(stock.money) || 0)),
     food: Math.max(0, Math.floor(Number(stock.food) || 0)),
@@ -498,7 +499,7 @@ function startBuild(p, msg) {
   }
 
   stock.money = remain.money;
-  stock.food = remain.food;
+  stock.food = remain.food + foodDebt;
   stock.troops = remain.troops;
   honor.honor = remain.honor;
 

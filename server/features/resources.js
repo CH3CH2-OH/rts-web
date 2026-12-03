@@ -168,7 +168,7 @@ function cityStockRow(cityId) {
   const stock = state.cityResources.get(String(cityId || '')) || { money: 0, food: 0, troops: 0 };
   return {
     money: Math.max(0, Math.floor(Number(stock.money) || 0)),
-    food: Math.max(0, Math.floor(Number(stock.food) || 0)),
+    food: Math.floor(Number(stock.food) || 0),
     troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
   };
 }
@@ -269,8 +269,12 @@ function restoreTransportCooldowns(entries) {
 function addCityStock(cityId, key, delta) {
   if (!cityId || !['money', 'food', 'troops'].includes(key)) return 0;
   const stock = cityStockOf(cityId);
-  const before = Math.max(0, Math.floor(Number(stock[key]) || 0));
-  const after = Math.max(0, before + Math.round(Number(delta) || 0));
+  const before = Math.floor(Number(stock[key]) || 0);
+  const deltaN = Math.round(Number(delta) || 0);
+  let after;
+  if (key === 'food' && deltaN >= 0) after = before + deltaN;
+  else if (key === 'food' && before < 0) after = before;
+  else after = Math.max(0, Math.max(0, before) + deltaN);
   stock[key] = after;
   return after - before;
 }
@@ -279,7 +283,9 @@ function playerCityStockTotal(uid, key) {
   let total = 0;
   for (const cityId of api.ownedCityIdsOf(uid)) {
     const stock = state.cityResources.get(String(cityId));
-    if (stock) total += Math.max(0, Number(stock[key]) || 0);
+    if (!stock) continue;
+    const value = Number(stock[key]) || 0;
+    total += key === 'food' ? value : Math.max(0, value);
   }
   return Math.floor(total);
 }
@@ -300,7 +306,10 @@ function applyCityStockDelta(uid, key, delta) {
   if (!order.length) return 0;
   if (remaining > 0) {
     const primary = cityStockOf(order[0]);
-    primary[key] = Math.max(0, Math.floor(Number(primary[key]) || 0)) + remaining;
+    const base = key === 'food'
+      ? Math.floor(Number(primary[key]) || 0)
+      : Math.max(0, Math.floor(Number(primary[key]) || 0));
+    primary[key] = base + remaining;
     return remaining;
   }
   let need = -remaining;
@@ -432,6 +441,7 @@ function playerInfoRow(p) {
             cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
             status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.name) : '',
             fireOx: skill.name === '火牛破敌' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
+            fireWall: skill.name === '火烧赤壁' && typeof api.lordFireWallArmed === 'function' && api.lordFireWallArmed(p.uid),
             dagger: skill.name === '图穷匕见' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
           };
         }),
@@ -714,7 +724,7 @@ function creditCityDailyProduction(p) {
     const out = cityDailyOutputOf(p, city);
     const stock = cityStockOf(city.id);
     stock.money = Math.max(0, Math.floor(Number(stock.money) || 0)) + Math.max(0, Math.floor(Number(out.money) || 0));
-    stock.food = Math.max(0, Math.floor(Number(stock.food) || 0)) + Math.max(0, Math.floor(Number(out.food) || 0));
+    stock.food = Math.floor(Number(stock.food) || 0) + Math.max(0, Math.floor(Number(out.food) || 0));
     stock.troops = Math.max(0, Math.floor(Number(stock.troops) || 0)) + Math.max(0, Math.floor(Number(out.troops) || 0));
   });
   if (typeof api.applyLordFoodPenalty === 'function') api.applyLordFoodPenalty(p);
@@ -1276,7 +1286,8 @@ function settleTroopFood(p) {
       0,
     );
     const before = group.cityTroops + marchTroops;
-    const foodBefore = Math.max(0, Math.floor(Number(stock.food) || 0));
+    const rawFood = Math.floor(Number(stock.food) || 0);
+    const foodBefore = Math.max(0, rawFood);
     const rate = baseRate * militaryFoodFactor(p, group.cityId);
     const need = scaleCountByFactor(Math.ceil(before * rate), api.npcUpkeepFactor(group.cityId));
     const cityRate = before > 0 ? need / before : 0;
@@ -1286,8 +1297,12 @@ function settleTroopFood(p) {
     beforeTotal += before;
     foodBeforeTotal += foodBefore;
 
-    if (foodBefore >= need) {
-      stock.food = foodBefore - need;
+    if (rawFood < 0) {
+      foodUsed = 0;
+      after = cityRate > 0 ? 0 : before;
+      if (after !== before && applyTroopGroupShares(group, after)) marchesChanged = true;
+    } else if (foodBefore >= need) {
+      stock.food = rawFood - need;
     } else {
       after = cityRate > 0 ? Math.max(0, Math.min(before, Math.floor(foodBefore / cityRate))) : before;
       foodUsed = Math.min(foodBefore, Math.ceil(after * cityRate));

@@ -12,7 +12,8 @@ import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerS
 import { defenseBarBlocks } from '../defenseBar.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
-import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, syncAttackSlowMarks } from './march.js';
+import { net } from '../net.js';
+import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -59,6 +60,10 @@ const MARCH_HIGHLIGHT_MS = 1600;
 const marchHighlight = { id: '', startedAt: 0 };
 const cityHighlight = { id: '', startedAt: 0, duration: MARCH_HIGHLIGHT_MS };
 const giftFlash = { active: false, ids: new Set(), selectedId: '' };
+
+/** 火烧赤壁波及的城：核心点上的火焰，到点就消失 */
+const FIRE_WALL_FLASH_MS = 1500;
+const fireWallFlashes = [];
 
 export function setGiftCityFlash(ids, selectedId = '') {
   const next = new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || '')).filter(Boolean));
@@ -1119,14 +1124,14 @@ function battleSideRows(battle, side) {
   } else {
     const who = battle[side];
     const troops = Math.max(0, Number(side === 'defender' ? battle.defenderTroops : battle.attackerTroops) || 0);
-    if (who && troops > 0) rows = [{ id: who.id, name: who.name, troops }];
+    if (who && troops > 0) rows = [{ id: who.id, name: who.name, troops, berserkUntil: who.berserkUntil || 0 }];
   }
   // 城池没有守军时兵力为 0，仍要画出城主头像。无主城没有玩家头像。
   if (side === 'defender' && battle && battle.field !== true && battle.cityId) {
     const who = battle.defender;
     const id = who && who.id ? String(who.id) : '';
     if (id && id !== 'NEUTRAL' && !rows.some((row) => String(row.id) === id)) {
-      rows = rows.concat([{ id: who.id, name: who.name || '守方', troops: 0 }]);
+      rows = rows.concat([{ id: who.id, name: who.name || '守方', troops: 0, berserkUntil: who.berserkUntil || 0 }]);
     }
   }
   return rows;
@@ -1356,7 +1361,10 @@ function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashi
   } else {
     drawBattleTroopCount(cx, contentY, size, stat ? stat.value : row.troops, color, flashing, stat ? size * 0.12 : 0);
   }
-  if (!showDefenseBar) return;
+  if (!showDefenseBar) {
+    if (berserkActive(row.berserkUntil)) drawBerserkBadge(cx + size * 0.36, centerY - size * 0.36, size * 0.42, true);
+    return;
+  }
   const scale = camera.scale || 1;
   const insetX = 4 / scale;
   const insetBottom = 3 / scale;
@@ -1364,6 +1372,7 @@ function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashi
   const barGap = 2 / scale;
   const barBottom = centerY + size / 2 - insetBottom;
   drawCityDefenseBars(cx, barBottom, size - insetX * 2, barH, barGap, stat);
+  if (berserkActive(row.berserkUntil)) drawBerserkBadge(cx + size * 0.36, centerY - size * 0.36, size * 0.42, true);
 }
 
 function drawSwordGlyph(len) {
@@ -1409,6 +1418,9 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   if (!field && !battle.cityId) return false;
   if (!battleInvolvesMyFaction(battle)) {
     drawBattleSwords(cx, cy, radius, now);
+    if (berserkActive(battleBerserkUntil(battle))) {
+      drawBerserkBadge(cx + radius * 0.42, cy - radius * 0.42, radius * 0.7, true);
+    }
     addBattleIconHit(
       battle,
       cx * camera.scale + camera.panX,
@@ -1668,6 +1680,7 @@ function drawTroopMarker(item, layout, dotRadius) {
   if (item.hidden) drawStealthBadge(item.x, item.y, badgeRadius);
   if (item.rush) drawRushBadge(item.x, item.y, badgeRadius);
   if (item.slow) drawSlowBadge(item.x, item.y, badgeRadius);
+  if (item.berserk) drawBerserkBadge(item.x, item.y, badgeRadius);
 }
 
 /** 隐身部队标记左上角的闭眼标志。只有能看到这支部队的人会画到。 */
@@ -1722,6 +1735,56 @@ function drawRushBadge(x, y, radius) {
 
 function marchRushActive(march) {
   return (Number(march && march.rushUntil) || 0) > serverNow();
+}
+
+function marchBerserkActive(march) {
+  return berserkActive(march && march.berserkUntil);
+}
+
+function berserkActive(until) {
+  return (Number(until) || 0) > serverNow();
+}
+
+function battleBerserkUntil(battle) {
+  let until = 0;
+  const take = (row) => {
+    const next = Number(row && row.berserkUntil) || 0;
+    if (next > until) until = next;
+  };
+  if (!battle) return 0;
+  take(battle.attacker);
+  take(battle.defender);
+  for (const row of battle.attackerPlayers || []) take(row);
+  for (const row of battle.defenderPlayers || []) take(row);
+  for (const row of battle.parties || []) take(row);
+  return until;
+}
+
+/** 破釜沉舟作用期内的狂暴标志。部队标记放在左下角；交战图标把圆心直接传进来。 */
+function drawBerserkBadge(x, y, radius, atPoint = false) {
+  const badge = Math.max(8 / camera.scale, radius * 0.72);
+  const bx = atPoint ? x : x - radius * 0.7;
+  const by = atPoint ? y : y + radius * 0.7;
+  const s = badge * 0.34;
+  g.save();
+  g.beginPath();
+  g.arc(bx, by, badge * 0.58, 0, Math.PI * 2);
+  g.fillStyle = '#9f1239';
+  g.fill();
+  g.lineWidth = 1 / camera.scale;
+  g.strokeStyle = '#ffe4e6';
+  g.stroke();
+  g.fillStyle = '#ffe4e6';
+  g.beginPath();
+  g.moveTo(bx, by - s * 1.25);
+  g.quadraticCurveTo(bx + s * 0.85, by - s * 0.15, bx + s * 0.45, by + s * 0.15);
+  g.quadraticCurveTo(bx + s * 0.95, by + s * 0.55, bx + s * 0.2, by + s * 1.15);
+  g.lineTo(bx - s * 0.2, by + s * 1.15);
+  g.quadraticCurveTo(bx - s * 0.95, by + s * 0.55, bx - s * 0.45, by + s * 0.15);
+  g.quadraticCurveTo(bx - s * 0.85, by - s * 0.15, bx, by - s * 1.25);
+  g.closePath();
+  g.fill();
+  g.restore();
 }
 
 /** 据水断桥减速：向下的双箭头，画在部队标记右下角。 */
@@ -1882,6 +1945,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         iconCode: troopIconOf(march),
         crowd: crowdOf ? crowdOf.get(String(march.id)) || 1 : 1,
         rush: marchRushActive(march),
+        berserk: marchBerserkActive(march),
         slow: markerSlowed(march, layout, gameMap, marker.x, marker.y),
         hidden: march.hidden === true,
       });
@@ -2972,6 +3036,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   marchDrawMode.skipTraveled = false;
   marchDrawMode.clip = mode.clip || null;
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
+  drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
   drawAmbushMarkers(layout, gameMap);
 
   drawAttackHover(gameMap, radius, ox, oy, hex);
@@ -3053,6 +3118,81 @@ function drawGiftCityFlash(gameMap, radius, ox, oy, hex, now) {
     g.stroke();
   });
 }
+
+function drawFlameIcon(cx, cy, radius, now) {
+  if (Math.floor(now / 150) % 2 === 1) return;
+  const h = radius * 1.45;
+  const w = h * 0.46;
+  g.save();
+  g.translate(cx, cy - radius * 0.28);
+  g.lineJoin = 'round';
+  g.lineWidth = Math.max(2.4 / camera.scale, radius * 0.07);
+  g.beginPath();
+  g.moveTo(0, h * 0.48);
+  g.bezierCurveTo(-w * 1.15, h * 0.05, -w * 0.95, -h * 0.28, -w * 0.18, -h * 0.52);
+  g.quadraticCurveTo(0, -h * 0.28, w * 0.16, -h * 0.46);
+  g.bezierCurveTo(w * 0.95, -h * 0.12, w * 1.2, h * 0.12, 0, h * 0.48);
+  g.closePath();
+  g.fillStyle = '#ff4a00';
+  g.strokeStyle = '#2a0c00';
+  g.fill();
+  g.stroke();
+  g.beginPath();
+  g.moveTo(0, h * 0.32);
+  g.bezierCurveTo(-w * 0.48, h * 0.04, -w * 0.34, -h * 0.16, 0, -h * 0.24);
+  g.bezierCurveTo(w * 0.28, -h * 0.08, w * 0.46, h * 0.08, 0, h * 0.32);
+  g.closePath();
+  g.fillStyle = '#ffe27a';
+  g.strokeStyle = '#ff8a1e';
+  g.lineWidth = Math.max(1.2 / camera.scale, radius * 0.035);
+  g.fill();
+  g.stroke();
+  g.restore();
+}
+
+function drawFireWallFlames(gameMap, radius, hex, ox, oy, now) {
+  if (!fireWallFlashes.length) return;
+  const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  for (const row of fireWallFlashes) {
+    if (!row || row.until <= now) continue;
+    const city = cities.find((item) => item && String(item.id) === row.id);
+    const core = city && Number.isFinite(city.x) && Number.isFinite(city.y)
+      ? city
+      : (city && city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y) ? city.core : null);
+    if (!core || !Number.isFinite(core.x) || !Number.isFinite(core.y)) continue;
+    if (core.x < 0 || core.y < 0 || core.x >= gameMap.width || core.y >= gameMap.height) continue;
+    drawFlameIcon(ox + hex.centerX(core.x, core.y), oy + hex.centerY(core.y), radius, now);
+  }
+}
+
+function fireWallFlashLive(now) {
+  let live = false;
+  for (let i = fireWallFlashes.length - 1; i >= 0; i -= 1) {
+    if (fireWallFlashes[i].until <= now) {
+      fireWallFlashes.splice(i, 1);
+      sceneDirty = true;
+    } else {
+      live = true;
+    }
+  }
+  return live;
+}
+
+function flashFireWallCities(cityIds, ms) {
+  const until = performance.now() + (Number(ms) > 0 ? Number(ms) : FIRE_WALL_FLASH_MS);
+  for (const id of Array.isArray(cityIds) ? cityIds : []) {
+    const key = String(id || '');
+    if (!key) continue;
+    const row = fireWallFlashes.find((item) => item.id === key);
+    if (row) row.until = until;
+    else fireWallFlashes.push({ id: key, until });
+  }
+  if (fireWallFlashes.length) sceneDirty = true;
+}
+
+net.on('fire-wall-flash', (msg) => {
+  flashFireWallCities(msg && msg.cityIds, msg && msg.ms);
+});
 
 function drawCityHighlight(gameMap, radius, ox, oy, hex, now) {
   if (!cityHighlight.id) return;
@@ -3251,6 +3391,33 @@ function rushBadgeAnimating() {
   return live || linger;
 }
 
+let berserkBadgeLive = false;
+
+/** 狂暴标志还在，或刚到期需要再画一帧把它去掉。交战图标和部队标记共用这段时间。 */
+function berserkBadgeAnimating() {
+  const clock = serverNow();
+  let live = false;
+  const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
+  for (let i = 0; i < marches.length; i += 1) {
+    if ((Number(marches[i] && marches[i].berserkUntil) || 0) > clock) {
+      live = true;
+      break;
+    }
+  }
+  if (!live) {
+    const battles = Array.isArray(marchView.battles) ? marchView.battles : [];
+    for (let i = 0; i < battles.length; i += 1) {
+      if ((battleBerserkUntil(battles[i]) || 0) > clock) {
+        live = true;
+        break;
+      }
+    }
+  }
+  const linger = berserkBadgeLive && !live;
+  berserkBadgeLive = live;
+  return live || linger;
+}
+
 let bridgeVisualLive = false;
 
 /** 城池轮廓还在闪，或减速标记刚到期，需要再画一帧清掉。 */
@@ -3270,12 +3437,14 @@ function bridgeVisualAnimating() {
 
 function sceneMoving(now) {
   const rush = rushBadgeAnimating();
+  const berserk = berserkBadgeAnimating();
   const bridge = bridgeVisualAnimating();
   if (!inGameView()) return true;
   if (cameraAnimating || drag) return true;
   if (cityPulse.active || cityPulse.pending) return true;
   if (marchHighlight.id && now - marchHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
   if (cityHighlight.id && now - cityHighlight.startedAt < (cityHighlight.duration || MARCH_HIGHLIGHT_MS)) return true;
+  if (fireWallFlashLive(now)) return true;
   if (giftFlash.active && giftFlash.selectedId) return true;
   if (attackFlashCells().length) return true;
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
@@ -3287,7 +3456,7 @@ function sceneMoving(now) {
     }
   }
   if (Array.isArray(marchView.battles) && marchView.battles.length > 0) return true;
-  return rush || bridge;
+  return rush || berserk || bridge;
 }
 
 let last = 0;
@@ -3300,6 +3469,7 @@ function frame(now) {
   lastRafAt = performance.now();
   stepCamera();
   if (inGameView()) syncAttackSlowMarks();
+  if (inGameView()) syncAttackBerserkMarks();
   if (inGameView() && !sceneDirty && !sceneMoving(now)) return;
   sceneDirty = false;
   try {

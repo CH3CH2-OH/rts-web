@@ -9441,6 +9441,20 @@ button.tiny {
   color: var(--accent);
 }
 
+#schemeModalTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scheme-modal-skill-mark {
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: help;
+}
+
 .conscript-clock-line {
   font-size: 15px;
 }
@@ -10421,6 +10435,38 @@ button.tiny {
 .ap-slow-icon:hover .ap-slow-tip,
 .ap-slow-icon:focus .ap-slow-tip,
 .ap-slow-icon:focus-within .ap-slow-tip {
+  display: block;
+}
+
+.ap-berserk-icon {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: #fb7185;
+  cursor: help;
+}
+
+.ap-berserk-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.ap-berserk-icon .ap-berserk-tip {
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: 280px;
+  white-space: normal;
+}
+
+.ap-berserk-icon:hover .ap-berserk-tip,
+.ap-berserk-icon:focus .ap-berserk-tip,
+.ap-berserk-icon:focus-within .ap-berserk-tip {
   display: block;
 }
 

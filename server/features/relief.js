@@ -296,6 +296,9 @@ function dispatchChosen(order, spec) {
   if (target.error) return failDispatch(order, target.error);
   const player = playerOf(order.vassalUid);
   if (!player) return cancelOrder(order, '驰援玩家已不在本局');
+  if (typeof api.lordRejectsReinforcement === 'function' && api.lordRejectsReinforcement(player.uid)) {
+    return failDispatch(order, '破釜沉舟期间，你的部队不能作为援军');
+  }
   if (state.roundLeft && state.roundLeft.has(order.vassalUid)) {
     return cancelOrder(order, '对方已退出本局，驰援取消');
   }

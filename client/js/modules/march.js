@@ -2629,6 +2629,8 @@ function attackSourceAmount(src, saved) {
 
 const STEALTH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.6-6 9-6 9 6 9 6-3.6 6-9 6-9-6-9-6Z"/><path d="M4.5 5.5 19.5 18.5"/></svg>';
 const SLOW_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.5 12 12.5 18 6.5"/><path d="M6 13 12 19 18 13"/></svg>';
+const BERSERK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.8 3.2 3.4 4.6 3.6 8.1.2 2.6-1.6 5.4-3.6 5.4s-3.8-2.8-3.6-5.4C8.6 7.1 11.2 5.7 12 2.5Z"/><path d="M9.2 16.8c.6 2.4 1.6 3.7 2.8 4.7 1.2-1 2.2-2.3 2.8-4.7"/></svg>';
+const BERSERK_TIP = '【破釜沉舟】 造成双倍伤害，但不能作为援军或加入混战';
 
 function bridgeSlowTip(percent) {
   return `【据水断桥】影响，部队移动速度减少${percent}%`;
@@ -2682,7 +2684,7 @@ function placeStealthTip(mark, tip) {
 
 function nameMark(name, className) {
   let node = name.nextElementSibling;
-  while (node && node.classList && (node.classList.contains('ap-stealth-icon') || node.classList.contains('ap-slow-icon'))) {
+  while (node && node.classList && (node.classList.contains('ap-stealth-icon') || node.classList.contains('ap-slow-icon') || node.classList.contains('ap-berserk-icon'))) {
     if (node.classList.contains(className)) return node;
     node = node.nextElementSibling;
   }
@@ -2696,7 +2698,7 @@ function bindNameTip(mark, tip) {
 }
 
 /** 隐身部队在名称后面加图标。悬停时说明隐身状态只对内阁和领主可见。 */
-function paintSourceName(name, text, hidden, slowPercent = 0) {
+function paintSourceName(name, text, hidden, slowPercent = 0, berserk = false) {
   if (!name) return;
   const label = text || '';
   if (name.textContent !== label) name.textContent = label;
@@ -2718,6 +2720,7 @@ function paintSourceName(name, text, hidden, slowPercent = 0) {
     else name.after(mark);
   } else if (!hidden && stealth) stealth.remove();
   paintSourceSlow(name, slowPercent);
+  paintSourceBerserk(name, berserk);
 }
 
 /** 据水断桥作用中的部队，名称后面加减速标识。离开城池或技能结束后去掉。 */
@@ -2750,6 +2753,45 @@ function paintSourceSlow(name, slowPercent) {
   name.after(made);
 }
 
+function sourceBerserk(src) {
+  if (!src || src.type === 'city' || src.troopKind === '守军' || !src.marchId) return false;
+  const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
+  const march = marches.find((row) => row && String(row.id) === String(src.marchId));
+  return (Number(march && march.berserkUntil) || 0) > marchClockNow();
+}
+
+/** 外派部队名称右侧的狂暴标志。守军不加。技能结束后去掉。 */
+function paintSourceBerserk(name, active) {
+  if (!name) return;
+  const mark = nameMark(name, 'ap-berserk-icon');
+  if (!active) {
+    if (mark) mark.remove();
+    return;
+  }
+  if (mark) return;
+  const made = document.createElement('span');
+  made.className = 'ap-berserk-icon';
+  made.tabIndex = 0;
+  made.setAttribute('aria-label', BERSERK_TIP);
+  made.innerHTML = BERSERK_ICON;
+  const tip = document.createElement('span');
+  tip.className = 'pp-help-tip ap-berserk-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = BERSERK_TIP;
+  made.append(tip);
+  bindNameTip(made, tip);
+  name.after(made);
+}
+
+/** 破釜沉舟开始或结束时，己方标签页上的狂暴标志跟着变。 */
+export function syncAttackBerserkMarks() {
+  if (!attackPanelState.open || normalizeAttackTab(attackPanelState.tab) !== 'own') return;
+  for (const entry of attackPanelState.rows) {
+    const name = entry.row.querySelector('.ap-source-name');
+    paintSourceBerserk(name, sourceBerserk(entry.src));
+  }
+}
+
 /** 部队走进或离开据水断桥的城时，己方标签页上的减速标识要跟着变。 */
 export function syncAttackSlowMarks() {
   if (!attackPanelState.open || normalizeAttackTab(attackPanelState.tab) !== 'own') return;
@@ -2761,7 +2803,7 @@ export function syncAttackSlowMarks() {
 
 function paintAttackSourceText(row, src) {
   const name = row.querySelector('.ap-source-name');
-  paintSourceName(name, src.name || '', src.hidden === true, sourceSlowPercent(src));
+  paintSourceName(name, src.name || '', src.hidden === true, sourceSlowPercent(src), sourceBerserk(src));
   const detail = attackSourceDetail(src);
   const station = row.querySelector('.ap-source-station');
   const stock = row.querySelector('.ap-source-stock');
