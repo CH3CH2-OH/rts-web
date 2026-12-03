@@ -39,22 +39,23 @@ test('default lords match the general sheet', () => {
   assert.deepEqual(skill(4).cooldown, { ms: 60000 });
   assert.equal(skill(1).icon, 'zao-zhi');
   assert.equal(skill(23).name, '图穷匕见');
-  assert.equal(skill(23).successRate, 50);
+  assert.equal(skill(23).behavior, '图穷匕见');
+  assert.deepEqual(skill(23).params, { requireOffice: true, successRate: 50 });
+  assert.equal(skill(23).effect, undefined);
   const blankRate = normalizeLordSkillCatalog([{
-    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: '',
+    id: 23, name: '图穷匕见', type: '主动', behavior: '图穷匕见', params: { requireOffice: true, successRate: '' },
   }]);
-  assert.equal(blankRate.ok, true);
-  assert.equal(blankRate.list[0].successRate, 50);
+  assert.equal(blankRate.ok, false);
   const customRate = normalizeLordSkillCatalog([{
-    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: 80,
+    id: 23, name: '图穷匕见', type: '主动', behavior: '图穷匕见', params: { requireOffice: true, successRate: 80 },
   }]);
-  assert.equal(customRate.list[0].successRate, 80);
+  assert.equal(customRate.list[0].params.successRate, 80);
   const badRate = normalizeLordSkillCatalog([{
-    id: 23, name: '图穷匕见', effect: '效果', type: '主动', successRate: 101,
+    id: 23, name: '图穷匕见', type: '主动', behavior: '图穷匕见', params: { requireOffice: true, successRate: 101 },
   }]);
   assert.equal(badRate.ok, false);
   const other = normalizeLordSkillCatalog([{
-    id: 1, name: '积谷屯粮', effect: '效果', type: '主动', successRate: 80,
+    id: 1, name: '积谷屯粮', type: '主动', behavior: '积谷屯粮', params: { food: 200 },
   }]);
   assert.equal(other.ok, true);
   assert.equal(other.list[0].successRate, undefined);
@@ -64,7 +65,7 @@ test('default lords match the general sheet', () => {
   assert.equal(liu.military, 12);
   assert.equal(skill(24).name, '汉室宗亲');
   assert.deepEqual(skill(24).cost, { resource: '钱', amount: 100 });
-  assert.equal(skill(24).condition, '需花费100钱');
+  assert.equal(skill(24).condition, undefined);
   assert.equal(list.find((row) => row.name === '荆轲').note.includes('核对'), true);
   assert.deepEqual(skill(23).cost, { resource: '钱', amount: 3000 });
   assert.deepEqual(skill(9).cost, { resource: '金币', amount: 1000 });
@@ -75,12 +76,13 @@ test('default lords match the general sheet', () => {
   assert.equal(cao.military, 12);
   assert.equal(cao.star, 5);
   assert.equal(skill(27).name, '');
-  assert.equal(skill(27).effect, '');
+  assert.equal(skill(27).behavior, '');
+  assert.deepEqual(skill(27).params, {});
   assert.equal(skill(27).type, '主动');
   assert.equal(skill(27).icon, '');
   assert.equal(list.find((row) => row.name === '孙权').id, 28);
   assert.equal(list.find((row) => row.name === '项羽').id, 31);
-  assert.match(skill(31).effect, /粮食-1000/);
+  assert.equal(skill(31).params.foodLoss, 1000);
   assert.deepEqual(
     [3, 4, 5].map((star) => list.filter((row) => row.star === star).length),
     [7, 16, 8],
@@ -112,13 +114,13 @@ test('normalize keeps every configured value and clears empty optionals', () => 
   assert.deepEqual(parsed.list[0].skillIds, [1]);
 });
 
-test('skill catalog keeps cost, condition, and cooldown milliseconds', () => {
+test('skill catalog keeps cost and cooldown milliseconds', () => {
   const parsed = normalizeLordSkillCatalog([{
     id: '8',
-    name: '王霸之气',
-    effect: '花费20金币，获得2点荣誉',
+    name: '屯田',
     type: '主动',
-    condition: '',
+    behavior: '屯田',
+    params: { food: 100 },
     cooldown_text: '5天（180s）',
     costText: '',
     icon: 'liu-bei',
@@ -127,7 +129,7 @@ test('skill catalog keeps cost, condition, and cooldown milliseconds', () => {
   }]);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.list[0].id, 8);
-  assert.equal(parsed.list[0].condition, null);
+  assert.equal(parsed.list[0].effect, undefined);
   assert.equal(parsed.list[0].icon, 'liu-bei');
   assert.deepEqual(parsed.list[0].cost, { resource: '金币', amount: 20 });
   assert.deepEqual(parsed.list[0].cooldown, { ms: 50000 });
@@ -203,12 +205,13 @@ test('embedded lord skills move into the catalog under the lord id', () => {
   assert.equal(boundSkillConflicts([{ name: '刘备', skillIds: [24] }], [24]).length, 0);
   assert.notEqual(lordSkillReadyKey('room-1', 3, 24), lordSkillReadyKey('room-1', 3, 25));
   const opening = openingContributions([
-    { name: '积谷屯粮', effect: '开局时获得200粮' },
-    { name: '取之有道', effect: '开局时获得200钱' },
-    { name: '据江设防', effect: '' },
+    { name: '显示名', behavior: '积谷屯粮', params: { food: 200 } },
+    { name: '取之有道', behavior: '取之有道', params: { money: 200 } },
+    { name: '第二条屯粮', behavior: '积谷屯粮', params: { food: 999 } },
+    { behavior: '据江设防', params: { baseHp: 3, recoverDays: 2, recoverHp: 1 } },
   ]);
   assert.deepEqual(opening.gains, [
-    { name: '积谷屯粮', amount: 200, token: '粮' },
+    { name: '显示名', amount: 200, token: '粮' },
     { name: '取之有道', amount: 200, token: '钱' },
   ]);
   assert.equal(opening.shield, true);

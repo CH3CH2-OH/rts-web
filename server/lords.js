@@ -1,6 +1,6 @@
 /** 主公名单。默认 31 名来自武将表 V1.3 全量，后台每一项都可以改。立绘、界面背景和人物图在 client/assets/lords。技能正文在技能库，主公只保存技能编号。 */
 
-import { skillGains } from './lord-skills.js';
+import { behaviorDef, migrateLegacySkill, normalizeSkillParams, skillParams } from './lord-skill-behaviors.js';
 
 /** 冷却上限：旧规则最多 365 天，且一天最长 600 秒 */
 export const LORD_COOLDOWN_MS_MAX = 365 * 600 * 1000;
@@ -154,23 +154,21 @@ function skill(name, effect, cost, condition, cooldownMs, cooldownText, type) {
 export function defaultLordSkillCatalog() {
   return DEFAULT_LORDS.map((row) => {
     const skillRow = structuredClone(row.skill);
+    const behavior = behaviorDef(skillRow.name) ? skillRow.name : '';
+    const params = skillParams({ behavior, params: {} });
     return {
       id: row.id,
       name: skillRow.name,
-      effect: skillRow.effect,
+      behavior,
+      params,
       cost: skillRow.cost,
       costText: skillRow.costText,
-      condition: skillRow.condition,
       cooldown: skillRow.cooldown,
       cooldown_text: skillRow.cooldown_text,
       type: skillRow.type,
       icon: PORTRAIT_IDS.has(row.portrait) ? row.portrait : '',
     };
-  }).map((row) => (
-    row.name === '图穷匕见' && (row.successRate == null || row.successRate === '')
-      ? { ...row, successRate: 50 }
-      : row
-  ));
+  });
 }
 
 export function defaultLordCatalog() {
@@ -210,22 +208,15 @@ function normalizeSkillBody(skillRow, where) {
   const row = skillRow && typeof skillRow === 'object' ? skillRow : {};
   const skillName = text(row.name, 16);
   if (skillName === null) return { ok: false, error: `${where}的技能名最多 16 个字` };
-  const effect = text(row.effect, 200);
-  if (effect === null) return { ok: false, error: `${where}的技能效果最多 200 个字` };
   const type = text(row.type, 16);
   if (!type) return { ok: false, error: `${where}的技能类型需为 1–16 个字` };
-  const conditionText = text(row.condition, 80);
-  if (conditionText === null) return { ok: false, error: `${where}的技能条件最多 80 个字` };
   const cooldownText = text(row.cooldown_text, 24);
   if (cooldownText === null) return { ok: false, error: `${where}的冷却文案最多 24 个字` };
   const costText = text(row.costText, 16);
   if (costText === null) return { ok: false, error: `${where}的消耗文案最多 16 个字` };
-  let successRate;
-  if (skillName === '图穷匕见') {
-    const missing = row.successRate === null || row.successRate === undefined || row.successRate === '';
-    successRate = missing ? 50 : intIn(row.successRate, 0, 100);
-    if (successRate === null) return { ok: false, error: `${where}的成功率需为 0–100 的整数` };
-  }
+  const behavior = String(row.behavior || '');
+  const parsedParams = normalizeSkillParams(behavior, row.params, where);
+  if (!parsedParams.ok) return parsedParams;
 
   let cost = null;
   if (row.cost != null) {
@@ -264,14 +255,13 @@ function normalizeSkillBody(skillRow, where) {
     ok: true,
     skill: {
       name: skillName,
-      effect,
+      behavior,
+      params: parsedParams.params,
       cost,
       costText,
-      condition: conditionText || null,
       cooldown,
       cooldown_text: cooldownText,
       type,
-      ...(successRate === undefined ? {} : { successRate }),
     },
   };
 }
@@ -374,16 +364,10 @@ export function migrateEmbeddedLordSkills(raw) {
     delete next.skill;
     if (embedded && !existing.length) {
       const id = Math.round(Number(row.id) || 0);
+      const migrated = migrateLegacySkill(embedded);
       skills.push({
+        ...migrated.skill,
         id,
-        name: embedded.name || '',
-        effect: embedded.effect || '',
-        cost: embedded.cost && typeof embedded.cost === 'object' ? embedded.cost : null,
-        costText: embedded.costText || '',
-        condition: embedded.condition ?? null,
-        cooldown: embedded.cooldown && typeof embedded.cooldown === 'object' ? embedded.cooldown : null,
-        cooldown_text: embedded.cooldown_text || '',
-        type: embedded.type || '主动',
         icon: PORTRAIT_IDS.has(String(row.portrait || '')) ? String(row.portrait) : '',
       });
       next.skillIds = id > 0 ? [id] : [];
@@ -457,12 +441,17 @@ export function lordSkillReadyKey(roomId, uid, skillId) {
 export function openingContributions(skills) {
   const gains = [];
   let shield = false;
+  const seen = new Set();
   for (const skillRow of Array.isArray(skills) ? skills : []) {
-    const name = skillRow && skillRow.name;
-    if (name === '积谷屯粮' || name === '取之有道' || name === '揭竿而起') {
-      for (const row of skillGains(skillRow.effect)) gains.push({ name, amount: row.amount, token: row.token });
-    }
-    if (name === '据江设防') shield = true;
+    const behavior = skillRow && skillRow.behavior;
+    if (!behavior || seen.has(behavior)) continue;
+    seen.add(behavior);
+    const params = skillParams(skillRow);
+    const name = skillRow.name || behavior;
+    if (behavior === '积谷屯粮') gains.push({ name, amount: params.food, token: '粮' });
+    if (behavior === '取之有道') gains.push({ name, amount: params.money, token: '钱' });
+    if (behavior === '揭竿而起') gains.push({ name, amount: params.troops, token: '兵' });
+    if (behavior === '据江设防') shield = true;
   }
   return { gains, shield };
 }
