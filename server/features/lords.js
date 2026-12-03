@@ -3,7 +3,7 @@
  */
 
 import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, setMetaValue } from '../db/index.js';
-import { migrateLegacySkill } from '../lord-skill-behaviors.js';
+import { describeSkill, migrateLegacySkill } from '../lord-skill-behaviors.js';
 import { classifyLordSkill, extortCollects, nextExtortStage, skillGains, skillUseKind } from '../lord-skills.js';
 import { defaultLordCatalog, defaultLordSkillCatalog, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordHasSkillName, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, migrateEmbeddedLordSkills, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, rebindLordSkillIds } from '../lords.js';
 import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
@@ -153,12 +153,13 @@ function skillCostText(skill) {
 
 function publicSkill(skill) {
   const row = skill && typeof skill === 'object' ? skill : {};
+  const text = describeSkill(row);
   return {
     id: Number(row.id) || 0,
     name: row.name || '',
-    effect: row.effect || '',
+    effect: text.effect,
     type: row.type || '',
-    condition: row.condition || '',
+    condition: text.condition,
     cooldownText: row.cooldown_text || '',
     cooldownMs: lordCooldownMsOf(row.cooldown, 10),
     costText: skillCostText(row),

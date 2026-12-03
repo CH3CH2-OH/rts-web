@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { behaviorUseKind, describeSkill } from './lord-skill-behaviors.js';
 import { defaultLordSkillCatalog } from './lords.js';
-import { classifyLordSkill, extortCollects, nextExtortStage, skillGains, skillUseKind } from './lord-skills.js';
+import { extortCollects, nextExtortStage } from './lord-skills.js';
 
 test('横征暴敛 raises tax on the next round settlement, not the current one', () => {
   assert.equal(extortCollects('shown'), false);
@@ -13,49 +14,38 @@ test('横征暴敛 raises tax on the next round settlement, not the current one'
 });
 
 test('水淹七军只作用于己方势力城池范围内的非本势力军队', () => {
-  const skill = defaultLordSkillCatalog().find((row) => row.name === '水淹七军');
-  assert.equal(skill.effect.includes('城池范围内'), true);
-  assert.equal(skill.effect.includes('正在攻打'), false);
+  const flood = describeSkill(defaultLordSkillCatalog().find((row) => row.behavior === '水淹七军'));
+  assert.equal(flood.effect.includes('城池范围内'), true);
+  assert.equal(flood.effect.includes('正在攻打'), false);
 });
 
 test('火牛破敌 burns one more building in the chosen city', () => {
-  const skill = defaultLordSkillCatalog().find((row) => row.name === '火牛破敌');
-  assert.equal(skill.effect.includes('目标城池的一座建筑'), true);
-  assert.equal(skill.effect.includes('随机城池'), false);
+  const ox = describeSkill(defaultLordSkillCatalog().find((row) => row.behavior === '火牛破敌'));
+  assert.equal(ox.effect.includes('目标城池的1座建筑'), true);
+  assert.equal(ox.effect.includes('随机城池'), false);
 });
 
 test('白衣渡江 targets one dispatched army and cannot hide a garrison', () => {
-  const skill = defaultLordSkillCatalog().find((row) => row.name === '白衣渡江');
-  assert.equal(skill.effect.includes('派出的一支军队'), true);
-  assert.equal(skill.effect.includes('守军不能指定'), true);
-  assert.equal(skill.effect.includes('全部部队'), false);
+  const hide = describeSkill(defaultLordSkillCatalog().find((row) => row.behavior === '白衣渡江'));
+  assert.equal(hide.condition.includes('派出的一支军队'), true);
+  assert.equal(hide.condition.includes('守军不能指定'), true);
+  assert.equal(hide.effect.includes('全部部队'), false);
 });
 
 test('every default lord skill has a settlement class', () => {
-  const names = defaultLordSkillCatalog().map((row) => row.name);
-  assert.equal(names.length, 31);
-  assert.deepEqual(names.filter((name) => name && classifyLordSkill(name) === 'unknown'), []);
-  assert.equal(names.filter((name) => !name).length, 1);
+  const skills = defaultLordSkillCatalog();
+  assert.equal(skills.length, 31);
+  assert.deepEqual(skills.filter((row) => row.behavior && !behaviorUseKind(row.behavior)), []);
+  assert.equal(skills.filter((row) => !row.behavior).length, 1);
 });
 
 test('图穷匕见 can be used even though the sheet marks it passive', () => {
-  const skill = defaultLordSkillCatalog().find((row) => row.name === '图穷匕见');
-  assert.equal(skill.effect.includes('幕府获得计谋'), true);
-  assert.equal(skill.effect.includes('放出计谋的这座城'), true);
-  assert.equal(skillUseKind('图穷匕见', '被动'), 'active');
-  assert.equal(skill.successRate, 50);
-  assert.equal(skillUseKind('宽农安民', '被动'), 'passive');
-  assert.equal(skillUseKind('变法', '切换'), 'toggle');
-});
-
-test('simple gains keep every resource in the effect text', () => {
-  assert.deepEqual(skillGains('花费3兵，获得300钱和300粮'), [
-    { amount: 300, token: '钱' },
-    { amount: 300, token: '粮' },
-  ]);
-  assert.deepEqual(skillGains('花费100钱，获得2点荣誉'), [
-    { amount: 2, token: '点荣誉' },
-  ]);
-  assert.deepEqual(skillGains('开局时获得200粮'), [{ amount: 200, token: '粮' }]);
-  assert.deepEqual(skillGains('获得1兵'), [{ amount: 1, token: '兵' }]);
+  const dagger = defaultLordSkillCatalog().find((row) => row.behavior === '图穷匕见');
+  const daggerText = describeSkill(dagger);
+  assert.equal(daggerText.effect.includes('计谋图穷匕见'), true);
+  assert.equal(daggerText.effect.includes('放出计谋的这座城'), true);
+  assert.equal(behaviorUseKind(dagger.behavior), 'active');
+  assert.equal(dagger.params.successRate, 50);
+  assert.equal(behaviorUseKind('宽农安民'), 'passive');
+  assert.equal(behaviorUseKind('变法'), 'toggle');
 });

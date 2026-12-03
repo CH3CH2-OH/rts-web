@@ -65,6 +65,7 @@ import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
 import { boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog } from '../lords.js';
+import { behaviorSchemas } from '../lord-skill-behaviors.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -381,6 +382,7 @@ function skillAdminPayload() {
     skills: api.lordSkillCatalog,
     portraits: lordPortraitChoices(),
     lords: api.lordCatalog,
+    behaviors: behaviorSchemas(),
   };
 }
 
