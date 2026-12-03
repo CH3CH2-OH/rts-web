@@ -757,9 +757,7 @@
               <div id="lobbyHeadProfile" class="lobby-head-profile" role="button" tabindex="0" title="账号信息" aria-label="头像">
                 <img id="lobbyHeadAvatar" class="lobby-head-avatar" alt="我的头像" />
                 <span id="lobbyHeadName" class="lobby-head-name">—</span>
-                <span class="hall-avatar-edit" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M4 16.6V20h3.4L18.6 8.8l-3.4-3.4L4 16.6Z"/><path d="M13.6 6.9l3.4 3.4"/></svg>
-                </span>
+                <span class="hall-avatar-edit" aria-hidden="true"></span>
               </div>
               <div class="hall-home-tools">
                 <button id="hallBagBtn" class="hall-home-tool hall-home-tool-a" type="button"><span>背包</span></button>
@@ -807,10 +805,11 @@
                   <button id="lordNextBtn" class="hall-menu-btn" type="button">下一页</button>
                   <button id="lordConfirmBtn" class="hall-menu-btn" type="button">确定</button>
                 </div>
-                <div id="shopPremiumNav" class="gaze-currency shop-premium-nav" hidden>
-                  <span class="gaze-coin" aria-hidden="true"></span>
-                  <b id="shopNavPremium">0</b>
-                  <button id="shopPremiumPlus" type="button" aria-label="购买元宝">+</button>
+                <div id="shopPremiumNav" class="shop-premium-nav" hidden>
+                  <div class="gaze-currency gaze-currency-bar gaze-currency-premium shop-premium-bar" title="元宝">
+                    <b id="shopNavPremium">0</b>
+                    <button id="shopPremiumPlus" class="shop-premium-plus" type="button" aria-label="购买元宝"></button>
+                  </div>
                 </div>
                 <div id="hallPageBackWrap" class="room-nav-actions" hidden>
                   <button id="hallPageBack" class="hall-back-btn" type="button">返回</button>
@@ -911,13 +910,10 @@
                     <p>观星可获得主公，重复的主公化为信物</p>
                   </div>
                   <div class="gaze-currencies">
-                    <div class="gaze-currency" title="星盘">
-                      <span class="gaze-disk" aria-hidden="true"></span>
+                    <div class="gaze-currency gaze-currency-bar gaze-currency-disk" title="星盘">
                       <b id="stargazeDisks">0</b>
-                      <span class="gaze-currency-name">星盘</span>
                     </div>
-                    <div class="gaze-currency" title="元宝">
-                      <span class="gaze-coin" aria-hidden="true"></span>
+                    <div class="gaze-currency gaze-currency-bar gaze-currency-premium" title="元宝">
                       <b id="stargazePremium">0</b>
                     </div>
                   </div>

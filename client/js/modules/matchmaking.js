@@ -209,6 +209,11 @@ function rewardAmountOf(row) {
 }
 
 const REWARD_MARKS = { ticket: '券', disk: '盘', premium: '元', general: '主', token: '信', avatar: '像', frame: '框', skin: '肤' };
+/* 元宝、星盘改用图集图标；其余奖励仍用字符标记 */
+const REWARD_ICONS = {
+  premium: { src: '/img/hall-coin-ingot.png', alt: '元宝' },
+  disk: { src: '/img/hall-star-token.png', alt: '星盘' },
+};
 const REWARD_KINDS = { ticket: '张', disk: '个', premium: '元宝', general: '名', token: '个', avatar: '个', frame: '个', skin: '个' };
 
 function paintRankedHall(data) {
@@ -262,7 +267,17 @@ function paintRankedHall(data) {
     name.textContent = `${title}·${starCount}星`;
     const mark = document.createElement('span');
     mark.className = 'ranked-reward-mark';
-    mark.textContent = REWARD_MARKS[row.rewardType] || '券';
+    const markIcon = REWARD_ICONS[row.rewardType];
+    if (markIcon) {
+      mark.classList.add('is-icon');
+      const img = document.createElement('img');
+      img.className = 'ranked-reward-icon';
+      img.src = markIcon.src;
+      img.alt = markIcon.alt;
+      mark.append(img);
+    } else {
+      mark.textContent = REWARD_MARKS[row.rewardType] || '券';
+    }
     if (row.targetName) mark.title = row.targetName;
     const count = document.createElement('b');
     count.className = 'ranked-reward-count';
