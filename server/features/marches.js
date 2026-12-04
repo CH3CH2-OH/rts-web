@@ -5305,15 +5305,16 @@ function pledgedOrdersFor(lordUid, cityId, group) {
   });
 }
 
-function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys = false, decoyCount = 0) {
+function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys = false, decoyCount = 0, unitType = 'infantry') {
   const city = map.cities.find((item) => item && item.id === cityId);
   const core = cityCore(map, city);
-  const have = Math.max(0, Math.floor(Number(api.troopsOfCity(cityId)) || 0));
+  const kind = unitTypeOf(unitType) || 'infantry';
+  const have = Math.max(0, Math.floor(Number(api.troopCountsOfCity(cityId)[kind]) || 0));
   const take = Math.min(Math.max(0, Math.round(Number(troops) || 0)), have);
   const add = Math.max(0, Math.round(Number(decoyCount) || 0));
   if (!city || !core || !profile) return null;
   if (take < 1 && !includeDecoys && add < 1) return null;
-  if (take > 0) api.addCityStock(cityId, 'troops', -take);
+  if (take > 0) api.addCityTroopKind(cityId, kind, -take);
   const now = Date.now();
   const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
   const cell = { x: core.x, y: core.y };
@@ -5340,6 +5341,7 @@ function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys =
     travelMs: 0,
     troops: take,
     initialTroops: take,
+    unitType: kind,
     battleId: '',
     vassalOrderId: order.id,
     stockGarrison: true,
@@ -5349,14 +5351,14 @@ function spawnStockGarrison(order, profile, map, cityId, troops, includeDecoys =
     const plan = {};
     const missing = bindRequestedDecoys(order.vassalUid, plan, add, cityId) || takeHomeDecoys(plan, march);
     if (missing) {
-      if (take > 0) api.addCityStock(cityId, 'troops', take);
+      if (take > 0) api.addCityTroopKind(cityId, kind, take);
       return null;
     }
   } else if (includeDecoys && typeof api.attachLordDecoys === 'function') {
     api.attachLordDecoys(march, true);
   }
   if ((Number(march.troops) || 0) < 1) {
-    if (take > 0) api.addCityStock(cityId, 'troops', take);
+    if (take > 0) api.addCityTroopKind(cityId, kind, take);
     return null;
   }
   state.marches.set(id, march);
@@ -5376,7 +5378,7 @@ function liftConscriptCityStock(order) {
       next.push(src);
       continue;
     }
-    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops, src.decoys === true, src.decoyCount);
+    const march = spawnStockGarrison(order, profile, map, src.cityId, src.troops, src.decoys === true, src.decoyCount, src.unitType || 'infantry');
     if (!march) {
       next.push(src);
       continue;
@@ -7128,13 +7130,15 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
       plans.push({ type: 'garrison', march });
       continue;
     }
-    if (seenCity.has(src.cityId)) return { error: '同一座城池只能选择一次' };
-    seenCity.add(src.cityId);
+    if (!src.unitType) return { error: '请选择兵种' };
+    const cityKind = `${src.cityId}:${src.unitType}`;
+    if (seenCity.has(cityKind)) return { error: '同一座城池的同一兵种只能选择一次' };
+    seenCity.add(cityKind);
     const origin = map.cities.find((item) => item && item.id === src.cityId);
     if (!origin) return { error: '选择的城池不存在' };
     if (!owned.has(src.cityId)) return { error: `「${origin.name}」不是你的城池` };
     if (cityBattleOf(src.cityId)) return { error: `「${origin.name}」正在交战，不能派出守军` };
-    const stock = api.troopsOfCity(src.cityId);
+    const stock = api.troopCountsOfCity(src.cityId)[src.unitType] || 0;
     const decoyCount = Math.max(0, Math.round(Number(src.decoyCount) || 0));
     if (src.troops > stock || (src.troops < 1 && decoyCount < 1 && src.decoys !== true)) {
       return { error: `「${origin.name}」出兵数量须大于 0 且不超过该城兵力 ${stock}` };
@@ -7146,7 +7150,7 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
     const core = cityCore(map, origin);
     const foot = core ? cityFootCell(map, core) : null;
     if (!foot) return { error: `「${origin.name}」没有可以驻扎的格子` };
-    plans.push({ type: 'city', origin, foot, core: core || foot, troops: src.troops, decoyCount });
+    plans.push({ type: 'city', origin, foot, core: core || foot, troops: src.troops, decoyCount, unitType: src.unitType });
   }
 
   const now = Date.now();
@@ -7184,6 +7188,7 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
       travelMs: 0,
       troops: plan.troops,
       initialTroops: plan.troops,
+      unitType: unitTypeOf(plan.unitType) || 'infantry',
       battleId: '',
       claimUid: lordUid,
       forLord: true,
@@ -7199,7 +7204,7 @@ function claimTroopsForLord(vassalUid, lordUid, rawSources) {
       }
     }
     state.marches.set(id, march);
-    if (plan.troops > 0) api.addCityStock(plan.origin.id, 'troops', -plan.troops);
+    if (plan.troops > 0) api.addCityTroopKind(plan.origin.id, plan.unitType || 'infantry', -plan.troops);
     names.push(march.name || plan.origin.name);
   }
   broadcastMarchState();

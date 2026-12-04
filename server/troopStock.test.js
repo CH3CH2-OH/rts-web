@@ -320,3 +320,97 @@ test('粮不够时先裁单兵粮耗更高的骑兵', () => {
     assert.equal(api.troopCountsOfCity('c1').infantry, 10);
   });
 });
+
+test('策反只抽被点名城里的一种兵，征调按兵种出兵', async () => {
+  await import('./features/schemes.js');
+  await import('./features/factions.js');
+  const state = createRoomState();
+  state.phase = 'playing';
+  state.nextMarchId = 1;
+  gate.fallbackState = state;
+  const caster = { uid: 1, id: 'P-001', name: '甲', ws: { readyState: 1, send() {} } };
+  const target = { uid: 2, id: 'P-002', name: '乙', ws: { readyState: 1, send() {} } };
+  const lord = { uid: 9, id: 'P-009', name: '宗', ws: { readyState: 1, send() {} } };
+  const map = {
+    width: 2,
+    height: 1,
+    grid: ['0001'],
+    cities: [
+      { id: 'c1', name: '乙城', x: 0, y: 0 },
+      { id: 'home', name: '主城', x: 1, y: 0 },
+      { id: 'c2', name: '敌城', x: 1, y: 0 },
+    ],
+  };
+  const random = Math.random;
+  Math.random = () => 0;
+  roomContext.run(state, () => {
+    state.roundPlayers.add(1);
+    state.roundPlayers.add(2);
+    state.players.set(1, caster);
+    state.players.set(2, target);
+    state.players.set(9, lord);
+    state.cityOwners.set('c1', 2);
+    state.cityOwners.set('home', 1);
+    state.cityResources.set('c1', { money: 0, food: 0, infantry: 1, archer: 0, cavalry: 9, troops: 10 });
+    state.cityResources.set('home', { money: 0, food: 0, infantry: 0, archer: 0, cavalry: 0, troops: 0 });
+    api.runtimeOf = () => ({ scheme: { incite: { successRate: 100, amount: 5 } } });
+    api.cfg = () => ({ daySeconds: 20, marchMsPerTile: 1000 });
+    api.buildingsOf = () => [{ id: 'shogunate', key: 'k1', cityId: 'home' }];
+    api.buildingIdOf = (entry) => entry && entry.id;
+    api.playerCities = (player) => (player && player.uid === 2 ? [{ id: 'c1', name: '乙城' }] : [{ id: 'home', name: '主城' }]);
+    api.playerCity = (player) => api.playerCities(player)[0];
+    api.mapCities = () => map.cities;
+    api.activeRoundParticipants = () => [caster, target];
+    api.roomBuildings = () => [];
+    api.broadcastResources = () => {};
+    api.costTextOf = () => '';
+    api.costObjectOf = () => ({});
+    api.roundPlayerList = () => [caster, target, lord];
+    api.sendTo = () => {};
+    api.runSchemeAction(caster, 'incite', { buildingKey: 'k1', cityId: 'c1', lordFree: true });
+    assert.equal(api.troopCountsOfCity('c1').infantry, 0);
+    assert.equal(api.troopCountsOfCity('c1').cavalry, 9);
+    const result = state.schemeState.get(1).results[0];
+    assert.equal(result.reward.unitType, 'infantry');
+    assert.equal(result.reward.troops, 1);
+    api.claimSchemeResult(caster, { resultId: result.id });
+    assert.equal(api.troopCountsOfCity('home').infantry, 1);
+
+    state.cityResources.set('c1', { money: 0, food: 0, infantry: 0, archer: 4, cavalry: 5, troops: 9 });
+    state.cityOwners.set('c1', 2);
+    state.vassalOrders.set('VO-1', {
+      id: 'VO-1',
+      lordUid: 9,
+      vassalUid: 2,
+      cityId: 'c2',
+      cityName: '敌城',
+      target: { x: 1, y: 0 },
+      status: 'pending',
+      sources: [],
+      expiresAt: Date.now() + 60_000,
+    });
+    api.roomMap = () => map;
+    api.roundProfileOf = (uid) => state.players.get(uid);
+    api.ownedCityIdsOf = () => ['c1'];
+    api.cityOwnerOf = (id) => (id === 'c2' ? lord : target);
+    api.factionRootUid = (uid) => uid;
+    api.cityCore = (_map, city) => ({ x: city.x, y: city.y });
+    api.shortestPath = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }];
+    api.marchPace = () => ({});
+    api.broadcastMarchState = () => {};
+    api.saveRoundSnapshotNow = () => {};
+    api.onVassalOrderReply(target, {
+      orderId: 'VO-1',
+      action: 'obey',
+      sources: [
+        { type: 'city', cityId: 'c1', unitType: 'cavalry', troops: 2 },
+        { type: 'city', cityId: 'c1', unitType: 'archer', troops: 1 },
+      ],
+    });
+    const kinds = [...state.marches.values()].map((march) => march.unitType).sort();
+    assert.deepEqual(kinds, ['archer', 'cavalry']);
+    assert.equal(api.troopCountsOfCity('c1').cavalry, 3);
+    assert.equal(api.troopCountsOfCity('c1').archer, 3);
+  });
+  Math.random = random;
+});

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocketServer } from 'ws';
+import { UNIT_LABELS, UNIT_TYPES, unitTypeOf } from '../unitTypes.js';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import {
   DATA_DIR,
@@ -1082,6 +1082,9 @@ function schemeIntelInfo(target, city, neutral = null) {
       food: Math.max(0, Number(res.food) || 0),
       troops: Math.max(0, Number(res.troops) || 0) + intelDecoyExtra(target.uid),
       honor: Math.max(0, Number(res.honor) || 0),
+      infantry: api.troopCountsOfCity(city.id).infantry,
+      archer: api.troopCountsOfCity(city.id).archer,
+      cavalry: api.troopCountsOfCity(city.id).cavalry,
     },
     daily: api.dailyProductionOf(target),
     buildings: api.buildingsOf(target).map((entry) => ({
@@ -1113,6 +1116,23 @@ function failureResult(kind, target, city, text) {
     targetCityId: city ? city.id : '',
     claimable: false,
   };
+}
+
+function pickInciteFromCity(cityId, want) {
+  const counts = api.troopCountsOfCity(cityId);
+  const candidates = UNIT_TYPES.filter((type) => (counts[type] || 0) > 0);
+  if (!candidates.length || want < 1) return null;
+  const unitType = candidates[Math.floor(Math.random() * candidates.length)];
+  const amount = Math.min(want, counts[unitType] || 0);
+  if (amount < 1) return null;
+  return { unitType, amount };
+}
+
+function pickInciteNeutral(neutral, want) {
+  const available = Math.max(0, Math.round(Number(neutral && neutral.troops) || 0));
+  const amount = Math.min(available, want);
+  if (amount < 1) return null;
+  return { unitType: 'infantry', amount };
 }
 
 function runSchemeAction(p, kind, msg) {
@@ -1251,27 +1271,27 @@ function runSchemeAction(p, kind, msg) {
     } else {
       // 策反针对的是这座城的守军，口径与 cityTroopsOfPlayer 一致：只取城池库存兵，
       // 不含目标野外行军 / 驻军；扣减也只动城池库存，避免把野外兵折进库存导致兵力虚增。
-      const available = target ? api.cityTroopsOfPlayer(target.uid) : Math.max(0, Number(neutral.troops) || 0);
       const want = Math.max(0, Math.round(Number(conf.amount) || 0));
-      const amount = Math.min(available, want);
-      if (amount <= 0) {
+      const picked = target ? pickInciteFromCity(city.id, want) : pickInciteNeutral(neutral, want);
+      if (!picked) {
         result = failureResult(kind, target, city, `${cityName} 没有可策反的兵`);
       } else {
-        if (target) api.applyCityStockDelta(target.uid, 'troops', -amount);
-        else neutral.troops = available - amount;
+        const label = UNIT_LABELS[picked.unitType] || '兵';
+        if (target) api.addCityTroopKind(city.id, picked.unitType, -picked.amount);
+        else neutral.troops = Math.max(0, Number(neutral.troops) || 0) - picked.amount;
         api.broadcastResources();
         result = {
           kind,
           ok: true,
           title: '策反成功',
-          text: `从 ${cityName} 策反 ${amount} 名兵，可立即领取`,
+          text: `从 ${cityName} 策反 ${picked.amount} 名${label}，可立即领取`,
           cityName,
           targetName,
           targetCityId: city.id,
-          reward: { troops: amount },
+          reward: { troops: picked.amount, unitType: picked.unitType },
           claimable: true,
         };
-        notifySchemeTarget(target, `你的城池 ${cityName} 被策反，损失 ${amount} 名兵`);
+        notifySchemeTarget(target, `你的城池 ${cityName} 被策反，损失 ${picked.amount} 名${label}`);
       }
     }
   } else if (kind === 'fire') {
@@ -1453,8 +1473,12 @@ function claimSchemeResult(p, msg) {
     if (add <= 0) continue;
     // 兵力奖励直接入城池库存：资源视图的 troops getter 含野外部队，
     // 用「getter + add = getter」的写法会把领取者自己的野外兵重复塞进城池。
-    if (kind.key === 'troops') api.addTroopsToPlayer(p.uid, add);
-    else res[kind.key] = (Number(res[kind.key]) || 0) + add;
+    if (kind.key === 'troops') {
+      const type = unitTypeOf(reward.unitType) || 'infantry';
+      const home = typeof api.playerCity === 'function' ? api.playerCity(p) : null;
+      if (home && home.id) api.addCityTroopKind(home.id, type, add);
+      else api.addTroopsToPlayer(p.uid, add);
+    } else res[kind.key] = (Number(res[kind.key]) || 0) + add;
   }
   const index = data.results.indexOf(result);
   if (index >= 0) data.results.splice(index, 1);

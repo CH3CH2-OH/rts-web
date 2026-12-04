@@ -3582,10 +3582,14 @@ function resolveVassalOrder(p, msg) {
         plans.push({ type: 'garrison', march, troops, label: String(march.name || '').trim() || '驻军' });
         continue;
       }
-      if (seenCity.has(src.cityId)) {
-        return send(p.ws, { t: 'vassal-order-result', ok: false, action: 'obey', text: '同一座城池只能选择一次' });
+      if (!src.unitType) {
+        return send(p.ws, { t: 'vassal-order-result', ok: false, action: 'obey', text: '请选择兵种' });
       }
-      seenCity.add(src.cityId);
+      const cityKind = `${src.cityId}:${src.unitType}`;
+      if (seenCity.has(cityKind)) {
+        return send(p.ws, { t: 'vassal-order-result', ok: false, action: 'obey', text: '同一座城池的同一兵种只能选择一次' });
+      }
+      seenCity.add(cityKind);
       const origin = map.cities.find((item) => item && item.id === src.cityId);
       if (!origin) {
         return send(p.ws, { t: 'vassal-order-result', ok: false, action: 'obey', text: '选择的城池不存在' });
@@ -3619,7 +3623,7 @@ function resolveVassalOrder(p, msg) {
           text: `「${origin.name}」找不到通往「${targetCity.name}」的行军路线`,
         });
       }
-      const stock = api.troopsOfCity(src.cityId);
+      const stock = api.troopCountsOfCity(src.cityId)[src.unitType] || 0;
       const decoyCount = Math.max(0, Math.round(Number(src.decoyCount) || 0));
       const sendsDecoys = decoyCount > 0 || src.decoys === true;
       if (src.troops > stock || (src.troops < 1 && !sendsDecoys)) {
@@ -3646,6 +3650,7 @@ function resolveVassalOrder(p, msg) {
         city: origin,
         route,
         troops: src.troops,
+        unitType: src.unitType,
         decoys: src.decoys === true && decoyCount < 1,
         decoyCount,
         label: `「${origin.name}」${src.troops + decoyCount}`,
@@ -3659,7 +3664,7 @@ function resolveVassalOrder(p, msg) {
     order.sources = plans.map((plan) => (
       plan.type === 'garrison'
         ? { type: 'garrison', marchId: plan.march.id, troops: plan.troops }
-        : { type: 'city', cityId: plan.city.id, troops: plan.troops, decoys: plan.decoys === true, decoyCount: plan.decoyCount || 0 }
+        : { type: 'city', cityId: plan.city.id, unitType: plan.unitType, troops: plan.troops, decoys: plan.decoys === true, decoyCount: plan.decoyCount || 0 }
     ));
     for (const plan of plans) {
       if (plan.type !== 'garrison') continue;
