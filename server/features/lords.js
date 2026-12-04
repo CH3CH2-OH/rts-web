@@ -2345,6 +2345,8 @@ Object.assign(api, {
   lordDecoyCount,
   cityDecoyCount,
   transferCityDecoys,
+  peelCityDecoys,
+  ensureCityDecoyArmy,
   restoreLordDecoys,
   discardMainCityDecoys,
   lordMarchVisible,

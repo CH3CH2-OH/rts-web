@@ -5,6 +5,7 @@ import { normalizeBuilding, DEFAULT_BUILDINGS } from './config-defaults.js';
 import './features/resources.js';
 import './features/marches.js';
 import './features/cities.js';
+import './features/transport.js';
 
 test('旧库存的兵数读成步兵，加弓兵后总数跟着变', () => {
   const state = createRoomState();
@@ -132,5 +133,54 @@ test('没有步兵营可以招步兵，没有弓兵营不能招弓兵，拆掉�
     });
     api.noteBarracksLost(7, 'c1', 'barracks');
     assert.equal(state.recruitJobs.has('c1:infantry'), true);
+  });
+});
+
+test('运弓兵出发时从源城扣除，进度走完才进入目的城，取消则退回', () => {
+  const state = createRoomState();
+  state.phase = 'playing';
+  state.nextTransportTaskId = 1;
+  gate.fallbackState = state;
+  const sent = [];
+  const player = {
+    uid: 7,
+    name: '甲',
+    ws: { readyState: 1, send(raw) { sent.push(JSON.parse(raw)); } },
+  };
+  roomContext.run(state, () => {
+    state.roundPlayers.add(7);
+    state.players.set(7, player);
+    api.playerCities = () => [{ id: 'c1', name: '甲' }];
+    api.mapCities = () => [{ id: 'c1', name: '甲' }, { id: 'c2', name: '乙' }];
+    api.cityOwnerOf = () => player;
+    api.factionRootUid = () => 7;
+    api.cfg = () => ({ transportCooldownMs: 5000 });
+    api.syncPlayerResources = () => {};
+    api.queueResourceFlush = () => {};
+    api.participantObject = () => player;
+    state.cityResources.set('c1', { money: 0, food: 0, infantry: 5, archer: 4, cavalry: 0, troops: 9 });
+    state.cityResources.set('c2', { money: 0, food: 0, troops: 0 });
+    api.createTransportTask(player, {
+      sourceCityId: 'c1',
+      targetCityId: 'c2',
+      loads: [{ kind: 'troops', unitType: 'archer', amount: 2 }],
+    });
+    assert.equal(api.troopCountsOfCity('c1').archer, 2);
+    assert.equal(api.troopCountsOfCity('c2').archer, 0);
+    const task = [...state.transportTasks.values()][0];
+    task.finishAt = Date.now() - 1;
+    api.settleTransportTasks();
+    assert.equal(api.troopCountsOfCity('c2').archer, 2);
+
+    api.createTransportTask(player, {
+      sourceCityId: 'c1',
+      targetCityId: 'c2',
+      loads: [{ kind: 'troops', unitType: 'archer', amount: 1 }],
+    });
+    assert.equal(api.troopCountsOfCity('c1').archer, 1);
+    const second = [...state.transportTasks.values()][0];
+    api.cancelTransportTask(player, { id: second.id });
+    assert.equal(api.troopCountsOfCity('c1').archer, 2);
+    assert.equal(api.troopCountsOfCity('c2').archer, 2);
   });
 });

@@ -1652,6 +1652,7 @@ function cancelTasksOfCity(cityId, reason) {
   for (const [taskId, task] of [...state.transportTasks]) {
     if (!task || (task.sourceCityId !== id && task.targetCityId !== id)) continue;
     touched.add(task.uid);
+    if (typeof api.refundTransportHeld === 'function') api.refundTransportHeld(task);
     state.transportTasks.delete(taskId);
   }
 

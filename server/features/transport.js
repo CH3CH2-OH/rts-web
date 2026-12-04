@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocketServer } from 'ws';
+import { unitTypeOf } from '../unitTypes.js';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import {
   DATA_DIR,
@@ -315,11 +315,17 @@ function broadcastTransportTasks() {
 }
 
 function beginTransportTaskCycle(task, now) {
+  const reserved = reserveTransportLoads(task);
+  if (!reserved.ok) {
+    holdTransportCountdown(task, now, reserved.text || '运输货物不足');
+    return reserved;
+  }
   task.cycleMs = transportTaskCycleMs(task.periodic === true);
   task.startedAt = now;
   task.pausedRemainingMs = 0;
   task.finishAt = now + task.cycleMs;
   task.status = 'running';
+  return { ok: true };
 }
 
 function parseTransportLoads(raw) {
@@ -328,13 +334,17 @@ function parseTransportLoads(raw) {
   const loads = [];
   for (const item of list) {
     const kind = String(item && item.kind || '');
-    if (!TRANSPORT_KINDS[kind] || seen.has(kind)) continue;
+    if (!TRANSPORT_KINDS[kind]) continue;
+    const unitType = kind === 'troops' ? unitTypeOf(item && item.unitType) : '';
+    if (kind === 'troops' && !unitType) return { error: '请选择兵种' };
+    const dedupe = `${kind}:${unitType}`;
+    if (seen.has(dedupe)) continue;
     const amount = Math.floor(Number(item && item.amount));
     if (!Number.isFinite(amount) || amount < 1 || amount > 999999) {
       return { error: `${TRANSPORT_KINDS[kind]}的数量至少为 1` };
     }
-    seen.add(kind);
-    loads.push({ kind, amount });
+    seen.add(dedupe);
+    loads.push(kind === 'troops' ? { kind, unitType, amount } : { kind, amount });
   }
   if (!loads.length) return { error: '请至少选择一种资源' };
   return { loads };
@@ -352,21 +362,69 @@ function transportTaskRoute(p, sourceCityId, targetCityId) {
   return { sourceCity, targetCity, targetOwner };
 }
 
-function shipTransportTask(task) {
+function takeTransportLoad(route, load) {
+  if (load.kind === 'troops') {
+    return api.addCityTroopKind(route.sourceCity.id, load.unitType, -load.amount) === -load.amount;
+  }
+  if (load.kind === 'decoys') {
+    const peeled = typeof api.peelCityDecoys === 'function'
+      ? api.peelCityDecoys(route.ownerUid, route.sourceCity.id, load.amount)
+      : { error: '现在不能运输疑军' };
+    return peeled && !peeled.error;
+  }
+  api.addCityStock(route.sourceCity.id, load.kind, -load.amount);
+  return true;
+}
+
+function giveTransportLoad(cityId, ownerUid, load) {
+  if (load.kind === 'troops') api.addCityTroopKind(cityId, load.unitType, load.amount);
+  else if (load.kind === 'decoys' && typeof api.ensureCityDecoyArmy === 'function') {
+    api.ensureCityDecoyArmy(ownerUid, cityId, load.amount);
+  } else api.addCityStock(cityId, load.kind, load.amount);
+}
+
+function reserveTransportLoads(task) {
+  if (task.held) return { ok: true };
   const ready = transportAvailability(task);
   if (!ready.ok) return ready;
-  const route = ready.route;
+  ready.route.ownerUid = task.uid;
   for (const load of task.loads) {
-    if (load.kind === 'decoys') {
-      const moved = typeof api.transferCityDecoys === 'function'
-        ? api.transferCityDecoys(task.uid, route.sourceCity.id, route.targetOwner.uid, route.targetCity.id, load.amount)
-        : { error: '现在不能运输疑军' };
-      if (moved.error) return { ok: false, text: moved.error };
-      continue;
-    }
-    api.addCityStock(route.sourceCity.id, load.kind, -load.amount);
-    api.addCityStock(route.targetCity.id, load.kind, load.amount);
-    if (route.targetOwner.uid !== task.uid && typeof api.noteVassalFactionGift === 'function') {
+    if (!takeTransportLoad(ready.route, load)) return { ok: false, text: '运输货物不足' };
+  }
+  task.held = task.loads.map((load) => ({ ...load }));
+  api.syncPlayerResources(task.uid);
+  api.queueResourceFlush();
+  return { ok: true };
+}
+
+function refundCityFor(task) {
+  const owner = api.participantObject(task.uid);
+  const ownsSource = owner && api.playerCities(owner).some((city) => city && city.id === task.sourceCityId);
+  if (ownsSource) return task.sourceCityId;
+  const main = typeof api.designatedMainCityId === 'function' ? api.designatedMainCityId(owner) : '';
+  if (main) return main;
+  const ids = typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(task.uid) : [];
+  return ids[0] || '';
+}
+
+function refundTransportHeld(task) {
+  if (!task || !task.held) return;
+  const cityId = refundCityFor(task);
+  if (cityId) {
+    for (const load of task.held) giveTransportLoad(cityId, task.uid, load);
+    api.syncPlayerResources(task.uid);
+    api.queueResourceFlush();
+  }
+  task.held = null;
+}
+
+function deliverTransportHeld(task) {
+  const owner = api.participantObject(task.uid);
+  const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
+  if (route.error) return { ok: false, stop: true, text: route.error };
+  for (const load of task.held || []) {
+    giveTransportLoad(route.targetCity.id, route.targetOwner.uid, load);
+    if (load.kind !== 'decoys' && route.targetOwner.uid !== task.uid && typeof api.noteVassalFactionGift === 'function') {
       api.noteVassalFactionGift(task.uid, load.kind, load.amount);
     }
   }
@@ -374,11 +432,18 @@ function shipTransportTask(task) {
   api.syncPlayerResources(route.targetOwner.uid);
   if (route.targetOwner.uid !== task.uid) {
     const from = api.participantObject(task.uid);
-    sendResourceNotice(from && from.name, route.targetOwner.uid, route.sourceCity.name, route.targetCity.name, task.loads);
+    sendResourceNotice(from && from.name, route.targetOwner.uid, route.sourceCity.name, route.targetCity.name, task.held || []);
   }
   api.queueResourceFlush();
-  const moved = task.loads.map((load) => `${TRANSPORT_KINDS[load.kind]} ${load.amount}`).join('、');
-  return { ok: true, text: `已运出 ${moved}` };
+  const moved = (task.held || []).map((load) => `${TRANSPORT_KINDS[load.kind]} ${load.amount}`).join('、');
+  task.held = null;
+  return { ok: true, text: `已运到 ${moved}` };
+}
+
+function shipTransportTask(task) {
+  const reserved = reserveTransportLoads(task);
+  if (!reserved.ok) return reserved;
+  return deliverTransportHeld(task);
 }
 
 function transportAvailability(task) {
@@ -390,7 +455,7 @@ function transportAvailability(task) {
     const available = load.kind === 'decoys'
       ? (typeof api.cityDecoyCount === 'function' ? api.cityDecoyCount(task.uid, route.sourceCity.id) : 0)
       : load.kind === 'troops'
-        ? api.freeTroopsOfCity(task.uid, route.sourceCity.id)
+        ? Math.max(0, Math.floor(Number(api.troopCountsOfCity(route.sourceCity.id)[load.unitType]) || 0))
         : Math.max(0, Math.floor(Number(api.cityStockOf(route.sourceCity.id)[load.kind]) || 0));
     if (available < load.amount) {
       return {
@@ -429,16 +494,23 @@ function resumeTransportCountdown(task, now) {
 }
 
 function finishTransportTaskCycle(task, now) {
-  const shipped = shipTransportTask(task);
-  if (!shipped.ok) {
-    if (shipped.stop) {
-      task.note = shipped.text;
-      if (task.periodic) task.status = 'done';
-      else state.transportTasks.delete(task.id);
+  if (!task.held) {
+    const reserved = reserveTransportLoads(task);
+    if (!reserved.ok) {
+      if (reserved.stop) {
+        task.note = reserved.text;
+        if (task.periodic) task.status = 'done';
+        else state.transportTasks.delete(task.id);
+      } else holdTransportCountdown(task, now, reserved.text);
       return;
     }
-    holdTransportCountdown(task, now, shipped.text);
-    task.pausedRemainingMs = 0;
+  }
+  const shipped = deliverTransportHeld(task);
+  if (!shipped.ok) {
+    refundTransportHeld(task);
+    task.note = shipped.text;
+    if (task.periodic) task.status = 'done';
+    else state.transportTasks.delete(task.id);
     return;
   }
   task.note = shipped.text;
@@ -556,6 +628,7 @@ function cancelTransportTask(p, msg) {
   const id = String(msg && msg.id || '');
   const task = state.transportTasks.get(id);
   if (!task || task.uid !== p.uid) return send(p.ws, { t: 'transport-task-result', ok: false, text: '找不到这个运输任务' });
+  refundTransportHeld(task);
   state.transportTasks.delete(id);
   sendTransportTaskWatchers(task);
 }
@@ -572,6 +645,7 @@ Object.assign(api, {
   parseTransportLoads,
   transportTaskRoute,
   shipTransportTask,
+  refundTransportHeld,
   transportAvailability,
   holdTransportCountdown,
   resumeTransportCountdown,
