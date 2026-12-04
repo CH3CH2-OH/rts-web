@@ -4,6 +4,7 @@ import { api, createRoomState, gate, roomContext } from './runtime.js';
 import { normalizeBuilding, DEFAULT_BUILDINGS } from './config-defaults.js';
 import './features/resources.js';
 import './features/marches.js';
+import './features/cities.js';
 
 test('旧库存的兵数读成步兵，加弓兵后总数跟着变', () => {
   const state = createRoomState();
@@ -54,5 +55,82 @@ test('弓兵营只减少这座城弓兵的粮耗比例', () => {
     assert.equal(api.barracksEffectPercent(1, 'upkeepReduce', 'c1', 'archer'), 10);
     assert.equal(api.barracksEffectPercent(1, 'upkeepReduce', 'c1', 'infantry'), 0);
     assert.equal(api.barracksEffectPercent(1, 'upkeepReduce', 'c2', 'archer'), 0);
+  });
+});
+
+test('没有步兵营可以招步兵，没有弓兵营不能招弓兵，拆掉弓兵营会退回未进账费用', () => {
+  const state = createRoomState();
+  state.phase = 'playing';
+  gate.fallbackState = state;
+  const sent = [];
+  const player = {
+    uid: 7,
+    ws: { readyState: 1, send(raw) { sent.push(JSON.parse(raw)); } },
+  };
+  roomContext.run(state, () => {
+    state.roundPlayers.add(7);
+    state.players.set(7, player);
+    api.playerCities = () => [{ id: 'c1', name: '甲' }];
+    api.cfg = () => ({
+      recruitEnabled: true,
+      recruitPrice: 1,
+      recruitAmount: 1,
+      recruitPayKind: 'money',
+      recruitCooldownMs: 60000,
+      daySeconds: 20,
+    });
+    api.buildingsOfCity = () => [];
+    api.roomBuildings = () => [];
+    api.buildingIdOf = (entry) => entry.id;
+    api.relationProfile = () => player;
+    api.cityOwnerOf = () => player;
+    api.postedCardsAt = () => [];
+    api.syncPlayerResources = () => {};
+    api.broadcastResources = () => {};
+    api.saveRoundSnapshotNow = () => {};
+    api.queueResourceFlush = () => {};
+    api.defenderCityBattle = () => null;
+    api.checkHonorVictory = () => {};
+    api.noteDirtyCityId = () => {};
+    api.saveAccounts = () => {};
+    state.cityResources.set('c1', { money: 10, food: 0, troops: 0 });
+    api.recruitTroopsOrder(player, { cityId: 'c1', qty: 1, unitType: 'infantry' });
+    const ok = sent.filter((row) => row.t === 'recruit-result').pop();
+    assert.equal(ok.ok, true);
+    assert.equal(state.recruitJobs.has('c1:infantry'), true);
+    const money = api.cityStockOf('c1').money;
+    sent.length = 0;
+    api.recruitTroopsOrder(player, { cityId: 'c1', qty: 1, unitType: 'archer' });
+    const denied = sent.filter((row) => row.t === 'recruit-result').pop();
+    assert.equal(denied.ok, false);
+    assert.equal(api.cityStockOf('c1').money, money);
+
+    state.recruitJobs.set('c1:archer', {
+      uid: 7,
+      cityId: 'c1',
+      unitType: 'archer',
+      funded: true,
+      paidCharge: 2,
+      paidMilli: 2000,
+      payKind: 'money',
+      price: 1,
+      amount: 1,
+      escrowMilli: 0,
+    });
+    api.addCityStock('c1', 'money', -2);
+    api.noteBarracksLost(7, 'c1', 'archerBarracks');
+    assert.equal(state.recruitJobs.has('c1:archer'), false);
+    assert.equal(api.cityStockOf('c1').money, money);
+
+    state.recruitJobs.set('c1:infantry', {
+      uid: 7,
+      cityId: 'c1',
+      unitType: 'infantry',
+      funded: false,
+      total: 1,
+      done: 0,
+    });
+    api.noteBarracksLost(7, 'c1', 'barracks');
+    assert.equal(state.recruitJobs.has('c1:infantry'), true);
   });
 });

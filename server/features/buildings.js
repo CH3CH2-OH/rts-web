@@ -400,6 +400,9 @@ function demolishBuilding(p, buildingId, cityId = '') {
     honor: Math.max(0, Number(def && def.costHonor) || 0),
   };
   const refund = refundBuildCost(p, removed.cityId || primaryCityId, cost, loss);
+  if (typeof api.noteBarracksLost === 'function') {
+    api.noteBarracksLost(p.uid, removed.cityId || primaryCityId, buildingIdOf(removed));
+  }
 
   p.dailyOutput = api.dailyProductionOf(p);
   api.broadcastResources();

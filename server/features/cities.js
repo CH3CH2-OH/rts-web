@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { BARRACKS_OF_TYPE, typeOfBarracks, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -496,11 +497,11 @@ function abandonOwnedCity(uid, cityId) {
     return { error: `「${city.name || '这座城'}」处于占领保护，保护期内不能弃城` };
   }
 
-  const job = state.recruitJobs.get(city.id);
-  if (job && job.uid === uid) {
+  const jobs = recruitJobsOfCity(city.id).map(([, job]) => job).filter((job) => job.uid === uid);
+  for (const job of jobs) {
     if (job.funded) refundFundedSoldier(job);
     refundRecruitEscrow(job);
-    state.recruitJobs.delete(city.id);
+    state.recruitJobs.delete(recruitJobKey(city.id, job.unitType));
   }
 
   const primary = designatedMainCityId(p) || p.cityId || '';
@@ -830,10 +831,10 @@ function recruitBaseMs() {
   return days * dayMs;
 }
 
-function recruitDurationMs(p, cityId) {
+function recruitDurationMs(p, cityId, unitType) {
   const base = recruitBaseMs();
   if (base <= 0 || !p) return 0;
-  const bonus = api.barracksEffectPercent(p.uid, 'recruitTimeBonus');
+  const bonus = api.barracksEffectPercent(p.uid, 'recruitTimeBonus', cityId, unitType || 'infantry');
   const scaled = bonus > 0 ? base / (1 + bonus / 100) : base;
   const lord = typeof api.mainCityLordBonus === 'function' ? api.mainCityLordBonus(p, cityId) : null;
   const militaryFactor = lord && typeof api.lordAttributeDelta === 'function'
@@ -848,9 +849,18 @@ function recruitDurationMs(p, cityId) {
   return Math.max(0, ms);
 }
 
-function soldierIntervalMs(uid, cityId) {
+function soldierIntervalMs(uid, cityId, unitType) {
   const player = state.players.get(uid) || api.participantObject(uid);
-  return player ? recruitDurationMs(player, cityId) : 0;
+  return player ? recruitDurationMs(player, cityId, unitType) : 0;
+}
+
+function recruitJobKey(cityId, unitType) {
+  return `${cityId}:${unitTypeOf(unitType) || 'infantry'}`;
+}
+
+function recruitJobsOfCity(cityId) {
+  const wanted = String(cityId || '');
+  return [...state.recruitJobs.entries()].filter(([, job]) => job && job.cityId === wanted);
 }
 
 function soldierCostMilli(price, amount) {
@@ -958,8 +968,9 @@ function recruitJobActive(job) {
 }
 
 function recruitJobPublic(cityId) {
-  const job = state.recruitJobs && state.recruitJobs.get(String(cityId || ''));
-  if (!recruitJobActive(job)) return null;
+  const jobs = recruitJobsOfCity(cityId).map(([, job]) => job).filter(recruitJobActive);
+  const job = jobs.sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0))[0];
+  if (!job) return null;
   return {
     continuous: job.continuous === true,
     total: Math.max(0, Number(job.total) || 0),
@@ -971,6 +982,7 @@ function recruitJobPublic(cityId) {
     cityId: job.cityId,
     cityName: job.cityName || '',
     payKind: job.payKind || 'money',
+    unitType: job.unitType || 'infantry',
   };
 }
 
@@ -989,7 +1001,7 @@ function grantSoldier(job) {
       text: `「${job.cityName || battle.cityName || '本城'}」招到 1 兵，加入守军，守军 ${battle.defenderTroops} 兵继续交战`,
     });
   } else {
-    api.addCityStock(job.cityId, 'troops', 1);
+    api.addCityTroopKind(job.cityId, job.unitType || 'infantry', 1);
   }
   api.syncPlayerResources(job.uid);
   const boughtMap = state.shopPurchases.get(job.uid) || {};
@@ -1008,7 +1020,7 @@ function restampRecruitJobs() {
   let changed = false;
   for (const [cityId, job] of state.recruitJobs) {
     if (!recruitJobActive(job) || job.paused || job.waitingPay || !job.funded) continue;
-    const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId));
+    const interval = Math.max(0, soldierIntervalMs(job.uid, job.cityId, job.unitType));
     const start = Number(job.startedAt) || now;
     const end = Number(job.finishAt) || now;
     const span = end - start;
@@ -1020,7 +1032,7 @@ function restampRecruitJobs() {
     job.startedAt = nextStart;
     job.finishAt = nextFinish;
     changed = true;
-    if (typeof api.noteDirtyCityId === 'function') api.noteDirtyCityId(cityId);
+    if (typeof api.noteDirtyCityId === 'function') api.noteDirtyCityId(job.cityId);
   }
   if (changed && typeof api.queueResourceFlush === 'function') api.queueResourceFlush();
   if (changed && typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
@@ -1081,7 +1093,8 @@ function settleRecruitJobs() {
   const dirtyCities = new Set();
   try {
     const now = Date.now();
-    for (const [cityId, job] of [...state.recruitJobs]) {
+    for (const [jobKey, job] of [...state.recruitJobs]) {
+      const cityId = job.cityId || String(jobKey).split(':')[0];
       const touchCity = () => {
         changed = true;
         dirtyCities.add(String(cityId));
@@ -1090,7 +1103,7 @@ function settleRecruitJobs() {
       if (!owner || owner.uid !== job.uid || !state.roundPlayers.has(job.uid)) {
         const refund = refundRecruitEscrow(job);
         if (refund.premium) premiumDirty = true;
-        state.recruitJobs.delete(cityId);
+        state.recruitJobs.delete(jobKey);
         touchCity();
         continue;
       }
@@ -1136,7 +1149,7 @@ function settleRecruitJobs() {
           if (refund.premium) premiumDirty = true;
           const rest = refundRecruitEscrow(job);
           if (rest.premium) premiumDirty = true;
-          state.recruitJobs.delete(cityId);
+          state.recruitJobs.delete(jobKey);
           touchCity();
           break;
         }
@@ -1153,10 +1166,10 @@ function settleRecruitJobs() {
             uid: job.uid,
             text: `「${job.cityName || '本城'}」招兵完成 ${job.total}/${job.total}`,
           });
-          state.recruitJobs.delete(cityId);
+          state.recruitJobs.delete(jobKey);
           break;
         }
-        if (job.continuous && soldierIntervalMs(job.uid, job.cityId) <= 0) break;
+        if (job.continuous && soldierIntervalMs(job.uid, job.cityId, job.unitType) <= 0) break;
       }
     }
   } finally {
@@ -1201,6 +1214,13 @@ function recruitTroopsOrder(p, msg) {
   }
   const city = api.playerCities(p).find((item) => item && item.id === cityId);
   if (!city) return fail('只能在本方城池招兵');
+  const unitType = unitTypeOf(msg.unitType);
+  if (!unitType) return fail('请选择兵种');
+  if (unitType !== 'infantry') {
+    const buildingId = BARRACKS_OF_TYPE[unitType];
+    const built = api.buildingsOfCity(p, city.id).filter((entry) => api.buildingIdOf(entry) === buildingId).length;
+    if (built < 1) return fail(unitType === 'archer' ? '请先建造弓兵营' : '请先建造骑兵营');
+  }
 
   // 招兵配置在「游戏规则」里（不是商店商品）：开放、结算货币、单位价格、单位数量
   const rules = api.cfg();
@@ -1210,7 +1230,8 @@ function recruitTroopsOrder(p, msg) {
   let count = continuous ? 0 : Math.round(Number(msg.qty));
   if (!continuous && (!Number.isFinite(count) || count < 1)) return fail('请填写有效的招兵数量');
 
-  const active = state.recruitJobs.get(city.id);
+  const jobKey = recruitJobKey(city.id, unitType);
+  const active = state.recruitJobs.get(jobKey);
   if (recruitJobActive(active)) {
     const replacingPeriodic = active.continuous === true && !continuous;
     if (!replacingPeriodic) return fail(`「${city.name || '本城'}」正在招兵`);
@@ -1231,11 +1252,12 @@ function recruitTroopsOrder(p, msg) {
   }
 
   const now = Date.now();
-  const interval = soldierIntervalMs(p.uid, city.id);
+  const interval = soldierIntervalMs(p.uid, city.id, unitType);
   const job = {
     uid: p.uid,
     cityId: city.id,
     cityName: city.name || '',
+    unitType,
     continuous,
     total: count,
     done: 0,
@@ -1254,9 +1276,9 @@ function recruitTroopsOrder(p, msg) {
     pausedRemainingMs: interval,
     payNotified: true,
   };
-  state.recruitJobs.set(city.id, job);
+  state.recruitJobs.set(jobKey, job);
   settleRecruitJobs();
-  const live = state.recruitJobs.get(city.id) || job;
+  const live = state.recruitJobs.get(jobKey) || job;
   const perTroop = Math.round((price / amount) * 1000) / 1000;
   const text = live.waitingPay
     ? `「${city.name || '本城'}」${continuous ? '持续招兵' : `招 ${count} 兵`}已记下，${payKind.name}不够支付第 1 个兵，凑够后先扣费再开始`
@@ -1283,7 +1305,7 @@ function recruitTroopsOrder(p, msg) {
   });
   send(p.ws, { t: 'toast', text });
   console.log(`[招兵] ${p.name} 在「${city.name}」${continuous ? '开始持续招兵' : `开始逐个招 ${count} 兵`}`);
-  if (state.recruitJobs.has(city.id)) {
+  if (state.recruitJobs.has(jobKey)) {
     api.broadcastResources();
     api.saveRoundSnapshotNow();
   }
@@ -1302,7 +1324,7 @@ function refundAndDropRecruit(job) {
     const rest = refundRecruitEscrow(job);
     give += rest.give;
     if (rest.premium) premiumDirty = true;
-    state.recruitJobs.delete(job.cityId);
+    state.recruitJobs.delete(recruitJobKey(job.cityId, job.unitType));
   } finally {
     state.recruitSettling = false;
   }
@@ -1319,7 +1341,9 @@ function cancelRecruitOrder(p, msg) {
   if (state.recruitSettling) return fail('招兵结算中，请再点一次取消');
   const city = api.playerCities(p).find((item) => item && item.id === cityId);
   if (!city) return fail('只能取消本方城池的招兵');
-  const job = state.recruitJobs.get(city.id);
+  const unitType = unitTypeOf(msg.unitType);
+  if (!unitType) return fail('请选择兵种');
+  const job = state.recruitJobs.get(recruitJobKey(city.id, unitType));
   if (!job || job.uid !== p.uid || !recruitJobActive(job)) return fail('这座城没有正在招的兵');
 
   const dropped = refundAndDropRecruit(job);
@@ -1536,6 +1560,24 @@ function cityShieldPayload() {
   return rows;
 }
 
+function noteBarracksLost(uid, cityId, buildingId) {
+  const type = typeOfBarracks(buildingId);
+  if (!type) return;
+  const profile = api.relationProfile(uid);
+  const left = api.buildingsOfCity(profile, cityId)
+    .filter((entry) => api.buildingIdOf(entry) === buildingId).length;
+  const key = recruitJobKey(cityId, type);
+  const job = state.recruitJobs.get(key);
+  if (type === 'infantry' || left > 0) {
+    if (job) restampRecruitJobs();
+    return;
+  }
+  if (!job) return;
+  if (job.funded) refundFundedSoldier(job);
+  refundRecruitEscrow(job);
+  state.recruitJobs.delete(key);
+}
+
 /* BEGIN API */
 Object.assign(api, {
   mapCities,
@@ -1617,6 +1659,7 @@ Object.assign(api, {
   onMoveCapital,
   onRecruitTroops,
   onCancelRecruit,
+  noteBarracksLost,
   handleHttp,
 });
 /* END API */

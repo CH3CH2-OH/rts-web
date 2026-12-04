@@ -320,7 +320,94 @@ function armBlockTimer(uid, buildingKey, row) {
   state.schemeTimers.add(timer);
 }
 
-/** 开关打开时倒计时才走。持续时间走完后进入冷却；冷却走完后回到空闲。关闭时只冻结剩余时间。 */
+function blockCityCanAfford(p, cityId, cost) {
+  const stock = api.cityStockOf(cityId);
+  const honor = Math.max(0, Math.floor(Number(api.resourcesOf(p).honor) || 0));
+  const premium = Math.max(0, Math.floor(Number(api.premiumOfUid(p.uid)) || 0));
+  const have = {
+    money: Math.max(0, Math.floor(Number(stock.money) || 0)),
+    food: Math.max(0, Math.floor(Number(stock.food) || 0)),
+    troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
+    honor,
+    premium,
+  };
+  for (const key of ['money', 'food', 'troops', 'honor', 'premium']) {
+    if (Math.round(Number(cost[key]) || 0) > have[key]) return false;
+  }
+  return true;
+}
+
+function payBlockFromCity(p, cityId, cost) {
+  const stock = api.cityStockOf(cityId);
+  for (const key of ['money', 'food', 'troops']) {
+    const need = Math.round(Number(cost[key]) || 0);
+    if (need <= 0) continue;
+    stock[key] = Math.max(0, Math.floor(Number(stock[key]) || 0) - need);
+  }
+  const honorNeed = Math.round(Number(cost.honor) || 0);
+  if (honorNeed > 0) {
+    const res = api.resourcesOf(p);
+    res.honor = Math.max(0, Math.floor(Number(res.honor) || 0) - honorNeed);
+  }
+  const premiumNeed = Math.round(Number(cost.premium) || 0);
+  if (premiumNeed > 0) {
+    api.payCost(p.uid, { money: 0, food: 0, troops: 0, honor: 0, premium: premiumNeed });
+  }
+}
+
+/** 冷却走完后若这座城付得起开启消耗，就扣费并开始下一轮持续时间；不够则暂停，等玩家补足后再手动开启。 */
+function renewBlockAfterCooldown(uid, buildingKey, row, now) {
+  const duration = schemeDurationMs('block');
+  const cost = schemeCostOf('block');
+  const p = state.players.get(uid);
+  const office = p ? officeOf(p, buildingKey) : null;
+  const cityId = office ? String(office.cityId || '') : '';
+  const affordable = !!(p && cityId && blockCityCanAfford(p, cityId, cost));
+  row.timerToken = (Number(row.timerToken) || 0) + 1;
+  if (affordable) {
+    payBlockFromCity(p, cityId, cost);
+    row.needsPay = false;
+    row.since = now;
+    row.paidDay = state.day;
+    row.engaged = true;
+    if (duration > 0) {
+      row.phase = 'duration';
+      row.blocking = true;
+      row.remainingMs = duration;
+      row.totalMs = duration;
+      row.runningSince = now;
+      armBlockTimer(uid, buildingKey, row);
+    } else {
+      row.phase = 'hold';
+      row.blocking = true;
+      row.remainingMs = 0;
+      row.totalMs = 0;
+      row.runningSince = 0;
+    }
+    if (typeof api.broadcastResources === 'function') api.broadcastResources();
+    const cityName = office.cityName ? `${office.cityName}的` : '这座城的';
+    if (p.ws) send(p.ws, { t: 'toast', text: `冷却结束，${cityName}库存足够，阻断已再次开启` });
+    console.log(`[计谋] ${p.name} 幕府 ${buildingKey} 冷却结束，自动再次开启阻断，支付 ${api.costTextOf(cost)}`);
+    return row;
+  }
+  row.needsPay = true;
+  row.engaged = false;
+  row.blocking = false;
+  row.runningSince = 0;
+  if (duration > 0) {
+    row.phase = 'duration';
+    row.remainingMs = duration;
+    row.totalMs = duration;
+  } else {
+    row.phase = 'hold';
+    row.remainingMs = 0;
+    row.totalMs = 0;
+  }
+  if (p && p.ws) send(p.ws, { t: 'toast', text: '冷却结束，这座城的库存不足，阻断已暂停' });
+  return row;
+}
+
+/** 开关打开时倒计时才走。持续时间走完后进入冷却；冷却走完后按这座城的库存决定是否再开一轮。关闭时只冻结剩余时间。 */
 function syncBlockRow(uid, buildingKey, row, now = Date.now()) {
   if (!row) return row;
   if (!row.phase) {
@@ -367,10 +454,12 @@ function syncBlockRow(uid, buildingKey, row, now = Date.now()) {
       row.remainingMs = cool;
       row.totalMs = cool;
       row.runningSince = now;
+      row.needsPay = false;
       armBlockTimer(uid, buildingKey, row);
       return row;
     }
   }
+  if (row.phase === 'cooldown') return renewBlockAfterCooldown(uid, buildingKey, row, now);
   row.phase = 'idle';
   row.engaged = false;
   row.blocking = false;
@@ -598,6 +687,7 @@ function schemeStatePayload(p) {
       asOf: Date.now(),
       since: Number(row.since) || 0,
       paidDay: Number(row.paidDay) || 0,
+      needsPay: !!row.needsPay,
     };
     for (const key of SCHEME_ACTIVE_KEYS) {
       const record = readActive(activeBag, key);
@@ -813,6 +903,35 @@ function schemeBlockToggle(p, msg) {
     send(p.ws, { t: 'toast', text: paused ? '阻断已关闭，倒计时已暂停' : '这座幕府的阻断已关闭' });
     return;
   }
+  if (row.needsPay) {
+    const cost = schemeCostOf('block');
+    if (!blockCityCanAfford(p, office.cityId, cost)) {
+      return schemeFailToast(p, `这座城的库存不足，开启阻断需要 ${api.costTextOf(cost)}`);
+    }
+    payBlockFromCity(p, office.cityId, cost);
+    const now = Date.now();
+    row.needsPay = false;
+    row.engaged = true;
+    row.since = now;
+    row.paidDay = state.day;
+    if (row.phase !== 'duration') row.phase = 'hold';
+    row.blocking = true;
+    if (row.phase === 'duration') {
+      row.runningSince = now;
+      if ((Number(row.remainingMs) || 0) < 1) {
+        const duration = schemeDurationMs('block');
+        row.remainingMs = duration;
+        row.totalMs = duration;
+      }
+      armBlockTimer(p.uid, office.key, row);
+    } else {
+      row.runningSince = 0;
+    }
+    api.broadcastResources();
+    sendSchemeState(p);
+    send(p.ws, { t: 'toast', text: `这座城的库存已足够，阻断已开启（支付 ${api.costTextOf(cost)}）` });
+    return;
+  }
   if (row.phase === 'duration' || row.phase === 'cooldown') {
     row.engaged = true;
     row.runningSince = Date.now();
@@ -836,6 +955,7 @@ function schemeBlockToggle(p, msg) {
   row.since = now;
   row.paidDay = state.day;
   row.engaged = true;
+  row.needsPay = false;
   if (duration > 0) {
     row.phase = 'duration';
     row.blocking = true;
@@ -1177,6 +1297,9 @@ function runSchemeAction(p, kind, msg) {
         result = failureResult(kind, target, city, `${cityName} 的目标建筑已不存在，放火失败`);
       } else {
         const [removed] = fireFullList.splice(fullIndex, 1);
+        if (target && typeof api.noteBarracksLost === 'function') {
+          api.noteBarracksLost(target.uid, city.id, api.buildingIdOf(removed));
+        }
         const def = api.roomBuildings().find((b) => b && b.id === api.buildingIdOf(removed));
         const buildingName = removed.name || (def && def.name) || '建筑';
         const owner = target ? state.players.get(target.uid) : null;
@@ -1197,6 +1320,9 @@ function runSchemeAction(p, kind, msg) {
         const extra = typeof api.onLordFireSuccess === 'function'
           ? api.onLordFireSuccess(p, { city, target, neutral })
           : null;
+        if (extra && extra.burned && target && typeof api.noteBarracksLost === 'function') {
+          api.noteBarracksLost(target.uid, city.id, extra.burned.id || '');
+        }
         if (extra && extra.spent) {
           result.fireOxSpent = true;
           result.text = extra.burned && extra.burned.name

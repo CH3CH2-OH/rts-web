@@ -1655,12 +1655,12 @@ function cancelTasksOfCity(cityId, reason) {
     state.transportTasks.delete(taskId);
   }
 
-  const job = state.recruitJobs.get(id);
-  if (job) {
+  for (const [key, job] of [...state.recruitJobs]) {
+    if (!job || job.cityId !== id) continue;
+    touched.add(job.uid);
     if (job.funded) api.refundFundedSoldier(job);
     api.refundRecruitEscrow(job);
-    state.recruitJobs.delete(id);
-    touched.add(job.uid);
+    state.recruitJobs.delete(key);
   }
 
   for (const [uid, queue] of [...state.roundBuildQueue]) {
