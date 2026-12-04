@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../../client/js/bridgeMarch.js';
+import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../../client/js/cellAttrs.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -1183,6 +1184,16 @@ function marchPace(map, uid, cityId, mode) {
       }
     }
   }
+  if (map && map.cellAttrs) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (!slowsMarch(cellAttrAt(map.cellAttrs, x, y))) continue;
+        const idx = y * width + x;
+        const base = scale[idx] > 0 ? scale[idx] : 1;
+        scale[idx] = base * SLOW_MARCH_FACTOR;
+      }
+    }
+  }
   return { inside, outside, fast, scale, width };
 }
 
@@ -1249,6 +1260,13 @@ function shortestPath(map, start, goal, pace) {
   if (sIdx === gIdx) return [{ x: start.x, y: start.y }];
 
   const blocked = coreBlock(map);
+  if (map.cellAttrs) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (blocksMarch(cellAttrAt(map.cellAttrs, x, y))) blocked[y * width + x] = 1;
+      }
+    }
+  }
   const goalCell = { x: goal.x, y: goal.y };
   let from;
   let dist;
@@ -1363,6 +1381,7 @@ function marchRouteBlocked(map, path) {
     if (!cell || !cellExists(map, cell.x, cell.y)) return true;
     if (i > 0 && hexDistance(path[i - 1], cell) !== 1) return true;
     if (i > 0 && i < path.length - 1 && isCityCoreCell(map, cell)) return true;
+    if (i > 0 && i < path.length - 1 && blocksMarch(cellAttrAt(map.cellAttrs, cell.x, cell.y))) return true;
   }
   return false;
 }

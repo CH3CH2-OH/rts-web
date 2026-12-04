@@ -7,6 +7,7 @@
  */
 
 import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
+import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../cellAttrs.js';
 import { net } from '../net.js';
 import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand, syncInspectCell } from './troopPanel.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
@@ -633,6 +634,13 @@ function mapRoutePlan(map, from, to) {
   const inside = Math.max(1, insideMsPerTile());
   const fast = insideSpeedFastMask(map);
   const blocked = coreBlockOnMap(map);
+  if (map.cellAttrs) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (blocksMarch(cellAttrAt(map.cellAttrs, x, y))) blocked[y * width + x] = 1;
+      }
+    }
+  }
   const dist = new Float64Array(width * height);
   const hops = new Int32Array(width * height);
   dist.fill(Number.POSITIVE_INFINITY);
@@ -648,7 +656,8 @@ function mapRoutePlan(map, from, to) {
     if (cur === goalIdx) break;
     const cx = cur % width;
     const cy = Math.floor(cur / width);
-    const step = fast[cur] ? inside : outside;
+    const slow = slowsMarch(cellAttrAt(map.cellAttrs, cx, cy)) ? SLOW_MARCH_FACTOR : 1;
+    const step = (fast[cur] ? inside : outside) * slow;
     for (const n of hexNeighbors(cx, cy, width, height)) {
       if (!cellExistsOnMap(map, n.x, n.y)) continue;
       const idx = n.y * width + n.x;

@@ -317,11 +317,64 @@ function cooldownLeft(kind) {
   return Math.max(0, Number(item.untilDay) - currentDay());
 }
 
-/** 当前这座幕府的阻断开关 */
-function officeBlockActive() {
+function officeActives() {
+  const office = selectedOffice();
+  const bag = office && runtime.actives ? runtime.actives[office.key] : null;
+  return bag && typeof bag === 'object' ? bag : {};
+}
+
+function officeBlockRow() {
   const office = selectedOffice();
   const row = office && runtime.blocks ? runtime.blocks[office.key] : null;
-  return !!(row && row.active);
+  return row && typeof row === 'object' ? row : null;
+}
+
+/** 按服务端下发的锚点推算剩余。关闭时 remainingMs 已冻结，不再往下减。 */
+function blockClock() {
+  const row = officeBlockRow();
+  if (!row) return { phase: 'idle', left: 0, total: 0, running: false, blocking: false };
+  let phase = row.phase || (row.active ? 'hold' : 'idle');
+  let left = Math.max(0, Number(row.remainingMs) || 0);
+  let total = Math.max(0, Number(row.totalMs) || 0);
+  const running = !!row.running && (phase === 'duration' || phase === 'cooldown');
+  if (running) {
+    const asOf = Number(row.asOf) || serverNow();
+    left = Math.max(0, left - (serverNow() - asOf));
+  }
+  if (running && phase === 'duration' && left <= 0) {
+    const cool = Math.max(0, Math.round(Number(configOf('block').cooldownMs) || 0));
+    if (cool > 0) {
+      phase = 'cooldown';
+      total = cool;
+      left = cool;
+    } else {
+      phase = 'idle';
+      left = 0;
+    }
+  } else if (running && phase === 'cooldown' && left <= 0) {
+    phase = 'idle';
+    left = 0;
+  }
+  const blocking = phase === 'hold'
+    ? !!(row.engaged || row.blocking || row.active)
+    : phase === 'duration' && left > 0 && !!row.engaged;
+  return { phase, left, total, running, blocking };
+}
+
+/** 当前这座幕府的阻断是否正在挡住别人的计谋。 */
+function officeBlockActive() {
+  return blockClock().blocking;
+}
+
+/** 成功后的有效剩余时间。0 表示当前没有持续时间，或这招计谋配置为没有持续时间。 */
+function effectLeftMs(kind) {
+  if (kind === 'block') {
+    const clock = blockClock();
+    return clock.phase === 'duration' ? clock.left : 0;
+  }
+  const item = officeActives()[kind];
+  const until = Number(item && item.until) || 0;
+  return until > serverNow() ? until - serverNow() : 0;
 }
 
 /**
@@ -353,12 +406,6 @@ function formatCooldown(kind) {
   return `${Math.max(1, Math.ceil(cooldownLeftMs(kind)))} 毫秒`;
 }
 
-function remainingText(kind) {
-  if (kind === 'block') return officeBlockActive() ? '已开启' : '可使用';
-  const left = cooldownLeftMs(kind);
-  return left > 0 ? `冷却 ${formatCooldown(kind)}` : '可使用';
-}
-
 /** 把服务端的计谋运行态合并到本地 */
 function applySchemeState(msg) {
   if (!msg || typeof msg !== 'object') return;
@@ -366,6 +413,7 @@ function applySchemeState(msg) {
   runtime.day = Number(msg.day) || Number(runtime.day) || 0;
   runtime.offset = Number(msg.now) - Date.now();
   runtime.blocks = msg.blocks && typeof msg.blocks === 'object' ? msg.blocks : {};
+  runtime.actives = msg.actives && typeof msg.actives === 'object' ? msg.actives : {};
   const anyBlock = Object.values(runtime.blocks).some((row) => row && row.active);
   runtime.block = {
     active: !!(msg.block && msg.block.active) || anyBlock,
@@ -397,7 +445,15 @@ function applySchemeState(msg) {
 
 function statusText(kind) {
   if (kind === 'dagger') return '可使用';
-  if (kind === 'block') return officeBlockActive() ? '阻断中' : '可使用';
+  const activeLeft = effectLeftMs(kind);
+  if (kind === 'block') {
+    const clock = blockClock();
+    if (clock.phase === 'duration') return clock.running ? `持续 ${Math.ceil(clock.left)} 毫秒` : '持续暂停';
+    if (clock.phase === 'cooldown') return clock.running ? `冷却 ${Math.ceil(clock.left)} 毫秒` : '冷却暂停';
+    if (clock.phase === 'hold' && clock.blocking) return '阻断中';
+    return '可使用';
+  }
+  if (activeLeft > 0) return `生效 ${Math.ceil(activeLeft)} 毫秒`;
   return cooldownLeftMs(kind) > 0 ? '冷却中' : '可使用';
 }
 
@@ -458,11 +514,25 @@ function renderSkillCards(skills) {
   updateCooldownUI();
 }
 
+function blockSwitchOn(clock = blockClock()) {
+  return !!clock.running || (clock.phase === 'hold' && clock.blocking);
+}
+
 function updateBlockBanner() {
   if (!refs.schemeBlockBanner) return;
-  const active = officeBlockActive();
-  refs.schemeBlockBanner.classList.toggle('hidden', !active);
-  if (active) {
+  const clock = blockClock();
+  const show = clock.phase === 'duration' || clock.phase === 'cooldown' || (clock.phase === 'hold' && clock.blocking);
+  refs.schemeBlockBanner.classList.toggle('hidden', !show);
+  if (!show) return;
+  if (clock.phase === 'duration') {
+    refs.schemeBlockBanner.textContent = clock.running
+      ? `阻断生效中 · 剩余 ${Math.ceil(clock.left)} 毫秒`
+      : `阻断已暂停 · 持续时间还剩 ${Math.ceil(clock.left)} 毫秒`;
+  } else if (clock.phase === 'cooldown') {
+    refs.schemeBlockBanner.textContent = clock.running
+      ? `冷却中 · 剩余 ${Math.ceil(clock.left)} 毫秒，阻断不生效`
+      : `冷却已暂停 · 还剩 ${Math.ceil(clock.left)} 毫秒`;
+  } else {
     const cost = costText(costOf('block'));
     refs.schemeBlockBanner.textContent = `阻断已开启 · 每天自动扣除 ${cost}，资源不足自动关闭`;
   }
@@ -471,14 +541,27 @@ function updateBlockBanner() {
 function updateCooldownUI() {
   updateBlockBanner();
   for (const [kind, node] of skillNodes) {
-    const ratio = kind === 'block' ? 0 : cooldownFraction(kind);
-    const cooling = ratio > 0.001;
+    const blockClockView = kind === 'block' ? blockClock() : null;
+    const ratio = blockClockView
+      ? (blockClockView.total > 0 ? Math.min(1, blockClockView.left / blockClockView.total) : 0)
+      : cooldownFraction(kind);
+    const cooling = !blockClockView && ratio > 0.001;
+    const blockOn = kind === 'block' && officeBlockActive();
     node.ring.style.setProperty('--angle', `${(ratio * 360).toFixed(2)}deg`);
     node.ring.classList.toggle('cooling', cooling);
-    node.button.classList.toggle('block-active', kind === 'block' && officeBlockActive());
+    node.ring.classList.toggle('is-duration', !!(blockClockView && blockClockView.phase === 'duration' && ratio > 0));
+    node.ring.classList.toggle('is-cooldown', !!(blockClockView && blockClockView.phase === 'cooldown' && ratio > 0));
+    node.button.classList.toggle('block-active', blockOn);
     node.button.disabled = cooling;
     node.tag.textContent = statusText(kind);
-    node.tag.dataset.state = cooling ? 'cooling' : kind === 'block' && officeBlockActive() ? 'block' : 'ready';
+    const blockPhase = blockClockView ? blockClockView.phase : '';
+    node.tag.dataset.state = blockPhase === 'cooldown'
+      ? 'cooldown'
+      : cooling
+        ? 'cooling'
+        : blockOn
+          ? 'block'
+          : 'ready';
     node.cost.textContent = `消耗 ${costText(costOf(kind))}`;
   }
 }
@@ -519,7 +602,7 @@ export function renderSchemePanel() {
 
   if (refs.schemeLockSection) refs.schemeLockSection.classList.toggle('hidden', canUse);
   if (refs.schemeSkillsSection) refs.schemeSkillsSection.classList.toggle('hidden', !canUse);
-  if (refs.schemeBlockBanner) refs.schemeBlockBanner.classList.toggle('hidden', !canUse || !officeBlockActive());
+  if (refs.schemeBlockBanner && !canUse) refs.schemeBlockBanner.classList.add('hidden');
   renderOfficeSwitch(offices);
 
   if (!canUse) {
@@ -929,26 +1012,46 @@ function openBlockModal() {
   const body = document.createElement('div');
   const status = document.createElement('p');
   status.className = 'scheme-modal-tip';
-  status.textContent = officeBlockActive()
-    ? '这座幕府的阻断已开启：其他玩家对你城池使用的计谋会失败。'
-    : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
+  const clock = blockClock();
+  const blockDuration = Math.max(0, Math.round(Number(configOf('block').durationMs) || 0));
+  status.textContent = clock.phase === 'duration'
+    ? (clock.running
+      ? `持续时间还剩 ${Math.ceil(clock.left)} 毫秒，阻断生效中。`
+      : `持续时间已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走。`)
+    : clock.phase === 'cooldown'
+      ? (clock.running
+        ? `持续时间已结束，冷却还剩 ${Math.ceil(clock.left)} 毫秒。冷却期间阻断不生效。`
+        : `冷却已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走完冷却。`)
+      : clock.blocking
+        ? '这座幕府的阻断已开启：其他玩家对你城池使用的计谋会失败。'
+        : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
   body.append(status);
 
   const cost = document.createElement('p');
   cost.className = 'scheme-modal-cost';
-  cost.textContent = `开启消耗：${costText(costOf('block'))}（当天再次开启也会重新扣除）`;
+  const resume = clock.phase === 'duration' || clock.phase === 'cooldown';
+  cost.textContent = resume
+    ? '接着走剩余时间，不重复扣除开启消耗。'
+    : `开启消耗：${costText(costOf('block'))}`;
   body.append(cost);
 
   const hint = document.createElement('p');
   hint.className = 'scheme-modal-hint';
-  hint.textContent = '开启后每进入新的一天自动扣除一次；资源不足时自动关闭，也可以随时手动关闭。';
+  const blockCooldown = Math.max(0, Math.round(Number(configOf('block').cooldownMs) || 0));
+  const durationHint = blockDuration > 0
+    ? `持续时间 ${blockDuration} 毫秒，这段时间用正常进度显示，阻断生效。`
+    : '没有持续时间，开启后一直有效，直到手动关闭或资源不足。';
+  const cooldownHint = blockDuration > 0 && blockCooldown > 0
+    ? `持续时间结束后进入冷却 ${blockCooldown} 毫秒，用灰色进度显示，阻断不再生效。`
+    : '没有接在持续时间后面的冷却。';
+  hint.textContent = `关闭只停止阻断，并暂停当前的持续时间或冷却；再次开启会把剩下的时间走完。${durationHint}${cooldownHint}`;
   body.append(hint);
 
   openSchemeModal('阻断', body, [
     { label: '取消', className: 'ghost', onClick: closeSchemeModal },
     {
-      label: officeBlockActive() ? '关闭阻断' : '开启阻断',
-      className: officeBlockActive() ? 'ghost scheme-danger' : 'primary',
+      label: blockSwitchOn(clock) ? '关闭阻断' : '开启阻断',
+      className: blockSwitchOn(clock) ? 'ghost scheme-danger' : 'primary',
       onClick: () => {
         if (!selectedOffice()) {
           showNotice('只有建造了幕府才能使用幕府技能');

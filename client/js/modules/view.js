@@ -1,6 +1,6 @@
 /**
  * 画面渲染：大厅占位、倒计时、对局地图
- * 对局地图支持相机缩放（带缓动）与拖拽平移；地图没铺满的区域用空格子补齐。
+ * 对局地图支持相机缩放（带缓动）与拖拽平移。画面只框住有内容的格子，四周不再铺空格子。
  */
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
@@ -215,52 +215,105 @@ const marchSample = { point: marchPoint, traveled: null, index: 0, dist: 0 };
 /** 窗口和地图尺寸没变时复用同一份布局，避免每帧新建六边形度量。 */
 let layoutCache = null;
 
-/** 地图在画布里的基础布局（缩放前）：完整适配窗口，进入对局即可看到整张地图 */
+/** 有城池、涂过的地形或装饰才算进视野。纯空格子不占画面。 */
+function visualMapBounds(gameMap) {
+  let minX = gameMap.width;
+  let minY = gameMap.height;
+  let maxX = -1;
+  let maxY = -1;
+  const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
+  const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
+  for (let y = 0; y < gameMap.height; y += 1) {
+    const gridRow = gameMap.grid[y] || '';
+    for (let x = 0; x < gameMap.width; x += 1) {
+      const owned = tileIndexOfCode(tileCodeAt(gridRow, x)) >= 0;
+      const painted = terrainCodeAt(terrainRows[y] || '', x) !== '.';
+      const decorated = decorCodeAt(decorRows[y] || '', x) !== DECOR_EMPTY;
+      if (!owned && !painted && !decorated) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) {
+    return { minX: 0, minY: 0, maxX: Math.max(0, gameMap.width - 1), maxY: Math.max(0, gameMap.height - 1) };
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 地图在画布里的基础布局（缩放前）：按有内容的格子适配窗口，空格子不进入画面。 */
 function mapLayout(w, h, gameMap) {
   const mapW = gameMap.width;
   const mapH = gameMap.height;
+  const bounds = visualMapBounds(gameMap);
   if (
     layoutCache
     && layoutCache.w === w
     && layoutCache.h === h
     && layoutCache.mapW === mapW
     && layoutCache.mapH === mapH
+    && layoutCache.minX === bounds.minX
+    && layoutCache.minY === bounds.minY
+    && layoutCache.maxX === bounds.maxX
+    && layoutCache.maxY === bounds.maxY
   ) return layoutCache.layout;
-  // 同时受宽、高约束，取能完整放下整张地图的六边形半径；多余空间居中留白。
-  // 之前横向/纵向都取较大值会变成“铺满窗口”，宽屏下六边形被放大到只看得到局部。
-  const radius = fitRadius(mapW, mapH, w, h, 3, 40);
+  const spanW = bounds.maxX - bounds.minX + 1;
+  const spanH = bounds.maxY - bounds.minY + 1;
+  const radius = fitRadius(spanW, spanH, w, h, 3, 40);
   const hex = hexMetrics(mapW, mapH, radius);
+  let minPx = Infinity;
+  let maxPx = -Infinity;
+  for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
+    minPx = Math.min(minPx, hex.centerX(bounds.minX, y));
+    maxPx = Math.max(maxPx, hex.centerX(bounds.maxX, y));
+  }
+  const leftPx = minPx - hex.colStep * 0.55;
+  const rightPx = maxPx + hex.colStep * 0.55;
+  const topPx = hex.centerY(bounds.minY) - radius;
+  const bottomPx = hex.centerY(bounds.maxY) + radius;
+  const contentW = Math.max(1, rightPx - leftPx);
+  const contentH = Math.max(1, bottomPx - topPx);
+  const ox = Math.round((w - contentW) / 2 - leftPx);
+  const oy = Math.round((h - contentH) / 2 - topPx);
   const layout = {
     hex,
     radius,
-    ox: Math.round((w - hex.totalW) / 2),
-    oy: Math.round((h - hex.totalH) / 2),
+    ox,
+    oy,
+    boxX: ox + leftPx,
+    boxY: oy + topPx,
+    boxW: contentW,
+    boxH: contentH,
   };
-  layoutCache = { w, h, mapW, mapH, layout };
+  layoutCache = { w, h, mapW, mapH, ...bounds, layout };
   return layout;
 }
 
 /** 把相机偏移限制在地图范围内；地图小于窗口时居中 */
 function clampCamera(panX, panY, scale, w, h, layout) {
-  const { hex, ox, oy } = layout;
-  const contentW = hex.totalW * scale;
-  const contentH = hex.totalH * scale;
+  const boxX = layout.boxX ?? layout.ox;
+  const boxY = layout.boxY ?? layout.oy;
+  const boxW = layout.boxW ?? layout.hex.totalW;
+  const boxH = layout.boxH ?? layout.hex.totalH;
+  const contentW = boxW * scale;
+  const contentH = boxH * scale;
 
   let nextX;
   if (contentW <= w) {
-    nextX = (w - contentW) / 2 - ox * scale;
+    nextX = (w - contentW) / 2 - boxX * scale;
   } else {
-    const minX = w - (ox + hex.totalW) * scale;
-    const maxX = -ox * scale;
+    const minX = w - (boxX + boxW) * scale;
+    const maxX = -boxX * scale;
     nextX = Math.min(maxX, Math.max(minX, panX));
   }
 
   let nextY;
   if (contentH <= h) {
-    nextY = (h - contentH) / 2 - oy * scale;
+    nextY = (h - contentH) / 2 - boxY * scale;
   } else {
-    const minY = h - (oy + hex.totalH) * scale;
-    const maxY = -oy * scale;
+    const minY = h - (boxY + boxH) * scale;
+    const maxY = -boxY * scale;
     nextY = Math.min(maxY, Math.max(minY, panY));
   }
   return { panX: nextX, panY: nextY };
@@ -268,7 +321,9 @@ function clampCamera(panX, panY, scale, w, h, layout) {
 
 /** 当前位置地图是否已经超出窗口、可以拖拽 */
 function canPan(w, h, layout, scale = camera.scale) {
-  return layout.hex.totalW * scale > w + 1 || layout.hex.totalH * scale > h + 1;
+  const boxW = layout.boxW ?? layout.hex.totalW;
+  const boxH = layout.boxH ?? layout.hex.totalH;
+  return boxW * scale > w + 1 || boxH * scale > h + 1;
 }
 
 function resetCamera() {
@@ -524,7 +579,7 @@ function drawGrid(w, h) {
   g.drawImage(gridLayer.canvas, 0, 0, w, h);
 }
 
-/** 地图没铺满视口时，用同一套六边形把四周补成空格子。只是底纹，点不中。 */
+/** 旧的四周空格子底纹不再铺进对局画面。 */
 function ensureOutsideHexTile(layout) {
   const { hex, radius } = layout;
   const cols = 12;
@@ -3321,7 +3376,6 @@ export function drawScene(now) {
       g.translate(camera.panX, camera.panY);
       g.scale(camera.scale, camera.scale);
       sceneMode.clip = layoutClip(w, h, layout);
-      drawOutsideHexes(layout, sceneMode.clip);
       drawGameMap(layout, gameMap, now, sceneMode);
       g.restore();
 

@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { normalizeCellAttrGrid } from '../../client/js/cellAttrs.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -127,6 +128,7 @@ function pushMapToRooms(map) {
     if (fixed.width === map.width && fixed.height === map.height) {
       fixed.terrain = map.terrain.map((row) => row);
       fixed.decor = map.decor.map((row) => row);
+      fixed.cellAttrs = normalizeCellAttrGrid(map.cellAttrs, map.width, map.height);
     }
     changed = true;
     inRoom(target, () => broadcast({ t: 'map', map: publicMapPayload(fixed) }));
@@ -145,6 +147,7 @@ function publicMapPayload(map) {
     terrain: api.normalizeTerrainGrid(map.terrain, map.width, map.height),
     wildTerrain: api.normalizeWildTerrain(map.wildTerrain),
     decor: normalizeDecorGrid(map.decor, map.width, map.height),
+    cellAttrs: normalizeCellAttrGrid(map.cellAttrs, map.width, map.height),
     levelMarkers: ensureLevelMarkers(map.levelMarkers, map.cities),
     cities: map.cities.map(publicCityRow),
     levels: map.levels || [],

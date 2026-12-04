@@ -498,20 +498,9 @@
         <div class="rule-sub-section">
           <div class="rule-sub-head">
             <h3>计谋参数</h3>
-            <span class="hint">每张卡是一种计谋：消耗按钱 / 粮 / 兵 / 元宝 / 荣誉分别填写，0 = 不消耗；阻断开启时扣一次，之后每天自动续扣，资源不足自动关闭。参数随本套规则保存，创建房间时写入房间快照；幕府建筑的「幕府技能」从这里勾选可用计谋。</span>
+            <span class="hint">每张卡是一种计谋：消耗按钱 / 粮 / 兵 / 元宝 / 荣誉分别填写，0 = 不消耗。冷却和持续时间都写在各自卡片上，按真实毫秒计算。冷却 0 表示不冷却。持续时间 0 表示没有持续时间；大于 0 时，这段时间内计谋保持生效。阻断默认冷却 0、持续时间 0，开启后一直有效，直到手动关闭或资源不足。默认情报、盗窃冷却 20000 毫秒，策反、放火冷却 30000 毫秒。参数随本套规则保存，创建房间时写入房间快照；幕府建筑的「幕府技能」从这里勾选可用计谋。</span>
           </div>
           <div id="ruleSchemeFields" class="scheme-config-fields"></div>
-        </div>
-
-        <div class="field field-wide">
-          <label>计谋冷却</label>
-          <div class="res-row">
-            <span class="res"><em>情报</em><input id="fCooldownIntel" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-            <span class="res"><em>盗窃</em><input id="fCooldownSteal" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-            <span class="res"><em>策反</em><input id="fCooldownIncite" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-            <span class="res"><em>放火</em><input id="fCooldownFire" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-          </div>
-          <p class="field-tip">计谋释放后的冷却时长，按真实毫秒计算，不跟游戏内天数走。0 表示不冷却。结果在释放时立即送达，冷却只决定何时能再次使用。随本套规则保存，创建房间时写入快照；和上方计谋参数卡片里的消耗、成功率一起生效。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。默认情报、盗窃 20000 毫秒，策反、放火 30000 毫秒。</p>
         </div>
 
         <div class="field field-wide">
@@ -818,91 +807,104 @@
     <!-- 地图创建 -->
     <section class="view" id="view-maps" hidden>
       <div class="panel-head">
-        <div>
-          <h2>地图创建</h2>
-          <p class="hint">地图由六边形格子组成（尖顶六边形、奇数行右移半格），一格一个六边形，六边形大小固定、画布无限延伸（右键拖动平移，拖到空白处自动补格）。左侧选一种地形后按住左键涂到格子上，保存后客户端按涂好的地形显示。每格仍只能属于一座城或空地。城池颜色用调色板自选。核心点标志就是城池等级标志：先创建等级并选好标志，城池只能选这些等级，核心点显示该等级的标志。1 级城参与本局随机分配；2 级以上的城位置固定、不参与分配。各等级城池的兵数和建筑，以及未被玩家分到的 1 级城（无主城池）的配置，都在「游戏规则」页按当前地图实际出现的等级生成。保存时按领地最外圈自动算尺寸，并在四周各留 2 排空格作为地图边缘。地形和装饰只放在已有格子上，不会增加格子。涂地形不会清掉装饰。</p>
+        <h2>地图创建</h2>
+        <p class="map-head-status" id="mapStatus" hidden></p>
+        <div class="head-actions map-head-actions">
+          <button type="button" class="btn ghost small" id="importMapBtn">导入地图</button>
+          <input id="importMapFile" type="file" accept="application/json,.json" hidden />
+          <div class="map-picker" id="mapPicker">
+            <button type="button" class="map-picker-btn" id="mapPickerBtn" aria-haspopup="listbox" aria-expanded="false">
+              <span class="map-picker-label">选择地图</span>
+            </button>
+            <ul id="mapList" class="map-picker-menu" role="listbox" hidden></ul>
+          </div>
+          <button class="btn ghost small" id="newMapBtn">＋ 新建地图</button>
+          <button type="button" class="btn ghost small" id="renameMapBtn">重命名</button>
+          <div class="foot-actions">
+            <button class="btn ghost small" id="saveMapBtn">保存地图</button>
+            <button class="btn ghost small" id="saveMapAsBtn" type="button">另存地图</button>
+            <button class="btn ghost small" id="deleteMapBtn">删除地图</button>
+          </div>
+          <div class="zoom-group">
+            <button type="button" class="btn ghost small zoom-btn" id="zoomOutBtn" title="缩小（滚轮向下也可以）">－</button>
+            <span class="zoom-label" id="zoomLabel">100%</span>
+            <button type="button" class="btn ghost small zoom-btn" id="zoomInBtn" title="放大（滚轮向上也可以）">＋</button>
+          </div>
+          <button type="button" class="btn ghost small" id="mapDragBtn" aria-pressed="false" title="开启后地图只能拖拽，再点一次恢复涂抹">拖拽</button>
         </div>
-        <button class="btn ghost small" id="newMapBtn">＋ 新建地图</button>
       </div>
 
       <div class="map-layout">
-        <aside class="panel map-list">
-          <div class="map-list-head">
-            <h3>地图列表</h3>
-            <button type="button" class="btn ghost small" id="importMapBtn">导入地图</button>
-          </div>
-          <input id="importMapFile" type="file" accept="application/json,.json" hidden />
-          <ul id="mapList"></ul>
-        </aside>
-
-        <div class="panel map-editor">
-          <div class="editor-head">
-            <div class="map-title">
-              <input id="mapName" class="map-name" maxlength="6" placeholder="地图名" />
-              <span id="mapIdLabel" class="map-id" title="地图 ID 创建后不可修改"></span>
-            </div>
-            <div class="zoom-group">
-              <button type="button" class="btn ghost small zoom-btn" id="zoomOutBtn" title="缩小（滚轮向下也可以）">－</button>
-              <span class="zoom-label" id="zoomLabel">100%</span>
-              <button type="button" class="btn ghost small zoom-btn" id="zoomInBtn" title="放大（滚轮向上也可以）">＋</button>
-            </div>
-            <div class="foot-actions">
-              <button class="btn primary small" id="saveMapBtn">保存地图</button>
-              <button class="btn ghost small" id="saveMapAsBtn" type="button">另存地图</button>
-              <button class="btn danger small" id="deleteMapBtn">删除</button>
+        <div class="map-main">
+          <div class="panel map-editor">
+            <div class="canvas-wrap">
+              <canvas id="mapCanvas" width="720" height="480"></canvas>
             </div>
           </div>
 
-          <div class="canvas-wrap">
-            <canvas id="mapCanvas" width="720" height="480"></canvas>
+          <div class="panel map-assets">
+            <div class="map-asset-body">
+              <div class="map-asset-bar">
+                <div class="map-asset-tabs" role="tablist">
+                  <button type="button" class="map-asset-tab active" data-asset-tab="terrain" role="tab" aria-selected="true">地形</button>
+                  <button type="button" class="map-asset-tab" data-asset-tab="wild" role="tab" aria-selected="false">非城池区地形</button>
+                  <button type="button" class="map-asset-tab" data-asset-tab="decor" role="tab" aria-selected="false">装饰</button>
+                  <button type="button" class="map-asset-tab" data-asset-tab="marker" role="tab" aria-selected="false">核心点标志</button>
+                  <button type="button" class="map-asset-tab" data-asset-tab="attr" role="tab" aria-selected="false">格子属性</button>
+                </div>
+                <div class="map-asset-tools">
+                    <select id="decorGroupSelect" class="asset-group-select" hidden aria-label="装饰分类"></select>
+                    <select id="markerGroupSelect" class="asset-group-select" hidden aria-label="核心点标志分类"></select>
+                    <select id="levelMarkerSelect" class="asset-group-select level-marker-select" data-asset-tool="marker" hidden aria-label="核心点等级"></select>
+                    <div class="asset-pager" id="assetPager"></div>
+                    <button type="button" class="btn ghost small" id="eraseTerrainBtn" data-asset-tool="terrain">擦除</button>
+                    <button type="button" class="btn ghost small" id="replaceTerrainAssetBtn" data-asset-tool="terrain">更换素材</button>
+                    <button type="button" class="btn ghost small" id="replaceWildAssetBtn" data-asset-tool="wild" hidden>更换素材</button>
+                    <button type="button" class="btn ghost small" id="eraseDecorBtn" data-asset-tool="decor" hidden>擦除装饰</button>
+                    <button type="button" class="btn ghost small" id="replaceDecorAssetBtn" data-asset-tool="decor" hidden>更换素材</button>
+                    <button type="button" class="btn ghost small" id="addLevelMarkerBtn" data-asset-tool="marker" hidden>＋ 新增等级</button>
+                    <button type="button" class="btn ghost small" id="removeLevelMarkerBtn" data-asset-tool="marker" hidden>删除等级</button>
+                    <button type="button" class="btn ghost small" id="replaceMarkerAssetBtn" data-asset-tool="marker" hidden>更换素材</button>
+                    <button type="button" class="btn ghost small" id="attrMarchBtn" data-asset-tool="attr" hidden>禁行军</button>
+                    <button type="button" class="btn ghost small" id="attrBuildBtn" data-asset-tool="attr" hidden>禁建筑</button>
+                    <button type="button" class="btn ghost small" id="attrSlowBtn" data-asset-tool="attr" hidden>减速</button>
+                    <button type="button" class="btn ghost small" id="attrClearBtn" data-asset-tool="attr" hidden>清除属性</button>
+                    <button type="button" class="btn ghost small" id="toggleAttrMarksBtn" data-asset-tool="attr" hidden>隐藏属性</button>
+                    <button type="button" class="btn ghost small" id="deleteAssetBtn">删除素材</button>
+                  </div>
+                </div>
+                <div class="map-asset-stage">
+                  <div class="map-asset-pane" data-asset-pane="attr" role="tabpanel" hidden>
+                    <p class="attr-legend">禁行军画禁行箭头，部队会绕开。禁建筑画房屋禁令，核心点在这一格的城不能建造。减速画沙漏，离开这一格的行军耗时加倍。在地图上涂抹即可。</p>
+                  </div>
+                  <div class="map-asset-pane" data-asset-pane="terrain" role="tabpanel">
+                    <div class="terrain-palette" id="terrainPalette"></div>
+                  </div>
+                  <div class="map-asset-pane" data-asset-pane="wild" role="tabpanel" hidden>
+                    <div class="terrain-palette" id="wildTerrainPalette"></div>
+                  </div>
+                  <div class="map-asset-pane" data-asset-pane="decor" role="tabpanel" hidden>
+                    <div class="decor-palette" id="decorPalette"></div>
+                  </div>
+                  <div class="map-asset-pane" data-asset-pane="marker" role="tabpanel" hidden>
+                    <div id="levelMarkerPalette" class="level-marker-palette"></div>
+                  </div>
+                </div>
+            </div>
           </div>
-
-          <div class="editor-foot">
-            <span class="city-tip">右键拖动平移；深色格是当前地图范围（客户端看到的就是这块），浅色格是界外待补空格；保存时按领地最外圈算尺寸，并在四周各留 2 排空格当边缘。</span>
-          </div>
-          <p class="status-line" id="mapStatus"></p>
         </div>
 
         <aside class="panel city-panel">
-          <div class="asset-section-head">
-            <h3>地形</h3>
-            <button type="button" class="btn ghost small" id="replaceTerrainAssetBtn">更换素材</button>
-          </div>
-          <div class="terrain-palette" id="terrainPalette"></div>
-          <p class="city-tip">选中一种地形后，只能在已有格子上涂刷。地形只是贴图，不会增加格子，也不改城池领地。擦除地形只清贴图，不会清掉装饰。点「更换素材」会替换当前选中的地形图片。</p>
-          <div class="asset-section-head">
-            <h3>非城池区地形</h3>
-            <button type="button" class="btn ghost small" id="replaceWildAssetBtn">更换素材</button>
-          </div>
-          <div class="terrain-palette" id="wildTerrainPalette"></div>
-          <p class="city-tip">选一种地形后，地图范围内不属于任何城池、又没有单独涂过地形的格子，客户端都会画成这种地形。某一格涂过的地形仍然优先。选「无」则城池外不铺默认地形。保存后对局里正在用这张地图的房间会一起更新。点「更换素材」会替换当前选中的非城池区地形图片。</p>
-          <div class="asset-section-head">
-            <h3>装饰</h3>
-            <button type="button" class="btn ghost small" id="replaceDecorAssetBtn">更换素材</button>
-          </div>
-          <input id="decorFilter" class="decor-filter" type="search" placeholder="搜索装饰" />
-          <div class="decor-palette" id="decorPalette"></div>
-          <p class="city-tip">装饰叠在地形上面。放在已有格子上，不会增加格子，也不会改城池领地。涂地形不会清掉装饰。点「更换素材」会替换当前选中的装饰图片。</p>
-          <div class="asset-section-head">
-            <h3>核心点标志</h3>
-            <button type="button" class="btn ghost small" id="replaceMarkerAssetBtn">更换素材</button>
-          </div>
-          <div class="city-tools">
-            <button type="button" class="btn ghost small" id="addLevelMarkerBtn">＋ 新增等级</button>
-          </div>
-          <div id="levelMarkerList" class="level-marker-list"></div>
-          <input id="levelMarkerFilter" class="decor-filter" type="search" placeholder="搜索工坊、村庄、城堡" />
-          <div id="levelMarkerPalette" class="level-marker-palette"></div>
-          <p class="city-tip">核心点标志就是城池等级标志。先新增等级，再从工坊、村庄、城堡里给这一级选标志。城池等级只能选这里建好的等级，选中后核心点显示这个标志。1 级保留。删掉更高等级后，正在用它的城改回 1 级。点「更换素材」会替换当前等级已选标志的图片。</p>
           <h3>城池</h3>
           <div class="city-tools">
             <button type="button" class="tile-btn" id="brushErase">空地（擦除）</button>
             <button type="button" class="btn ghost small" id="addCityBtn">＋ 新增城池</button>
             <button type="button" class="btn ghost small" id="copyCityLayoutBtn">复制布局</button>
+            <button type="button" class="btn ghost small" id="inspectCityBtn">查看城池</button>
+            <input id="cityFilter" class="city-filter" type="search" placeholder="搜索城池名" />
           </div>
           <ul class="city-list" id="cityList"></ul>
           <div class="city-pager" id="cityPager" hidden></div>
-          <p class="city-tip">每格只属于一座城；核心点要放在本城领地内，每座城必须且只能有一个，没有核心点的城池不允许保存。核心点上画的就是该城等级的标志。海洋/隔海国家允许不与其他城池领地相邻，行军可经空地跨海。</p>
         </aside>
       </div>
     </section>
@@ -1280,6 +1282,19 @@
     </section>
   </section>
 </main>
+
+<div class="asset-modal" id="mapRenameModal" hidden>
+  <form class="asset-modal-card map-rename-card" id="mapRenameForm" role="dialog" aria-modal="true" aria-labelledby="mapRenameTitle">
+    <h3 id="mapRenameTitle">重命名地图</h3>
+    <label class="map-rename-field">地图名称
+      <input id="mapRenameInput" maxlength="6" required autocomplete="off" />
+    </label>
+    <div class="asset-modal-actions">
+      <button type="button" class="btn ghost small" id="mapRenameCancel">取消</button>
+      <button type="submit" class="btn primary small">确定</button>
+    </div>
+  </form>
+</div>
 
 <div class="asset-modal" id="assetUploadModal" hidden>
   <div class="asset-modal-card" role="dialog" aria-modal="true" aria-labelledby="assetUploadTitle">

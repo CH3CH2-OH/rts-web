@@ -88,6 +88,7 @@ import {
   normalizeConfig,
   normalizeSchemeConfig,
   schemeCooldownMsOf,
+  schemeDurationMsOf,
   normalizeShop,
   DEFENSE_LEVEL_CAP,
   rebelPriceLevelCost,
@@ -99,7 +100,8 @@ const SCHEME_CONFIG_FILE = path.join(DATA_DIR, 'shogunate-schemes.json');
 
 const SCHEME_LABEL = Object.fromEntries(SHOGUNATE_SKILLS.map((item) => [item.key, item.name]));
 
-const SCHEME_COOLDOWN_KEYS = ['intel', 'steal', 'incite', 'fire', 'publicity'];
+const SCHEME_COOLDOWN_KEYS = ['block', 'intel', 'steal', 'incite', 'fire', 'publicity'];
+const SCHEME_ACTIVE_KEYS = ['intel', 'steal', 'incite', 'fire'];
 
 function buildSchemeProfile(scheme) {
   const source = scheme && typeof scheme === 'object' ? scheme : {};
@@ -161,6 +163,9 @@ function lockSchemeCooldowns(scheme, base) {
       } else {
         delete next[key].cooldownMs;
         next[key].cooldownDays = Math.max(0, Math.round(Number(src.cooldownDays) || 0));
+      }
+      if (src.durationMs !== undefined && src.durationMs !== null && src.durationMs !== '') {
+        next[key].durationMs = Math.max(0, Math.round(Number(src.durationMs) || 0));
       }
     }
   }
@@ -249,6 +254,7 @@ function schemeStateOf(uid) {
   if (!data.cooldowns || typeof data.cooldowns !== 'object') data.cooldowns = {};
   if (!data.blocks || typeof data.blocks !== 'object') data.blocks = {};
   if (!data.byBuilding || typeof data.byBuilding !== 'object') data.byBuilding = {};
+  if (!data.actives || typeof data.actives !== 'object') data.actives = {};
   if (!Array.isArray(data.results)) data.results = [];
   return data;
 }
@@ -258,7 +264,7 @@ function ensureBlockRows(p, data) {
   if (!data.blocks || typeof data.blocks !== 'object') data.blocks = {};
   if (data.blockActive) {
     const first = playerShogunates(p)[0];
-    const already = Object.values(data.blocks).some((row) => row && row.active);
+    const already = Object.values(data.blocks).some((row) => row && (row.blocking || row.active));
     if (first && !already) {
       data.blocks[first.key] = {
         active: true,
@@ -277,15 +283,117 @@ function blockRowOf(blocks, buildingKey) {
   const id = String(buildingKey || '');
   if (!id) return null;
   if (!blocks[id] || typeof blocks[id] !== 'object') {
-    blocks[id] = { active: false, since: 0, paidDay: 0 };
+    blocks[id] = {
+      engaged: false,
+      blocking: false,
+      phase: 'idle',
+      remainingMs: 0,
+      totalMs: 0,
+      runningSince: 0,
+      since: 0,
+      paidDay: 0,
+    };
   }
   return blocks[id];
+}
+
+function blockLiveLeft(row, now = Date.now()) {
+  if (!row) return 0;
+  const base = Math.max(0, Number(row.remainingMs) || 0);
+  if (!row.engaged || !row.runningSince || row.phase === 'hold' || row.phase === 'idle') return base;
+  return Math.max(0, base - (now - Number(row.runningSince)));
+}
+
+function armBlockTimer(uid, buildingKey, row) {
+  if (!row || !row.engaged || !row.runningSince) return;
+  if (row.phase !== 'duration' && row.phase !== 'cooldown') return;
+  const left = blockLiveLeft(row);
+  if (left < 1) return;
+  const token = (row.timerToken = (Number(row.timerToken) || 0) + 1);
+  const timer = setTimeout(() => {
+    state.schemeTimers.delete(timer);
+    if (!row || row.timerToken !== token) return;
+    syncBlockRow(uid, buildingKey, row);
+    const player = state.players.get(uid);
+    if (player) sendSchemeState(player);
+  }, Math.ceil(left));
+  state.schemeTimers.add(timer);
+}
+
+/** 开关打开时倒计时才走。持续时间走完后进入冷却；冷却走完后回到空闲。关闭时只冻结剩余时间。 */
+function syncBlockRow(uid, buildingKey, row, now = Date.now()) {
+  if (!row) return row;
+  if (!row.phase) {
+    if (row.active) {
+      const until = Number(row.until) || 0;
+      const left = until > now ? until - now : 0;
+      if (until > 0 && left > 0) {
+        row.phase = 'duration';
+        row.engaged = true;
+        row.blocking = true;
+        row.remainingMs = left;
+        row.totalMs = Number(row.durationMs) || left;
+        row.runningSince = now;
+      } else if (!until) {
+        row.phase = 'hold';
+        row.engaged = true;
+        row.blocking = true;
+        row.runningSince = 0;
+      } else {
+        row.phase = 'idle';
+        row.engaged = false;
+        row.blocking = false;
+      }
+    } else {
+      row.phase = row.phase || 'idle';
+      row.engaged = false;
+      row.blocking = false;
+    }
+  }
+  if (!row.engaged || row.phase === 'idle' || row.phase === 'hold') return row;
+  const left = blockLiveLeft(row, now);
+  if (left >= 1) {
+    row.remainingMs = left;
+    row.runningSince = now;
+    armBlockTimer(uid, buildingKey, row);
+    return row;
+  }
+  if (row.phase === 'duration') {
+    const cool = cooldownDurationMs('block');
+    if (cool > 0) {
+      row.phase = 'cooldown';
+      row.blocking = false;
+      row.engaged = true;
+      row.remainingMs = cool;
+      row.totalMs = cool;
+      row.runningSince = now;
+      armBlockTimer(uid, buildingKey, row);
+      return row;
+    }
+  }
+  row.phase = 'idle';
+  row.engaged = false;
+  row.blocking = false;
+  row.remainingMs = 0;
+  row.totalMs = 0;
+  row.runningSince = 0;
+  return row;
+}
+
+function blockEffectOn(uid, buildingKey, row, now = Date.now()) {
+  syncBlockRow(uid, buildingKey, row, now);
+  if (!row || !row.engaged || !row.blocking) return false;
+  if (row.phase === 'hold') return true;
+  return row.phase === 'duration' && blockLiveLeft(row, now) > 0;
 }
 
 function anyBlockActive(p) {
   const data = schemeStateOf(p.uid);
   const blocks = ensureBlockRows(p, data);
-  return Object.values(blocks).some((row) => row && row.active);
+  for (const [key, row] of Object.entries(blocks)) {
+    if (blockEffectOn(p.uid, key, row)) return true;
+  }
+  return false;
 }
 
 function playerShogunates(p) {
@@ -325,8 +433,53 @@ function schemeDayMs() {
 }
 
 function cooldownDurationMs(key) {
-  const defaults = { intel: 20000, steal: 20000, incite: 30000, fire: 30000, publicity: 20000 };
+  const defaults = { block: 0, intel: 20000, steal: 20000, incite: 30000, fire: 30000, publicity: 20000 };
   return schemeCooldownMsOf(schemeConfigOf(key), null, api.cfg().daySeconds, defaults[key] || 0);
+}
+
+/** 0 表示这招计谋没有持续时间。 */
+function schemeDurationMs(key) {
+  return schemeDurationMsOf(schemeConfigOf(key), null, 0);
+}
+
+function activeBucket(data, buildingKey) {
+  const id = String(buildingKey || '');
+  if (!data.actives || typeof data.actives !== 'object') data.actives = {};
+  if (!data.actives[id] || typeof data.actives[id] !== 'object') data.actives[id] = {};
+  return data.actives[id];
+}
+
+function readActive(bucket, key, now = Date.now()) {
+  const raw = bucket ? bucket[key] : null;
+  if (!raw || typeof raw !== 'object') return null;
+  const until = Number(raw.until) || 0;
+  if (until <= now) return null;
+  return {
+    until,
+    totalMs: Math.max(0, Number(raw.totalMs) || 0),
+    startedAt: Number(raw.startedAt) || until,
+  };
+}
+
+function rememberSchemeTimer(uid, delayMs) {
+  const wait = Math.max(0, Math.round(Number(delayMs) || 0));
+  const timer = setTimeout(() => {
+    state.schemeTimers.delete(timer);
+    const player = state.players.get(uid);
+    if (player) sendSchemeState(player);
+  }, wait);
+  state.schemeTimers.add(timer);
+}
+
+/** 成功后进入有效状态。持续时间为 0 时不记录。 */
+function startSchemeActive(uid, key, buildingKey) {
+  const totalMs = schemeDurationMs(key);
+  if (totalMs <= 0) return null;
+  const startedAt = Date.now();
+  const record = { startedAt, until: startedAt + totalMs, totalMs };
+  activeBucket(schemeStateOf(uid), buildingKey)[key] = record;
+  rememberSchemeTimer(uid, totalMs);
+  return record;
 }
 
 /** 每座幕府、每种技能一条自己的结束时刻。旧数据只有「冷却到第几天」时，按那天换算一次 */
@@ -421,16 +574,43 @@ function schemeStatePayload(p) {
   const blocks = ensureBlockRows(p, data);
   const dayMs = schemeDayMs();
   const cooldowns = {};
+  const actives = {};
   const blockMap = {};
   for (const office of offices) {
     const bucket = cooldownBucket(data, office.key);
+    const activeBag = activeBucket(data, office.key);
     cooldowns[office.key] = {};
+    actives[office.key] = {};
     const row = blocks[office.key] || {};
+    syncBlockRow(p.uid, office.key, row);
+    const left = blockLiveLeft(row);
+    const blocking = row.phase === 'hold'
+      ? !!row.engaged && !!row.blocking
+      : row.phase === 'duration' && !!row.engaged && left > 0;
     blockMap[office.key] = {
-      active: !!row.active,
+      active: blocking,
+      engaged: !!row.engaged,
+      blocking,
+      phase: row.phase || 'idle',
+      remainingMs: left,
+      totalMs: Number(row.totalMs) || 0,
+      running: !!row.engaged && (row.phase === 'duration' || row.phase === 'cooldown'),
+      asOf: Date.now(),
       since: Number(row.since) || 0,
       paidDay: Number(row.paidDay) || 0,
     };
+    for (const key of SCHEME_ACTIVE_KEYS) {
+      const record = readActive(activeBag, key);
+      const configuredMs = schemeDurationMs(key);
+      const remainingMs = record ? Math.max(0, record.until - Date.now()) : 0;
+      actives[office.key][key] = {
+        durationMs: configuredMs,
+        remainingMs,
+        until: record ? record.until : 0,
+        totalMs: record ? record.totalMs : configuredMs,
+        startedAt: record ? record.startedAt : 0,
+      };
+    }
     for (const key of SCHEME_COOLDOWN_KEYS) {
       const record = readCooldown(bucket, key);
       const configuredMs = cooldownDurationMs(key);
@@ -458,6 +638,7 @@ function schemeStatePayload(p) {
     },
     blocks: blockMap,
     cooldowns,
+    actives,
     pendingClaims: data.results.filter((item) => item.claimable && !item.claimed).length,
     daggerCities: typeof api.lordDaggerCities === 'function' ? api.lordDaggerCities(p.uid) : [],
     daggerSuccessRate: typeof api.lordDaggerSuccessRate === 'function' ? api.lordDaggerSuccessRate(p.uid) : 50,
@@ -619,12 +800,29 @@ function schemeBlockToggle(p, msg) {
   if (schemeDenySkill(p, 'block', office.cityId)) return;
   const data = schemeStateOf(p.uid);
   const row = blockRowOf(ensureBlockRows(p, data), office.key);
-  if (row.active) {
-    row.active = false;
-    row.since = 0;
-    row.paidDay = 0;
+  syncBlockRow(p.uid, office.key, row);
+  if (row.engaged) {
+    const left = blockLiveLeft(row);
+    row.remainingMs = row.phase === 'hold' ? 0 : left;
+    row.runningSince = 0;
+    row.engaged = false;
+    row.blocking = false;
+    row.timerToken = (Number(row.timerToken) || 0) + 1;
     sendSchemeState(p);
-    send(p.ws, { t: 'toast', text: '这座幕府的阻断已关闭' });
+    const paused = row.phase === 'duration' || row.phase === 'cooldown';
+    send(p.ws, { t: 'toast', text: paused ? '阻断已关闭，倒计时已暂停' : '这座幕府的阻断已关闭' });
+    return;
+  }
+  if (row.phase === 'duration' || row.phase === 'cooldown') {
+    row.engaged = true;
+    row.runningSince = Date.now();
+    row.blocking = row.phase === 'duration';
+    armBlockTimer(p.uid, office.key, row);
+    sendSchemeState(p);
+    send(p.ws, {
+      t: 'toast',
+      text: row.phase === 'duration' ? '阻断已继续，持续时间接着走' : '阻断已继续，冷却时间接着走',
+    });
     return;
   }
   const cost = schemeCostOf('block');
@@ -632,16 +830,40 @@ function schemeBlockToggle(p, msg) {
     return schemeFailToast(p, `资源不足，开启阻断需要 ${api.costTextOf(cost)}`);
   }
   api.payCost(p.uid, cost);
-  row.active = true;
-  row.since = Date.now();
+  const now = Date.now();
+  const duration = schemeDurationMs('block');
+  const cool = cooldownDurationMs('block');
+  row.since = now;
   row.paidDay = state.day;
+  row.engaged = true;
+  if (duration > 0) {
+    row.phase = 'duration';
+    row.blocking = true;
+    row.remainingMs = duration;
+    row.totalMs = duration;
+    row.runningSince = now;
+    armBlockTimer(p.uid, office.key, row);
+  } else if (cool > 0) {
+    row.phase = 'hold';
+    row.blocking = true;
+    row.remainingMs = 0;
+    row.totalMs = 0;
+    row.runningSince = 0;
+  } else {
+    row.phase = 'hold';
+    row.blocking = true;
+    row.remainingMs = 0;
+    row.totalMs = 0;
+    row.runningSince = 0;
+  }
   api.broadcastResources();
   sendSchemeState(p);
+  const durationText = duration > 0 ? `，持续 ${duration} 毫秒` : '';
   send(p.ws, {
     t: 'toast',
-    text: `这座幕府的阻断已开启（今日已支付 ${api.costTextOf(cost)}，之后每天自动扣除）`,
+    text: `这座幕府的阻断已开启${durationText}（今日已支付 ${api.costTextOf(cost)}，之后每天自动扣除）`,
   });
-  console.log(`[计谋] ${p.name} 幕府 ${office.key} 开启阻断，第 ${state.day} 天支付 ${api.costTextOf(cost)}`);
+  console.log(`[计谋] ${p.name} 幕府 ${office.key} 开启阻断，第 ${state.day} 天支付 ${api.costTextOf(cost)}${durationText}`);
 }
 
 function settleSchemeBlockDaily(p) {
@@ -650,11 +872,16 @@ function settleSchemeBlockDaily(p) {
   const cost = schemeCostOf('block');
   let closed = false;
   let paid = false;
-  for (const row of Object.values(blocks)) {
-    if (!row || !row.active) continue;
+  for (const [key, row] of Object.entries(blocks)) {
+    if (!blockEffectOn(p.uid, key, row)) continue;
     if (Number(row.paidDay) === state.day) continue;
     if (!api.canAffordCost(p.uid, cost)) {
-      row.active = false;
+      row.engaged = false;
+      row.blocking = false;
+      row.phase = 'idle';
+      row.remainingMs = 0;
+      row.totalMs = 0;
+      row.runningSince = 0;
       row.since = 0;
       row.paidDay = 0;
       closed = true;
@@ -986,6 +1213,7 @@ function runSchemeAction(p, kind, msg) {
   result.buildingKey = office.key;
   result.officeLabel = `幕府 ${office.index}`;
   result.readyAt = schemeOutcomeReadyAt(Date.now());
+  if (result.ok) startSchemeActive(p.uid, kind, office.key);
   scheduleSchemeResult(p.uid, result);
   sendSchemeState(p);
   console.log(

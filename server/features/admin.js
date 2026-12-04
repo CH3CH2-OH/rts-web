@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { DECOR_LIST, createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import { TERRAIN_LIST, terrainReplaceTargets } from '../../client/js/terrain.js';
+import { normalizeCellAttrGrid } from '../../client/js/cellAttrs.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -321,6 +322,38 @@ function replaceMapAsset(kind, file, dataUrl, code) {
   return { ok: true, kind, file: targets[0], code: item.code, name: item.name };
 }
 
+const HIDDEN_ASSETS_FILE = path.join(DATA_DIR, 'hidden-map-assets.json');
+
+function loadHiddenMapAssets() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(HIDDEN_ASSETS_FILE, 'utf8'));
+    const terrain = Array.isArray(raw.terrain) ? raw.terrain.map((code) => String(code)) : [];
+    const decor = Array.isArray(raw.decor) ? raw.decor.map((code) => String(code)) : [];
+    return { terrain, decor };
+  } catch {
+    return { terrain: [], decor: [] };
+  }
+}
+
+function hideMapAsset(kind, code) {
+  const hidden = loadHiddenMapAssets();
+  if (kind === 'terrain') {
+    const tile = TERRAIN_LIST.find((row) => row.code === String(code || '').charAt(0));
+    if (!tile) return { error: '素材不存在' };
+    if (!hidden.terrain.includes(tile.code)) hidden.terrain.push(tile.code);
+    fs.writeFileSync(HIDDEN_ASSETS_FILE, JSON.stringify(hidden));
+    return { ok: true, name: tile.name, ...hidden };
+  }
+  if (kind === 'decor') {
+    const item = DECOR_LIST.find((row) => row.code === String(code || ''));
+    if (!item) return { error: '素材不存在' };
+    if (!hidden.decor.includes(item.code)) hidden.decor.push(item.code);
+    fs.writeFileSync(HIDDEN_ASSETS_FILE, JSON.stringify(hidden));
+    return { ok: true, name: item.name, ...hidden };
+  }
+  return { error: '素材类型不正确' };
+}
+
 function commitMapBody(map, body) {
   const width = clampInt(body.width, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.width);
   const height = clampInt(body.height, api.MIN_MAP_SIDE, api.MAX_MAP_SIDE, map.height);
@@ -345,6 +378,11 @@ function commitMapBody(map, body) {
   );
   map.decor = normalizeDecorGrid(
     body.decor === undefined ? map.decor : body.decor,
+    width,
+    height,
+  );
+  map.cellAttrs = normalizeCellAttrGrid(
+    body.cellAttrs === undefined ? map.cellAttrs : body.cellAttrs,
     width,
     height,
   );
@@ -1357,6 +1395,18 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, adminState(target.id));
     }
 
+    if (method === 'GET' && p === '/map-assets') {
+      return sendJson(res, 200, loadHiddenMapAssets());
+    }
+
+    if (method === 'POST' && p === '/map-assets/hide') {
+      const body = await readJsonBody(req);
+      const result = hideMapAsset(body && body.kind, body && body.code);
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      console.log(`[后台] 已从素材列表移除${body.kind === 'terrain' ? '地形' : '装饰'}「${result.name}」`);
+      return sendJson(res, 200, result);
+    }
+
     if (method === 'POST' && p === '/map-assets') {
       const body = await readJsonBody(req, 4 * 1024 * 1024);
       const result = replaceMapAsset(body && body.kind, body && body.file, body && body.dataUrl, body && body.code);
@@ -1393,6 +1443,20 @@ async function handleAdminApi(req, res, url) {
       dbSaveMaps(api.maps);
       console.log(`[后台] 新建地图 ${map.name} ${map.width}x${map.height}`);
       return sendJson(res, 200, { maps: adminState().maps, map });
+    }
+
+    const renameMatch = p.match(/^\/maps\/([^/]+)\/rename$/);
+    if (renameMatch && method === 'POST') {
+      const map = findMap(decodeURIComponent(renameMatch[1]));
+      if (!map) return sendJson(res, 404, { error: '地图不存在' });
+      const body = await readJsonBody(req);
+      const name = api.sanitizeMapName(body && body.name, '').slice(0, 6);
+      if (!name) return sendJson(res, 400, { error: '请填写地图名称' });
+      map.name = name;
+      map.updatedAt = Date.now();
+      dbSaveMaps(api.maps);
+      console.log(`[后台] 地图已重命名 ${map.id} → ${map.name}`);
+      return sendJson(res, 200, { map, maps: adminState().maps });
     }
 
     const mapMatch = p.match(/^\/maps\/([^/]+)$/);

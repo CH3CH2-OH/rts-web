@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { blocksBuild, cellAttrAt } from '../../client/js/cellAttrs.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -435,6 +436,10 @@ function startBuild(p, msg) {
     ? api.playerCities(p).find((item) => item.id === targetCityId)
     : api.playerCity(p);
   if (!city) return fail('你还没有这座城池，不能建造');
+  const map = api.roomMap();
+  if (map && Number.isInteger(city.x) && Number.isInteger(city.y) && blocksBuild(cellAttrAt(map.cellAttrs, city.x, city.y))) {
+    return fail('这座城的核心点格子不能放置建筑');
+  }
 
   const rawOrders = Array.isArray(msg && msg.orders)
     ? msg.orders

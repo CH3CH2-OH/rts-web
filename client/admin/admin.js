@@ -18,6 +18,15 @@ import {
   reloadTerrainImage,
   terrainCodeAt,
 } from '../js/terrain.js';
+import {
+  CELL_BUILD,
+  CELL_MARCH,
+  CELL_SLOW,
+  cellAttrAt,
+  normalizeCellAttrGrid,
+  withCellAttr,
+} from '../js/cellAttrs.js';
+import { drawCellAttrIcons } from '../js/cellAttrIcons.js';
 import { drawGroundBase, drawNaturalFeature } from '../js/mapGround.js';
 import {
   DECOR_EMPTY,
@@ -233,10 +242,6 @@ const refs = {
   fDefenseRepairMoney: el('fDefenseRepairMoney'),
   fDefenseRepairFood: el('fDefenseRepairFood'),
   fDefenseRepairTroops: el('fDefenseRepairTroops'),
-  fCooldownIntel: el('fCooldownIntel'),
-  fCooldownSteal: el('fCooldownSteal'),
-  fCooldownIncite: el('fCooldownIncite'),
-  fCooldownFire: el('fCooldownFire'),
   fPublicityPayKind: el('fPublicityPayKind'),
   fPublicityCostAmount: el('fPublicityCostAmount'),
   fCooldownPublicity: el('fCooldownPublicity'),
@@ -323,11 +328,12 @@ const refs = {
   ruleSchemeFields: el('ruleSchemeFields'),
   ruleBuildingGrid: el('ruleBuildingGrid'),
   mapList: el('mapList'),
-  mapName: el('mapName'),
-  mapIdLabel: el('mapIdLabel'),
+  mapPickerBtn: el('mapPickerBtn'),
   cityList: el('cityList'),
   cityPager: el('cityPager'),
   copyCityLayoutBtn: el('copyCityLayoutBtn'),
+  inspectCityBtn: el('inspectCityBtn'),
+  cityFilter: el('cityFilter'),
   cityLevelList: el('cityLevelList'),
   addCityLevelBtn: el('addCityLevelBtn'),
   brushErase: el('brushErase'),
@@ -2820,13 +2826,17 @@ const SCHEME_ADMIN_SPEC = [
     key: 'block',
     name: '阻断',
     badge: '每日消耗',
-    note: '开启时支付一次，之后每进入新的一天再支付一次；资源不足自动关闭。同一天反复开启，每次开启都会重新支付。',
+    note: '开启时支付一次，之后每进入新的一天再支付一次；资源不足自动关闭。冷却结束前不能再次开启。持续时间大于 0 时到点自动关闭；填 0 则没有持续时间，一直有效直到手动关闭或资源不足。',
+    cooldownMs: 0,
+    durationMs: 0,
   },
   {
     key: 'intel',
     name: '情报',
     badge: '侦查情报',
-    note: '侦查目标城池；目标开启阻断则失败。结果立即弹出，冷却结束前不能再次使用。',
+    note: '侦查目标城池；目标开启阻断则失败。结果立即弹出。冷却结束前不能再次使用。持续时间大于 0 时，成功后的这段时间情报保持生效；填 0 则没有持续时间。',
+    cooldownMs: 20000,
+    durationMs: 0,
   },
   {
     key: 'steal',
@@ -2836,6 +2846,8 @@ const SCHEME_ADMIN_SPEC = [
     rate: true,
     percent: true,
     kinds: true,
+    cooldownMs: 20000,
+    durationMs: 0,
   },
   {
     key: 'incite',
@@ -2844,18 +2856,74 @@ const SCHEME_ADMIN_SPEC = [
     note: '成功后从目标城池转移兵力到自己；目标开启阻断则失败。成功或失败都会立即弹出结果，冷却结束前不能再次使用。',
     rate: true,
     amount: true,
+    cooldownMs: 30000,
+    durationMs: 0,
   },
   {
     key: 'fire',
     name: '放火',
     badge: '指定焚毁',
-    note: '按玩家指定焚毁目标城池的一座已建成建筑；目标开启阻断则失败。结果立即弹出，冷却结束前不能再次使用。',
+    note: '按玩家指定焚毁目标城池的一座已建成建筑；目标开启阻断则失败。结果立即弹出。冷却结束前不能再次使用。持续时间大于 0 时，成功后的这段时间放火保持生效；填 0 则没有持续时间。',
     rate: true,
+    cooldownMs: 30000,
+    durationMs: 0,
   },
 ];
 
 function ruleSchemeBox() {
   return refs.ruleSchemeFields || null;
+}
+
+function ruleDayMilliseconds() {
+  const seconds = refs.fDay ? Number(refs.fDay.value) : 0;
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 10) * 1000;
+}
+
+function formatRuleGameDays(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const days = n / ruleDayMilliseconds();
+  if (days === 0) return '≈ 0 天';
+  const rounded = Math.round(days * 100) / 100;
+  const text = rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `≈ ${text} 天`;
+}
+
+function msUnitNode(input) {
+  let node = input.nextSibling;
+  while (node) {
+    if (node.nodeType === 1 && node.classList.contains('ms-day-hint')) {
+      node = node.nextSibling;
+      continue;
+    }
+    const text = node.textContent ? node.textContent.trim() : '';
+    if (text) return /毫秒/.test(text) ? node : null;
+    node = node.nextSibling;
+  }
+  return null;
+}
+
+function paintMsDayHint(input) {
+  const unit = msUnitNode(input);
+  if (!unit || !unit.parentNode) return;
+  let hint = unit.nextSibling;
+  while (hint && hint.nodeType === 3 && !hint.textContent.trim()) hint = hint.nextSibling;
+  if (!hint || hint.nodeType !== 1 || !hint.classList.contains('ms-day-hint')) {
+    hint = document.createElement('span');
+    hint.className = 'ms-day-hint';
+    unit.parentNode.insertBefore(hint, unit.nextSibling);
+  }
+  const raw = String(input.value ?? '').trim();
+  hint.textContent = raw === '' ? '' : formatRuleGameDays(raw);
+  input.dataset.msDaysBound = '1';
+}
+
+function paintMsDayHints(root) {
+  const scope = root || document.getElementById('rulesForm');
+  if (!scope) return;
+  for (const input of scope.querySelectorAll('input[type="number"]')) {
+    if (msUnitNode(input)) paintMsDayHint(input);
+  }
 }
 
 function initSchemeConfigForm() {
@@ -2867,6 +2935,16 @@ function initSchemeConfigForm() {
         `<span class="cost-cell"><em>${label}</em><input type="number" min="0" max="9999" step="1" data-scheme="${item.key}" data-field="cost" data-cost="${key}" /></span>`,
     ).join('');
     const stats = [];
+    if (item.cooldownMs != null) {
+      stats.push(
+        `<label class="scheme-admin-stat">冷却 <input type="number" min="0" max="219000000" step="1" data-scheme="${item.key}" data-field="cooldownMs" /> 毫秒</label>`,
+      );
+    }
+    if (item.durationMs != null) {
+      stats.push(
+        `<label class="scheme-admin-stat">持续时间 <input type="number" min="0" max="219000000" step="1" value="0" data-scheme="${item.key}" data-field="durationMs" /> 毫秒</label>`,
+      );
+    }
     if (item.rate) {
       stats.push(
         `<label class="scheme-admin-stat">成功率 <input type="number" min="0" max="100" step="1" data-scheme="${item.key}" data-field="successRate" /> %</label>`,
@@ -2894,9 +2972,10 @@ function initSchemeConfigForm() {
     </div>`;
   }).join('');
   box.dataset.ready = '1';
+  paintMsDayHints(box);
 }
 
-function fillSchemeConfig(scheme) {
+function fillSchemeConfig(scheme, daySeconds) {
   const src = scheme && typeof scheme === 'object' ? scheme : {};
   // 旧规则可能只存了冷却：成本 / 成功率等缺失项用规则模板的默认值兜底
   const fallback = (snapshot && snapshot.config && snapshot.config.draft && snapshot.config.draft.scheme) || {};
@@ -2912,6 +2991,16 @@ function fillSchemeConfig(scheme) {
     for (const [key] of COST_KEYS) {
       const input = card.querySelector(`[data-field="cost"][data-cost="${key}"]`);
       if (input) input.value = Number(cost[key]) || 0;
+    }
+    if (item.cooldownMs != null) {
+      const input = card.querySelector('[data-field="cooldownMs"]');
+      if (input) input.value = schemeCooldownMsShown(conf, daySeconds, item.cooldownMs);
+    }
+    if (item.durationMs != null) {
+      const input = card.querySelector('[data-field="durationMs"]');
+      const raw = conf.durationMs;
+      const ms = raw === undefined || raw === null || raw === '' ? item.durationMs : Number(raw);
+      if (input) input.value = Math.max(0, Math.min(219000000, Math.round(Number.isFinite(ms) ? ms : 0)));
     }
     if (item.rate) {
       const input = card.querySelector('[data-field="successRate"]');
@@ -2946,6 +3035,14 @@ function readSchemeConfig() {
       for (const [key] of COST_KEYS) {
         const input = card.querySelector(`[data-field="cost"][data-cost="${key}"]`);
         cost[key] = Number(input && input.value) || 0;
+      }
+      if (item.cooldownMs != null) {
+        const input = card.querySelector('[data-field="cooldownMs"]');
+        conf.cooldownMs = Math.max(0, Math.min(219000000, Math.round(Number(input && input.value) || 0)));
+      }
+      if (item.durationMs != null) {
+        const input = card.querySelector('[data-field="durationMs"]');
+        conf.durationMs = Math.max(0, Math.min(219000000, Math.round(Number(input && input.value) || 0)));
       }
       if (item.rate) {
         const input = card.querySelector('[data-field="successRate"]');
@@ -3224,16 +3321,12 @@ function fillRulesValues(d) {
   refs.fBattleSeconds.value = battleLossMsShown(d);
   fillCityDefense(d.cityDefense);
   const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
-  refs.fCooldownIntel.value = schemeCooldownMsShown(scheme.intel, dayLen, 20000);
-  refs.fCooldownSteal.value = schemeCooldownMsShown(scheme.steal, dayLen, 20000);
-  refs.fCooldownIncite.value = schemeCooldownMsShown(scheme.incite, dayLen, 30000);
-  refs.fCooldownFire.value = schemeCooldownMsShown(scheme.fire, dayLen, 30000);
   const publicityPay = publicityPayOf(scheme.publicity && scheme.publicity.cost);
   refs.fPublicityPayKind.value = publicityPay.kind;
   refs.fPublicityCostAmount.value = publicityPay.amount;
   refs.fCooldownPublicity.value = publicityCooldownMsShown(scheme, dayLen);
   refs.fPublicityHonor.value = scheme.publicity && scheme.publicity.honor !== undefined ? scheme.publicity.honor : 5;
-  fillSchemeConfig(scheme);
+  fillSchemeConfig(scheme, dayLen);
   fillCost(refs.fDepriveCost, d.depriveCost, d.depriveCostMoney);
   fillCost(refs.fDefyCost, d.defyCost, d.defyCostMoney);
   fillRebelPriceEditor(el('fRebelPriceLevels'), rebelPriceMaxOf(d.rebelPriceMax ?? 0), d.rebelPriceLevels, d.rebelCost);
@@ -3309,6 +3402,7 @@ function fillRulesValues(d) {
   renderRuleNeutralCity();
   ruleIncomeDecayPercent = ruleDecayPercentOf(d);
   renderRuleIncomeDecay();
+  paintMsDayHints();
 }
 
 function fillRulesForm(state) {
@@ -3724,19 +3818,7 @@ function readRulesForm() {
   };
   const moneyTax = taxRange(refs.fVassalTaxMoneyMin, refs.fVassalTaxMoneyMax);
   const foodTax = taxRange(refs.fVassalTaxFoodMin, refs.fVassalTaxFoodMax);
-  // 计谋参数卡片与「计谋冷却」同属一套规则：冷却写回同一个 scheme 对象
   const scheme = readSchemeConfig();
-  for (const [key, input] of [
-    ['intel', refs.fCooldownIntel],
-    ['steal', refs.fCooldownSteal],
-    ['incite', refs.fCooldownIncite],
-    ['fire', refs.fCooldownFire],
-  ]) {
-    if (!scheme[key] || typeof scheme[key] !== 'object') scheme[key] = {};
-    scheme[key].cooldownMs = Math.max(0, Math.min(219000000, Math.round(Number(input && input.value) || 0)));
-    delete scheme[key].cooldownDays;
-    delete scheme[key].cooldownSeconds;
-  }
   if (!scheme.publicity || typeof scheme.publicity !== 'object') scheme.publicity = {};
   scheme.publicity.cost = publicityCostOf(refs.fPublicityPayKind && refs.fPublicityPayKind.value, refs.fPublicityCostAmount && refs.fPublicityCostAmount.value);
   scheme.publicity.cooldownMs = Math.max(0, Math.min(219000000, Math.round(Number(refs.fCooldownPublicity && refs.fCooldownPublicity.value) || 0)));
@@ -4071,9 +4153,12 @@ function renderRuleView(rule) {
   const schemeRows = SCHEME_ADMIN_SPEC.map((item) => {
     const conf = scheme[item.key] && typeof scheme[item.key] === 'object' ? scheme[item.key] : {};
     const parts = [`消耗 ${costSummary(conf.cost)}`];
-    if (item.key !== 'block') {
-      const fallbackMs = item.key === 'incite' || item.key === 'fire' ? 30000 : 20000;
-      parts.push(`冷却 ${schemeCooldownMsShown(conf, d.daySeconds, fallbackMs)} 毫秒`);
+    if (item.cooldownMs != null) {
+      parts.push(`冷却 ${schemeCooldownMsShown(conf, d.daySeconds, item.cooldownMs)} 毫秒`);
+    }
+    if (item.durationMs != null) {
+      const duration = Math.max(0, Math.round(Number(conf.durationMs) || 0));
+      parts.push(duration > 0 ? `持续时间 ${duration} 毫秒` : '持续时间 无');
     }
     if (item.rate) parts.push(`成功率 ${Number(conf.successRate) || 0}%`);
     if (item.amount) parts.push(`${item.key === 'incite' ? '策反兵数' : '偷取数量'} ${Number(conf.amount) || 0}`);
@@ -4244,10 +4329,18 @@ const editor = {
   tool: 'city',
   terrainCode: 'b',
   decorCode: DECOR_LIST[0] ? DECOR_LIST[0].code : DECOR_EMPTY,
+  decorGroup: '',
+  markerGroup: '',
+  assetDelete: false,
+  assetPage: { terrain: 0, wild: 0, decor: 0, marker: 0 },
+  hiddenTerrain: new Set(),
+  hiddenDecor: new Set(),
   markerLevel: 1,
   cityId: null,
   painting: false,
   panning: false,
+  dragOnly: false,
+  attrMarksHidden: false,
   hover: null,
   // 无限画布：view 是视口左上角对应的画布坐标（像素），右键拖动改它
   view: { x: 0, y: 0 },
@@ -4257,15 +4350,20 @@ const editor = {
   zoom: 1,
   baseRadius: 14,
   cityPage: 0,
-  cityPageSize: 10,
+  cityPageSize: 5,
+  cityInspect: false,
+  inspectCityId: null,
+  cityQuery: '',
   layoutCopyMode: null,
   cityTemplate: null,
   panMoved: false,
   cityFlash: null,
+  cityLocateId: null,
   flashRaf: 0,
 };
 // 编辑时单边格子数硬上限，只用于防内存爆掉（正常手拖远远到不了）
 const MAX_EDIT_SPAN = 1000;
+const EDITOR_MARGIN = 16;
 let hex = null;
 
 function cities() {
@@ -4510,6 +4608,40 @@ function drawCityLevelIcon(ctx, cx, cy, r, level) {
 
 /* ---------------- 城池面板 ---------------- */
 
+/** 按城池列表当前高度计算一页能放下的行数。容器高度不随条数变化。 */
+function cityRowsPerPage(list) {
+  const row = list.querySelector('.city-row');
+  if (!row) return 0;
+  const rowHeight = row.getBoundingClientRect().height;
+  const available = list.clientHeight;
+  if (rowHeight < 1 || available < 1) return 0;
+  const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+  let count = 0;
+  let used = 0;
+  while (count < 200) {
+    const next = used + (count ? gap : 0) + rowHeight;
+    if (next > available + 0.5) break;
+    used = next;
+    count += 1;
+  }
+  return Math.max(1, count);
+}
+
+let cityPageFitQueued = false;
+function scheduleCityPageFit() {
+  if (cityPageFitQueued) return;
+  cityPageFitQueued = true;
+  requestAnimationFrame(() => {
+    cityPageFitQueued = false;
+    const list = refs.cityList;
+    if (!list) return;
+    const next = cityRowsPerPage(list);
+    if (!next || next === editor.cityPageSize) return;
+    editor.cityPageSize = next;
+    renderCities();
+  });
+}
+
 function renderCityPager(pageCount, total) {
   const pager = refs.cityPager;
   if (!pager) return;
@@ -4544,51 +4676,49 @@ function renderCityPager(pageCount, total) {
 }
 
 function renderLevelMarkers() {
-  const list = document.getElementById('levelMarkerList');
-  if (!list) return;
-  list.textContent = '';
+  const select = document.getElementById('levelMarkerSelect');
+  const addBtn = document.getElementById('addLevelMarkerBtn');
+  const removeBtn = document.getElementById('removeLevelMarkerBtn');
   if (!editor.map) {
+    if (select) {
+      select.textContent = '';
+      select.disabled = true;
+    }
+    if (addBtn) addBtn.disabled = true;
+    if (removeBtn) removeBtn.disabled = true;
     renderLevelMarkerPalette();
     return;
   }
   editor.map.levelMarkers = ensureLevelMarkers(editor.map.levelMarkers, cities());
   const levels = createdLevelNumbers(editor.map.levelMarkers);
-  if (!levels.includes(editor.markerLevel)) editor.markerLevel = levels[0];
-  const addBtn = document.getElementById('addLevelMarkerBtn');
+  if (!levels.includes(editor.markerLevel)) editor.markerLevel = levels[0] || 1;
   if (addBtn) addBtn.disabled = levels.length >= 10;
-  for (const level of levels) {
-    const code = levelMarkerCodeOf(editor.map.levelMarkers, level);
-    const item = code ? decorOf(code) : null;
-    const row = document.createElement('div');
-    row.className = `level-marker-row${editor.markerLevel === level ? ' active' : ''}`;
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.className = 'level-marker-chip';
-    if (item) {
-      const img = document.createElement('img');
-      img.src = decorAssetSrc(item.file);
-      img.alt = '';
-      pick.append(img);
+  if (removeBtn) removeBtn.disabled = levels.length <= 1;
+  if (select) {
+    select.disabled = false;
+    if (document.activeElement !== select) {
+      const value = String(editor.markerLevel);
+      select.textContent = '';
+      for (const level of levels) {
+        const code = levelMarkerCodeOf(editor.map.levelMarkers, level);
+        const item = code ? decorOf(code) : null;
+        const option = document.createElement('option');
+        option.value = String(level);
+        option.textContent = item ? `${level}级 ${item.name}` : `${level}级`;
+        select.append(option);
+      }
+      select.value = levels.map(String).includes(value) ? value : String(levels[0]);
     }
-    const label = document.createElement('span');
-    label.textContent = item ? `${level}级 ${item.name}` : `${level}级 未选标志`;
-    pick.append(label);
-    pick.addEventListener('click', () => {
-      editor.markerLevel = level;
-      renderLevelMarkers();
-    });
-    row.append(pick);
-    if (level > 1) {
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'btn tiny danger';
-      del.textContent = '删除';
-      del.addEventListener('click', () => removeCityLevel(level));
-      row.append(del);
-    }
-    list.append(row);
   }
   renderLevelMarkerPalette();
+}
+
+function removeMaxCityLevel() {
+  if (!editor.map) return;
+  const levels = createdLevelNumbers(ensureLevelMarkers(editor.map.levelMarkers, cities()));
+  const max = levels[levels.length - 1];
+  if (!max || max <= 1) return;
+  removeCityLevel(max);
 }
 
 function syncCityLevelSelects() {
@@ -4613,60 +4743,60 @@ function renderLevelMarkerPalette() {
   const palette = document.getElementById('levelMarkerPalette');
   if (!palette) return;
   palette.textContent = '';
-  const clear = document.createElement('button');
-  clear.type = 'button';
-  clear.className = 'decor-swatch erase';
-  clear.textContent = '清除当前核心点标志';
-  clear.addEventListener('click', () => {
-    if (!editor.map) return;
-    const markers = ensureLevelMarkers(editor.map.levelMarkers, cities());
-    markers[String(editor.markerLevel)] = '';
-    editor.map.levelMarkers = markers;
-    renderLevelMarkers();
-    syncCityLevelSelects();
-    drawMap();
-  });
-  palette.append(clear);
-  const query = String(document.getElementById('levelMarkerFilter')?.value || '').trim().toLowerCase();
+  const group = currentMarkerGroup();
   const current = editor.map ? levelMarkerCodeOf(editor.map.levelMarkers, editor.markerLevel) : '';
-  for (const group of LEVEL_MARKER_GROUPS) {
-    const items = DECOR_LIST.filter((item) => {
-      if (item.group !== group) return false;
-      if (!query) return true;
-      return `${item.name}${item.id}`.toLowerCase().includes(query);
+  const items = visibleDecorItems(group);
+  const windowed = assetPageWindow('marker', items.length);
+  const grid = document.createElement('div');
+  grid.className = 'decor-grid';
+  for (const item of items.slice(windowed.start, windowed.start + windowed.size)) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = `decor-swatch${current === item.code ? ' active' : ''}`;
+    sw.title = `${item.name}（${item.id}）`;
+    const img = document.createElement('img');
+    img.src = decorAssetSrc(item.file);
+    img.alt = item.name;
+    sw.append(img);
+    sw.addEventListener('click', () => {
+      if (editor.assetDelete) {
+        removeShownAsset('decor', item.code, item.name);
+        return;
+      }
+      if (!editor.map) return;
+      const markers = ensureLevelMarkers(editor.map.levelMarkers, cities());
+      markers[String(editor.markerLevel)] = item.code;
+      editor.map.levelMarkers = markers;
+      renderLevelMarkers();
+      syncCityLevelSelects();
+      drawMap();
+      clearMapStatus();
     });
-    if (!items.length) continue;
-    const title = document.createElement('div');
-    title.className = 'decor-group-title';
-    title.textContent = group;
-    const grid = document.createElement('div');
-    grid.className = 'decor-grid';
-    for (const item of items) {
-      const sw = document.createElement('button');
-      sw.type = 'button';
-      sw.className = `decor-swatch${current === item.code ? ' active' : ''}`;
-      sw.title = `${item.name}（${item.id}）`;
-      const img = document.createElement('img');
-      img.src = decorAssetSrc(item.file);
-      img.alt = item.name;
-      sw.append(img);
-      sw.addEventListener('click', () => {
-        if (!editor.map) return;
-        const markers = ensureLevelMarkers(editor.map.levelMarkers, cities());
-        markers[String(editor.markerLevel)] = item.code;
-        editor.map.levelMarkers = markers;
-        renderLevelMarkers();
-        syncCityLevelSelects();
-        drawMap();
-        if (refs.mapStatus) {
-          refs.mapStatus.className = 'status-line warn';
-          refs.mapStatus.textContent = `${editor.markerLevel} 级核心点标志改为「${item.name}」。设成这一级的城，核心点会显示它。保存后对局里同样生效。`;
-        }
-      });
-      grid.append(sw);
-    }
-    palette.append(title, grid);
+    grid.append(sw);
   }
+  palette.append(grid);
+  renderAssetPager('marker', items.length, renderLevelMarkerPalette);
+  renderAssetGroupSelects();
+}
+
+function cityDisplayName(city, index) {
+  const name = String(city && city.name || '').trim();
+  return name || `城 ${index + 1}`;
+}
+
+/** 查看城池或搜索生效时，返回要高亮、并出现在列表里的城下标。都没启用时返回 null。 */
+function focusedCityIndexes() {
+  const body = cities();
+  const query = String(editor.cityQuery || '').trim();
+  const selectedId = editor.cityInspect && editor.inspectCityId ? editor.inspectCityId : '';
+  if (!query && !selectedId) return null;
+  const indexes = [];
+  for (let i = 0; i < body.length; i++) {
+    if (selectedId && body[i].id !== selectedId) continue;
+    if (query && !cityDisplayName(body[i], i).includes(query)) continue;
+    indexes.push(i);
+  }
+  return indexes;
 }
 
 function renderCities() {
@@ -4676,18 +4806,26 @@ function renderCities() {
   const list = refs.cityList;
   if (!list) return;
   list.innerHTML = '';
+  if (refs.inspectCityBtn) refs.inspectCityBtn.classList.toggle('primary', !!editor.cityInspect);
   if (!editor.map) return;
 
   const body = cities();
-  const pageSize = Math.max(1, Number(editor.cityPageSize) || 10);
-  const pageCount = Math.max(1, Math.ceil(body.length / pageSize));
+  if (editor.inspectCityId && !body.some((city) => city.id === editor.inspectCityId)) {
+    editor.inspectCityId = null;
+  }
+  const focus = focusedCityIndexes();
+  const matched = focus
+    ? focus.map((index) => ({ city: body[index], index }))
+    : body.map((city, index) => ({ city, index }));
+  const pageSize = Math.max(1, Number(editor.cityPageSize) || 5);
+  const pageCount = Math.max(1, Math.ceil(matched.length / pageSize));
   editor.cityPage = Math.max(0, Math.min(pageCount - 1, Number(editor.cityPage) || 0));
   const start = editor.cityPage * pageSize;
-  const pageBody = body.slice(start, start + pageSize);
+  const pageBody = matched.slice(start, start + pageSize);
 
   for (let i = 0; i < pageBody.length; i++) {
-    const city = pageBody[i];
-    const realIndex = start + i;
+    const city = pageBody[i].city;
+    const realIndex = pageBody[i].index;
     const row = document.createElement('li');
     row.className = 'city-row';
     if (editor.tool === 'city' && editor.cityId === city.id) row.classList.add('active');
@@ -4772,22 +4910,39 @@ function renderCities() {
       city.name = name.value.slice(0, 12);
     });
 
+    const findBtn = document.createElement('button');
+    findBtn.type = 'button';
+    findBtn.className = 'city-find';
+    findBtn.title = '查找';
+    findBtn.setAttribute('aria-label', '查找');
+    const locating = editor.cityLocateId === city.id;
+    findBtn.setAttribute('aria-pressed', locating ? 'true' : 'false');
+    findBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M10.2 10.2 L13.2 13.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>';
+    findBtn.addEventListener('click', () => toggleCityLocate(city.id));
+    if (locating) row.classList.add('city-locate');
+
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'btn tiny danger city-del';
-    del.textContent = '删除';
+    del.textContent = '删除城池';
     del.addEventListener('click', () => removeCity(city.id));
 
-    main.append(sw, levelInput, name, del);
+    main.append(sw, levelInput, name, findBtn);
 
     const actions = document.createElement('div');
     actions.className = 'city-row-actions';
 
     const paintBtn = document.createElement('button');
     paintBtn.type = 'button';
-    paintBtn.className = 'btn tiny';
-    paintBtn.textContent = '涂领地';
+    paintBtn.className = `btn tiny${editor.tool === 'city' && editor.cityId === city.id ? ' primary' : ''}`;
+    paintBtn.textContent = '增加领地';
     paintBtn.addEventListener('click', () => selectCity(city.id, 'city'));
+
+    const shrinkBtn = document.createElement('button');
+    shrinkBtn.type = 'button';
+    shrinkBtn.className = `btn tiny${editor.tool === 'shrink' && editor.cityId === city.id ? ' primary' : ''}`;
+    shrinkBtn.textContent = '减少领地';
+    shrinkBtn.addEventListener('click', () => selectCity(city.id, 'shrink'));
 
     const coreBtn = document.createElement('button');
     coreBtn.type = 'button';
@@ -4795,7 +4950,7 @@ function renderCities() {
     coreBtn.textContent = city.x === null || city.x === undefined ? '核心点' : '核心点 ✓';
     coreBtn.addEventListener('click', () => selectCity(city.id, 'core'));
 
-    actions.append(paintBtn, coreBtn);
+    actions.append(paintBtn, shrinkBtn, coreBtn, del);
     row.append(main, actions);
     list.append(row);
   }
@@ -4810,8 +4965,28 @@ function renderCities() {
     empty.className = 'city-empty';
     empty.textContent = '还没有城池：点「＋ 新增城池」建一座，颜色可自选。';
     list.append(empty);
+  } else if (!matched.length) {
+    const empty = document.createElement('li');
+    empty.className = 'city-empty';
+    const query = String(editor.cityQuery || '').trim();
+    empty.textContent = query ? `没有名称包含「${query}」的城池。` : '没有可显示的城池。';
+    list.append(empty);
   }
-  renderCityPager(pageCount, body.length);
+  renderCityPager(matched.length ? pageCount : 1, matched.length);
+  scheduleCityPageFit();
+}
+
+function toggleCityLocate(id) {
+  const index = cities().findIndex((city) => city.id === id);
+  if (index < 0) return;
+  if (editor.cityLocateId === id) {
+    editor.cityLocateId = null;
+  } else {
+    editor.cityLocateId = id;
+    revealCityIndex(index);
+  }
+  renderCities();
+  drawMap();
 }
 
 function selectCity(id, tool) {
@@ -4822,27 +4997,138 @@ function selectCity(id, tool) {
   }
   renderCities();
   drawMap();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent =
-      tool === 'core' ? '核心点笔：点本城领地内的格子放置核心点（每城一个，会替换旧的）。' : '领地笔：在网格上拖动给这座城涂地盘。';
+  clearMapStatus();
+}
+
+function mapCursor() {
+  if (editor.dragOnly) return 'grab';
+  if (editor.layoutCopyMode === 'pick') return 'copy';
+  if (editor.layoutCopyMode === 'paste') return 'crosshair';
+  if (editor.cityInspect) return 'pointer';
+  return '';
+}
+
+function syncDragMode() {
+  const btn = document.getElementById('mapDragBtn');
+  if (btn) {
+    btn.classList.toggle('primary', editor.dragOnly);
+    btn.setAttribute('aria-pressed', editor.dragOnly ? 'true' : 'false');
   }
+  if (refs.mapCanvas) refs.mapCanvas.style.cursor = mapCursor();
+}
+
+function toggleDragMode() {
+  editor.dragOnly = !editor.dragOnly;
+  editor.painting = false;
+  if (!editor.dragOnly) {
+    editor.panning = false;
+    editor.panFrom = null;
+  }
+  syncDragMode();
+}
+
+function toggleCityInspect() {
+  if (!editor.map) return;
+  editor.cityInspect = !editor.cityInspect;
+  editor.inspectCityId = null;
+  editor.painting = false;
+  editor.panning = false;
+  if (editor.cityInspect) {
+    editor.layoutCopyMode = null;
+    editor.cityTemplate = null;
+  }
+  if (refs.mapCanvas) refs.mapCanvas.style.cursor = mapCursor();
+  renderCities();
+  drawMap();
+  showMapStatus(editor.cityInspect
+    ? '查看城池：在地图上点击一座城的领地，高亮它的内轮廓，列表只留下这一座。再点一次「查看城池」退出。'
+    : '已退出查看城池。');
+  if (editor.cityInspect) toast('查看城池：点击地图上的一座城');
+}
+
+function inspectCityAt(cell) {
+  const map = editor.map;
+  if (!map || !cell) return;
+  const cityIdx = cityIndexOf(cellChar(cell.x, cell.y));
+  const body = cities();
+  if (cityIdx < 0 || !body[cityIdx]) {
+    toast('这一格没有城池，请点在城池领地上', 'error');
+    return;
+  }
+  const city = body[cityIdx];
+  editor.inspectCityId = city.id;
+  editor.cityId = city.id;
+  editor.tool = 'city';
+  editor.cityPage = 0;
+  if (refs.cityFilter) refs.cityFilter.value = '';
+  editor.cityQuery = '';
+  renderCities();
+  drawMap();
+  const name = cityDisplayName(city, cityIdx);
+  showMapStatus(`正在查看「${name}」。再点「查看城池」退出。`, 'ok');
+}
+
+function applyCityFilter(value) {
+  editor.cityQuery = String(value || '');
+  editor.inspectCityId = null;
+  editor.cityPage = 0;
+  const focus = focusedCityIndexes();
+  if (focus && focus.length === 1) revealCityIndex(focus[0]);
+  renderCities();
+  drawMap();
+}
+
+function revealCityIndex(index) {
+  const map = editor.map;
+  if (!map || !hex || !refs.mapCanvas) return;
+  const city = cities()[index];
+  let x = city ? city.x : null;
+  let y = city ? city.y : null;
+  if (x === null || x === undefined || y === null || y === undefined) {
+    const code = cityChar(index);
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (let row = 0; row < map.height; row++) {
+      for (let col = 0; col < map.width; col++) {
+        if (cellChar(col, row) !== code) continue;
+        sumX += col;
+        sumY += row;
+        count += 1;
+      }
+    }
+    if (!count) return;
+    x = sumX / count;
+    y = sumY / count;
+  }
+  const cx = hex.centerX(x, y);
+  const cy = hex.centerY(y);
+  const viewW = refs.mapCanvas.clientWidth || 0;
+  const viewH = refs.mapCanvas.clientHeight || 0;
+  const margin = hex.radius * 3;
+  const inside = cx >= editor.view.x + margin
+    && cx <= editor.view.x + viewW - margin
+    && cy >= editor.view.y + margin
+    && cy <= editor.view.y + viewH - margin;
+  if (inside) return;
+  editor.view.x = Math.round(cx - viewW / 2);
+  editor.view.y = Math.round(cy - viewH / 2);
 }
 
 function beginCityLayoutCopy() {
   if (!editor.map) return;
+  editor.cityInspect = false;
+  editor.inspectCityId = null;
   editor.layoutCopyMode = 'pick';
   editor.cityTemplate = null;
   editor.cityFlash = null;
+  editor.cityLocateId = null;
   editor.painting = false;
   editor.panning = false;
-  refs.mapCanvas.style.cursor = 'copy';
+  refs.mapCanvas.style.cursor = mapCursor();
   renderCities();
   drawMap();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = '复制城池：把鼠标移到地图上的某座城，左键点击复制它的领地布局；复制后右键地图粘贴。';
-  }
+  showMapStatus('复制城池：把鼠标移到地图上的某座城，左键点击复制它的领地布局；复制后右键地图粘贴。');
   toast('复制城池：鼠标移到地图上，左键点击要复制的城');
 }
 
@@ -4877,12 +5163,9 @@ function copyCityAt(cell) {
   };
   editor.layoutCopyMode = 'paste';
   editor.hover = cell;
-  refs.mapCanvas.style.cursor = 'crosshair';
+  refs.mapCanvas.style.cursor = mapCursor();
   drawMap();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line ok';
-    refs.mapStatus.textContent = `已复制「${editor.cityTemplate.sourceName}」的领地（${cells.length} 格）。把鼠标移到目标位置，绿色预览时右键粘贴；粘贴会覆盖命中的城池格子。`;
-  }
+  showMapStatus(`已复制「${editor.cityTemplate.sourceName}」的领地（${cells.length} 格）。把鼠标移到目标位置，绿色预览时右键粘贴；粘贴会覆盖命中的城池格子。`, 'ok');
   toast(`已复制「${editor.cityTemplate.sourceName}」，右键粘贴`);
 }
 
@@ -4909,6 +5192,7 @@ function expandMapForBounds(minX, minY, maxX, maxY) {
 
   expandTerrain(map, left, top, right, bottom);
   expandDecor(map, left, top, right, bottom);
+  expandCellAttrs(map, left, top, right, bottom);
   map.grid = grid;
   map.width = nextW;
   map.height = nextH;
@@ -5041,10 +5325,10 @@ function pasteCityAt(anchor) {
   editor.layoutCopyMode = null;
   editor.cityTemplate = null;
   editor.cityId = cityId;
-  editor.cityPage = Math.floor(index / (Number(editor.cityPageSize) || 10));
+  editor.cityPage = Math.floor(index / (Number(editor.cityPageSize) || 5));
   editor.cityFlash = { cityId, until: performance.now() + 2400 };
   editor.hover = { x: placedAnchor.x, y: placedAnchor.y };
-  refs.mapCanvas.style.cursor = '';
+  refs.mapCanvas.style.cursor = mapCursor();
   scheduleMeta();
   renderCities();
   drawMap();
@@ -5054,8 +5338,7 @@ function pasteCityAt(anchor) {
     ? `；覆盖了 ${cutNames.length + deletedNames.length} 座城${deletedNames.length ? `，${deletedNames.join('、')} 被完全覆盖并删除` : ''}`
     : '';
   if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line ok';
-    refs.mapStatus.textContent = `已粘贴一座新城池「${city.name}」${coveredText}${expanded ? '，地图已自动扩展' : ''}，记得保存。`;
+    showMapStatus(`已粘贴一座新城池「${city.name}」${coveredText}${expanded ? '，地图已自动扩展' : ''}，记得保存。`, 'ok');
   }
   toast(`已粘贴新城「${city.name}」${deletedNames.length ? '，完整覆盖的城已删除' : ''}`);
 }
@@ -5095,13 +5378,10 @@ function addCity() {
   body.push(city);
   editor.cityId = city.id;
   editor.tool = 'city';
-  editor.cityPage = Math.floor((body.length - 1) / (Number(editor.cityPageSize) || 10));
+  editor.cityPage = Math.floor((body.length - 1) / (Number(editor.cityPageSize) || 5));
   renderCities();
   drawMap();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = `已新增「${city.name}」，颜色可点色块换，记得保存。`;
-  }
+  showMapStatus(`已新增「${city.name}」，颜色可点色块换，记得保存。`);
 }
 
 function removeCity(id) {
@@ -5123,16 +5403,15 @@ function removeCity(id) {
       .join(''),
   );
   body.splice(index, 1);
+  if (editor.cityLocateId === id) editor.cityLocateId = null;
+  if (editor.cityFlash && editor.cityFlash.cityId === id) editor.cityFlash = null;
   if (editor.cityId === id) {
     editor.cityId = body[0] ? body[0].id : null;
     editor.tool = body.length ? 'city' : 'erase';
   }
   renderCities();
   drawMap();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = `已删除「${name}」（未保存）。`;
-  }
+  showMapStatus(`已删除「${name}」（未保存）。`);
 }
 
 /* ---------------- 画布（无限网格 + 右键拖动） ---------------- */
@@ -5231,6 +5510,73 @@ function expandDecor(map, left, top, right, bottom) {
   map.decor = grid;
 }
 
+function cellAttrRows(map) {
+  const target = map || editor.map;
+  if (!target) return [];
+  const grid = target.cellAttrs;
+  if (Array.isArray(grid) && grid._normW === target.width && grid._normH === target.height) return grid;
+  const next = normalizeCellAttrGrid(grid, target.width, target.height);
+  next._normW = target.width;
+  next._normH = target.height;
+  target.cellAttrs = next;
+  return next;
+}
+
+function expandCellAttrs(map, left, top, right, bottom) {
+  const src = normalizeCellAttrGrid(map.cellAttrs, map.width, map.height);
+  const nextW = map.width + left + right;
+  const blank = '0'.repeat(nextW);
+  const grid = [];
+  for (let i = 0; i < top; i++) grid.push(blank);
+  for (const row of src) grid.push('0'.repeat(left) + row + '0'.repeat(right));
+  for (let i = 0; i < bottom; i++) grid.push(blank);
+  map.cellAttrs = grid;
+}
+
+function sliceCellAttrs(map, left, top, width, height) {
+  const src = normalizeCellAttrGrid(map.cellAttrs, map.width, map.height);
+  const grid = [];
+  for (let y = top; y < top + height; y++) {
+    const row = y >= 0 && y < src.length ? src[y] : '';
+    let line = '';
+    for (let x = left; x < left + width; x++) {
+      const ch = x >= 0 && x < row.length ? row.charAt(x) : '0';
+      line += ch >= '0' && ch <= '7' ? ch : '0';
+    }
+    grid.push(line);
+  }
+  return grid;
+}
+
+function expandEditorCanvas(map) {
+  if (!map) return;
+  const left = EDITOR_MARGIN;
+  const top = EDITOR_MARGIN;
+  const right = EDITOR_MARGIN;
+  const bottom = EDITOR_MARGIN;
+  const nextW = map.width + left + right;
+  const nextH = map.height + top + bottom;
+  if (nextW > MAX_EDIT_SPAN || nextH > MAX_EDIT_SPAN) return;
+  const fullRow = EMPTY_CODE.repeat(nextW);
+  const grid = [];
+  for (let i = 0; i < top; i++) grid.push(fullRow);
+  for (let y = 0; y < map.height; y++) {
+    const codes = rowCodes(map.grid[y], map.width);
+    grid.push(EMPTY_CODE.repeat(left) + codes.join('') + EMPTY_CODE.repeat(right));
+  }
+  for (let i = 0; i < bottom; i++) grid.push(fullRow);
+  expandTerrain(map, left, top, right, bottom);
+  expandDecor(map, left, top, right, bottom);
+  expandCellAttrs(map, left, top, right, bottom);
+  map.grid = grid;
+  map.width = nextW;
+  map.height = nextH;
+  for (const city of map.cities || []) {
+    if (city.x !== null && city.x !== undefined) city.x += left;
+    if (city.y !== null && city.y !== undefined) city.y += top;
+  }
+}
+
 function sliceDecor(map, left, top, width, height) {
   const src = normalizeDecorGrid(map.decor, map.width, map.height);
   const grid = [];
@@ -5325,10 +5671,7 @@ function requestAssetReplace(section) {
         : section === 'decor'
           ? '请先在装饰里点选一张要更换的图片。'
           : '请先给当前等级选好核心点标志，再更换它的图片。';
-    if (refs.mapStatus) {
-      refs.mapStatus.className = 'status-line warn';
-      refs.mapStatus.textContent = text;
-    }
+    showMapStatus(text);
     toast(text, 'error');
     return;
   }
@@ -5362,71 +5705,227 @@ async function confirmAssetReplace() {
   if (editor.map) drawMap();
   closeAssetModal();
   const text = reloaded ? `已更换「${asset.name}」的素材图片。` : `「${asset.name}」已写入，预览没能马上刷新，请重新打开页面。`;
-  if (refs.mapStatus) {
-    refs.mapStatus.className = reloaded ? 'status-line ok' : 'status-line warn';
-    refs.mapStatus.textContent = text;
-  }
+  showMapStatus(text, reloaded ? 'ok' : 'warn');
   toast(reloaded ? `已更换 ${asset.name}` : text, reloaded ? 'ok' : 'error');
+}
+
+function assetPageSize(key) {
+  const stage = document.querySelector('.map-asset-stage');
+  const width = stage && stage.clientWidth > 0 ? stage.clientWidth : 832;
+  const tile = key === 'decor' || key === 'marker' ? 84 : 112;
+  const gap = 8;
+  const cols = Math.max(4, Math.floor((width + gap) / (tile + gap)));
+  return cols * 2;
+}
+
+function visibleTerrainTiles() {
+  return TERRAIN_LIST.filter((tile) => !editor.hiddenTerrain.has(tile.code));
+}
+
+function visibleDecorItems(group) {
+  return DECOR_LIST.filter((item) => (!group || item.group === group) && !editor.hiddenDecor.has(item.code));
+}
+
+function assetPageWindow(key, total) {
+  const size = assetPageSize(key);
+  const pages = Math.max(1, Math.ceil(total / size));
+  let page = editor.assetPage[key] || 0;
+  if (page >= pages) page = pages - 1;
+  if (page < 0) page = 0;
+  editor.assetPage[key] = page;
+  return { page, pages, start: page * size, size };
+}
+
+function renderAssetPager(key, total, rerender) {
+  if (activeAssetTab() !== key) return;
+  const pager = document.getElementById('assetPager');
+  if (!pager) return;
+  const { page, pages } = assetPageWindow(key, total);
+  pager.textContent = '';
+  pager.classList.toggle('is-idle', pages <= 1);
+  const prev = document.createElement('button');
+  prev.type = 'button';
+  prev.className = 'btn ghost small';
+  prev.textContent = '上一页';
+  prev.disabled = page <= 0;
+  prev.addEventListener('click', () => {
+    editor.assetPage[key] = page - 1;
+    rerender();
+  });
+  const label = document.createElement('span');
+  label.className = 'asset-pager-label';
+  label.textContent = `第 ${page + 1} / ${pages} 页`;
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'btn ghost small';
+  next.textContent = '下一页';
+  next.disabled = page >= pages - 1;
+  next.addEventListener('click', () => {
+    editor.assetPage[key] = page + 1;
+    rerender();
+  });
+  pager.append(prev, label, next);
+}
+
+function syncAssetDeleteMode() {
+  const btn = document.getElementById('deleteAssetBtn');
+  if (btn) btn.classList.toggle('active', !!editor.assetDelete);
+  const panel = document.querySelector('#view-maps .map-assets');
+  if (panel) panel.classList.toggle('asset-deleting', !!editor.assetDelete);
+}
+
+let assetDeleteBusy = false;
+async function removeShownAsset(kind, code, name) {
+  if (assetDeleteBusy) return;
+  assetDeleteBusy = true;
+  try {
+    const data = await api('/map-assets/hide', {
+      method: 'POST',
+      body: JSON.stringify({ kind, code }),
+    });
+    applyHiddenAssets(data);
+    if (editor.map) drawMap();
+    showMapStatus(`已删除素材「${name}」。再点一次「删除素材」退出。`, 'ok');
+    toast(`已删除 ${name}`);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    assetDeleteBusy = false;
+  }
+}
+
+function applyHiddenAssets(data) {
+  editor.hiddenTerrain = new Set(Array.isArray(data && data.terrain) ? data.terrain : []);
+  editor.hiddenDecor = new Set(Array.isArray(data && data.decor) ? data.decor : []);
+  if (editor.hiddenTerrain.has(editor.terrainCode)) {
+    const next = visibleTerrainTiles()[0];
+    editor.terrainCode = next ? next.code : TERRAIN_EMPTY;
+  }
+  if (editor.map && editor.hiddenTerrain.has(normalizeWildTerrain(editor.map.wildTerrain))) {
+    editor.map.wildTerrain = '';
+  }
+  if (editor.hiddenDecor.has(editor.decorCode)) editor.decorCode = DECOR_EMPTY;
+  if (editor.map) {
+    const markers = ensureLevelMarkers(editor.map.levelMarkers, cities());
+    let changed = false;
+    for (const level of Object.keys(markers)) {
+      if (editor.hiddenDecor.has(markers[level])) {
+        markers[level] = '';
+        changed = true;
+      }
+    }
+    if (changed) {
+      editor.map.levelMarkers = markers;
+      syncCityLevelSelects();
+    }
+  }
+  renderTerrainPalette();
+  renderDecorPalette();
+  renderLevelMarkers();
+}
+
+async function loadHiddenAssets() {
+  try {
+    applyHiddenAssets(await api('/map-assets'));
+  } catch {
+    /* 未登录时素材列表保持完整 */
+  }
+}
+
+function decorGroupNames() {
+  const names = [];
+  for (const item of visibleDecorItems()) {
+    if (!names.includes(item.group)) names.push(item.group);
+  }
+  return names;
+}
+
+function currentDecorGroup() {
+  const groups = decorGroupNames();
+  if (!groups.includes(editor.decorGroup)) {
+    const selected = decorOf(editor.decorCode);
+    editor.decorGroup = selected && groups.includes(selected.group) ? selected.group : (groups[0] || '');
+  }
+  return editor.decorGroup;
+}
+
+function currentMarkerGroup() {
+  const groups = LEVEL_MARKER_GROUPS.filter((group) => visibleDecorItems(group).length);
+  if (!groups.includes(editor.markerGroup)) editor.markerGroup = groups[0] || '';
+  return editor.markerGroup;
+}
+
+function activeAssetTab() {
+  return document.querySelector('.map-asset-tab.active')?.dataset.assetTab || 'terrain';
+}
+
+function fillAssetGroupSelect(select, groups, current) {
+  if (!select || document.activeElement === select) return;
+  const value = groups.includes(current) ? current : (groups[0] || '');
+  const same = select.options.length === groups.length && groups.every((name, index) => select.options[index].value === name);
+  if (!same) {
+    select.textContent = '';
+    for (const name of groups) {
+      const option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      select.append(option);
+    }
+  }
+  if (select.value !== value) select.value = value;
+}
+
+function renderAssetGroupSelects() {
+  const tab = activeAssetTab();
+  const decorGroups = decorGroupNames();
+  const markerGroups = LEVEL_MARKER_GROUPS.filter((group) => visibleDecorItems(group).length);
+  const decorSelect = document.getElementById('decorGroupSelect');
+  const markerSelect = document.getElementById('markerGroupSelect');
+  fillAssetGroupSelect(decorSelect, decorGroups, currentDecorGroup());
+  fillAssetGroupSelect(markerSelect, markerGroups, currentMarkerGroup());
+  if (decorSelect) decorSelect.hidden = tab !== 'decor' || decorGroups.length < 2;
+  if (markerSelect) markerSelect.hidden = tab !== 'marker' || markerGroups.length < 2;
 }
 
 function renderDecorPalette() {
   const box = document.getElementById('decorPalette');
   if (!box) return;
-  const query = String(document.getElementById('decorFilter')?.value || '').trim().toLowerCase();
   box.textContent = '';
+  syncAssetDeleteMode();
+  const eraseBtn = document.getElementById('eraseDecorBtn');
+  if (eraseBtn) eraseBtn.classList.toggle('active', editor.tool === 'decor' && editor.decorCode === DECOR_EMPTY);
 
-  const erase = document.createElement('button');
-  erase.type = 'button';
-  erase.className = `decor-swatch erase${editor.tool === 'decor' && editor.decorCode === DECOR_EMPTY ? ' active' : ''}`;
-  erase.textContent = '擦除装饰';
-  erase.addEventListener('click', () => {
-    editor.decorCode = DECOR_EMPTY;
-    editor.tool = 'decor';
-    renderTerrainPalette();
-    renderCities();
-    if (refs.mapStatus) {
-      refs.mapStatus.className = 'status-line warn';
-      refs.mapStatus.textContent = '擦除装饰：只清已有格子上的装饰，不改地形、格子数量和城池领地。';
-    }
-  });
-  box.append(erase);
-
-  const groups = new Map();
-  for (const item of DECOR_LIST) {
-    if (query && !`${item.name} ${item.id}`.toLowerCase().includes(query)) continue;
-    if (!groups.has(item.group)) groups.set(item.group, []);
-    groups.get(item.group).push(item);
+  const group = currentDecorGroup();
+  const items = visibleDecorItems(group);
+  const windowed = assetPageWindow('decor', items.length);
+  const grid = document.createElement('div');
+  grid.className = 'decor-grid';
+  for (const item of items.slice(windowed.start, windowed.start + windowed.size)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `decor-swatch${editor.tool === 'decor' && editor.decorCode === item.code ? ' active' : ''}`;
+    btn.title = `${item.name}（${item.id}）`;
+    btn.setAttribute('aria-label', item.name);
+    const img = document.createElement('img');
+    img.alt = item.name;
+    img.src = decorAssetSrc(item.file);
+    btn.append(img);
+    btn.addEventListener('click', () => {
+      if (editor.assetDelete) {
+        removeShownAsset('decor', item.code, item.name);
+        return;
+      }
+      editor.decorCode = item.code;
+      editor.tool = 'decor';
+      renderTerrainPalette();
+      renderCities();
+      clearMapStatus();
+    });
+    grid.append(btn);
   }
-  for (const [name, items] of groups) {
-    const title = document.createElement('div');
-    title.className = 'decor-group-title';
-    title.textContent = name;
-    const grid = document.createElement('div');
-    grid.className = 'decor-grid';
-    for (const item of items) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `decor-swatch${editor.tool === 'decor' && editor.decorCode === item.code ? ' active' : ''}`;
-      btn.title = `${item.name}（${item.id}）`;
-      btn.setAttribute('aria-label', item.name);
-      const img = document.createElement('img');
-      img.alt = item.name;
-      img.src = decorAssetSrc(item.file);
-      btn.append(img);
-      btn.addEventListener('click', () => {
-        editor.decorCode = item.code;
-        editor.tool = 'decor';
-        renderTerrainPalette();
-        renderCities();
-        if (refs.mapStatus) {
-          refs.mapStatus.className = 'status-line warn';
-          refs.mapStatus.textContent = `装饰「${item.name}」：叠在地形上面，只放在已有格子上，不改地形和城池领地。`;
-        }
-      });
-      grid.append(btn);
-    }
-    box.append(title, grid);
-  }
+  box.append(grid);
+  renderAssetPager('decor', items.length, renderDecorPalette);
+  renderAssetGroupSelects();
 }
 
 function sliceTerrain(map, left, top, width, height) {
@@ -5447,7 +5946,10 @@ function renderTerrainPalette() {
   const box = document.getElementById('terrainPalette');
   if (!box) return;
   box.textContent = '';
-  for (const tile of TERRAIN_LIST) {
+  syncAssetDeleteMode();
+  const tiles = visibleTerrainTiles();
+  const windowed = assetPageWindow('terrain', tiles.length);
+  for (const tile of tiles.slice(windowed.start, windowed.start + windowed.size)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `terrain-swatch${editor.tool === 'terrain' && editor.terrainCode === tile.code ? ' active' : ''}`;
@@ -5456,34 +5958,26 @@ function renderTerrainPalette() {
     const img = document.createElement('img');
     img.alt = tile.name;
     img.src = `/img/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
-    btn.append(img);
+    const name = document.createElement('span');
+    name.className = 'terrain-name';
+    name.textContent = tile.name;
+    btn.append(img, name);
     btn.addEventListener('click', () => {
+      if (editor.assetDelete) {
+        removeShownAsset('terrain', tile.code, tile.name);
+        return;
+      }
       editor.terrainCode = tile.code;
       editor.tool = 'terrain';
       renderTerrainPalette();
       renderCities();
-      if (refs.mapStatus) {
-        refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = `地形笔「${tile.name}」：给已有格子铺地面和自然特征，不新增格子，也不改变城池领地。`;
-      }
+      clearMapStatus();
     });
     box.append(btn);
   }
-  const erase = document.createElement('button');
-  erase.type = 'button';
-  erase.className = `terrain-swatch erase${editor.tool === 'terrain' && editor.terrainCode === TERRAIN_EMPTY ? ' active' : ''}`;
-  erase.textContent = '擦除';
-  erase.addEventListener('click', () => {
-    editor.terrainCode = TERRAIN_EMPTY;
-    editor.tool = 'terrain';
-    renderTerrainPalette();
-    renderCities();
-    if (refs.mapStatus) {
-      refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = '擦除地形：只清已有格子上的地面和自然特征，不改格子数量和城池领地。';
-    }
-  });
-  box.append(erase);
+  renderAssetPager('terrain', tiles.length, renderTerrainPalette);
+  const eraseBtn = document.getElementById('eraseTerrainBtn');
+  if (eraseBtn) eraseBtn.classList.toggle('active', editor.tool === 'terrain' && editor.terrainCode === TERRAIN_EMPTY);
   renderWildTerrainPalette();
 }
 
@@ -5498,17 +5992,19 @@ function renderWildTerrainPalette() {
   none.textContent = '无';
   none.title = '城池外不铺默认地形';
   none.addEventListener('click', () => {
-    if (!editor.map) return;
+    if (editor.assetDelete || !editor.map) return;
     editor.map.wildTerrain = '';
     renderWildTerrainPalette();
     drawMap();
-    if (refs.mapStatus) {
-      refs.mapStatus.className = 'status-line warn';
-      refs.mapStatus.textContent = '非城池区地形已取消。地图范围内的空地不再铺默认地形，记得保存。';
-    }
+    clearMapStatus();
   });
-  box.append(none);
-  for (const tile of TERRAIN_LIST) {
+  const tiles = visibleTerrainTiles();
+  const entries = [{ none: true }, ...tiles];
+  const windowed = assetPageWindow('wild', entries.length);
+  const pageEntries = entries.slice(windowed.start, windowed.start + windowed.size);
+  if (pageEntries.some((entry) => entry.none)) box.append(none);
+  for (const tile of pageEntries) {
+    if (tile.none) continue;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `terrain-swatch${current === tile.code ? ' active' : ''}`;
@@ -5517,19 +6013,24 @@ function renderWildTerrainPalette() {
     const img = document.createElement('img');
     img.alt = tile.name;
     img.src = `/img/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
-    btn.append(img);
+    const name = document.createElement('span');
+    name.className = 'terrain-name';
+    name.textContent = tile.name;
+    btn.append(img, name);
     btn.addEventListener('click', () => {
+      if (editor.assetDelete) {
+        removeShownAsset('terrain', tile.code, tile.name);
+        return;
+      }
       if (!editor.map) return;
       editor.map.wildTerrain = tile.code;
       renderWildTerrainPalette();
       drawMap();
-      if (refs.mapStatus) {
-        refs.mapStatus.className = 'status-line warn';
-        refs.mapStatus.textContent = `非城池区地形「${tile.name}」：地图范围内不属于城池、又没单独涂过的格子都会铺成这种地面和自然特征。记得保存。`;
-      }
+      clearMapStatus();
     });
     box.append(btn);
   }
+  renderAssetPager('wild', entries.length, renderWildTerrainPalette);
 }
 
 /** 画布坐标 → 六边形格子（不夹在当前 map 尺寸内，负下标也照算） */
@@ -5580,8 +6081,11 @@ function fitCanvas() {
   const map = editor.map;
   if (!map) return;
   const wrap = refs.mapCanvas.parentElement;
-  const cssW = Math.max(320, (wrap ? wrap.clientWidth : 720) - 4);
-  const cssH = Math.max(320, Math.min(520, window.innerHeight - 430));
+  const cssW = Math.max(320, wrap ? wrap.clientWidth : 720);
+  const assets = wrap && wrap.closest('.map-main') ? wrap.closest('.map-main').querySelector('.map-assets') : null;
+  const top = wrap ? wrap.getBoundingClientRect().top : 160;
+  const below = (assets ? assets.offsetHeight : 120) + 20;
+  const cssH = Math.max(520, Math.min(1400, Math.floor(window.innerHeight - top - below)));
   // 六边形基础尺寸（只随面板宽度微调），实际半径再乘缩放比例
   editor.baseRadius = Math.max(9, Math.min(20, Math.floor(cssW / 30)));
   const radius = clampRadius(editor.baseRadius * editor.zoom);
@@ -5763,6 +6267,76 @@ function paintCityInnerOutlines(ctx, vx, vy) {
   }
 }
 
+let focusOutlineCache = { key: '', entries: [] };
+
+/** 把指定城池的内轮廓再描亮一圈。几何按整张地图缓存，平移时只改偏移。 */
+function strokeFocusedCityOutlines(ctx, vx, vy, indexes, bakeKey) {
+  const map = editor.map;
+  if (!map || !hex || hex.radius < 2 || !indexes.length) return;
+  const { radius } = hex;
+  const key = `${bakeKey}|${indexes.join(',')}`;
+  let entries = focusOutlineCache.key === key ? focusOutlineCache.entries : null;
+  if (!entries) {
+    const body = cities();
+    const groups = [];
+    const wanted = new Set(indexes);
+    for (let y = 0; y < map.height; y++) {
+      const row = map.grid[y] || '';
+      for (let x = 0; x < map.width; x++) {
+        const index = cityIndexOf(tileCodeAt(row, x));
+        if (!wanted.has(index) || index < 0 || index >= body.length) continue;
+        let bucket = groups[index];
+        if (!bucket) {
+          bucket = [];
+          groups[index] = bucket;
+        }
+        bucket.push({ x, y });
+      }
+    }
+    const lineWidth = radius * 0.22;
+    const inset = lineWidth * 0.5 + radius * 0.06;
+    entries = [];
+    for (const index of indexes) {
+      const cells = groups[index];
+      if (!cells || !cells.length) continue;
+      const same = (x, y) => {
+        if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
+        return cityIndexOf(tileCodeAt(map.grid[y] || '', x)) === index;
+      };
+      const rings = innerContours(
+        cells,
+        radius,
+        (x, y) => ({ cx: hex.centerX(x, y), cy: hex.centerY(y) }),
+        same,
+        inset,
+      );
+      if (rings.length) entries.push({ cells, rings });
+    }
+    focusOutlineCache = { key, entries };
+  }
+  const lineWidth = radius * 0.22 * 1.65;
+  for (const item of entries) {
+    ctx.save();
+    ctx.beginPath();
+    for (const cell of item.cells) {
+      traceHex(ctx, hex.centerX(cell.x, cell.y) - vx, hex.centerY(cell.y) - vy, radius, 1);
+    }
+    ctx.clip();
+    ctx.strokeStyle = '#fff4c2';
+    ctx.lineWidth = lineWidth;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const loop of item.rings) {
+      ctx.beginPath();
+      ctx.moveTo(loop[0].x - vx, loop[0].y - vy);
+      for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x - vx, loop[i].y - vy);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
 /** 地图范围内的地形、领地、内轮廓、格线和装饰。不含悬停、闪烁和界外空格。 */
 function paintEditorBase(ctx, vx, vy, view) {
   const map = editor.map;
@@ -5902,6 +6476,31 @@ function strokeOutsideGrid(ctx, cssW, cssH, dpr) {
   }
 }
 
+function syncAttrMarks() {
+  const btn = document.getElementById('toggleAttrMarksBtn');
+  if (!btn) return;
+  btn.textContent = editor.attrMarksHidden ? '显示属性' : '隐藏属性';
+  btn.classList.toggle('active', editor.attrMarksHidden);
+}
+
+function paintCellAttrs(ctx, vx, vy) {
+  const map = editor.map;
+  if (!map || !hex || editor.attrMarksHidden) return;
+  const rows = cellAttrRows(map);
+  const { radius } = hex;
+  ctx.save();
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      const flags = cellAttrAt(rows, x, y);
+      if (!flags) continue;
+      const cx = hex.centerX(x, y) - vx;
+      const cy = hex.centerY(y) - vy;
+      drawCellAttrIcons(ctx, cx, cy, radius, flags);
+    }
+  }
+  ctx.restore();
+}
+
 function drawMap() {
   const map = editor.map;
   const c = refs.mapCanvas;
@@ -5937,11 +6536,16 @@ function drawMap() {
     paintEditorBase(ctx, vx, vy, view);
   }
   if (!sharp && bakeFailKey !== key) scheduleBakeRebuild();
+  paintCellAttrs(ctx, vx, vy);
 
   const flashNow = performance.now();
-  const flashCity = editor.cityFlash && flashNow < editor.cityFlash.until
-    ? cities().find((city) => city.id === editor.cityFlash.cityId)
+  const locateCity = editor.cityLocateId
+    ? cities().find((city) => city.id === editor.cityLocateId)
     : null;
+  if (editor.cityLocateId && !locateCity) editor.cityLocateId = null;
+  const flashCity = locateCity || (editor.cityFlash && flashNow < editor.cityFlash.until
+    ? cities().find((city) => city.id === editor.cityFlash.cityId)
+    : null);
   const flashChar = flashCity ? cityChar(cities().indexOf(flashCity)) : '';
   const flashAlpha = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(flashNow / 90));
   const copyPickIdx = editor.layoutCopyMode === 'pick' && editor.hover
@@ -6010,6 +6614,9 @@ function drawMap() {
     }
   }
 
+  const focusIndexes = focusedCityIndexes();
+  if (focusIndexes && focusIndexes.length) strokeFocusedCityOutlines(ctx, vx, vy, focusIndexes, key);
+
   if (editor.hover) {
     const { x, y } = editor.hover;
     const cx = hex.centerX(x, y) - vx;
@@ -6020,7 +6627,8 @@ function drawMap() {
     ctx.stroke();
   }
 
-  if (flashCity && performance.now() < editor.cityFlash.until) {
+  const keepFlashing = !!editor.cityLocateId || !!(editor.cityFlash && performance.now() < editor.cityFlash.until);
+  if (keepFlashing) {
     if (!editor.flashRaf) {
       editor.flashRaf = requestAnimationFrame(() => {
         editor.flashRaf = 0;
@@ -6063,6 +6671,7 @@ function ensureCell(x, y) {
 
   expandTerrain(map, left, top, right, bottom);
   expandDecor(map, left, top, right, bottom);
+  expandCellAttrs(map, left, top, right, bottom);
   map.grid = grid;
   map.width = nextW;
   map.height = nextH;
@@ -6139,6 +6748,7 @@ function croppedMapPayload(map, name) {
     terrain: sliceTerrain(map, left, top, width, height),
     wildTerrain: normalizeWildTerrain(map.wildTerrain),
     decor: sliceDecor(map, left, top, width, height),
+    cellAttrs: sliceCellAttrs(map, left, top, width, height),
     levelMarkers,
     cities,
     levels: createdLevelNumbers(levelMarkers).map((level) => ({ level })),
@@ -6170,6 +6780,7 @@ function cropToContent() {
   }
   map.terrain = sliceTerrain(map, left, top, nextW, nextH);
   map.decor = sliceDecor(map, left, top, nextW, nextH);
+  map.cellAttrs = sliceCellAttrs(map, left, top, nextW, nextH);
   map.grid = grid;
   map.width = nextW;
   map.height = nextH;
@@ -6226,6 +6837,33 @@ function paintAt(evt) {
       }
     }
     scheduleMeta();
+  } else if (editor.tool === 'attr') {
+    const shift = ensureCell(cell.x, cell.y);
+    if (!shift) return;
+    cell.x += shift.left;
+    cell.y += shift.top;
+    const rows = cellAttrRows(editor.map);
+    let flags = editor.attrBrush === 'clear' ? 0 : cellAttrAt(rows, cell.x, cell.y);
+    if (editor.attrBrush === 'march') flags |= CELL_MARCH;
+    else if (editor.attrBrush === 'build') flags |= CELL_BUILD;
+    else if (editor.attrBrush === 'slow') flags |= CELL_SLOW;
+    withCellAttr(rows, cell.x, cell.y, flags);
+    scheduleMeta();
+  } else if (editor.tool === 'shrink') {
+    const cityIdx = body.findIndex((c) => c.id === editor.cityId);
+    if (cityIdx < 0) return;
+    if (cell.x < 0 || cell.y < 0 || cell.y >= map.height || cell.x >= map.width) return;
+    if (index !== cityIdx) return;
+    const codes = rowCodes(map.grid[cell.y], map.width);
+    codes[cell.x] = EMPTY_CODE;
+    map.grid[cell.y] = codes.join('');
+    const city = body[cityIdx];
+    if (city && city.x === cell.x && city.y === cell.y) {
+      city.x = null;
+      city.y = null;
+      renderCities();
+    }
+    scheduleMeta();
   } else if (editor.tool === 'city') {
     const cityIdx = body.findIndex((c) => c.id === editor.cityId);
     if (cityIdx < 0) return;
@@ -6253,7 +6891,7 @@ function paintAt(evt) {
     if (!city) return;
     const cityIdx = body.indexOf(city);
     if (index !== cityIdx) {
-      toast('核心点必须落在该城的领地内：先用「涂领地」把这一格涂成它的颜色', 'err');
+      toast('核心点必须落在该城的领地内：先用「增加领地」把这一格涂成它的颜色', 'err');
       return;
     }
     if (city.x === cell.x && city.y === cell.y) return;
@@ -6286,38 +6924,132 @@ function scheduleMeta() {
 }
 
 function renderMapMeta() {
-  const map = editor.map;
-  if (!map) return;
-  if (!editor.nameDirty) refs.mapName.value = map.name;
-  if (refs.mapIdLabel) {
-    refs.mapIdLabel.textContent = `ID：${map.id}（不可修改）`;
-    refs.mapIdLabel.title = `地图 ID：${map.id}，创建后不可修改；地图名称可以修改。`;
+  if (!editor.map) return;
+}
+
+let mapStatusTimer = null;
+function showMapStatus(text, kind = 'warn') {
+  const node = refs.mapStatus;
+  if (!node) return;
+  if (mapStatusTimer) {
+    clearTimeout(mapStatusTimer);
+    mapStatusTimer = null;
   }
+  const message = String(text || '').trim();
+  node.className = `map-head-status${message ? (kind === 'ok' ? ' ok' : ' warn') : ''}`;
+  node.textContent = message;
+  node.hidden = !message;
+  if (!message) return;
+  mapStatusTimer = setTimeout(() => {
+    mapStatusTimer = null;
+    node.textContent = '';
+    node.hidden = true;
+  }, 3000);
+}
+
+function clearMapStatus() {
+  showMapStatus('');
+}
+
+function closeMapRename() {
+  const modal = document.getElementById('mapRenameModal');
+  if (modal) modal.hidden = true;
+}
+
+function openMapRename() {
+  if (!editor.map) {
+    toast('请先选择地图', 'error');
+    return;
+  }
+  const modal = document.getElementById('mapRenameModal');
+  const input = document.getElementById('mapRenameInput');
+  if (!modal || !input) return;
+  input.value = editor.map.name || '';
+  modal.hidden = false;
+  input.focus();
+  input.select();
+}
+
+async function renameMap(raw) {
+  if (!editor.map) {
+    toast('请先选择地图', 'error');
+    return;
+  }
+  const name = String(raw || '').trim().slice(0, 6);
+  if (!name) {
+    toast('请填写地图名称', 'error');
+    return;
+  }
+  const data = await api(`/maps/${encodeURIComponent(editor.map.id)}/rename`, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  const next = data.map && data.map.name ? data.map.name : name;
+  editor.map.name = next;
+  if (snapshot && Array.isArray(data.maps)) snapshot.maps = data.maps;
+  else if (snapshot && Array.isArray(snapshot.maps)) {
+    const row = snapshot.maps.find((item) => item.id === editor.map.id);
+    if (row) row.name = next;
+  }
+  renderMapList();
+  closeMapRename();
+  toast(`已重命名为 ${next}`);
+}
+
+function setMapPickerOpen(open) {
+  const menu = refs.mapList;
+  const btn = refs.mapPickerBtn;
+  if (!menu || !btn) return;
+  menu.hidden = !open;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 function renderMapList() {
-  refs.mapList.innerHTML = '';
-  if (!snapshot) return;
-  for (const m of snapshot.maps) {
+  const menu = refs.mapList;
+  if (!menu) return;
+  menu.innerHTML = '';
+  const maps = snapshot && Array.isArray(snapshot.maps) ? snapshot.maps : [];
+  const current = editor.map ? maps.find((item) => item.id === editor.map.id) : null;
+  const label = refs.mapPickerBtn && refs.mapPickerBtn.querySelector('.map-picker-label');
+  if (label) label.textContent = current ? current.name : (maps.length ? '选择地图' : '暂无地图');
+  if (refs.mapPickerBtn) {
+    refs.mapPickerBtn.title = current ? current.name : '选择要编辑的地图';
+  }
+  if (!maps.length) {
+    const empty = document.createElement('li');
+    empty.className = 'map-picker-empty';
+    empty.textContent = '还没有地图';
+    menu.append(empty);
+    return;
+  }
+  for (const m of maps) {
     const item = document.createElement('li');
     item.className = `map-item${editor.map && editor.map.id === m.id ? ' active' : ''}`;
+    item.setAttribute('role', 'option');
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'map-item-open';
     const name = document.createElement('span');
     name.textContent = m.name;
     const meta = document.createElement('small');
-    meta.textContent = `${m.id} · ${m.width}×${m.height}`;
+    meta.textContent = `${m.width}×${m.height}`;
     open.append(name, meta);
-    open.addEventListener('click', () => loadMap(m.id).catch((e) => toast(e.message, 'error')));
+    open.addEventListener('click', () => {
+      setMapPickerOpen(false);
+      if (editor.map && editor.map.id === m.id) return;
+      loadMap(m.id).catch((e) => toast(e.message, 'error'));
+    });
     const exp = document.createElement('button');
     exp.type = 'button';
     exp.className = 'map-item-export';
     exp.textContent = '导出';
     exp.title = `导出「${m.name}」`;
-    exp.addEventListener('click', () => exportMap(m.id).catch((e) => toast(e.message, 'error')));
+    exp.addEventListener('click', (event) => {
+      event.stopPropagation();
+      exportMap(m.id).catch((e) => toast(e.message, 'error'));
+    });
     item.append(open, exp);
-    refs.mapList.append(item);
+    menu.append(item);
   }
 }
 
@@ -6335,6 +7067,7 @@ async function exportMap(id) {
     terrain: map.terrain || [],
     wildTerrain: map.wildTerrain || '',
     decor: map.decor || [],
+    cellAttrs: map.cellAttrs || [],
     levelMarkers: map.levelMarkers || {},
     cities: map.cities || [],
     levels: map.levels || [],
@@ -6384,6 +7117,7 @@ async function importMapFile(file) {
         terrain: source.terrain || [],
         wildTerrain: source.wildTerrain || '',
         decor: source.decor || [],
+        cellAttrs: source.cellAttrs || [],
         levelMarkers: source.levelMarkers || {},
         cities: source.cities || [],
         levels: source.levels || [],
@@ -6396,19 +7130,21 @@ async function importMapFile(file) {
   await refresh();
   await loadMap(id);
   const importedName = created.map ? created.map.name : '地图';
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line ok';
-    refs.mapStatus.textContent = `已导入「${importedName}」，并显示在地图列表中。`;
-  }
+  showMapStatus(`已导入「${importedName}」，并已打开。`, 'ok');
   toast(`已导入 ${importedName}`);
 }
 
 async function loadMap(id) {
   const { map } = await api(`/maps/${encodeURIComponent(id)}`);
   editor.map = map;
-  editor.nameDirty = false;
   editor.cityPage = 0;
   editor.cityFlash = null;
+  editor.cityLocateId = null;
+  editor.cityInspect = false;
+  editor.inspectCityId = null;
+  editor.cityQuery = '';
+  if (refs.cityFilter) refs.cityFilter.value = '';
+  if (refs.mapCanvas) refs.mapCanvas.style.cursor = '';
   editor.layoutCopyMode = null;
   editor.cityTemplate = null;
   editor.panMoved = false;
@@ -6418,6 +7154,8 @@ async function loadMap(id) {
   editor.map.terrain = normalizeTerrainGrid(editor.map.terrain, editor.map.width, editor.map.height);
   editor.map.wildTerrain = normalizeWildTerrain(editor.map.wildTerrain);
   editor.map.decor = normalizeDecorGrid(editor.map.decor, editor.map.width, editor.map.height);
+  editor.map.cellAttrs = normalizeCellAttrGrid(editor.map.cellAttrs, editor.map.width, editor.map.height);
+  expandEditorCanvas(editor.map);
   editor.map.levelMarkers = ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities);
   editor.cityId = editor.map.cities.length ? editor.map.cities[0].id : null;
   editor.tool = editor.map.cities.length ? 'city' : 'erase';
@@ -6427,7 +7165,7 @@ async function loadMap(id) {
   renderCities();
   renderCityLevels();
   fitCanvas();
-  refs.mapStatus.textContent = '';
+  clearMapStatus();
 }
 
 async function saveMap() {
@@ -6437,8 +7175,7 @@ async function saveMap() {
   const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
   if (missing.length) {
     const names = missing.map((c) => `「${c.name || '未命名城池'}」`).join('、');
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = `不能保存：${names} 还没有设置核心点。选中该城后点「核心点」，在本城领地内点一格把它设为核心。`;
+    showMapStatus(`不能保存：${names} 还没有设置核心点。选中该城后点「核心点」，在本城领地内点一格把它设为核心。`);
     toast('有城池没有核心点，不能保存', 'error');
     renderCities();
     return;
@@ -6447,13 +7184,10 @@ async function saveMap() {
   // 保存时按领地最外圈格子算出真实尺寸，四周空白不写进地图
   const bounds = cropToContent();
   if (!bounds) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent =
-      '不能保存：地图上还没有任何城池领地。先用「涂领地」给某座城涂出至少一格，再设核心点。';
+    showMapStatus('不能保存：地图上还没有任何城池领地。先用「增加领地」给某座城涂出至少一格，再设核心点。');
     toast('没有领地格子，无法计算地图尺寸', 'error');
     return;
   }
-  editor.map.name = refs.mapName.value.trim() || editor.map.name;
   const { map } = await api(`/maps/${encodeURIComponent(editor.map.id)}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -6464,20 +7198,22 @@ async function saveMap() {
       terrain: editor.map.terrain || [],
       wildTerrain: normalizeWildTerrain(editor.map.wildTerrain),
       decor: editor.map.decor || [],
+      cellAttrs: editor.map.cellAttrs || [],
       levelMarkers: ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities),
       cities: editor.map.cities || [],
       levels: cityLevels(),
     }),
   });
   editor.map = map;
-  editor.nameDirty = false;
+  const savedW = map.width;
+  const savedH = map.height;
+  expandEditorCanvas(editor.map);
   editor.viewReady = false;
   renderMapMeta();
   renderCities();
   renderCityLevels();
   fitCanvas();
-  refs.mapStatus.className = 'status-line ok';
-  refs.mapStatus.textContent = `已保存 ${map.name}（${map.width}×${map.height}，领地外缘各留 ${bounds.padded} 排格子作为边缘）。`;
+  showMapStatus(`已保存 ${map.name}（${savedW}×${savedH}，领地外缘各留 ${bounds.padded} 排格子作为边缘）。`, 'ok');
   toast('地图已保存');
   await refresh(true);
 }
@@ -6490,20 +7226,18 @@ async function saveMapAs() {
   const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
   if (missing.length) {
     const names = missing.map((c) => `「${c.name || '未命名城池'}」`).join('、');
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = `不能另存：${names} 还没有设置核心点。选中该城后点「核心点」，在本城领地内点一格把它设为核心。`;
+    showMapStatus(`不能另存：${names} 还没有设置核心点。选中该城后点「核心点」，在本城领地内点一格把它设为核心。`);
     toast('有城池没有核心点，不能另存', 'error');
     renderCities();
     return;
   }
   const draft = croppedMapPayload(editor.map, '');
   if (!draft) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = '不能另存：地图上还没有任何城池领地。先用「涂领地」给某座城涂出至少一格，再设核心点。';
+    showMapStatus('不能另存：地图上还没有任何城池领地。先用「增加领地」给某座城涂出至少一格，再设核心点。');
     toast('没有领地格子，无法另存', 'error');
     return;
   }
-  const suggested = `${(refs.mapName.value.trim() || originalName || '地图').slice(0, 4)}副本`.slice(0, 6);
+  const suggested = `${(originalName || '地图').slice(0, 4)}副本`.slice(0, 6);
   const entered = window.prompt('新地图名称（最多 6 个字）', suggested);
   if (entered === null) return;
   const name = entered.trim().slice(0, 6);
@@ -6528,8 +7262,7 @@ async function saveMapAs() {
   }
   await refresh(true);
   await loadMap(id);
-  refs.mapStatus.className = 'status-line ok';
-  refs.mapStatus.textContent = `已另存为「${name}」（${draft.width}×${draft.height}）。原地图「${originalName}」未改动。`;
+  showMapStatus(`已另存为「${name}」（${draft.width}×${draft.height}）。原地图「${originalName}」未改动。`, 'ok');
   toast(`已另存为 ${name}`);
 }
 
@@ -6539,12 +7272,11 @@ async function createMap() {
   // 编辑器是无限画布，这里只给一块初始格；最终尺寸由保存时的领地外缘决定
   const data = await api('/maps', {
     method: 'POST',
-    body: JSON.stringify({ name, width: 24, height: 16 }),
+    body: JSON.stringify({ name, width: 96, height: 64 }),
   });
   await refresh(true);
   await loadMap(data.map.id);
-  refs.mapStatus.className = 'status-line ok';
-  refs.mapStatus.textContent = '新地图已创建，右键拖动可平移画布，先建城池、再涂领地、最后放核心点，记得保存。';
+  showMapStatus('新地图已创建，右键拖动可平移画布，先建城池、再增加领地、最后放核心点，记得保存。', 'ok');
   toast('已新建地图');
 }
 
@@ -7631,6 +8363,7 @@ function switchView(view) {
   if (view === 'maps') {
     if (!editor.map && snapshot && snapshot.maps.length) loadMap(snapshot.maps[0].id);
     else fitCanvas();
+    refreshActiveAssetPalette();
   }
   if (view === 'orders' && snapshot) renderOrders(snapshot);
   if (view === 'shop' && snapshot && snapshot.shop && !shopFormDirty) fillShopForm(snapshot.shop);
@@ -7958,6 +8691,12 @@ for (const btn of ruleTabButtons) {
 }
 
 refs.rulesForm.addEventListener('submit', (e) => e.preventDefault());
+refs.rulesForm.addEventListener('input', (event) => {
+  const target = event.target;
+  if (!target || target.tagName !== 'INPUT') return;
+  if (target.id === 'fDay') paintMsDayHints();
+  else if (target.type === 'number') paintMsDayHint(target);
+});
 
 /* 规则页标题旁的绿色问号：悬停 / 聚焦时显示当前模式的说明文字 */
 if (refs.ruleEditHelp) {
@@ -8070,6 +8809,101 @@ if (refs.ruleBuildingGrid) {
   refs.ruleBuildingGrid.addEventListener('change', markRuleDirty);
 }
 el('newMapBtn').addEventListener('click', () => createMap().catch((e) => toast(e.message, 'error')));
+document.querySelectorAll('.map-asset-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const name = btn.dataset.assetTab;
+    document.querySelectorAll('.map-asset-tab').forEach((tab) => {
+      const on = tab.dataset.assetTab === name;
+      tab.classList.toggle('active', on);
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('.map-asset-pane').forEach((pane) => {
+      pane.hidden = pane.dataset.assetPane !== name;
+    });
+    document.querySelectorAll('[data-asset-tool]').forEach((tool) => {
+      tool.hidden = tool.dataset.assetTool !== name;
+    });
+    if (name === 'attr') {
+      editor.tool = 'attr';
+      if (!editor.attrBrush) editor.attrBrush = 'march';
+      syncAttrBrush();
+    }
+    if (name === 'terrain') renderTerrainPalette();
+    else if (name === 'wild') renderWildTerrainPalette();
+    else if (name === 'decor') renderDecorPalette();
+    else if (name === 'marker') renderLevelMarkers();
+    else {
+      const pager = document.getElementById('assetPager');
+      if (pager) {
+        pager.textContent = '';
+        pager.classList.add('is-idle');
+      }
+    }
+    renderAssetGroupSelects();
+  });
+});
+document.getElementById('decorGroupSelect')?.addEventListener('change', (event) => {
+  editor.decorGroup = event.currentTarget.value;
+  editor.assetPage.decor = 0;
+  renderDecorPalette();
+});
+document.getElementById('markerGroupSelect')?.addEventListener('change', (event) => {
+  editor.markerGroup = event.currentTarget.value;
+  editor.assetPage.marker = 0;
+  renderLevelMarkerPalette();
+});
+document.getElementById('mapDragBtn')?.addEventListener('click', () => toggleDragMode());
+document.getElementById('toggleAttrMarksBtn')?.addEventListener('click', () => {
+  editor.attrMarksHidden = !editor.attrMarksHidden;
+  syncAttrMarks();
+  if (editor.map) drawMap();
+});
+document.getElementById('eraseTerrainBtn')?.addEventListener('click', () => {
+  editor.terrainCode = TERRAIN_EMPTY;
+  editor.tool = 'terrain';
+  renderTerrainPalette();
+  renderCities();
+  clearMapStatus();
+});
+document.getElementById('eraseDecorBtn')?.addEventListener('click', () => {
+  editor.decorCode = DECOR_EMPTY;
+  editor.tool = 'decor';
+  renderTerrainPalette();
+  renderCities();
+  clearMapStatus();
+});
+function syncAttrBrush() {
+  const brush = editor.attrBrush || 'march';
+  for (const [id, name] of [['attrMarchBtn', 'march'], ['attrBuildBtn', 'build'], ['attrSlowBtn', 'slow'], ['attrClearBtn', 'clear']]) {
+    const node = document.getElementById(id);
+    if (node) node.classList.toggle('active', editor.tool === 'attr' && brush === name);
+  }
+}
+for (const [id, name] of [['attrMarchBtn', 'march'], ['attrBuildBtn', 'build'], ['attrSlowBtn', 'slow'], ['attrClearBtn', 'clear']]) {
+  document.getElementById(id)?.addEventListener('click', () => {
+    editor.attrBrush = name;
+    editor.tool = 'attr';
+    syncAttrBrush();
+    clearMapStatus();
+  });
+}
+document.getElementById('deleteAssetBtn')?.addEventListener('click', () => {
+  editor.assetDelete = !editor.assetDelete;
+  syncAssetDeleteMode();
+  showMapStatus(editor.assetDelete
+    ? '删除素材：在当前标签页点一张素材，把它从列表里去掉。再点一次「删除素材」退出。'
+    : '已退出删除素材。', editor.assetDelete ? 'warn' : 'ok');
+});
+if (refs.mapPickerBtn) {
+  refs.mapPickerBtn.addEventListener('click', () => {
+    setMapPickerOpen(refs.mapList.hidden);
+  });
+}
+document.addEventListener('click', (event) => {
+  const picker = document.getElementById('mapPicker');
+  if (!picker || picker.contains(event.target)) return;
+  setMapPickerOpen(false);
+});
 document.getElementById('importMapBtn')?.addEventListener('click', () => {
   document.getElementById('importMapFile')?.click();
 });
@@ -8126,8 +8960,15 @@ document.getElementById('assetUploadConfirm')?.addEventListener('click', () => {
 el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toast(e.message, 'error')));
 el('saveMapAsBtn').addEventListener('click', () => saveMapAs().catch((e) => toast(e.message, 'error')));
 el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toast(e.message, 'error')));
-refs.mapName.addEventListener('input', () => {
-  if (editor.map) editor.nameDirty = true;
+el('renameMapBtn').addEventListener('click', () => openMapRename());
+document.getElementById('mapRenameCancel')?.addEventListener('click', () => closeMapRename());
+document.getElementById('mapRenameModal')?.addEventListener('click', (event) => {
+  if (event.target && event.target.id === 'mapRenameModal') closeMapRename();
+});
+document.getElementById('mapRenameForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const input = document.getElementById('mapRenameInput');
+  renameMap(input ? input.value : '').catch((e) => toast(e.message, 'error'));
 });
 
 // 缩放：只影响查看比例，不动地图数据
@@ -8147,32 +8988,47 @@ refs.mapCanvas.addEventListener(
 loadTerrainImages().then(() => { spriteEpoch += 1; if (editor.map) drawMap(); });
 loadDecorImages().then(() => { spriteEpoch += 1; if (editor.map) drawMap(); });
 renderTerrainPalette();
-document.getElementById('decorFilter')?.addEventListener('input', () => renderDecorPalette());
-document.getElementById('levelMarkerFilter')?.addEventListener('input', () => renderLevelMarkerPalette());
 
 refs.brushErase.addEventListener('click', () => {
   editor.tool = 'erase';
   renderCities();
-  if (refs.mapStatus) {
-    refs.mapStatus.className = 'status-line warn';
-    refs.mapStatus.textContent = '空地笔：在网格上涂抹把格子变回空地（原有核心点会被清除）。';
-  }
+  clearMapStatus();
 });
 refs.addCityBtn.addEventListener('click', () => addCity());
 if (refs.copyCityLayoutBtn) {
   refs.copyCityLayoutBtn.addEventListener('click', () => beginCityLayoutCopy());
 }
+if (refs.inspectCityBtn) {
+  refs.inspectCityBtn.addEventListener('click', () => toggleCityInspect());
+}
+if (refs.cityList && typeof ResizeObserver === 'function') {
+  new ResizeObserver(() => scheduleCityPageFit()).observe(refs.cityList);
+}
+if (refs.cityFilter) {
+  refs.cityFilter.addEventListener('input', () => applyCityFilter(refs.cityFilter.value));
+}
 if (refs.addCityLevelBtn) refs.addCityLevelBtn.addEventListener('click', () => addCityLevel());
 document.getElementById('addLevelMarkerBtn')?.addEventListener('click', () => addCityLevel());
+document.getElementById('removeLevelMarkerBtn')?.addEventListener('click', () => removeMaxCityLevel());
+document.getElementById('levelMarkerSelect')?.addEventListener('change', () => {
+  const select = document.getElementById('levelMarkerSelect');
+  editor.markerLevel = Math.floor(Number(select && select.value) || 1);
+  renderLevelMarkerPalette();
+});
 if (refs.addRuleCityLevelBtn) {
   refs.addRuleCityLevelBtn.addEventListener('click', () => addRuleCityLevel());
 }
 
-// 右键拖动平移画布（不触发系统菜单），左键落笔
+// 右键切换拖拽模式（不触发系统菜单）。粘贴城池时右键仍用来粘贴。拖拽模式下左键平移，否则左键落笔。
 refs.mapCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 refs.mapCanvas.addEventListener('pointerdown', (e) => {
-  if (e.button === 2) {
+  if (e.button === 2 && editor.layoutCopyMode !== 'paste') {
+    e.preventDefault();
+    toggleDragMode();
+    return;
+  }
+  if (e.button === 2 || (editor.dragOnly && e.button === 0)) {
     editor.panning = true;
     editor.painting = false;
     editor.panMoved = false;
@@ -8192,6 +9048,12 @@ refs.mapCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (editor.layoutCopyMode === 'paste') return;
+  if (editor.cityInspect) {
+    editor.painting = false;
+    const cell = eventCell(e);
+    if (cell) inspectCityAt(cell);
+    return;
+  }
   editor.painting = true;
   try { refs.mapCanvas.setPointerCapture(e.pointerId); } catch {}
   paintAt(e);
@@ -8208,7 +9070,7 @@ refs.mapCanvas.addEventListener('pointermove', (e) => {
     return;
   }
   updateHover(e);
-  if (editor.painting && !editor.layoutCopyMode) paintAt(e);
+  if (editor.painting && !editor.layoutCopyMode && !editor.cityInspect) paintAt(e);
 });
 refs.mapCanvas.addEventListener('pointerleave', () => {
   if (editor.panning) endPointer();
@@ -8230,9 +9092,7 @@ function endPointer(e) {
     if (pasteNow) {
       if (cell) pasteCityAt(cell);
     } else {
-      refs.mapCanvas.style.cursor = editor.layoutCopyMode === 'pick'
-        ? 'copy'
-        : (editor.layoutCopyMode === 'paste' ? 'crosshair' : '');
+      refs.mapCanvas.style.cursor = mapCursor();
       drawMap();
     }
   }
@@ -8242,9 +9102,20 @@ refs.mapCanvas.addEventListener('pointerup', endPointer);
 refs.mapCanvas.addEventListener('pointercancel', endPointer);
 
 let resizeTimer = null;
+function refreshActiveAssetPalette() {
+  const name = activeAssetTab();
+  if (name === 'terrain') renderTerrainPalette();
+  else if (name === 'wild') renderWildTerrainPalette();
+  else if (name === 'decor') renderDecorPalette();
+  else if (name === 'marker') renderLevelMarkerPalette();
+}
+
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(fitCanvas, 150);
+  resizeTimer = setTimeout(() => {
+    fitCanvas();
+    if (!document.getElementById('view-maps')?.hidden) refreshActiveAssetPalette();
+  }, 150);
 });
 
 renderCities();
@@ -8401,6 +9272,7 @@ async function bootAdmin() {
     const me = await api('/me');
     showAdminApp(me.username);
     await refresh(true);
+    await loadHiddenAssets();
     if (snapshot && snapshot.maps.length) loadMap(snapshot.maps[0].id);
   } catch {
     showAdminLogin('请重新登录');

@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
+import { normalizeCellAttrGrid } from '../../client/js/cellAttrs.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -343,6 +344,7 @@ function makeMap(id, name, width, height) {
     terrain: normalizeTerrainGrid(null, w, h),
     wildTerrain: '',
     decor: normalizeDecorGrid(null, w, h),
+    cellAttrs: normalizeCellAttrGrid(null, w, h),
     levelMarkers: { 1: '' },
     cities: [],
     levels: [{ level: 1 }],
@@ -410,6 +412,7 @@ function loadMaps() {
         terrain: normalizeTerrainGrid(m.terrain, width, height),
         wildTerrain: normalizeWildTerrain(m.wildTerrain),
         decor: normalizeDecorGrid(m.decor, width, height),
+        cellAttrs: normalizeCellAttrGrid(m.cellAttrs, width, height),
         levelMarkers: ensureLevelMarkers(m.levelMarkers, normalized.cities),
         cities: normalized.cities,
         levels: createdLevelNumbers(ensureLevelMarkers(m.levelMarkers, normalized.cities)).map((level) => ({ level })),

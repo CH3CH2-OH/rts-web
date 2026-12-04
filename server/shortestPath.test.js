@@ -9,7 +9,7 @@ api.tileIndexOfCode = (code) => {
   return Number.isInteger(n) && n >= 0 && n < 256 ? n : -1;
 };
 
-const { shortestPath } = await import('./features/marches.js').then((mod) => {
+const { shortestPath, marchPace } = await import('./features/marches.js').then((mod) => {
   void mod;
   return api;
 });
@@ -138,4 +138,22 @@ test('起终点本身可以是核心点，地图外或不存在的终点没有�
   assert.deepEqual(shortestPath(map, { x: 0, y: 0 }, { x: 0, y: 0 }), [{ x: 0, y: 0 }]);
   assert.equal(shortestPath(map, { x: 0, y: 0 }, { x: 1, y: 0 }), null);
   assert.equal(shortestPath(map, { x: 0, y: 0 }, { x: 3, y: 0 }), null);
+});
+
+test('禁行军格子不能穿过，减速格子把离开耗时加倍', () => {
+  const grid = [];
+  for (let y = 0; y < 3; y += 1) grid.push(row(['..', '..', '..', '..', '..']));
+  const blockedMap = mapOf(grid, []);
+  blockedMap.cellAttrs = ['00000', '00100', '00000'];
+  const path = shortestPath(blockedMap, { x: 0, y: 1 }, { x: 4, y: 1 });
+  assert.ok(path);
+  assert.equal(path.some((cell) => cell.x === 2 && cell.y === 1), false);
+  assert.equal(path[0].x, 0);
+  assert.equal(path[path.length - 1].x, 4);
+
+  const slowMap = mapOf(grid.map((line) => line), []);
+  slowMap.cellAttrs = ['00000', '00400', '00000'];
+  api.cfg = () => ({ marchInsideMsPerTile: 1, marchMsPerTile: 1 });
+  const pace = marchPace(slowMap, null, null, 'attack');
+  assert.equal(pace.scale[1 * slowMap.width + 2], pace.scale[0] * 2);
 });

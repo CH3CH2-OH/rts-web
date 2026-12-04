@@ -98,14 +98,18 @@ export const DEFAULT_SCHEME_CONFIG = Object.freeze({
   block: Object.freeze({
     // 开启阻断时支付一次，之后每进入新的一天再支付一次；资源不足自动关闭
     cost: Object.freeze({ ...emptyVassalCost(), money: 20 }),
+    cooldownMs: 0, // 真实毫秒。0 = 不冷却
+    durationMs: 0, // 真实毫秒。0 = 没有持续时间，保持开启直到手动关闭或资源不足
   }),
   intel: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 10 }),
     cooldownMs: 20000, // 真实毫秒。0 = 不冷却。默认相当于旧规则 2 天且一天 10 秒
+    durationMs: 0, // 真实毫秒。0 = 没有持续时间
   }),
   steal: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 30 }),
     cooldownMs: 20000,
+    durationMs: 0,
     successRate: 65,
     percent: 20, // 偷取目标当前钱 / 粮的百分比（0-100，后台可改）
     kinds: Object.freeze(['money', 'food']),
@@ -113,12 +117,14 @@ export const DEFAULT_SCHEME_CONFIG = Object.freeze({
   incite: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 40 }),
     cooldownMs: 30000, // 默认相当于旧规则 3 天且一天 10 秒
+    durationMs: 0,
     successRate: 50,
     amount: 5,
   }),
   fire: Object.freeze({
     cost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
     cooldownMs: 30000,
+    durationMs: 0,
     successRate: 60,
   }),
   publicity: Object.freeze({
@@ -438,6 +444,23 @@ export function schemeCooldownMsOf(src, base, daySeconds, defaultMs) {
   return fallback;
 }
 
+/** 计谋持续时间毫秒。0 = 没有持续时间。已保存的毫秒优先。 */
+export function schemeDurationMsOf(src, base, defaultMs = 0) {
+  const fallback = clampInt(defaultMs, 0, RECRUIT_COOLDOWN_MS_MAX, 0);
+  const read = (row) => {
+    if (!row || typeof row !== 'object') return null;
+    if (row.durationMs !== undefined && row.durationMs !== null && row.durationMs !== '') {
+      return clampInt(row.durationMs, 0, RECRUIT_COOLDOWN_MS_MAX, fallback);
+    }
+    return null;
+  };
+  const fromSrc = read(src);
+  if (fromSrc !== null) return fromSrc;
+  const fromBase = read(base);
+  if (fromBase !== null) return fromBase;
+  return fallback;
+}
+
 /** 宣传冷却毫秒。规则与其他计谋相同，缺省 20000。 */
 export function publicityCooldownMsOf(src, base, daySeconds) {
   return schemeCooldownMsOf(src, base, daySeconds, DEFAULT_SCHEME_CONFIG.publicity.cooldownMs);
@@ -544,6 +567,7 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
   const inciteSrc = src.incite && typeof src.incite === 'object' ? src.incite : {};
   const fireSrc = src.fire && typeof src.fire === 'object' ? src.fire : {};
   const publicitySrc = src.publicity && typeof src.publicity === 'object' ? src.publicity : {};
+  const baseBlock = baseRaw.block && typeof baseRaw.block === 'object' ? baseRaw.block : {};
   const baseIntel = baseRaw.intel && typeof baseRaw.intel === 'object' ? baseRaw.intel : {};
   const baseSteal = baseRaw.steal && typeof baseRaw.steal === 'object' ? baseRaw.steal : {};
   const baseIncite = baseRaw.incite && typeof baseRaw.incite === 'object' ? baseRaw.incite : {};
@@ -555,14 +579,18 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
   return {
     block: {
       cost: normalizeVassalCost(blockSrc.cost, undefined, fbBlock.cost, DEFAULT_SCHEME_CONFIG.block.cost),
+      cooldownMs: schemeCooldownMsOf(blockSrc, baseBlock, daySeconds, DEFAULT_SCHEME_CONFIG.block.cooldownMs),
+      durationMs: schemeDurationMsOf(blockSrc, baseBlock, DEFAULT_SCHEME_CONFIG.block.durationMs),
     },
     intel: {
       cost: normalizeVassalCost(intelSrc.cost, undefined, fbIntel.cost, DEFAULT_SCHEME_CONFIG.intel.cost),
       cooldownMs: schemeCooldownMsOf(intelSrc, baseIntel, daySeconds, DEFAULT_SCHEME_CONFIG.intel.cooldownMs),
+      durationMs: schemeDurationMsOf(intelSrc, baseIntel, DEFAULT_SCHEME_CONFIG.intel.durationMs),
     },
     steal: {
       cost: normalizeVassalCost(stealSrc.cost, undefined, fbSteal.cost, DEFAULT_SCHEME_CONFIG.steal.cost),
       cooldownMs: schemeCooldownMsOf(stealSrc, baseSteal, daySeconds, DEFAULT_SCHEME_CONFIG.steal.cooldownMs),
+      durationMs: schemeDurationMsOf(stealSrc, baseSteal, DEFAULT_SCHEME_CONFIG.steal.durationMs),
       successRate: clampInt(stealSrc.successRate ?? fbSteal.successRate, 0, 100, fbSteal.successRate),
       // 旧配置里的 amount 是固定数量，迁移时按同名百分比读取，避免丢配置
       percent: clampInt(stealSrc.percent ?? stealSrc.amount ?? fbSteal.percent, 0, 100, fbSteal.percent),
@@ -571,12 +599,14 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
     incite: {
       cost: normalizeVassalCost(inciteSrc.cost, undefined, fbIncite.cost, DEFAULT_SCHEME_CONFIG.incite.cost),
       cooldownMs: schemeCooldownMsOf(inciteSrc, baseIncite, daySeconds, DEFAULT_SCHEME_CONFIG.incite.cooldownMs),
+      durationMs: schemeDurationMsOf(inciteSrc, baseIncite, DEFAULT_SCHEME_CONFIG.incite.durationMs),
       successRate: clampInt(inciteSrc.successRate ?? fbIncite.successRate, 0, 100, fbIncite.successRate),
       amount: clampInt(inciteSrc.amount ?? fbIncite.amount, 0, 9999, fbIncite.amount),
     },
     fire: {
       cost: normalizeVassalCost(fireSrc.cost, undefined, fbFire.cost, DEFAULT_SCHEME_CONFIG.fire.cost),
       cooldownMs: schemeCooldownMsOf(fireSrc, baseFire, daySeconds, DEFAULT_SCHEME_CONFIG.fire.cooldownMs),
+      durationMs: schemeDurationMsOf(fireSrc, baseFire, DEFAULT_SCHEME_CONFIG.fire.durationMs),
       successRate: clampInt(fireSrc.successRate ?? fbFire.successRate, 0, 100, fbFire.successRate),
     },
     publicity: {

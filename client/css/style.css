@@ -3266,6 +3266,19 @@ button.pp-office-slot {
   filter: drop-shadow(0 0 4px rgba(232, 180, 90, 0.22));
 }
 
+.scheme-skill-ring.is-cooldown {
+  background: conic-gradient(
+    from -90deg,
+    rgba(154, 168, 166, 0.9) 0deg,
+    rgba(154, 168, 166, 0.9) var(--angle),
+    rgba(63, 224, 200, 0.12) var(--angle),
+    rgba(63, 224, 200, 0.12) 360deg
+  );
+  filter: none;
+}
+
+.scheme-skill-tag[data-state="cooldown"] { color: #9aa8a6; }
+
 .scheme-skill-mark {
   display: grid;
   place-items: center;
