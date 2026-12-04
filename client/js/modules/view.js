@@ -11,6 +11,7 @@ import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { defenseBarBlocks } from '../defenseBar.js';
 import { fortressCellAllowed } from '../fortressPick.js';
+import { marchKindLabel } from '../unitKinds.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
@@ -45,6 +46,7 @@ loadTerrainImages().catch(() => {});
 loadDecorImages().catch(() => {});
 loadTroopMarkerImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadAvatarFrameImages().then(() => { sceneDirty = true; }).catch(() => {});
+loadFortressArt().then(() => { sceneDirty = true; }).catch(() => {});
 
 let g = null;
 let dpr = 1;
@@ -2597,12 +2599,66 @@ function handleFortressPickClick(cell) {
   if (refs.canvas) delete refs.canvas.dataset.fortressPick;
 }
 
+const fortressArt = { base: null, flag: null, tinted: new Map() };
+
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function loadFortressArt() {
+  return Promise.all([
+    loadImage(`/img/decor/fortress.png?v=${Date.now()}`),
+    loadImage(`/img/decor/fortress-flag.png?v=${Date.now()}`),
+  ]).then(([base, flag]) => {
+    fortressArt.base = base;
+    fortressArt.flag = flag;
+  });
+}
+
+function fortressFlagColor(city) {
+  const owner = ownerOfCity(city);
+  const cities = (getGameMap() && getGameMap().cities) || [];
+  return (owner && (mainOutlineColor(owner, cities) || owner.color)) || (city && city.color) || '#c8a15a';
+}
+
+function fortressFlagSprite(color) {
+  const src = fortressArt.flag;
+  if (!src) return null;
+  const key = color || '#c8a15a';
+  const cached = fortressArt.tinted.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = src.width;
+  canvas.height = src.height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = key;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(src, 0, 0);
+  fortressArt.tinted.set(key, canvas);
+  return canvas;
+}
+
+function drawFortressIcon(img, cx, cy, radius) {
+  const maxW = Math.sqrt(3) * radius * 0.72;
+  const maxH = radius * 1.15;
+  const scale = Math.min(maxW / img.width, maxH / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  g.drawImage(img, cx - dw / 2, cy + radius * 0.55 - dh, dw, dh);
+}
+
 function drawFortressMarkers(layout, gameMap) {
   fortressHits.length = 0;
   const rows = fortressRows();
   if (!inGameView() || !layout || !gameMap || !rows.length) return;
   const hex = layout.hex;
-  const size = Math.max(7, layout.radius * 0.28);
+  const icon = decorImage('0c');
   for (const row of rows) {
     const x = Math.round(Number(row.x));
     const y = Math.round(Number(row.y));
@@ -2610,18 +2666,27 @@ function drawFortressMarkers(layout, gameMap) {
     const cx = layout.ox + hex.centerX(x, y);
     const cy = layout.oy + hex.centerY(y);
     const city = fortressCity(gameMap, row.cityId);
+    const broken = Math.round(Number(row.absorbLeft) || 0) <= 0;
+    const base = fortressArt.base;
+    const flag = base && fortressFlagSprite(broken ? '#9aa0a6' : fortressFlagColor(city));
     g.save();
-    g.fillStyle = (city && city.color) || '#c8a15a';
-    g.fillRect(cx - size / 2, cy - size / 2, size, size);
-    g.lineWidth = 1.5 / camera.scale;
-    g.strokeStyle = '#1a1206';
-    g.strokeRect(cx - size / 2, cy - size / 2, size, size);
+    if (broken) g.filter = 'grayscale(1) brightness(0.78)';
+    if (base) {
+      drawFortressIcon(base, cx, cy, layout.radius);
+      if (flag) drawFortressIcon(flag, cx, cy, layout.radius);
+    } else if (icon) drawDecorSprite(g, icon, cx, cy, layout.radius, '0c');
+    else {
+      const size = Math.max(8, layout.radius * 0.36);
+      g.fillStyle = broken ? '#8d9390' : ((city && city.color) || '#c8a15a');
+      g.fillRect(cx - size / 2, cy - size / 2, size, size);
+    }
+    g.filter = 'none';
     g.restore();
     fortressHits.push({
       key: `${x},${y}`,
       sx: cx * camera.scale + camera.panX,
       sy: cy * camera.scale + camera.panY,
-      r: Math.max(10, size),
+      r: Math.max(18, layout.radius * 0.85),
       row,
       city,
     });
@@ -2675,7 +2740,7 @@ function drawFortressHoverOverlay() {
   const left = Math.max(0, Math.round(Number(hit.row.absorbLeft) || 0));
   const max = Math.max(0, Math.round(Number(hit.row.absorbMax) || 0));
   const cityName = (hit.city && hit.city.name) || '城池';
-  const title = `堡垒 ${cityName} ${left}/${max}`;
+  const title = `${hit.row.name || '堡垒'} ${cityName} ${left}/${max}`;
   const extra = left <= 0 ? '需要修复' : '';
   g.save();
   g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
@@ -2804,7 +2869,10 @@ function drawMarchHoverOverlay(now = performance.now()) {
   const roleText = march.role === 'support' ? ' · 援军' : march.status === 'returning' ? ' · 返程' : '';
   const line1 = `所属：${owner}${roleText}`;
   const line2 = `来自：${marchSourceCityName(march)}`;
-  const line3 = ownMarch && decoys > 0 ? `兵力：${troops - decoys} · 疑兵：${decoys}` : `兵力：${troops}`;
+  const kind = marchKindLabel(march.unitType);
+  const line3 = ownMarch && decoys > 0
+    ? `兵力：${troops - decoys} ${kind} · 疑兵：${decoys}`
+    : `兵力：${troops} ${kind}`;
   g.save();
   g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
   g.textAlign = 'center';
@@ -3247,7 +3315,6 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
   drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
   drawAmbushMarkers(layout, gameMap);
-  drawFortressMarkers(layout, gameMap);
   drawFortressPickHighlight(layout, gameMap);
 
   drawAttackHover(gameMap, radius, ox, oy, hex);
@@ -3281,6 +3348,8 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
     g.lineWidth = 2 / camera.scale;
     g.stroke();
   }
+
+  drawFortressMarkers(layout, gameMap);
 }
 
 const ATTACK_HOVER_COLOR = {

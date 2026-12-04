@@ -877,7 +877,11 @@ function applyTroopPatch(msg) {
       if (!row) continue;
       if (!city.resources || typeof city.resources !== 'object') city.resources = {};
       city.resources.troops = Math.max(0, Number(row.troops) || 0);
+      if (row.infantry !== undefined) city.resources.infantry = Math.max(0, Number(row.infantry) || 0);
+      if (row.archer !== undefined) city.resources.archer = Math.max(0, Number(row.archer) || 0);
+      if (row.cavalry !== undefined) city.resources.cavalry = Math.max(0, Number(row.cavalry) || 0);
       city.cardTroops = Math.max(0, Number(row.cardTroops) || 0);
+      if (row.outsideTroops && typeof row.outsideTroops === 'object') city.outsideTroops = row.outsideTroops;
     }
   };
   touch(myCities.list);

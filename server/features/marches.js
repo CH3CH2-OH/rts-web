@@ -985,13 +985,20 @@ function broadcastMarchProgress() {
   for (const cityId of cityIds) {
     const troops = api.troopsOfCity(cityId);
     const cardTroops = api.cityCardTroops(cityId);
-    const prev = marchBroadcastCache.cityTroops.get(cityId);
-    if (prev && prev.troops === troops && prev.cardTroops === cardTroops) continue;
-    const next = prev || { troops: 0, cardTroops: 0 };
-    next.troops = troops;
-    next.cardTroops = cardTroops;
-    marchBroadcastCache.cityTroops.set(cityId, next);
-    cities.push({ id: cityId, troops, cardTroops });
+    const counts = api.troopCountsOfCity(cityId);
+    const outsideTroops = api.outsideTroopsOf(cityId);
+    const stamp = [troops, cardTroops, counts.infantry, counts.archer, counts.cavalry, outsideTroops.infantry, outsideTroops.archer, outsideTroops.cavalry].join(':');
+    if (marchBroadcastCache.cityTroops.get(cityId) === stamp) continue;
+    marchBroadcastCache.cityTroops.set(cityId, stamp);
+    cities.push({
+      id: cityId,
+      troops,
+      cardTroops,
+      infantry: counts.infantry,
+      archer: counts.archer,
+      cavalry: counts.cavalry,
+      outsideTroops,
+    });
   }
   broadcast({
     t: 'march-troops',

@@ -198,6 +198,9 @@ function cityStockRow(cityId) {
     money: Math.max(0, Math.floor(Number(stock.money) || 0)),
     food: Math.floor(Number(stock.food) || 0),
     troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
+    infantry: Math.max(0, Math.floor(Number(stock.infantry) || 0)),
+    archer: Math.max(0, Math.floor(Number(stock.archer) || 0)),
+    cavalry: Math.max(0, Math.floor(Number(stock.cavalry) || 0)),
   };
 }
 
@@ -221,6 +224,21 @@ function cityCardTroops(cityId) {
     total += alive - decoys;
   }
   return total;
+}
+
+function outsideTroopsOf(cityId) {
+  const id = String(cityId || '');
+  const out = { infantry: 0, archer: 0, cavalry: 0 };
+  if (!id) return out;
+  for (const march of state.marches.values()) {
+    if (!march || api.marchOriginCityId(march) !== id) continue;
+    if (march.decoyArmy === true) continue;
+    const type = unitTypeOf(march.unitType) || 'infantry';
+    const alive = Math.max(0, Math.floor(Number(api.aliveTroopsOfMarch(march)) || 0));
+    const decoys = Math.min(alive, Math.max(0, Math.floor(Number(march.decoyTroops) || 0)));
+    out[type] += alive - decoys;
+  }
+  return out;
 }
 
 function conscriptReservedTroops(uid, cityId) {
@@ -512,6 +530,7 @@ function playerInfoRow(p) {
       resources: cityStockRow(c.id),
       // 城池卡片兵力：含已派出尚未损耗的部队，出兵本身不减少
       cardTroops: cityCardTroops(c.id),
+      outsideTroops: outsideTroopsOf(c.id),
       // 该城招兵冷却结束的游戏内天数（0 = 不在冷却）
       recruitCooldownUntilDay: recruitCooldownUntilDayOf(c.id),
       recruit: api.recruitJobPublic(c.id),
@@ -1698,6 +1717,7 @@ function resourcePlayerSnapshot(p, cityFilter) {
           resources: api.cityStockRow(c.id),
           // 城池卡片兵力：含已派出尚未损耗的部队，出兵本身不减少
           cardTroops: api.cityCardTroops(c.id),
+          outsideTroops: api.outsideTroopsOf(c.id),
           // 该城招兵冷却结束的游戏内天数（0 = 不在冷却），客户端按它显示剩余天数
           recruitCooldownUntilDay: api.recruitCooldownUntilDayOf(c.id),
           // 这座城正在逐个招的兵：完成数 / 总数，以及当前这一个兵的起止时间
@@ -1821,6 +1841,7 @@ Object.assign(api, {
   addCityTroopKind,
   splitBaseOr,
   cityCardTroops,
+  outsideTroopsOf,
   conscriptReservedTroops,
   freeTroopsOfCity,
   setCityTroops,

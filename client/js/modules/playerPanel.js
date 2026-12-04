@@ -9,6 +9,7 @@
  */
 
 import { net } from '../net.js';
+import { cityTroopLines } from '../unitKinds.js';
 import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
 import { closeBuildModal } from './buildPanel.js';
 import { setAttackMode } from './march.js';
@@ -43,7 +44,6 @@ import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
 import { markSceneDirty, pulseCity, setGiftCityFlash } from './view.js';
 
 let selectedCityId = '';
-let fortressOpenKey = '';
 let cityDetailOpen = false;
 let cityDetailShown = false;
 /** 城池卡片一行两张，列表固定两行 */
@@ -1007,15 +1007,21 @@ function renderList(el, items, emptyText, renderItem) {
 /** 城池卡片兵力：城内是这座城库存，城外是从这座城派出、尚未回城的存活兵力。 */
 function cityCardTroopCounts(city) {
   const resources = (city && city.resources) || {};
-  const inside = Math.max(0, Math.floor(numberOrZero(resources.troops)));
-  const hasCard = city && city.cardTroops !== undefined && city.cardTroops !== null;
-  const outside = hasCard ? Math.max(0, Math.floor(numberOrZero(city.cardTroops)) - inside) : 0;
+  const typed = resources.infantry !== undefined || resources.archer !== undefined || resources.cavalry !== undefined;
+  const inside = typed
+    ? {
+      infantry: Math.max(0, Math.floor(numberOrZero(resources.infantry))),
+      archer: Math.max(0, Math.floor(numberOrZero(resources.archer))),
+      cavalry: Math.max(0, Math.floor(numberOrZero(resources.cavalry))),
+    }
+    : { infantry: Math.max(0, Math.floor(numberOrZero(resources.troops))), archer: 0, cavalry: 0 };
+  const outside = (city && city.outsideTroops) || { infantry: 0, archer: 0, cavalry: 0 };
   return { inside, outside };
 }
 
 function cityCardShowsTroopSplit(card) {
   const labels = [...card.querySelectorAll('.pp-city-card-stock em')].map((el) => el.textContent);
-  return labels[2] === '城内兵数' && labels[3] === '城外兵数';
+  return labels.includes('城内步兵') && labels.includes('城外骑兵');
 }
 
 function renderCityCards() {
@@ -1085,7 +1091,8 @@ function renderCityCards() {
       const resources = city.resources || {};
       const daily = shownCityOutput(city);
       const troops = cityCardTroopCounts(city);
-      const values = [resources.money, resources.food, troops.inside, troops.outside];
+      const lines = cityTroopLines(troops);
+      const values = [resources.money, resources.food, ...lines.map((line) => line.value)];
       const deltas = [daily.money, daily.food];
       const nums = card.querySelectorAll('.pp-city-card-stock b');
       nums.forEach((num, slot) => {
@@ -1148,11 +1155,11 @@ function renderCityCards() {
       return row;
     };
     const troops = cityCardTroopCounts(city);
+    const lines = cityTroopLines(troops);
     stock.append(
       stockRow('钱', resources.money, daily.money),
       stockRow('粮', resources.food, daily.food),
-      stockRow('城内兵数', troops.inside),
-      stockRow('城外兵数', troops.outside),
+      ...lines.map((line) => stockRow(line.label, line.value)),
     );
 
     card.append(top, stock);
@@ -1517,6 +1524,17 @@ function openTransportTaskModal() {
     amount.dataset.kind = kind;
     amount.setAttribute('aria-label', `${TRANSPORT_KIND_LABELS[kind]}数量`);
     field.append(name, amount);
+    if (kind === 'troops') {
+      const kindPick = document.createElement('select');
+      kindPick.dataset.role = 'unit-type';
+      for (const [value, label] of [['infantry', '步兵'], ['archer', '弓兵'], ['cavalry', '骑兵']]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        kindPick.append(option);
+      }
+      field.append(kindPick);
+    }
     amounts.push(amount);
     side.append(field);
   }
@@ -1578,7 +1596,12 @@ function openTransportTaskModal() {
         return;
       }
       if (amount === 0) continue;
-      loads.push({ kind: amountEl.dataset.kind, amount });
+      const load = { kind: amountEl.dataset.kind, amount };
+      if (load.kind === 'troops') {
+        const pick = amountEl.parentElement && amountEl.parentElement.querySelector('select[data-role="unit-type"]');
+        load.unitType = pick ? pick.value : 'infantry';
+      }
+      loads.push(load);
     }
     if (!loads.length) {
       showTransportTimedNote(mask, '请至少填写一种大于 0 的资源。', false, true);
@@ -1938,6 +1961,12 @@ function closeRecruitModal() {
   recruitModalMask = null;
 }
 
+function cityHasCompletedBuilding(cityId, buildingId) {
+  return (myBuildings.completed || []).some((entry) => (
+    entry && entry.id === buildingId && String(entry.cityId || '') === String(cityId)
+  ));
+}
+
 function openRecruitModal() {
   const current = cityList().find((city) => city.id === selectedCityId) || null;
   if (!current || current.isVassal) return;
@@ -1978,6 +2007,24 @@ function openRecruitModal() {
   once.value = 'once';
   onceLabel.append(once, document.createTextNode('单次招兵'));
   modeBox.append(continuousLabel, onceLabel);
+  const kindLabel = document.createElement('label');
+  kindLabel.className = 'recruit-amount';
+  kindLabel.append(document.createTextNode('兵种'));
+  const kind = document.createElement('select');
+  const kindOptions = [
+    ['infantry', '步兵', true],
+    ['archer', '弓兵', cityHasCompletedBuilding(current.id, 'archerBarracks')],
+    ['cavalry', '骑兵', cityHasCompletedBuilding(current.id, 'cavalryBarracks')],
+  ];
+  for (const [value, label, enabled] of kindOptions) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = enabled ? label : `${label}（${value === 'archer' ? '需建造弓兵营' : '需建造骑兵营'}）`;
+    option.disabled = !enabled;
+    kind.append(option);
+  }
+  kind.value = 'infantry';
+  kindLabel.append(kind);
   const amountLabel = document.createElement('label');
   amountLabel.className = 'recruit-amount';
   amountLabel.append(document.createTextNode('招兵数量'));
@@ -2054,7 +2101,7 @@ function openRecruitModal() {
       error.textContent = '';
       setManageModalNote(mask, '', true);
       ok.disabled = true;
-      net.send({ t: 'cancel-recruit', cityId: current.id });
+      net.send({ t: 'cancel-recruit', cityId: current.id, unitType: (recruitJob && recruitJob.unitType) || kind.value || 'infantry' });
       return;
     }
     const oneShot = once.checked;
@@ -2078,10 +2125,11 @@ function openRecruitModal() {
       cityId: current.id,
       continuous: !oneShot,
       qty: oneShot ? qty : 0,
+      unitType: kind.value || 'infantry',
     });
   });
   actions.append(cancel, ok);
-  body.append(modeBox, amountLabel, progressBox, error);
+  body.append(modeBox, kindLabel, amountLabel, progressBox, error);
   card.append(head, body, actions);
   mask.append(card);
   mask.addEventListener('click', (event) => {
@@ -2463,7 +2511,7 @@ function renderTransportTasks(announce = true) {
     cancel.type = 'button';
     cancel.textContent = '取消';
     cancel.addEventListener('click', () => {
-      net.send({ t: 'cancel-recruit', cityId: job.cityId });
+      net.send({ t: 'cancel-recruit', cityId: job.cityId, unitType: job.unitType || 'infantry' });
     });
     actions.append(cancel);
     card.append(title, meta, boost, bar, actions);
@@ -2836,7 +2884,7 @@ function sendRecruit(selected) {
     recruitNotice = '';
     if (btn) btn.disabled = true;
     if (refs.ppRecruitLabel) refs.ppRecruitLabel.textContent = `${remain} / ${job.total}`;
-    net.send({ t: 'cancel-recruit', cityId: selected.id });
+    net.send({ t: 'cancel-recruit', cityId: selected.id, unitType: (job && job.unitType) || 'infantry' });
     setTimeout(() => {
       if (!recruitBusy) return;
       recruitBusy = false;
@@ -2856,7 +2904,7 @@ function sendRecruit(selected) {
   if (btn) btn.disabled = true;
   if (refs.ppRecruitLabel) refs.ppRecruitLabel.textContent = '招兵中…';
   if (refs.ppRecruitHint) refs.ppRecruitHint.textContent = '正在开始逐个招兵…';
-  net.send({ t: 'recruit-troops', cityId: selected.id, qty: count });
+  net.send({ t: 'recruit-troops', cityId: selected.id, qty: count, unitType: 'infantry' });
   // 服务端因限流/校验只回 toast 时兜底恢复按钮
   setTimeout(() => {
     if (!recruitBusy) return;
@@ -2874,7 +2922,7 @@ export function paintOpenCityPanels() {
 }
 
 function builtCardKey(item) {
-  if (item && item.fortress) return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${fortressOpenKey}`;
+  if (item && item.fortress) return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${item.name || ''}`;
   return `${item && item.name || ''}:${item && item.id || ''}:${item && item.cityId || ''}`;
 }
 
@@ -2939,7 +2987,7 @@ export function renderPlayerPanel() {
     .map((row) => ({
       fortress: true,
       id: `fortress:${row.x},${row.y}`,
-      name: `堡垒 (${row.x},${row.y})`,
+      name: row.name || '堡垒',
       cityId: row.cityId,
       x: row.x,
       y: row.y,
@@ -2984,43 +3032,57 @@ export function renderPlayerPanel() {
     pageBuilt,
     builtEmpty,
     (li, item) => {
-    li.className = 'build-card';
+    const fortressBroken = item.fortress && Math.round(Number(item.absorbLeft) || 0) <= 0;
+    li.className = fortressBroken ? 'build-card is-broken' : 'build-card';
     li.dataset.buildId = builtCardKey(item);
     const name = document.createElement('strong');
     name.className = 'build-card-name';
     name.textContent = item.name || '建筑';
     li.append(name);
     if (item.fortress) {
+      const line = document.createElement('div');
+      line.className = 'build-card-line';
       const stat = document.createElement('span');
       stat.className = 'build-card-cost';
-      stat.textContent = `可抵消 ${item.absorbLeft || 0}/${item.absorbMax || 0}`;
-      li.append(stat);
-      const key = `${item.x},${item.y}`;
-      li.addEventListener('click', () => {
-        fortressOpenKey = fortressOpenKey === key ? '' : key;
-        renderPlayerPanel();
-      });
-      if (fortressOpenKey === key) {
-        const repair = document.createElement('button');
-        repair.type = 'button';
-        repair.className = 'ghost small';
-        const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
-        if (item.inBattle) {
+      stat.textContent = `${item.absorbLeft || 0}/${item.absorbMax || 0}`;
+      line.append(name, stat);
+      li.append(line);
+      const actions = document.createElement('div');
+      actions.className = 'build-card-actions';
+      const repair = document.createElement('button');
+      repair.type = 'button';
+      repair.className = 'ghost small';
+      repair.textContent = '修复';
+      const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
+      if (item.inBattle) {
+        repair.disabled = true;
+        repair.title = '交战中';
+      } else if (full) {
+        repair.disabled = true;
+        repair.title = '完好';
+      } else {
+        repair.title = `修复 ${item.repairMoney || 0} 钱`;
+        repair.addEventListener('click', () => {
           repair.disabled = true;
-          repair.textContent = '交战中';
-        } else if (full) {
-          repair.disabled = true;
-          repair.textContent = '完好';
-        } else {
-          repair.textContent = `修复 ${item.repairMoney || 0} 钱`;
-          repair.addEventListener('click', (event) => {
-            event.stopPropagation();
-            repair.disabled = true;
-            net.send({ t: 'fortress-repair', cityId: item.cityId, x: item.x, y: item.y });
-          });
-        }
-        li.append(repair);
+          net.send({ t: 'fortress-repair', cityId: item.cityId, x: item.x, y: item.y });
+        });
       }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ghost small';
+      remove.textContent = '拆除';
+      if (item.inBattle) {
+        remove.disabled = true;
+        remove.title = '交战中';
+      } else {
+        remove.title = '按建造折损 20% 退款';
+        remove.addEventListener('click', () => {
+          remove.disabled = true;
+          net.send({ t: 'fortress-demolish', cityId: item.cityId, x: item.x, y: item.y });
+        });
+      }
+      actions.append(repair, remove);
+      li.append(actions);
       return;
     }
     if (!item.readOnly) {

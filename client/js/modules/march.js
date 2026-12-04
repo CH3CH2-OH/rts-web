@@ -9,6 +9,7 @@
 import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
 import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../cellAttrs.js';
 import { net } from '../net.js';
+import { garrisonSendRows, marchKindLabel } from '../unitKinds.js';
 import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand, syncInspectCell } from './troopPanel.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
@@ -682,6 +683,43 @@ function cityTroopsOf(city) {
   return Math.max(0, Math.floor(numberOrZero(raw)));
 }
 
+function cityKindCounts(origin) {
+  const stock = origin && origin.resources && typeof origin.resources === 'object' ? origin.resources : {};
+  const typed = stock.infantry !== undefined || stock.archer !== undefined || stock.cavalry !== undefined;
+  if (!typed) return { infantry: cityTroopsOf(origin), archer: 0, cavalry: 0 };
+  return {
+    infantry: Math.max(0, Math.floor(numberOrZero(stock.infantry))),
+    archer: Math.max(0, Math.floor(numberOrZero(stock.archer))),
+    cavalry: Math.max(0, Math.floor(numberOrZero(stock.cavalry))),
+  };
+}
+
+function cityKindSources(origin) {
+  const reserved = conscriptReservedOf(origin.id);
+  const decoys = cityDecoyFields(origin);
+  const rows = [];
+  for (const row of garrisonSendRows(cityKindCounts(origin))) {
+    let troops = row.troops;
+    if (row.unitType === 'infantry') troops = Math.max(0, troops - reserved);
+    const withDecoy = row.unitType === 'infantry' ? decoys : { showDecoy: false, decoyPool: 0 };
+    if (troops <= 0 && !(withDecoy.decoyPool > 0)) continue;
+    rows.push({
+      type: 'city',
+      cityId: origin.id,
+      unitType: row.unitType,
+      name: `${defenderArmyTitle(origin.name)}·${row.label}`,
+      stationName: stationCityLabel(origin.name),
+      troopKind: row.label,
+      conscripting: row.unitType === 'infantry' && reserved > 0 && troops <= 0,
+      isMain: origin.isMain === true,
+      ...withDecoy,
+      troops,
+      reserved: row.unitType === 'infantry' ? reserved : 0,
+    });
+  }
+  return rows;
+}
+
 /** 已就绪、尚未出发的征召兵力。自己再出征时要留出来。 */
 const conscriptReserve = new Map();
 function clearOwnConscriptFlags() {
@@ -786,32 +824,15 @@ function collectMarchSources(map, city, hit, marching) {
   const factionTouches = attackTargetTouches(map, city);
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
-    const stock = cityTroopsOf(origin);
-    const decoys = cityDecoyFields(origin);
-    if (stock <= 0 && decoys.decoyPool < 1) continue;
-    const reserved = conscriptReservedOf(origin.id);
-    const troops = Math.max(0, stock - reserved);
-    if (troops <= 0 && decoys.decoyPool < 1) continue;
+    const rows = cityKindSources(origin);
+    if (!rows.length) continue;
     if (occupied.has(String(origin.id))) continue;
     if (!marching && !factionTouches) continue;
     const core = cityCoreOf(origin);
     if (!core) continue;
     const plan = mapRoutePlan(map, core, hit);
     if (!plan || plan.steps < 1) continue;
-    list.push({
-      type: 'city',
-      cityId: origin.id,
-      name: defenderArmyTitle(origin.name),
-      stationName: stationCityLabel(origin.name),
-      troopKind: '守军',
-      conscripting: reserved > 0 && troops <= 0,
-      isMain: origin.isMain === true,
-      ...decoys,
-      troops,
-      reserved,
-      steps: plan.steps,
-      ms: plan.ms,
-    });
+    for (const row of rows) list.push({ ...row, steps: plan.steps, ms: plan.ms });
   }
   if (!marching) {
     for (const march of marchView.marches) {
@@ -832,7 +853,8 @@ function collectMarchSources(map, city, hit, marching) {
         marchId: march.id,
         name: namedArmyTitle(march, home && home.name),
         stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, home && home.name),
-        troopKind: decoyArmy ? '疑军' : '驻军',
+        troopKind: decoyArmy ? '疑军' : marchKindLabel(march.unitType),
+        unitType: decoyArmy ? '' : (march.unitType || 'infantry'),
         decoyArmy,
         decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
         conscripting: !!(march && march.conscripting),
@@ -855,27 +877,16 @@ function collectOwnedMarchSources() {
   );
   for (const origin of ownCities()) {
     if (!origin || !origin.id) continue;
-    const stock = cityTroopsOf(origin);
-    const decoys = cityDecoyFields(origin);
-    if (stock <= 0 && decoys.decoyPool < 1) continue;
-    const reserved = conscriptReservedOf(origin.id);
-    const troops = Math.max(0, stock - reserved);
-    if (troops <= 0 && decoys.decoyPool < 1) continue;
-    list.push({
-      type: 'city',
-      cityId: origin.id,
-      name: defenderArmyTitle(origin.name),
-      stationName: stationCityLabel(origin.name),
-      troopKind: '守军',
-      conscripting: reserved > 0 && troops <= 0,
-      isMain: origin.isMain === true,
-      ...decoys,
-      troops,
-      reserved,
-      steps: 0,
-      ms: 0,
-      blocked: occupied.has(String(origin.id)),
-    });
+    const rows = cityKindSources(origin);
+    if (!rows.length) continue;
+    for (const row of rows) {
+      list.push({
+        ...row,
+        steps: 0,
+        ms: 0,
+        blocked: occupied.has(String(origin.id)),
+      });
+    }
   }
   for (const march of marchView.marches || []) {
     if (!march || march.isOwn !== true || march.status !== 'garrison') continue;
@@ -891,7 +902,8 @@ function collectOwnedMarchSources() {
       marchId: march.id,
       name: namedArmyTitle(march, home && home.name),
       stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, home && home.name),
-      troopKind: march.decoyArmy === true ? '疑军' : '驻军',
+      troopKind: march.decoyArmy === true ? '疑军' : marchKindLabel(march.unitType),
+      unitType: march.decoyArmy === true ? '' : (march.unitType || 'infantry'),
       decoyArmy: march.decoyArmy === true,
       decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
@@ -929,7 +941,8 @@ function collectOwnedMarchSources() {
       marchId: march.id,
       name: namedArmyTitle(march, homeName),
       stationName: stationNameOf({ ...march, conscripting: !!(march && march.conscripting) }, homeName),
-      troopKind: '驻军',
+      troopKind: marchKindLabel(march.unitType),
+      unitType: march.unitType || 'infantry',
       decoyTroops: Math.max(0, Math.round(Number(march.decoyTroops) || 0)),
       conscripting: !!(march && march.conscripting),
       hidden: march.hidden === true,
@@ -2153,7 +2166,7 @@ function chosenAttackSources() {
     if (!sourceCanSend(row.src)) continue;
     if (garrisonSendsWhole(row.src)) {
       if (!row.checkbox.checked) continue;
-      chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: row.src.troops });
+      chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: row.src.troops, unitType: row.src.unitType || 'infantry' });
       total += row.src.troops;
       continue;
     }
@@ -2163,7 +2176,7 @@ function chosenAttackSources() {
       if (value > row.src.troops) {
         return { error: `「${row.src.name}」出兵数量需在 1 到 ${row.src.troops} 之间。`, row };
       }
-      chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: value });
+      chosen.push({ type: 'garrison', marchId: row.src.marchId, troops: value, unitType: row.src.unitType || 'infantry' });
       total += value;
       continue;
     }
@@ -2181,6 +2194,7 @@ function chosenAttackSources() {
     chosen.push({
       type: 'city',
       cityId: row.src.cityId,
+      unitType: row.src.unitType || 'infantry',
       troops: Math.max(0, value),
       decoyCount: Math.max(0, decoyCount),
     });
@@ -3859,7 +3873,7 @@ function submitChasePanel() {
       }
       return;
     }
-    sources.push({ type: 'city', cityId: row.src.id, troops: value, decoys: withDecoys });
+    sources.push({ type: 'city', cityId: row.src.id, unitType: row.src.unitType || 'infantry', troops: value, decoys: withDecoys });
   }
   if (!sources.length) {
     setChaseError('请至少勾选一个出兵来源。');
@@ -3900,7 +3914,7 @@ function submitChaseFromAttack(target) {
         }
         return;
       }
-      sources.push({ type: 'garrison', marchId: row.src.marchId, troops: value });
+      sources.push({ type: 'garrison', marchId: row.src.marchId, troops: value, unitType: row.src.unitType || 'infantry' });
       continue;
     }
     const withDecoys = !!(row.decoy && row.decoy.checked);
@@ -3914,7 +3928,13 @@ function submitChaseFromAttack(target) {
       }
       return;
     }
-    sources.push({ type: 'city', cityId: row.src.cityId, troops: Math.max(0, value), decoys: withDecoys });
+    sources.push({
+      type: 'city',
+      cityId: row.src.cityId,
+      unitType: row.src.unitType || 'infantry',
+      troops: Math.max(0, value),
+      decoys: withDecoys,
+    });
   }
   if (!sources.length) {
     setAttackPanelError('请至少勾选一个出兵来源。');
