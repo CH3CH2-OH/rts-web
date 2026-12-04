@@ -3,6 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { behaviorIdOf } from '../lord-skill-behaviors.js';
+import { countsOf, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -162,11 +163,37 @@ function cityStockOf(cityId) {
     stock = watchCityStock(id, stock);
     state.cityResources.set(id, stock);
   }
+  return syncTroopSum(stock);
+}
+
+function syncTroopSum(stock) {
+  if (!stock || typeof stock !== 'object') return stock;
+  const counts = countsOf(stock);
+  stock.infantry = counts.infantry;
+  stock.archer = counts.archer;
+  stock.cavalry = counts.cavalry;
+  stock.troops = counts.troops;
   return stock;
+}
+
+function troopCountsOfCity(cityId) {
+  return countsOf(cityStockOf(cityId));
+}
+
+function addCityTroopKind(cityId, unitType, delta) {
+  const type = unitTypeOf(unitType);
+  const change = Math.round(Number(delta) || 0);
+  if (!cityId || !type || !change) return 0;
+  const stock = cityStockOf(cityId);
+  const have = Math.max(0, Math.floor(Number(stock[type]) || 0));
+  stock[type] = Math.max(0, have + change);
+  syncTroopSum(stock);
+  return stock[type] - have;
 }
 
 function cityStockRow(cityId) {
   const stock = state.cityResources.get(String(cityId || '')) || { money: 0, food: 0, troops: 0 };
+  syncTroopSum(stock);
   return {
     money: Math.max(0, Math.floor(Number(stock.money) || 0)),
     food: Math.floor(Number(stock.food) || 0),
@@ -219,8 +246,11 @@ function setCityTroops(cityId, amount) {
   if (!cityId) return 0;
   const stock = cityStockOf(cityId);
   const value = Math.max(0, Math.round(Number(amount) || 0));
-  stock.troops = value;
-  return value;
+  stock.infantry = value;
+  stock.archer = 0;
+  stock.cavalry = 0;
+  syncTroopSum(stock);
+  return stock.troops;
 }
 
 function recruitCooldownUntilDayOf(cityId) {
@@ -269,6 +299,7 @@ function restoreTransportCooldowns(entries) {
 
 function addCityStock(cityId, key, delta) {
   if (!cityId || !['money', 'food', 'troops'].includes(key)) return 0;
+  if (key === 'troops') return addCityTroopKind(cityId, 'infantry', delta);
   const stock = cityStockOf(cityId);
   const before = Math.floor(Number(stock[key]) || 0);
   const deltaN = Math.round(Number(delta) || 0);
@@ -305,6 +336,21 @@ function applyCityStockDelta(uid, key, delta) {
   if (!remaining) return 0;
   const order = playerCityStockOrder(uid);
   if (!order.length) return 0;
+  if (key === 'troops') {
+    if (remaining > 0) return addCityTroopKind(order[0], 'infantry', remaining);
+    let need = -remaining;
+    let moved = 0;
+    for (const cityId of order) {
+      if (need <= 0) break;
+      const have = troopCountsOfCity(cityId).infantry;
+      const take = Math.min(have, need);
+      if (take <= 0) continue;
+      addCityTroopKind(cityId, 'infantry', -take);
+      moved += take;
+      need -= take;
+    }
+    return -moved;
+  }
   if (remaining > 0) {
     const primary = cityStockOf(order[0]);
     const base = key === 'food'
@@ -1710,6 +1756,8 @@ Object.assign(api, {
   cityStockOf,
   cityStockRow,
   troopsOfCity,
+  troopCountsOfCity,
+  addCityTroopKind,
   splitBaseOr,
   cityCardTroops,
   conscriptReservedTroops,
