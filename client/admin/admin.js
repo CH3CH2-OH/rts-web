@@ -242,6 +242,9 @@ const refs = {
   fDefenseRepairMoney: el('fDefenseRepairMoney'),
   fDefenseRepairFood: el('fDefenseRepairFood'),
   fDefenseRepairTroops: el('fDefenseRepairTroops'),
+  fFortressBuildMoney: el('fFortressBuildMoney'),
+  fFortressAbsorb: el('fFortressAbsorb'),
+  fFortressRepairMoney: el('fFortressRepairMoney'),
   fPublicityPayKind: el('fPublicityPayKind'),
   fPublicityCostAmount: el('fPublicityCostAmount'),
   fCooldownPublicity: el('fCooldownPublicity'),
@@ -3248,6 +3251,13 @@ function fillCityDefense(config) {
   refs.fDefenseRepairTroops.value = Math.max(0, Math.round(Number(repair.troops) || 0));
 }
 
+function fillFortress(config) {
+  const fortress = config && typeof config === 'object' ? config : {};
+  refs.fFortressBuildMoney.value = fortress.buildMoney === undefined ? 100 : Math.max(0, Math.round(Number(fortress.buildMoney) || 0));
+  refs.fFortressAbsorb.value = fortress.absorb === undefined ? 10 : Math.max(0, Math.round(Number(fortress.absorb) || 0));
+  refs.fFortressRepairMoney.value = fortress.repairMoney === undefined ? 50 : Math.max(0, Math.round(Number(fortress.repairMoney) || 0));
+}
+
 function readDefenseNumber(input) {
   return Math.max(0, Math.min(99999, Math.round(Number(input && input.value) || 0)));
 }
@@ -3320,6 +3330,7 @@ function fillRulesValues(d) {
   refs.fMarchInsideMs.value = marchInsideMsShown(d);
   refs.fBattleSeconds.value = battleLossMsShown(d);
   fillCityDefense(d.cityDefense);
+  fillFortress(d.fortress);
   const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
   const publicityPay = publicityPayOf(scheme.publicity && scheme.publicity.cost);
   refs.fPublicityPayKind.value = publicityPay.kind;
@@ -3858,6 +3869,11 @@ function readRulesForm() {
     ownCityMarchBonusPercent: 0,
     battleLossMs: Math.max(1, Math.min(60000, Math.round(Number(refs.fBattleSeconds.value) || 1000))),
     cityDefense: readCityDefense(),
+    fortress: {
+      buildMoney: readDefenseNumber(refs.fFortressBuildMoney),
+      absorb: Math.max(0, Math.min(9999, readDefenseNumber(refs.fFortressAbsorb))),
+      repairMoney: readDefenseNumber(refs.fFortressRepairMoney),
+    },
     scheme,
     depriveCost: readCost(refs.fDepriveCost),
     defyCost: readCost(refs.fDefyCost),
@@ -8744,6 +8760,9 @@ for (const id of [
   'fDefenseRepairMoney',
   'fDefenseRepairFood',
   'fDefenseRepairTroops',
+  'fFortressBuildMoney',
+  'fFortressAbsorb',
+  'fFortressRepairMoney',
   'fRaidPercent',
   'fRaidHonorCost',
   'fSeizeGarrisonSeconds',
