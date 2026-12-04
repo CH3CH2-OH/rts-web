@@ -139,7 +139,7 @@ export function drawNaturalFeature(ctx, code, cx, cy, radius, x, y) {
     img = pickVariant(hillImagesFor(type.ground), x, y, 17, hillImagesFor('grass'));
   } else if (type.feature === 'mountain') {
     img = pickVariant(
-      mountainImagesFor(type.ground),
+      mountainImagesFor(type.mountainSet || type.ground),
       x,
       y,
       29,

@@ -5,7 +5,7 @@
  *   - 地面层：草/平原/沙/苔原/雪/海岸/海洋等可重复平铺的材质；
  *   - 自然特征层：森林、沼泽、丘陵、雪山等，决定这一格的语义。
  *
- * TERRAIN_LIST 里的 15 个旧地形码继续作为语义标准，ground / feature 决定实际画什么。
+ * TERRAIN_LIST 里的旧地形码继续作为语义标准，ground / feature 决定实际画什么。
  * 具体绘制在 mapGround.js，管理后台和游戏前端共用。
  */
 export const TERRAIN_EMPTY = '.';
@@ -36,7 +36,7 @@ export const FEATURE_LIST = Object.freeze([
 ]);
 
 /**
- * 15 个语义类型。
+ * 语义类型。a–o 为旧版沿用，p 裸岩山、q 高原为新增。
  * scrub / woodland 没有独立的 Civ6 特征图，复用森林贴图，用更小的尺寸表现灌木/疏林。
  */
 export const TERRAIN_LIST = Object.freeze([
@@ -55,12 +55,14 @@ export const TERRAIN_LIST = Object.freeze([
   { code: 'l', id: 'scrub', name: '灌木', ground: 'plains', feature: 'scrub' },
   { code: 'm', id: 'woodlands', name: '林地', ground: 'plains', feature: 'woodland' },
   { code: 'n', id: 'void', name: '虚空', ground: 'void', feature: null },
+  { code: 'p', id: 'rock-mountain', name: '裸岩山', ground: 'plains', feature: 'mountain', mountainSet: 'rock' },
+  { code: 'q', id: 'plateau', name: '高原', ground: 'plains', feature: 'hills' },
 ]);
 
 const byCode = new Map(TERRAIN_LIST.map((tile) => [tile.code, tile]));
 
 const HILL_COUNTS = { grass: 3, plains: 3, desert: 3, snow: 3, tundra: 3 };
-const MOUNTAIN_COUNTS = { desert: 6, grass: 5, plains: 6, snow: 6, tundra: 6 };
+const MOUNTAIN_COUNTS = { desert: 6, grass: 5, plains: 6, snow: 6, tundra: 6, rock: 6 };
 
 const groundImages = new Map();
 const featureImages = new Map();
