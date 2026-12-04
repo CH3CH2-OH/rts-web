@@ -765,6 +765,7 @@ function resetRoundResources() {
   state.roundResources.clear();
   state.cityResources.clear();
   state.cityDefense.clear();
+  state.fortresses.clear();
   state.roundHonor.clear();
   state.neutralCities.clear();
   state.shopPurchases.clear();
@@ -1436,6 +1437,7 @@ function stopGameClock() {
   state.roundResources.clear();
   state.cityResources.clear();
   state.cityDefense.clear();
+  state.fortresses.clear();
   state.roundHonor.clear();
   state.shopPurchases.clear();
   state.roundBuildings.clear();
