@@ -291,3 +291,32 @@ test('弓兵打步兵一拍打掉两名，堡垒战仍是一对一', () => {
     assert.equal(fort.defender, 0);
   });
 });
+
+test('粮不够时先裁单兵粮耗更高的骑兵', () => {
+  const state = createRoomState();
+  gate.fallbackState = state;
+  const player = { uid: 3, id: 'P-003', name: '丙', ws: { readyState: 1, send() {} } };
+  roomContext.run(state, () => {
+    state.players.set(3, player);
+    state.cityOwners.set('c1', 3);
+    state.cityResources.set('c1', {
+      money: 0,
+      food: 12,
+      infantry: 10,
+      archer: 0,
+      cavalry: 4,
+      troops: 14,
+    });
+    api.cfg = () => ({ troopFoodPerDay: 2 });
+    api.playerCities = () => [{ id: 'c1', name: '甲' }];
+    api.playerCity = () => ({ id: 'c1' });
+    api.roomMap = () => null;
+    api.mapCities = () => [{ id: 'c1', name: '甲' }];
+    api.barracksEffectPercent = (_uid, _field, _cityId, unitType) => (unitType === 'infantry' ? 50 : 0);
+    api.npcUpkeepFactor = () => 1;
+    api.pruneEmptyMarches = () => 0;
+    api.settleTroopFood(player);
+    assert.equal(api.troopCountsOfCity('c1').cavalry, 1);
+    assert.equal(api.troopCountsOfCity('c1').infantry, 10);
+  });
+});

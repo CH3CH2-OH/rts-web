@@ -3,7 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { behaviorIdOf } from '../lord-skill-behaviors.js';
-import { countsOf, unitTypeOf } from '../unitTypes.js';
+import { countsOf, cutOrder, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1236,7 +1236,7 @@ function applyTroopGroupShares(group, survivors) {
     left -= 1;
   }
 
-  addCityStock(group.cityId, 'troops', kept[0] - cityTroops);
+  addCityTroopKind(group.cityId, group.unitType || 'infantry', kept[0] - cityTroops);
   let changed = false;
   for (let i = 0; i < marchSources.length; i += 1) {
     const item = marchSources[i];
@@ -1251,17 +1251,77 @@ function applyTroopGroupShares(group, survivors) {
   return changed;
 }
 
+const FOOD_TYPES = ['infantry', 'archer', 'cavalry'];
+
+function eatingByType(p, cityId, marches) {
+  const counts = troopCountsOfCity(cityId);
+  const out = { infantry: counts.infantry, archer: counts.archer, cavalry: counts.cavalry };
+  for (const march of marches || []) {
+    const type = unitTypeOf(march.unitType) || 'infantry';
+    const troops = Math.max(0, Math.floor(Number(march.troops) || 0));
+    const decoys = Math.min(troops, Math.max(0, Math.floor(Number(march.decoyTroops) || 0)));
+    out[type] += troops - decoys;
+  }
+  return out;
+}
+
+function typeFoodCost(count, rate, npc) {
+  if (count <= 0 || rate <= 0) return 0;
+  return scaleCountByFactor(Math.ceil(count * rate), npc);
+}
+
+function foodOfCounts(counts, rates, npc) {
+  return FOOD_TYPES.reduce((sum, type) => sum + typeFoodCost(counts[type], rates[type], npc), 0);
+}
+
+function survivorsForFood(counts, rates, npc, food) {
+  const left = { infantry: counts.infantry, archer: counts.archer, cavalry: counts.cavalry };
+  let need = foodOfCounts(left, rates, npc);
+  const guard = FOOD_TYPES.reduce((sum, type) => sum + left[type], 0);
+  for (let step = 0; step < guard && need > food; step += 1) {
+    const order = cutOrder(FOOD_TYPES.filter((type) => left[type] > 0).map((type) => ({
+      unitType: type,
+      troops: left[type],
+      rate: rates[type],
+    })));
+    const type = order.find((item) => rates[item] > 0 && left[item] > 0);
+    if (!type) break;
+    left[type] -= 1;
+    need = foodOfCounts(left, rates, npc);
+  }
+  return { counts: left, need };
+}
+
+function marchesOfType(marches, type) {
+  return (marches || []).filter((march) => (unitTypeOf(march.unitType) || 'infantry') === type);
+}
+
 function troopsEatingAt(p, cityId) {
+  const counts = eatingByType(p, cityId, marchesEatingAt(p, cityId));
+  return FOOD_TYPES.reduce((sum, type) => sum + counts[type], 0);
+}
+
+function cityTroopFoodOf(p, cityId) {
+  const military = militaryFoodFactor(p, cityId);
+  const npc = typeof api.npcUpkeepFactor === 'function' ? api.npcUpkeepFactor(cityId) : 1;
+  const counts = eatingByType(p, cityId, marchesEatingAt(p, cityId));
+  let total = 0;
+  for (const type of FOOD_TYPES) {
+    const rate = playerTroopFoodRate(p, cityId, type) * military;
+    total += typeFoodCost(counts[type], rate, npc);
+  }
+  return total;
+}
+function marchesEatingAt(p, cityId) {
   const wanted = String(cityId || '');
-  let troops = troopsOfCity(wanted);
   const map = api.roomMap();
+  const marches = [];
   for (const march of state.marches.values()) {
     if (!march || !p || march.uid !== p.uid) continue;
     if (marchHomeCityId(map, p, march) !== wanted) continue;
-    const decoys = Math.max(0, Math.floor(Number(march.decoyTroops) || 0));
-    troops += Math.max(0, Math.floor(Number(march.troops) || 0) - decoys);
+    marches.push(march);
   }
-  return troops;
+  return marches;
 }
 
 function playerTroopFoodRate(p, cityId, unitType) {
@@ -1274,14 +1334,6 @@ function militaryFoodFactor(p, cityId) {
   const lord = mainCityLordBonus(p, cityId);
   if (!lord) return 1;
   return Math.max(0, 1 - lordAttributeDelta(lord.military, api.traitPointPercent('traitMilitaryPercent')));
-}
-
-function cityTroopFoodOf(p, cityId) {
-  const rate = playerTroopFoodRate(p, cityId, 'infantry') * militaryFoodFactor(p, cityId);
-  if (rate <= 0) return 0;
-  const troops = troopsEatingAt(p, cityId);
-  const before = Math.ceil(troops * rate);
-  return scaleCountByFactor(before, api.npcUpkeepFactor(cityId));
 }
 
 function settleTroopFood(p) {
@@ -1322,34 +1374,49 @@ function settleTroopFood(p) {
 
   for (const group of groups.values()) {
     const stock = cityStockOf(group.cityId);
-    const marchTroops = group.marches.reduce(
-      (sum, march) => sum + Math.max(0, Math.floor(Number(march.troops) || 0)),
-      0,
-    );
-    const before = group.cityTroops + marchTroops;
+    const military = militaryFoodFactor(p, group.cityId);
+    const npc = typeof api.npcUpkeepFactor === 'function' ? api.npcUpkeepFactor(group.cityId) : 1;
+    const counts = eatingByType(p, group.cityId, group.marches);
+    const rates = {};
+    for (const type of FOOD_TYPES) rates[type] = playerTroopFoodRate(p, group.cityId, type) * military;
+    if (!reductionPercent) reductionPercent = troopUpkeepReductionOf(p, group.cityId, 'infantry');
+    const before = FOOD_TYPES.reduce((sum, type) => sum + counts[type], 0);
     const rawFood = Math.floor(Number(stock.food) || 0);
     const foodBefore = Math.max(0, rawFood);
-    const rate = playerTroopFoodRate(p, group.cityId, 'infantry') * militaryFoodFactor(p, group.cityId);
-    if (!reductionPercent) reductionPercent = troopUpkeepReductionOf(p, group.cityId, 'infantry');
-    const need = scaleCountByFactor(Math.ceil(before * rate), api.npcUpkeepFactor(group.cityId));
-    const cityRate = before > 0 ? need / before : 0;
+    const fullNeed = foodOfCounts(counts, rates, npc);
     let after = before;
-    let foodUsed = need;
+    let foodUsed = fullNeed;
 
     beforeTotal += before;
     foodBeforeTotal += foodBefore;
 
+    const applyType = (type, survivors) => {
+      const typed = {
+        cityId: group.cityId,
+        cityTroops: troopCountsOfCity(group.cityId)[type] || 0,
+        marches: marchesOfType(group.marches, type),
+        unitType: type,
+      };
+      if (applyTroopGroupShares(typed, survivors)) marchesChanged = true;
+    };
+
     if (rawFood < 0) {
       foodUsed = 0;
-      after = cityRate > 0 ? 0 : before;
-      if (after !== before && applyTroopGroupShares(group, after)) marchesChanged = true;
-    } else if (foodBefore >= need) {
-      stock.food = rawFood - need;
+      after = 0;
+      for (const type of FOOD_TYPES) {
+        if (rates[type] > 0 && counts[type] > 0) applyType(type, 0);
+        else after += counts[type];
+      }
+    } else if (foodBefore >= fullNeed) {
+      stock.food = rawFood - fullNeed;
     } else {
-      after = cityRate > 0 ? Math.max(0, Math.min(before, Math.floor(foodBefore / cityRate))) : before;
-      foodUsed = Math.min(foodBefore, Math.ceil(after * cityRate));
+      const fit = survivorsForFood(counts, rates, npc, foodBefore);
+      after = FOOD_TYPES.reduce((sum, type) => sum + fit.counts[type], 0);
+      foodUsed = Math.min(foodBefore, fit.need);
       stock.food = foodBefore - foodUsed;
-      if (applyTroopGroupShares(group, after)) marchesChanged = true;
+      for (const type of FOOD_TYPES) {
+        if (fit.counts[type] !== counts[type]) applyType(type, fit.counts[type]);
+      }
     }
 
     afterTotal += after;
