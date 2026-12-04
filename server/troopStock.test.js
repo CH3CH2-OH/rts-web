@@ -184,3 +184,75 @@ test('运弓兵出发时从源城扣除，进度走完才进入目的城，取�
     assert.equal(api.troopCountsOfCity('c2').archer, 2);
   });
 });
+
+test('同一次出征的步兵和弓兵各成一支部队，没写兵种则拒绝', () => {
+  const state = createRoomState();
+  state.phase = 'playing';
+  state.nextMarchId = 1;
+  gate.fallbackState = state;
+  const sent = [];
+  const attacker = {
+    uid: 7,
+    id: 'P-007',
+    name: '甲',
+    color: '#3fe0c8',
+    ws: { readyState: 1, send(raw) { sent.push(JSON.parse(raw)); } },
+  };
+  const defender = { uid: 8, id: 'P-008', name: '乙', color: '#e0703f', ws: { readyState: 1, send() {} } };
+  const map = {
+    width: 2,
+    height: 1,
+    grid: ['0001'],
+    cities: [
+      { id: 'c1', name: '甲城', x: 0, y: 0 },
+      { id: 'c2', name: '乙城', x: 1, y: 0 },
+    ],
+  };
+  roomContext.run(state, () => {
+    state.roundPlayers.add(7);
+    state.players.set(7, attacker);
+    state.players.set(8, defender);
+    state.cityOwners.set('c1', 7);
+    state.cityOwners.set('c2', 8);
+    state.cityResources.set('c1', { money: 0, food: 0, infantry: 6, archer: 4, cavalry: 0, troops: 10 });
+    api.roomMap = () => map;
+    api.tileCodeAt = (row, x) => String(row || '').slice(x * 2, x * 2 + 2);
+    api.tileIndexOfCode = (code) => {
+      const n = parseInt(code, 16);
+      return Number.isInteger(n) ? n : -1;
+    };
+    api.cfg = () => ({ marchMsPerTile: 1000, marchInsideMsPerTile: 1000 });
+    api.roundPlayerList = () => [attacker, defender];
+    api.factionRootUid = (uid) => uid;
+    api.playerCity = () => map.cities[0];
+    api.occupationShieldBlock = () => '';
+    api.cancelCapitalMoveOnCityAttack = () => {};
+    api.broadcastResources = () => {};
+    api.broadcastMarchState = () => {};
+    api.conscriptReservedTroops = () => 0;
+    api.attackOrder(attacker, {
+      x: 1,
+      y: 0,
+      cityId: 'c2',
+      sources: [
+        { type: 'city', cityId: 'c1', unitType: 'infantry', troops: 2 },
+        { type: 'city', cityId: 'c1', unitType: 'archer', troops: 3 },
+      ],
+    });
+    const marches = [...state.marches.values()];
+    assert.deepEqual(marches.map((march) => [march.unitType, march.troops]).sort(), [
+      ['archer', 3],
+      ['infantry', 2],
+    ]);
+    assert.equal(api.troopCountsOfCity('c1').infantry, 4);
+    assert.equal(api.troopCountsOfCity('c1').archer, 1);
+    const before = api.troopCountsOfCity('c1');
+    api.attackOrder(attacker, {
+      x: 1,
+      y: 0,
+      cityId: 'c2',
+      sources: [{ type: 'city', cityId: 'c1', troops: 1 }],
+    });
+    assert.deepEqual(api.troopCountsOfCity('c1'), before);
+  });
+});
