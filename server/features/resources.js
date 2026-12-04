@@ -1196,14 +1196,9 @@ function flushResourceBroadcast() {
   }
 }
 
-function troopUpkeepReductionOf(p) {
-  let total = 0;
-  for (const entry of api.buildingsOf(p)) {
-    if (api.buildingIdOf(entry) !== 'barracks') continue;
-    const def = api.roomBuildings().find((b) => b && b.id === 'barracks');
-    total += Math.max(0, Math.min(100, Number(def && def.upkeepReduce) || 0));
-  }
-  return Math.min(100, total);
+function troopUpkeepReductionOf(p, cityId, unitType) {
+  if (!p) return 0;
+  return api.barracksEffectPercent(p.uid, 'upkeepReduce', cityId, unitType || 'infantry');
 }
 
 function marchHomeCityId(map, p, march) {
@@ -1269,9 +1264,9 @@ function troopsEatingAt(p, cityId) {
   return troops;
 }
 
-function playerTroopFoodRate(p) {
+function playerTroopFoodRate(p, cityId, unitType) {
   const perTroop = Math.max(0, Math.floor(Number(api.cfg().troopFoodPerDay) || 0));
-  const reductionPercent = troopUpkeepReductionOf(p);
+  const reductionPercent = troopUpkeepReductionOf(p, cityId, unitType);
   return perTroop * (1 - reductionPercent / 100);
 }
 
@@ -1282,7 +1277,7 @@ function militaryFoodFactor(p, cityId) {
 }
 
 function cityTroopFoodOf(p, cityId) {
-  const rate = playerTroopFoodRate(p) * militaryFoodFactor(p, cityId);
+  const rate = playerTroopFoodRate(p, cityId, 'infantry') * militaryFoodFactor(p, cityId);
   if (rate <= 0) return 0;
   const troops = troopsEatingAt(p, cityId);
   const before = Math.ceil(troops * rate);
@@ -1292,9 +1287,6 @@ function cityTroopFoodOf(p, cityId) {
 function settleTroopFood(p) {
   const perTroop = Math.max(0, Math.floor(Number(api.cfg().troopFoodPerDay) || 0));
   if (perTroop <= 0) return null;
-  const reductionPercent = troopUpkeepReductionOf(p);
-  const baseRate = playerTroopFoodRate(p);
-  if (baseRate <= 0) return null;
 
   const map = api.roomMap();
   const groups = new Map();
@@ -1325,6 +1317,7 @@ function settleTroopFood(p) {
   let foodBeforeTotal = 0;
   let foodUsedTotal = 0;
   let marchesChanged = false;
+  let reductionPercent = 0;
   const cities = [];
 
   for (const group of groups.values()) {
@@ -1336,7 +1329,8 @@ function settleTroopFood(p) {
     const before = group.cityTroops + marchTroops;
     const rawFood = Math.floor(Number(stock.food) || 0);
     const foodBefore = Math.max(0, rawFood);
-    const rate = baseRate * militaryFoodFactor(p, group.cityId);
+    const rate = playerTroopFoodRate(p, group.cityId, 'infantry') * militaryFoodFactor(p, group.cityId);
+    if (!reductionPercent) reductionPercent = troopUpkeepReductionOf(p, group.cityId, 'infantry');
     const need = scaleCountByFactor(Math.ceil(before * rate), api.npcUpkeepFactor(group.cityId));
     const cityRate = before > 0 ? need / before : 0;
     let after = before;

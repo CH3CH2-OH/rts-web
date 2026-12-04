@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { BARRACKS_OF_TYPE, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -750,7 +751,9 @@ function battleRow(battle) {
     cityName: battle.cityName || '未知城池',
     target: battle.target || null,
     attacker: battleSideWho(battle.attacker),
-    defender: battleSideWho(battle.defender),
+    defender: battleSideWho(battle.fortress
+      ? fortressDefenderIdentity(battle.cityId, battle.defender && battle.defender.uid)
+      : battle.defender),
     attackerMarchId: battle.attackerMarchId || '',
     defenderMarchId: battle.defenderMarchId || '',
     field: battle.field === true,
@@ -1491,6 +1494,25 @@ function cityOwnerOf(cityId) {
   return api.roundPlayerList().find((p) => Number(p.uid) === Number(uid)) || api.participantObject(Number(uid)) || api.participantObject(uid);
 }
 
+function roundPlayerByUid(uid) {
+  if (uid === undefined || uid === null || uid === '') return null;
+  const listed = typeof api.roundPlayerList === 'function'
+    ? api.roundPlayerList().find((p) => p && Number(p.uid) === Number(uid))
+    : null;
+  if (listed) return listed;
+  if (typeof api.participantObject !== 'function') return null;
+  return api.participantObject(Number(uid)) || api.participantObject(uid) || null;
+}
+
+/** 堡垒没有守军，守方就是这座城的城主。交战图标靠玩家编号画头像。 */
+function fortressDefenderIdentity(cityId, fallbackUid) {
+  const owned = state.cityOwners.get(String(cityId || ''));
+  const uid = owned === undefined || owned === null || owned === '' ? fallbackUid : owned;
+  const owner = roundPlayerByUid(uid);
+  if (!owner || !owner.id) return { uid: uid || null, id: '', name: '堡垒' };
+  return { uid: owner.uid, id: owner.id, name: owner.name || '守方' };
+}
+
 function cityCore(map, city) {
   if (!city) return null;
   if (Number.isInteger(city.x) && Number.isInteger(city.y)) return { x: city.x, y: city.y };
@@ -1967,25 +1989,32 @@ function carriedMarchSpeed(march) {
   return Math.max(1, Math.round(Number(march && march.speedMs) || marchTileMs()));
 }
 
-function barracksEffectPercent(uid, field) {
+function barracksEffectPercent(uid, field, cityId = '', unitType = '') {
   const profile = api.relationProfile(uid);
   if (!profile) return 0;
-  const def = api.roomBuildings().find((item) => item && item.id === 'barracks');
+  const type = unitTypeOf(unitType) || 'infantry';
+  const buildingId = BARRACKS_OF_TYPE[type];
+  const def = api.roomBuildings().find((item) => item && item.id === buildingId);
   const each = Math.max(0, Math.min(100, Math.round(Number(def && def[field]) || 0)));
   if (!each) return 0;
+  const cities = cityId
+    ? [String(cityId)]
+    : (typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(uid) : []);
   let count = 0;
-  for (const entry of api.buildingsOf(profile)) {
-    if (api.buildingIdOf(entry) === 'barracks') count += 1;
+  for (const id of cities) {
+    for (const entry of api.buildingsOfCity(profile, id)) {
+      if (api.buildingIdOf(entry) === buildingId) count += 1;
+    }
   }
-  return each * count;
+  return Math.min(100, each * count);
 }
 
-function barracksMarchBonusPercent(uid) {
-  return barracksEffectPercent(uid, 'marchSpeedBonus');
+function barracksMarchBonusPercent(uid, cityId, unitType) {
+  return barracksEffectPercent(uid, 'marchSpeedBonus', cityId, unitType);
 }
 
-function marchTimeScale(uid) {
-  const bonus = barracksMarchBonusPercent(uid);
+function marchTimeScale(uid, cityId, unitType) {
+  const bonus = barracksMarchBonusPercent(uid, cityId, unitType);
   if (bonus <= 0) return 1;
   return 1 / (1 + bonus / 100);
 }
@@ -2058,7 +2087,7 @@ function cellInTroopCity(cell, uid) {
 }
 
 function marchTiming(path, uid, baseMs, originCityId, options = {}) {
-  const scale = marchTimeScale(uid);
+  const scale = marchTimeScale(uid, originCityId, options.unitType);
   const rawConfigured = marchTileMs();
   const rawOutside = Math.max(1, Math.round(Number(baseMs) || rawConfigured));
   const outside = Math.max(1, Math.round(rawOutside * scale));
@@ -2148,7 +2177,7 @@ function retuneMarchesThroughCities(marchUid, cityIds) {
       ? shortestPath(map, { x: cell.x, y: cell.y }, { x: goal.x, y: goal.y }, pace)
       : null;
     const route = next && next.length >= 2 ? next : rest;
-    const timing = marchTiming(route, march.uid, carriedMarchSpeed(march), origin, { mode });
+    const timing = marchTiming(route, march.uid, carriedMarchSpeed(march), origin, { mode, unitType: march.unitType });
     const oldDuration = remainingFullStepMs(march, path, index >= 0 ? index : 0);
     if (samePath(route, rest) && timing.duration === oldDuration) continue;
     appendMarchTrail(march, traveledSegment(march, now, cell));
@@ -2208,7 +2237,10 @@ function restampLiveMarches() {
 function stampMarchTiming(march, path, now, baseMs, options = {}) {
   const origin = (march && (march.originCityId || marchOriginCityId(march))) || '';
   const unboosted = Math.max(1, Math.round(Number(baseMs) || marchTileMs()));
-  const timing = marchTiming(path, march && march.uid, unboosted, origin, options);
+  const timing = marchTiming(path, march && march.uid, unboosted, origin, {
+    ...options,
+    unitType: march && march.unitType,
+  });
   march.baseSpeedMs = unboosted;
   march.speedMs = timing.speedMs;
   march.stepMs = timing.stepMs;
@@ -4189,8 +4221,8 @@ function openFortressBattle(march, row, cell, now) {
     cityId: row.cityId,
     cityName: '堡垒',
     target: { x: cell.x, y: cell.y },
-    attacker: { uid: march.uid, name: march.playerName || '' },
-    defender: { uid: row.ownerUid, name: '堡垒' },
+    attacker: { uid: march.uid, id: march.playerId, name: march.playerName || '' },
+    defender: fortressDefenderIdentity(row.cityId, row.ownerUid),
     attackerMarchId: march.id,
     defenderMarchId: '',
     attackerTroops: march.troops,
