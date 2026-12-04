@@ -159,6 +159,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     ]),
     repairCost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
   }),
+  // 堡垒：非核心领地格上的可抵消兵力。建造和修复只扣钱。兵力 0 表示不能建造。
+  fortress: Object.freeze({ buildMoney: 100, absorb: 10, repairMoney: 50 }),
   minDailyMoney: 0, // 每座有主城每天的钱底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   minDailyFood: 0, // 每座有主城每天的粮底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   troopFoodPerDay: 1, // 每名兵每日消耗的粮（0 = 不消耗，0-99）：粮不足时按剩余粮裁减兵员
@@ -674,6 +676,16 @@ function normalizeCityDefense(src, fallback) {
   };
 }
 
+function normalizeFortress(src, fallback) {
+  const raw = src && typeof src === 'object' ? src : {};
+  const fb = fallback && typeof fallback === 'object' ? fallback : DEFAULT_CONFIG.fortress;
+  return {
+    buildMoney: clampInt(raw.buildMoney ?? fb.buildMoney, 0, 99999, fb.buildMoney ?? 100),
+    absorb: clampInt(raw.absorb ?? fb.absorb, 0, 9999, fb.absorb ?? 10),
+    repairMoney: clampInt(raw.repairMoney ?? fb.repairMoney, 0, 99999, fb.repairMoney ?? 50),
+  };
+}
+
 /**
  * 叛乱代价等级表。下标就是等级，长度是 max + 1。
  * 旧表只存 1..max 级时，把当时单独的叛乱消耗补成 0 级。
@@ -815,6 +827,7 @@ export function normalizeConfig(input, base) {
     // 折损间隔毫秒。旧规则的秒数乘 1000，避免把「1 秒」收成 1 毫秒
     battleLossMs: battleLossMsOf(src, baseConfig),
     cityDefense: normalizeCityDefense(src.cityDefense, fallback.cityDefense || DEFAULT_CONFIG.cityDefense),
+    fortress: normalizeFortress(src.fortress, fallback.fortress || DEFAULT_CONFIG.fortress),
     minDailyMoney: clampInt(src.minDailyMoney ?? fallback.minDailyMoney, 0, 9999, fallback.minDailyMoney),
     minDailyFood: clampInt(src.minDailyFood ?? fallback.minDailyFood, 0, 9999, fallback.minDailyFood),
     troopFoodPerDay: clampInt(src.troopFoodPerDay ?? fallback.troopFoodPerDay, 0, 9999, fallback.troopFoodPerDay),
