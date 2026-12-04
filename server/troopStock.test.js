@@ -256,3 +256,38 @@ test('同一次出征的步兵和弓兵各成一支部队，没写兵种则拒�
     assert.deepEqual(api.troopCountsOfCity('c1'), before);
   });
 });
+
+test('弓兵打步兵一拍打掉两名，堡垒战仍是一对一', () => {
+  const state = createRoomState();
+  gate.fallbackState = state;
+  roomContext.run(state, () => {
+    const now = 10_000;
+    const counts = api.battleCountsAt({
+      id: 'B-1',
+      startedAt: now - 1000,
+      lossIntervalMs: 1000,
+      initialAttacker: 10,
+      initialDefender: 10,
+      defenseStart: 0,
+      attackerArmies: [{ marchId: 'M-A', initial: 10, unitType: 'archer', joinedAt: 0 }],
+      defenderArmies: [{ marchId: '', garrison: true, initial: 10, unitType: 'infantry', joinedAt: 0 }],
+    }, now);
+    assert.equal(counts.attacker, 9);
+    assert.equal(counts.defender, 8);
+
+    const fort = api.battleCountsAt({
+      id: 'B-2',
+      fortress: true,
+      startedAt: now - 1000,
+      lossIntervalMs: 1000,
+      initialAttacker: 5,
+      defenseExtraStart: 0,
+      defenseWallStart: 5,
+      attackerArmies: [{ marchId: 'M-F', initial: 5, unitType: 'archer', joinedAt: 0 }],
+      defenderArmies: [],
+    }, now);
+    assert.equal(fort.attacker, 4);
+    assert.equal(fort.defenseLeft, 4);
+    assert.equal(fort.defender, 0);
+  });
+});

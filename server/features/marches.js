@@ -2,7 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
-import { BARRACKS_OF_TYPE, unitTypeOf } from '../unitTypes.js';
+import { BARRACKS_OF_TYPE, resolveExchange, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -277,17 +277,24 @@ function syncBattleMarchTroops(battle, counts) {
     const march = state.marches.get(army.marchId);
     if (march) march.troops = troops;
   });
+  const garrison = [];
   (battle.defenderArmies || []).forEach((army, index) => {
     const troops = preview.defender.troops[index] || 0;
     if (army.garrison && battle.cityId) {
-      api.setCityTroops(battle.cityId, troops);
-      releaseConscriptIfDefenseShort(battle.cityId);
+      garrison.push({ unitType: army.unitType || 'infantry', troops });
       return;
     }
     if (!army.marchId) return;
     const march = state.marches.get(army.marchId);
     if (march) march.troops = troops;
   });
+  if (garrison.length && battle.cityId) {
+    api.setCityTroops(battle.cityId, 0);
+    for (const stack of garrison) {
+      if (stack.troops > 0) api.addCityTroopKind(battle.cityId, stack.unitType, stack.troops);
+    }
+    releaseConscriptIfDefenseShort(battle.cityId);
+  }
 }
 
 function defenderCityBattle(cityId) {
@@ -1990,6 +1997,7 @@ function carriedMarchSpeed(march) {
 }
 
 function barracksEffectPercent(uid, field, cityId = '', unitType = '') {
+  if (typeof api.relationProfile !== 'function' || typeof api.roomBuildings !== 'function' || typeof api.buildingsOfCity !== 'function') return 0;
   const profile = api.relationProfile(uid);
   if (!profile) return 0;
   const type = unitTypeOf(unitType) || 'infantry';
@@ -2326,98 +2334,69 @@ function battleCountsAt(battle, now) {
       defenseLeft: Math.max(0, shield - ticks),
     });
   }
-  const parties = Array.isArray(battle.parties) ? battle.parties : EMPTY_NUMBERS;
-  const shield = defensePools(battle).total;
-  const hits = parties.length ? { attacker: 1, defender: 1 } : battleHits(battle);
-  if (parties.length) {
-    const counts = multiSideLossCounts(elapsed, interval, [
-      battle.initialAttacker,
-      battle.initialDefender,
-      ...parties.map((party) => party.initial),
-    ]);
-    return finishDefense(battle, {
-      attacker: counts.troops[0] || 0,
-      defender: counts.troops[1] || 0,
-      parties: counts.troops.slice(2),
-      done: counts.done,
-      eliminatedAttacker: counts.eliminated[0] === true,
-      eliminatedDefender: counts.eliminated[1] === true,
-      eliminatedParties: counts.eliminated.slice(2),
-      defenseLeft: shield,
+  ensureGroupArmies(battle);
+  const ticks = Math.floor(elapsed / Math.max(1, interval));
+  const parties = Array.isArray(battle.parties) ? battle.parties : [];
+  const rows = [];
+  (battle.attackerArmies || []).forEach((army, index) => {
+    rows.push({
+      id: army.marchId ? `attacker:${army.marchId}` : `attacker:${index}`,
+      side: 'attacker',
+      unitType: army.unitType || 'infantry',
+      troops: army.initial,
+      joinedAt: army.joinedAt || 0,
+      ref: army,
     });
-  }
-  // 城防先被消耗：每个折损间隔攻方减 1，城防剩的点数先抵消，抵消完才减守军。
-  // 额外城防排在普通城防前面，先被打掉。
-  if (shield > 0 && hits.attacker === 1 && hits.defender === 1) {
-    const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
-    const defender0 = Math.max(0, Math.round(Number(battle.initialDefender) || 0));
-    const ticks = Math.min(Math.floor(elapsed / interval), attacker0, defender0 + shield);
-    return finishDefense(battle, {
-      attacker: Math.max(0, attacker0 - ticks),
-      defender: Math.max(0, defender0 - Math.max(0, ticks - shield)),
-      parties: EMPTY_NUMBERS,
-      done: ticks >= attacker0 || ticks >= defender0 + shield,
-      eliminatedAttacker: false,
-      eliminatedDefender: false,
-      eliminatedParties: EMPTY_NUMBERS,
-      defenseLeft: Math.max(0, shield - ticks),
+  });
+  (battle.defenderArmies || []).forEach((army, index) => {
+    rows.push({
+      id: army.marchId ? `defender:${army.marchId}` : `defender:${army.unitType || 'infantry'}:${index}`,
+      side: 'defender',
+      unitType: army.unitType || 'infantry',
+      troops: army.initial,
+      joinedAt: army.joinedAt || 0,
+      ref: army,
     });
-  }
-  if (shield > 0) {
-    const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
-    const defender0 = Math.max(0, Math.round(Number(battle.initialDefender) || 0));
-    const atkHit = hits.attacker;
-    const defHit = hits.defender;
-    const ticksToAttacker = defHit > 0 ? Math.ceil(attacker0 / defHit) : Infinity;
-    const ticksToDefense = atkHit > 0 ? Math.ceil((defender0 + shield) / atkHit) : Infinity;
-    const ticks = Math.min(Math.floor(elapsed / interval), ticksToAttacker, ticksToDefense);
-    const absorbed = ticks * atkHit;
-    return finishDefense(battle, {
-      attacker: Math.max(0, attacker0 - ticks * defHit),
-      defender: Math.max(0, defender0 - Math.max(0, absorbed - shield)),
-      parties: EMPTY_NUMBERS,
-      done: ticks >= ticksToAttacker || ticks >= ticksToDefense,
-      eliminatedAttacker: false,
-      eliminatedDefender: false,
-      eliminatedParties: EMPTY_NUMBERS,
-      defenseLeft: Math.max(0, shield - absorbed),
+  });
+  parties.forEach((party, index) => {
+    rows.push({
+      id: party.id || `party:${index}`,
+      side: `party:${index}`,
+      unitType: party.unitType || 'infantry',
+      troops: party.initial,
+      joinedAt: party.joinedAt || 0,
+      ref: party,
     });
+  });
+  const hits = battleHits(battle);
+  const exchange = resolveExchange({
+    armies: rows,
+    wall: defensePools(battle).total,
+    ticks,
+    damageOf: (army) => (army.side === 'attacker' ? hits.attacker : 1),
+  });
+  let attacker = 0;
+  let defender = 0;
+  const partyTroops = parties.map(() => 0);
+  for (const row of exchange.armies) {
+    if (row.ref) row.ref.live = row.troops;
+    if (row.side === 'attacker') attacker += row.troops;
+    else if (row.side === 'defender') defender += row.troops;
+    else {
+      const index = Number(String(row.side).slice('party:'.length));
+      if (partyTroops[index] !== undefined) partyTroops[index] = row.troops;
+    }
   }
-  if (hits.attacker !== 1 || hits.defender !== 1) {
-    const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
-    const defender0 = Math.max(0, Math.round(Number(battle.initialDefender) || 0));
-    const atkHit = hits.attacker;
-    const defHit = hits.defender;
-    const ticksToAttacker = defHit > 0 ? Math.ceil(attacker0 / defHit) : Infinity;
-    const ticksToDefender = atkHit > 0 ? Math.ceil(defender0 / atkHit) : Infinity;
-    const ticks = Math.min(Math.floor(elapsed / interval), ticksToAttacker, ticksToDefender);
-    return finishDefense(battle, {
-      attacker: Math.max(0, attacker0 - ticks * defHit),
-      defender: Math.max(0, defender0 - ticks * atkHit),
-      parties: EMPTY_NUMBERS,
-      done: ticks >= ticksToAttacker || ticks >= ticksToDefender,
-      eliminatedAttacker: false,
-      eliminatedDefender: false,
-      eliminatedParties: EMPTY_NUMBERS,
-      defenseLeft: 0,
-    });
-  }
-  // 双方按折损速度各减 1 兵，较少的一方归零即停，不再按固定时长截断。
-  const counts = battleLossCounts(
-    elapsed,
-    interval,
-    battle.initialAttacker,
-    battle.initialDefender,
-  );
+  const aliveSides = (attacker > 0 ? 1 : 0) + (defender > 0 ? 1 : 0) + partyTroops.filter((n) => n > 0).length;
   return finishDefense(battle, {
-    attacker: counts.attacker,
-    defender: counts.defender,
-    parties: EMPTY_NUMBERS,
-    done: counts.done,
-    eliminatedAttacker: false,
-    eliminatedDefender: false,
-    eliminatedParties: EMPTY_NUMBERS,
-    defenseLeft: 0,
+    attacker,
+    defender,
+    parties: partyTroops,
+    done: aliveSides < 2,
+    eliminatedAttacker: rows.some((row) => row.side === 'attacker' && row.troops > 0) && attacker <= 0,
+    eliminatedDefender: rows.some((row) => row.side === 'defender' && row.troops > 0) && defender <= 0,
+    eliminatedParties: parties.map((party, index) => (Number(party.initial) || 0) > 0 && partyTroops[index] <= 0),
+    defenseLeft: exchange.wall,
   });
 }
 
@@ -2427,13 +2406,15 @@ function ensureGroupArmies(battle) {
     const armies = [];
     if (battle.attackerMarchId) {
       const own = Math.max(0, Math.round(Number(battle.attackerOwnInitial) || Number(battle.initialAttacker) || 0));
-      armies.push({ marchId: battle.attackerMarchId, initial: own });
+      armies.push({ marchId: battle.attackerMarchId, initial: own, unitType: 'infantry', joinedAt: 0 });
     }
     for (const id of battle.attackerSupportMarchIds || []) {
       const march = state.marches.get(id);
       armies.push({
         marchId: id,
         initial: Math.max(0, Math.round(Number(march && (march.initialTroops || march.troops)) || 0)),
+        unitType: unitTypeOf(march && march.unitType) || 'infantry',
+        joinedAt: 0,
       });
     }
     battle.attackerArmies = armies;
@@ -2452,6 +2433,8 @@ function ensureGroupArmies(battle) {
       armies.push({
         marchId: battle.defenderMarchId,
         initial: march ? Math.max(own, Math.round(Number(march.initialTroops || march.troops) || 0)) : own,
+        unitType: unitTypeOf(march && march.unitType) || 'infantry',
+        joinedAt: 0,
       });
     } else if (!battle.field) {
       const supportSum = (battle.supportMarchIds || []).reduce((sum, id) => {
@@ -2462,6 +2445,8 @@ function ensureGroupArmies(battle) {
         marchId: '',
         garrison: true,
         initial: Math.max(0, Math.round(Number(battle.initialDefender) || 0) - supportSum),
+        unitType: 'infantry',
+        joinedAt: 0,
       });
     }
     for (const id of battle.supportMarchIds || []) {
@@ -2469,6 +2454,8 @@ function ensureGroupArmies(battle) {
       armies.push({
         marchId: id,
         initial: Math.max(0, Math.round(Number(march && (march.initialTroops || march.troops)) || 0)),
+        unitType: unitTypeOf(march && march.unitType) || 'infantry',
+        joinedAt: 0,
       });
     }
     battle.defenderArmies = armies;
@@ -2496,15 +2483,23 @@ function fitArmyInitials(armies, target) {
 
 function previewGroupArmies(battle, counts) {
   ensureGroupArmies(battle);
+  const liveSide = (armies, total, cursor) => {
+    const lives = (armies || []).map((army) => (Number.isFinite(Number(army && army.live)) ? Number(army.live) : null));
+    const want = Math.max(0, Math.round(Number(total) || 0));
+    if (lives.length && lives.every((n) => n !== null) && lives.reduce((sum, n) => sum + n, 0) === want) {
+      return { troops: lives, cursor, lastHitIndex: -1 };
+    }
+    return null;
+  };
   const attackerLosses = Math.max(0, Math.round(Number(battle.initialAttacker) || 0) - Math.round(Number(counts && counts.attacker) || 0));
   const defenderLosses = Math.max(0, Math.round(Number(battle.initialDefender) || 0) - Math.round(Number(counts && counts.defender) || 0));
   return {
-    attacker: roundRobinRemain(
+    attacker: liveSide(battle.attackerArmies, counts && counts.attacker, battle.attackerCursor || 0) || roundRobinRemain(
       (battle.attackerArmies || []).map((army) => ({ troops: army.initial })),
       attackerLosses,
       battle.attackerCursor || 0,
     ),
-    defender: roundRobinRemain(
+    defender: liveSide(battle.defenderArmies, counts && counts.defender, battle.defenderCursor || 0) || roundRobinRemain(
       (battle.defenderArmies || []).map((army) => ({ troops: army.initial })),
       defenderLosses,
       battle.defenderCursor || 0,
@@ -2759,7 +2754,12 @@ function appendGroupArmy(battle, side, march) {
   ensureGroupArmies(battle);
   const troops = Math.max(0, Math.round(Number(march && march.troops) || 0));
   const list = side === 'defender' ? battle.defenderArmies : battle.attackerArmies;
-  list.push({ marchId: march.id, initial: troops });
+  list.push({
+    marchId: march.id,
+    initial: troops,
+    unitType: unitTypeOf(march.unitType) || 'infantry',
+    joinedAt: Number(battle.startedAt) || Date.now(),
+  });
   if (side === 'defender') battle.initialDefender = Math.max(0, Math.round(Number(battle.initialDefender) || 0)) + troops;
   else battle.initialAttacker = Math.max(0, Math.round(Number(battle.initialAttacker) || 0)) + troops;
 }
@@ -3772,6 +3772,32 @@ function joinPassingBattles(now) {
   return changed;
 }
 
+function garrisonStacks(cityId, defender, total) {
+  const fallback = Math.max(0, Math.round(Number(total) || 0));
+  if (!defender) {
+    return fallback > 0
+      ? [{ marchId: '', garrison: true, unitType: 'infantry', joinedAt: 0, initial: fallback }]
+      : [];
+  }
+  const counts = typeof api.troopCountsOfCity === 'function'
+    ? api.troopCountsOfCity(cityId)
+    : { infantry: fallback, archer: 0, cavalry: 0 };
+  const ranks = { infantry: 0, archer: 1, cavalry: 2 };
+  const stacks = ['infantry', 'archer', 'cavalry']
+    .filter((type) => (counts[type] || 0) > 0)
+    .map((type) => ({
+      marchId: '',
+      garrison: true,
+      unitType: type,
+      joinedAt: ranks[type],
+      initial: counts[type],
+    }));
+  if (stacks.length) return stacks;
+  return fallback > 0
+    ? [{ marchId: '', garrison: true, unitType: 'infantry', joinedAt: 0, initial: fallback }]
+    : [];
+}
+
 function startBattle(march, now) {
   const map = api.roomMap();
   if (!map) {
@@ -3925,9 +3951,14 @@ function startBattle(march, now) {
     attackerSupportMarchIds: [],
     attackerSupportTotal: 0,
     attackerSplitBase: 0,
-    attackerArmies: [{ marchId: march.id, initial: march.troops }],
+    attackerArmies: [{
+      marchId: march.id,
+      initial: march.troops,
+      unitType: unitTypeOf(march.unitType) || 'infantry',
+      joinedAt: now,
+    }],
     attackerCursor: 0,
-    defenderArmies: [{ marchId: '', garrison: true, initial: defenderTroops }],
+    defenderArmies: garrisonStacks(march.targetCityId, defender, defenderTroops),
     defenderCursor: 0,
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
@@ -4753,9 +4784,19 @@ function startFieldBattle(chase, target, cell, now, encounter = false) {
     defenderTroops: target.troops,
     initialAttacker: chase.troops,
     initialDefender: target.troops,
-    attackerArmies: [{ marchId: chase.id, initial: chase.troops }],
+    attackerArmies: [{
+      marchId: chase.id,
+      initial: chase.troops,
+      unitType: unitTypeOf(chase.unitType) || 'infantry',
+      joinedAt: now,
+    }],
     attackerCursor: 0,
-    defenderArmies: [{ marchId: target.id, initial: target.troops }],
+    defenderArmies: [{
+      marchId: target.id,
+      initial: target.troops,
+      unitType: unitTypeOf(target.unitType) || 'infantry',
+      joinedAt: now,
+    }],
     defenderCursor: 0,
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
