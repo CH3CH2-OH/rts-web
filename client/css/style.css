@@ -6894,27 +6894,43 @@ span.pp-office-avatar {
 
 .hall-home .lobby-head-profile {
   position: absolute;
-  top: 22px;
-  left: 28px;
-  width: 84px;
-  height: 84px;
+  top: 18px;
+  left: 24px;
+  width: 92px;
+  height: 95px;
   padding: 0;
-  border-radius: 50%;
-  background: #e5def3;
-  border: 2px solid #e6c56e;
-  box-shadow: 0 0 0 3px rgba(8, 12, 22, 0.8), 0 0 16px rgba(230, 190, 90, 0.45);
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   transform: none;
+}
+/* 金色笔触圆环单独画在头像上层，头像缩到环内，环的描边自然压在头像边缘上 */
+.hall-home .lobby-head-profile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: url("/img/hall-avatar-frame.png") center / 100% 100% no-repeat;
+  pointer-events: none;
 }
 .hall-home .lobby-head-profile:hover,
 .hall-home .lobby-head-profile:focus-visible {
-  background: #efe8f8;
+  background: transparent;
   transform: none;
 }
+.hall-home .lobby-head-profile:hover::after,
+.hall-home .lobby-head-profile:focus-visible::after {
+  filter: brightness(1.12);
+}
 .hall-home .lobby-head-avatar {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  inset: 8.6%;
+  width: auto;
+  height: auto;
   border: 0;
   border-radius: 50%;
+  object-fit: cover;
   box-shadow: none;
   background: transparent;
 }
@@ -6927,24 +6943,15 @@ span.pp-office-avatar {
 }
 .hall-avatar-edit {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: #fff;
-  border: 1px solid #b7c0cc;
-  color: #5c6874;
-}
-.hall-avatar-edit svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linejoin: round;
+  right: -3px;
+  bottom: -4px;
+  z-index: 3;
+  display: block;
+  width: 30px;
+  height: 30px;
+  border-radius: 0;
+  background: url("/img/hall-avatar-edit.png") center / 100% 100% no-repeat;
+  border: 0;
 }
 
 .hall-home .lobby-head-profile,
@@ -6958,29 +6965,37 @@ span.pp-office-avatar {
   top: 22px;
   right: 28px;
   display: flex;
-  gap: 14px;
+  gap: 0;
 }
 .hall-home-tool {
+  --label-x: 50%;
+  --label-y: 50%;
   position: relative;
-  width: 120px;
-  height: 73px;
+  width: 136px;
+  height: 83px;
   padding: 0;
   border: 0;
   background: transparent url("/img/hall-tool-a.png") center / 100% 100% no-repeat;
   color: #f2e6cb;
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
-  font-size: 16px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   cursor: pointer;
 }
+.hall-home-tool-a {
+  --label-x: 53.2%;
+  --label-y: 45.3%;
+}
 .hall-home-tool-b {
+  --label-x: 49.4%;
+  --label-y: 47.4%;
   background-image: url("/img/hall-tool-b.png");
 }
 .hall-home-tool span {
   position: absolute;
-  left: 53.5%;
-  top: 38.5%;
+  left: var(--label-x);
+  top: var(--label-y);
   transform: translate(-50%, -50%);
   color: #f4e9cf;
   paint-order: stroke fill;
@@ -7089,11 +7104,11 @@ span.pp-office-avatar {
   z-index: 3;
   top: 50%;
   left: 50%;
-  width: 46%;
+  width: 60%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0.91cqw;
+  gap: 1.1cqw;
   transform: translate(-50%, -50%);
   opacity: 0;
   pointer-events: none;
@@ -7103,31 +7118,34 @@ span.pp-office-avatar {
   opacity: 1;
   pointer-events: auto;
 }
+/* 三枚按钮不旋转、文字保持正立，只把整组排布按征战卡片的斜边（约 23°）错开 */
 .hall-campaign-mode {
   margin: 0;
-  padding: 0.91cqw 0;
+  padding: 1.9cqw 0;
   display: grid;
   place-items: center;
-  border: 1px solid rgba(230, 194, 118, 0.85);
-  border-radius: 4px;
-  background: linear-gradient(180deg, rgba(38, 26, 18, 0.92), rgba(14, 9, 6, 0.94));
-  box-shadow: inset 0 0 14px rgba(255, 190, 90, 0.12);
-  color: #f6e8cb;
+  border: 0;
+  border-radius: 0;
+  background: url("/img/hall-ink-mode.png") center / 100% 100% no-repeat;
+  box-shadow: none;
+  color: #f8ecd6;
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
   font-weight: 600;
-  font-size: 2cqw;
+  font-size: 2.4cqw;
   letter-spacing: 0.14em;
+  text-shadow: 0 1px 4px rgba(12, 6, 2, 0.85);
   width: 100%;
   cursor: pointer;
   pointer-events: none;
 }
+.hall-campaign-mode:nth-child(1) { transform: translateX(3.2cqw); }
+.hall-campaign-mode:nth-child(3) { transform: translateX(-3.2cqw); }
 .hall-diamond-campaign.is-ready .hall-campaign-mode {
   pointer-events: auto;
 }
 .hall-campaign-mode:hover {
-  border-color: rgba(255, 224, 158, 0.95);
   color: #fff6e0;
-  filter: brightness(1.08);
+  filter: brightness(1.14);
 }
 .hall-diamond-gaze {
   left: 54.78cqw;
@@ -8648,6 +8666,32 @@ button.room-seat-invite:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 局外公共频道收起时的长条：换成图集右下角的墨条，去掉原来的胶囊边框 */
+#chatPanel {
+  /* 局外这条墨条比默认底栏高，聊天内容区按它重算，避免展开时压到墨条 */
+  --chat-sheet-height: calc(100% - var(--chat-panel-top) - var(--chat-panel-bottom) - 56px - var(--chat-stack-gap));
+}
+#chatDock {
+  height: 56px;
+  padding: 0 18px 0 10px;
+  background: transparent url("/img/hall-chat-peek.png") center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+#chatDock .chat-peek {
+  padding-left: 6px;
+  font-size: 14px;
+}
+/* 墨条上没有原来的胶囊底，图标按钮放大并改成无底金色描边 */
+#chatDock .chat-toggle {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  background: transparent;
+  color: #f0d9ab;
 }
 
 .chat-sheet {
@@ -12347,6 +12391,14 @@ button.tiny {
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
   font-size: 34px;
 }
+.ranked-reward-mark.is-icon {
+  padding: 0;
+}
+.ranked-reward-icon {
+  display: block;
+  width: 52px;
+  height: auto;
+}
 .ranked-reward-count {
   position: absolute;
   right: 2px;
@@ -12801,6 +12853,10 @@ button.tiny {
   color: #e8b45a;
   font-size: 22px;
   font-weight: 700;
+}
+/* 元宝商品：格子里的字符换成图集里的金元宝 */
+.shop-hall-mark-premium {
+  background: rgba(232, 180, 90, 0.12) url("/img/hall-coin-ingot.png") center / 58px auto no-repeat;
 }
 .shop-hall-card strong {
   font-size: 15px;
@@ -13591,46 +13647,74 @@ button.tiny {
   background: rgba(20, 16, 12, 0.55);
   border: 1px solid rgba(232, 196, 120, 0.35);
 }
-.gaze-currency-name {
-  color: rgba(246, 241, 230, 0.82);
-  font-size: 13px;
+/* 观星右上角：元宝 / 星盘都换成图集里的「图标 + 墨条」数量条；两张素材同尺寸（412×137），
+   所以这里给同一个宽高，既不变形也不会一条厚一条薄 */
+.gaze-currency-bar {
+  height: 56px;
+  width: 168px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  justify-content: center;
 }
+.gaze-currency-premium {
+  padding: 0 12px 0 52px;
+  background-image: url("/img/hall-coin-bar.png");
+}
+.gaze-currency-disk {
+  padding: 0 12px 0 44px;
+  background-image: url("/img/hall-star-bar.png");
+}
+.gaze-currency-bar b {
+  color: #fff4d6;
+  font-size: 22px;
+  font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+/* 单独用的星盘图标（抽卡价格等处） */
 .gaze-disk {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 50% 50%, transparent 0 5px, rgba(90, 50, 10, 0.35) 6px 7px, transparent 8px),
-    radial-gradient(circle at 35% 35%, #d7ecff, #7eb6e6 48%, #2d5f8a);
-  box-shadow: inset 0 0 0 1px rgba(20, 40, 70, 0.45);
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  background: transparent url("/img/hall-star-token.png") center / contain no-repeat;
 }
+/* 商城顶栏的元宝数量：同一条墨条的小号版本，加号用图集里的金色十字、压在墨条尾部 */
 .shop-premium-nav {
   margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.shop-premium-bar {
+  position: relative;
+  height: 48px;
+  width: 144px;
+  padding: 0 34px 0 44px;
+}
+.shop-premium-bar b { font-size: 19px; }
+.shop-premium-plus {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent url("/img/hall-plus.png") center / contain no-repeat;
+  transform: translateY(-50%);
+  cursor: pointer;
 }
 #shopPremiumNav[hidden] {
   display: none;
 }
-.shop-premium-nav button {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: #e2b15a;
-  color: #3d311c;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 22px;
-  cursor: pointer;
-}
 .gaze-coin {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #fff1c2, #e2b15a 46%, #8a5a16);
-  box-shadow: inset 0 0 0 1px rgba(90, 50, 10, 0.45);
+  flex: 0 0 auto;
+  width: 22px;
+  height: 16px;
+  background: transparent url("/img/hall-coin-ingot.png") center / contain no-repeat;
 }
-.gaze-currency b { font-size: 15px; font-weight: 700; }
 .gaze-spots {
   position: absolute;
   z-index: 2;
@@ -13861,19 +13945,19 @@ button.tiny {
 .gaze-price {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  padding: 0 10px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
   border: 1px solid rgba(240, 195, 106, 0.72);
   border-radius: 999px;
   background: rgba(16, 12, 8, 0.55);
   color: #f6e3ae;
-  font-size: 13px;
+  font-size: 16px;
   letter-spacing: 0.06em;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
 }
-.gaze-price .gaze-coin,
-.gaze-price .gaze-disk { width: 14px; height: 14px; }
+.gaze-price .gaze-coin { width: 24px; height: 17px; }
+.gaze-price .gaze-disk { width: 20px; height: 20px; }
 .gaze-price b { font-weight: 700; }
 .gaze-draw {
   display: inline-flex;

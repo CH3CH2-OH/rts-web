@@ -597,8 +597,8 @@ function premiumPackCard(pack) {
   card.className = 'shop-hall-card';
   card.dataset.premiumAmount = String(pack.amount);
   const mark = document.createElement('span');
-  mark.className = 'shop-hall-mark';
-  mark.textContent = '元';
+  mark.className = 'shop-hall-mark shop-hall-mark-premium';
+  mark.title = '元宝';
   const name = document.createElement('strong');
   name.textContent = pack.name;
   const kind = document.createElement('span');

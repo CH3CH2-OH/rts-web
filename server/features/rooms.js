@@ -372,7 +372,7 @@ function normalizeGrid(raw, width, height) {
   return grid;
 }
 
-const TERRAIN_CODES = new Set('abcdefghijklmno');
+const TERRAIN_CODES = new Set('abcdefghijklmnopq');
 
 function normalizeWildTerrain(raw) {
   const ch = String(raw || '').charAt(0);
