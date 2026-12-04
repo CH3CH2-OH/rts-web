@@ -267,7 +267,7 @@ export const DEFAULT_BUILDINGS = Object.freeze([
   }),
   Object.freeze({
     id: 'barracks',
-    name: '兵营',
+    name: '步兵营',
     costMoney: 60,
     costFood: 20,
     costTroops: 0,
@@ -284,7 +284,43 @@ export const DEFAULT_BUILDINGS = Object.freeze([
     // 每座已建成兵营缩短默认招兵时间的百分比；多座兵营相加。军事和 NPC 仍在这之后生效
     recruitTimeBonus: 0,
     enabled: true,
-    note: '不产兵：降低每日每兵粮耗，加快士兵移动，并缩短默认招兵时间。多座兵营效果叠加。',
+    note: '不产兵：降低这座城步兵的每日粮耗，加快步兵移动，并缩短步兵的招兵时间。多座叠加，单项最高 100%。',
+  }),
+  Object.freeze({
+    id: 'archerBarracks',
+    name: '弓兵营',
+    costMoney: 60,
+    costFood: 20,
+    costTroops: 0,
+    costHonor: 0,
+    buildSeconds: 15,
+    produce: 'none',
+    output: 0,
+    maxCount: 3,
+    cancelLoss: 20,
+    upkeepReduce: 10,
+    marchSpeedBonus: 0,
+    recruitTimeBonus: 0,
+    enabled: true,
+    note: '不产兵：建成后才能招弓兵。降低这座城弓兵的粮耗，加快弓兵移动，并缩短弓兵的招兵时间。',
+  }),
+  Object.freeze({
+    id: 'cavalryBarracks',
+    name: '骑兵营',
+    costMoney: 60,
+    costFood: 20,
+    costTroops: 0,
+    costHonor: 0,
+    buildSeconds: 15,
+    produce: 'none',
+    output: 0,
+    maxCount: 3,
+    cancelLoss: 20,
+    upkeepReduce: 10,
+    marchSpeedBonus: 0,
+    recruitTimeBonus: 0,
+    enabled: true,
+    note: '不产兵：建成后才能招骑兵。降低这座城骑兵的粮耗，加快骑兵移动，并缩短骑兵的招兵时间。',
   }),
   Object.freeze({
     id: 'shogunate',
@@ -951,6 +987,8 @@ export function normalizeBuilding(input, base, sanitize) {
   const src = input && typeof input === 'object' ? input : {};
   const fb = { ...base };
   const clean = typeof sanitize === 'function' ? sanitize : (v, n) => String(v ?? '').trim().slice(0, n);
+  const barracksIds = new Set(['barracks', 'archerBarracks', 'cavalryBarracks']);
+  const isBarracks = barracksIds.has(fb.id);
   const skillKeys = SHOGUNATE_SKILLS.map((item) => item.key);
   const rawSkills = Array.isArray(src.skills)
     ? src.skills
@@ -959,16 +997,18 @@ export function normalizeBuilding(input, base, sanitize) {
       : [];
   return {
     id: fb.id,
-    name: clean(src.name, 12) || fb.name,
+    name: (fb.id === 'barracks' && clean(src.name, 12) === '兵营')
+      ? '步兵营'
+      : (clean(src.name, 12) || fb.name),
     costMoney: clampInt(src.costMoney ?? fb.costMoney, 0, 9999, fb.costMoney),
     costFood: clampInt(src.costFood ?? fb.costFood, 0, 9999, fb.costFood),
     costTroops: clampInt(src.costTroops ?? fb.costTroops, 0, 9999, fb.costTroops),
     costHonor: clampInt(src.costHonor ?? fb.costHonor, 0, 9999, fb.costHonor),
     buildSeconds: clampInt(src.buildSeconds ?? fb.buildSeconds, 0, 600, fb.buildSeconds),
-    produce: fb.id === 'barracks'
+    produce: isBarracks
       ? 'none'
       : PRODUCE_KINDS.some((k) => k.key === src.produce) ? src.produce : fb.produce,
-    output: fb.id === 'barracks' ? 0 : clampInt(src.output ?? fb.output, 0, 999, fb.output),
+    output: isBarracks ? 0 : clampInt(src.output ?? fb.output, 0, 999, fb.output),
     maxCount: clampInt(src.maxCount ?? fb.maxCount, 0, 20, fb.maxCount),
     cancelLoss: clampInt(src.cancelLoss ?? fb.cancelLoss, 0, 100, fb.cancelLoss),
     // 兵营维护费减免百分比；其它建筑的默认 0，便于统一读写

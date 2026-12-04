@@ -4086,6 +4086,10 @@ function showRuleView(rule) {
   }
 }
 
+function isUnitBarracks(id) {
+  return id === 'barracks' || id === 'archerBarracks' || id === 'cavalryBarracks';
+}
+
 function renderRuleView(rule) {
   const body = refs.ruleViewBody;
   if (!body) return;
@@ -4146,7 +4150,7 @@ function renderRuleView(rule) {
       `取消折损 ${b.cancelLoss ?? 0}%`,
       `每方上限 ${b.maxCount ?? 0} 座`,
     ];
-    if (b.id !== 'barracks') {
+    if (!isUnitBarracks(b.id)) {
       const produceName = (snapshot && snapshot.produceKinds || []).find((k) => k.key === b.produce);
       parts.push(`${produceName ? produceName.name : b.produce} 产出 ${b.output ?? 0} / 游戏日`);
     } else {
@@ -7540,15 +7544,15 @@ function renderRuleBuildings(list) {
       numRow('建造耗时', 'buildSeconds', '秒', 0, 600),
       numRow('取消折损', 'cancelLoss', '%', 0, 100, '取消建造时按这个百分比折损已投入的资源，返还剩余部分'),
     );
-    if (b.id !== 'barracks') card.append(produceRow());
+    if (!isUnitBarracks(b.id)) card.append(produceRow());
     card.append(numRow('每方上限', 'maxCount', '座', 0, 20));
     if (b.id === 'shogunate') card.append(skillRow());
-    if (b.id === 'barracks') {
+    if (isUnitBarracks(b.id)) {
       if (!Number.isFinite(Number(b.marchSpeedBonus))) b.marchSpeedBonus = 0;
       if (!Number.isFinite(Number(b.recruitTimeBonus))) b.recruitTimeBonus = 0;
-      card.append(numRow('粮耗减免', 'upkeepReduce', '%', 0, 100, '每座已建成兵营降低每日每兵粮耗的比例；多座兵营叠加，最高 100%'));
-      card.append(numRow('移动加速', 'marchSpeedBonus', '%', 0, 100, '每座已建成兵营给基础移动速度的百分比加成，作用在城内、城外和返程。多座兵营相加。10 表示同样的路耗时约为原来的 1/1.1'));
-      card.append(numRow('招兵时间', 'recruitTimeBonus', '%', 0, 100, '每座已建成兵营按这个百分比缩短规则里的默认招兵时间，多座兵营相加。10 表示默认时间变为原来的 1/1.1。军事和这座城的 NPC 仍会在这之后缩短或拉长'));
+      card.append(numRow('粮耗减免', 'upkeepReduce', '%', 0, 100, '每座已建成的这种营降低这座城对应兵种每日粮耗的比例；多座叠加，最高 100%'));
+      card.append(numRow('移动加速', 'marchSpeedBonus', '%', 0, 100, '每座已建成的这种营给这座城对应兵种移动速度的百分比加成。多座叠加。10 表示同样的路耗时约为原来的 1/1.1'));
+      card.append(numRow('招兵时间', 'recruitTimeBonus', '%', 0, 100, '每座已建成的这种营按这个百分比缩短这座城招对应兵种的时间，多座叠加。10 表示默认时间变为原来的 1/1.1。军事和这座城的 NPC 仍会在这之后缩短或拉长'));
     }
 
     const note = document.createElement('input');

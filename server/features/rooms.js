@@ -501,13 +501,9 @@ function addRoom(name, options = {}) {
   const runtime = {
     scheme: normalizeSchemeConfig(options.runtime && options.runtime.scheme, base.runtime.scheme, fixed.daySeconds),
     shop: normalizeShop(options.runtime && options.runtime.shop, base.runtime.shop),
-    buildings: (Array.isArray(options.runtime && options.runtime.buildings)
+    buildings: api.normalizeRuleBuildings(Array.isArray(options.runtime && options.runtime.buildings)
       ? options.runtime.buildings
-      : base.runtime.buildings
-    ).map((b) => {
-      const fallback = api.buildingTemplate.find((x) => x.id === b.id) || DEFAULT_BUILDINGS.find((x) => x.id === b.id) || b;
-      return api.normalizeBuilding(b, fallback);
-    }),
+      : base.runtime.buildings),
   };
 
   const room = {
