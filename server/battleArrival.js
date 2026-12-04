@@ -104,14 +104,15 @@ export function roundRobinRemain(armies, losses, cursor = 0) {
   return { troops, cursor: index, lastHitIndex };
 }
 
-/** 打出最后 1 点伤害的军队还有兵就由它获得城池；兵力归零则顺延到后面第一支还有兵的军队。 */
-export function cityTakerIndex(troops, lastHitIndex) {
+/** 打出最后 1 点伤害的军队还有兵、并且能够占领时，由它获得城池。不能占领或兵力归零则顺延到后面第一支还有兵且能够占领的军队。 */
+export function cityTakerIndex(troops, lastHitIndex, canTake) {
   const list = Array.isArray(troops) ? troops : [];
   if (!list.length || lastHitIndex < 0 || lastHitIndex >= list.length) return -1;
-  if (list[lastHitIndex] > 0) return lastHitIndex;
+  const allowed = (index) => !Array.isArray(canTake) || canTake[index] !== false;
+  if (list[lastHitIndex] > 0 && allowed(lastHitIndex)) return lastHitIndex;
   for (let step = 1; step <= list.length; step += 1) {
     const index = (lastHitIndex + step) % list.length;
-    if (list[index] > 0) return index;
+    if (list[index] > 0 && allowed(index)) return index;
   }
   return -1;
 }

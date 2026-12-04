@@ -115,6 +115,12 @@ test('最后一击的军队归零时，城池顺延给后面还有兵的军队',
   assert.equal(cityTakerIndex([0, 4, 0], 2), 1);
 });
 
+test('不能占领的军队即使打出最后一击，城池也顺延给还能占领的军队', () => {
+  assert.equal(cityTakerIndex([1, 2], 1, [true, false]), 0);
+  assert.equal(cityTakerIndex([0, 2], 1, [true, false]), -1);
+  assert.equal(cityTakerIndex([0, 2], 1, [false, true]), 1);
+});
+
 test('交战结束保留折损后的残兵，兵多的一方胜，相等守方胜', () => {
   assert.deepEqual(settleBattleTroops(10, 5), { attackerWon: true, attacker: 10, defender: 5 });
   assert.deepEqual(settleBattleTroops(5, 10), { attackerWon: false, attacker: 5, defender: 10 });

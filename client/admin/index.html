@@ -990,7 +990,12 @@
           </div>
           <p class="hint" id="lordAdminHint">这里维护主公名单。最初 31 名按武将表 V1.3 全量生成。编号、名字、性别、星级、政治、商业、军事和备注可以改。能力是 0–99，星级是 0–9，编号不能重复。技能从技能库按顺序绑定，最多 8 个，不能重复。保存后记住这一份。恢复默认会把主公和技能库一起盖回最初的 31 对 31。</p>
           <p class="hint" id="npcAdminHint" hidden>这里维护抽卡卡池。每局开始时复制当前名单，本局所有玩家共用这一份。已抽出的 NPC 在被放弃前不会再被抽到；获取后归该玩家，不再回到卡池。每一行可以指定这名 NPC 的立绘，抽卡卡片和 NPC 头像都用这一张。后代出生时从这些立绘里随机抽一张。抽卡消耗、繁衍天数、繁衍次数、成长天数，以及结婚、离婚、繁衍的消耗，都在「游戏规则」里配置，创建房间时写入快照。保存名单后，正在进行的对局会按新立绘显示。</p>
-          <p class="hint" id="skillAdminHint" hidden>这里维护技能库。每条技能有自己的编号。名称、类型、效果、消耗、消耗说明、条件、冷却和技能图都可以改。图穷匕见还可以配置成功率，默认 50%。主公只绑定编号。编号不能重复，最多 200 条。技能图从现有立绘对应的技能图里选，可以不选。删除时如果还有主公绑着这个编号，保存会被拒绝。恢复默认会把技能库和主公名单一起盖回最初的 31 对 31。</p>
+          <div class="skill-admin-toolbar" id="skillAdminHint" hidden>
+            <p class="hint">这里维护技能库。技能编号按类型自动分配：主动从 1000001 起，被动从 1100001 起，删除后不回收，新增继续累加。积谷屯粮的编号是 1000001。名称、技能描述、消耗、消耗说明、冷却时间和技能图可以改。技能描述会原样显示在主公界面和大厅，留空则不显示。图穷匕见还可以配置成功率，默认 50%。主公只绑定编号。编号不能重复，最多 200 条。技能图从现有立绘对应的技能图里选，可以不选。删除时如果还有主公绑着这个编号，保存会被拒绝。恢复默认会把技能库和主公名单一起盖回最初的 31 对 31。</p>
+            <label class="skill-admin-search">搜索
+              <input id="skillSearchInput" type="search" placeholder="名称、编号或行为" />
+            </label>
+          </div>
         </div>
         <div class="head-actions" id="lordHeadActions">
           <button class="btn ghost small" id="lordAddBtn" type="button">添加</button>
@@ -1022,8 +1027,13 @@
       </div>
       <div id="skillAdminPane" hidden>
         <p class="status-line" id="skillStatus"></p>
-        <div class="lord-admin-list" id="skillAdminList"></div>
-        <div class="lord-admin-editor" id="skillAdminEditor" hidden></div>
+        <div class="skill-admin-split">
+          <div class="skill-admin-list-frame">
+            <div class="lord-admin-list skill-admin-list" id="skillAdminList"></div>
+            <div class="skill-admin-pager" id="skillAdminPager" hidden></div>
+          </div>
+          <div class="lord-admin-editor skill-admin-editor" id="skillAdminEditor" hidden></div>
+        </div>
       </div>
     </section>
 

@@ -63,6 +63,7 @@ const runtime = {
 
 const skillNodes = new Map();
 const pendingResults = [];
+const FIRE_WALL_RESULT_DELAY_MS = 1500;
 let tickTimer = null;
 let resultVisible = false;
 let visibleResultId = '';
@@ -95,6 +96,25 @@ function clearFireOx() {
     if (!row || row.name !== '火牛破敌') continue;
     row.fireOx = false;
     if (String(row.status || '').includes('额外烧毁')) row.status = '';
+  }
+}
+
+const FIRE_WALL_TIP = '下一次放火成功时，波及周围非己方城池，无视阻断';
+
+/** 火烧赤壁已释放、还没在下一次放火成功时用掉 */
+function fireWallSkill() {
+  const mine = roundRoster.players.find((player) => player && player.id === me.id);
+  const skills = mine && mine.lord && Array.isArray(mine.lord.skills) ? mine.lord.skills : [];
+  return skills.find((row) => row && row.name === '火烧赤壁' && (row.fireWall === true || String(row.status || '').includes('赤壁'))) || null;
+}
+
+function clearFireWall() {
+  const mine = roundRoster.players.find((player) => player && player.id === me.id);
+  const skills = mine && mine.lord && Array.isArray(mine.lord.skills) ? mine.lord.skills : [];
+  for (const row of skills) {
+    if (!row || row.name !== '火烧赤壁') continue;
+    row.fireWall = false;
+    if (String(row.status || '').includes('赤壁')) row.status = '';
   }
 }
 
@@ -594,7 +614,22 @@ function openSchemeModal(title, bodyNode, actions) {
   const body = document.getElementById('schemeModalBody');
   const actionBox = document.getElementById('schemeModalActions');
   if (!modal || !titleEl || !body || !actionBox) return;
-  titleEl.textContent = title;
+  titleEl.replaceChildren();
+  if (title && typeof title === 'object') {
+    const label = document.createElement('span');
+    label.textContent = title.text || '';
+    titleEl.append(label);
+    if (title.mark) {
+      const mark = document.createElement('span');
+      mark.className = 'scheme-modal-skill-mark';
+      mark.textContent = `【${title.mark}】`;
+      mark.title = title.tip || '';
+      mark.setAttribute('aria-label', title.tip || title.mark);
+      titleEl.append(mark);
+    }
+  } else {
+    titleEl.textContent = title;
+  }
   body.replaceChildren(bodyNode);
   actionBox.replaceChildren();
   for (const action of actions) {
@@ -874,7 +909,15 @@ function openTargetModal(skill) {
   ];
   if (!targets.length) actions[1].label = '关闭';
   if (!targets.length) actions[1].onClick = closeSchemeModal;
-  openSchemeModal(`${skill.name} · 选择目标`, body, actions);
+  const wall = skill.key === 'fire' ? fireWallSkill() : null;
+  const title = wall
+    ? {
+      text: `${skill.name} · 选择目标`,
+      mark: '火烧赤壁',
+      tip: String(wall.effect || '').trim() || FIRE_WALL_TIP,
+    }
+    : `${skill.name} · 选择目标`;
+  openSchemeModal(title, body, actions);
 }
 
 function openBlockModal() {
@@ -1118,6 +1161,11 @@ export function initSchemePanel() {
   net.on('scheme-state', applySchemeState);
   net.on('scheme-result', (msg) => {
     if (msg && msg.fireOxSpent) clearFireOx();
+    if (msg && msg.fireWallSpent) clearFireWall();
+    if (msg && msg.fireWallSpent) {
+      setTimeout(() => showSchemeResult(msg), FIRE_WALL_RESULT_DELAY_MS);
+      return;
+    }
     showSchemeResult(msg);
   });
   net.on('scheme-config', (msg) => {

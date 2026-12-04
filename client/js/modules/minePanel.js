@@ -230,11 +230,7 @@ function skillCoolingText(skill) {
 function skillDurationText(skill) {
   const ms = skillConfiguredMs(skill);
   if (ms > 0) return `冷却 ${formatSkillDays(ms)}`;
-  const raw = String(skill && skill.cooldownText || '').trim();
-  if (!raw || raw === '无') return '';
-  const days = raw.match(/(\d+(?:\.\d+)?)\s*天/);
-  if (days) return `冷却 ${days[1]}天`;
-  return `冷却 ${raw}`;
+  return '';
 }
 
 function paintSkillPie(pie, ratio) {
@@ -327,7 +323,6 @@ function skillListSignature(lord, skills) {
     skill && skill.cooldownMs,
     skill && skill.skillCooldownDays,
     skill && skill.skillCooldownSeconds,
-    skill && skill.cooldownText,
   ].map((part) => (part == null ? '' : String(part))).join('\u0001')).join('\u0002');
 }
 
@@ -2549,6 +2544,7 @@ export function initMinePanel() {
       if ('cooldownTotalMs' in msg) skill.cooldownTotalMs = Number(msg.cooldownTotalMs) || 0;
       if ('status' in msg) skill.status = String(msg.status || '');
       if (skill.name === '火牛破敌' && 'fireOx' in msg) skill.fireOx = msg.fireOx === true;
+      if (skill.name === '火烧赤壁' && 'fireWall' in msg) skill.fireWall = msg.fireWall === true;
       if (skill.name === '图穷匕见' && 'daggerCities' in msg) skill.dagger = Array.isArray(msg.daggerCities) && msg.daggerCities.length > 0;
     }
     if (msg && msg.ok) {

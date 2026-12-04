@@ -405,6 +405,7 @@ function schemeResultPublic(result) {
     intel: result.intel || null,
     building: result.building || null,
     fireOxSpent: result.fireOxSpent === true,
+    fireWallSpent: result.fireWallSpent === true,
     claimable: !!result.claimable,
     claimed: !!result.claimed,
     readyAt: Number(result.readyAt) || 0,
@@ -975,6 +976,7 @@ function runSchemeAction(p, kind, msg) {
             ? `${result.text}，火牛破敌额外烧毁「${extra.burned.name}」`
             : `${result.text}，火牛破敌没有再找到可烧毁的建筑`;
         }
+        if (extra && extra.fireWallSpent) result.fireWallSpent = true;
       }
     }
   } else {

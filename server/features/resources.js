@@ -2,6 +2,7 @@ import {
   api, state, send, sendRaw, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { behaviorIdOf } from '../lord-skill-behaviors.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -440,9 +441,9 @@ function playerInfoRow(p) {
             readyAt: ready && ready.at ? ready.at : 0,
             cooldownTotalMs: ready && ready.totalMs ? ready.totalMs : 0,
             status: typeof api.lordSkillStatus === 'function' ? api.lordSkillStatus(p.uid, skill.behavior || skill.name) : '',
-            fireOx: skill.behavior === '火牛破敌' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
-            fireWall: skill.behavior === '火烧赤壁' && typeof api.lordFireWallArmed === 'function' && api.lordFireWallArmed(p.uid),
-            dagger: skill.behavior === '图穷匕见' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
+            fireOx: behaviorIdOf(skill.behavior) === 'fire-ox' && typeof api.lordFireOxArmed === 'function' && api.lordFireOxArmed(p.uid),
+            fireWall: behaviorIdOf(skill.behavior) === 'fire-wall' && typeof api.lordFireWallArmed === 'function' && api.lordFireWallArmed(p.uid),
+            dagger: behaviorIdOf(skill.behavior) === 'dagger' && typeof api.lordDaggerArmed === 'function' && api.lordDaggerArmed(p.uid),
           };
         }),
       };

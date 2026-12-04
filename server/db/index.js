@@ -753,6 +753,44 @@ export function saveLordSkills(payload) {
   );
 }
 
+export function loadBehaviorNames() {
+  const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'lord_behavior_names'").get();
+  if (!row) return {};
+  try {
+    const parsed = JSON.parse(row.payload);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadSkillIdSeq() {
+  const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'lord_skill_seq'").get();
+  if (!row) return { active: 0, passive: 0 };
+  try {
+    const parsed = JSON.parse(row.payload);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { active: 0, passive: 0 };
+  } catch {
+    return { active: 0, passive: 0 };
+  }
+}
+
+export function saveSkillIdSeq(payload) {
+  const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : { active: 0, passive: 0 };
+  db.prepare('INSERT OR REPLACE INTO game_rules (scope, payload) VALUES (?, ?)').run(
+    'lord_skill_seq',
+    JSON.stringify({ active: Number(body.active) || 0, passive: Number(body.passive) || 0 }),
+  );
+}
+
+export function saveBehaviorNames(payload) {
+  const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  db.prepare('INSERT OR REPLACE INTO game_rules (scope, payload) VALUES (?, ?)').run(
+    'lord_behavior_names',
+    JSON.stringify(body),
+  );
+}
+
 export function metaValue(key) {
   const row = db.prepare('SELECT v FROM app_meta WHERE k = ?').get(String(key || ''));
   return row ? String(row.v) : '';

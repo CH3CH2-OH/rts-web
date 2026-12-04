@@ -47,6 +47,10 @@ import {
   saveNpcs as dbSaveNpcs,
   saveLords as dbSaveLords,
   saveLordSkills as dbSaveLordSkills,
+  loadBehaviorNames as dbLoadBehaviorNames,
+  saveBehaviorNames as dbSaveBehaviorNames,
+  loadSkillIdSeq as dbLoadSkillIdSeq,
+  saveSkillIdSeq as dbSaveSkillIdSeq,
   saveDrawRates as dbSaveDrawRates,
   saveStarterGeneralId as dbSaveStarterGeneralId,
   storageSummary,
@@ -64,8 +68,8 @@ import {
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
-import { boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog } from '../lords.js';
-import { behaviorSchemas } from '../lord-skill-behaviors.js';
+import { acceptIncomingSkillIds, boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog, readSkillIdSeq, skillIdSeqFromSkills } from '../lords.js';
+import { behaviorSchemas, normalizeBehaviorNames, readBehaviorNames } from '../lord-skill-behaviors.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -374,15 +378,23 @@ function lordAdminPayload() {
     lords: api.lordCatalog,
     portraits: lordPortraitChoices(),
     skills: api.lordSkillCatalog,
+    skillIdSeq: readSkillIdSeq(dbLoadSkillIdSeq()),
   };
 }
 
+function behaviorNameMap() {
+  return readBehaviorNames(dbLoadBehaviorNames());
+}
+
 function skillAdminPayload() {
+  const behaviorNames = behaviorNameMap();
   return {
     skills: api.lordSkillCatalog,
     portraits: lordPortraitChoices(),
     lords: api.lordCatalog,
-    behaviors: behaviorSchemas(),
+    behaviors: behaviorSchemas(behaviorNames),
+    behaviorNames,
+    skillIdSeq: readSkillIdSeq(dbLoadSkillIdSeq()),
   };
 }
 
@@ -391,6 +403,8 @@ function resetLordsAndSkills() {
   api.lordCatalog = defaultLordCatalog();
   dbSaveLordSkills(api.lordSkillCatalog);
   dbSaveLords(api.lordCatalog);
+  dbSaveBehaviorNames({});
+  dbSaveSkillIdSeq(skillIdSeqFromSkills(api.lordSkillCatalog));
 }
 
 function broadcastNpcRules() {
@@ -1464,6 +1478,15 @@ async function handleAdminApi(req, res, url) {
       const body = await readJsonBody(req, 256 * 1024);
       const parsed = normalizeLordSkillCatalog(body.skills ?? body);
       if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      let behaviorNames = null;
+      if (body.behaviorNames !== undefined) {
+        const names = normalizeBehaviorNames(body.behaviorNames);
+        if (!names.ok) return sendJson(res, 400, { error: names.error });
+        behaviorNames = names.names;
+      }
+      const previousIds = new Set((api.lordSkillCatalog || []).map((row) => Number(row.id)));
+      const issued = acceptIncomingSkillIds(parsed.list, previousIds, readSkillIdSeq(dbLoadSkillIdSeq()));
+      if (!issued.ok) return sendJson(res, 400, { error: issued.error });
       const nextIds = new Set(parsed.list.map((row) => row.id));
       const blocked = boundSkillConflicts(api.lordCatalog, [...nextIds]);
       if (blocked.length) {
@@ -1472,6 +1495,8 @@ async function handleAdminApi(req, res, url) {
       }
       api.lordSkillCatalog = parsed.list;
       dbSaveLordSkills(api.lordSkillCatalog);
+      dbSaveSkillIdSeq(issued.seq);
+      if (behaviorNames) dbSaveBehaviorNames(behaviorNames);
       console.log(`[后台] 技能库已保存，共 ${api.lordSkillCatalog.length} 条`);
       return sendJson(res, 200, skillAdminPayload());
     }

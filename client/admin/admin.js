@@ -8,6 +8,7 @@
  */
 
 import { hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../js/hex.js';
+import { colorWithAlpha, innerContours } from '../js/cityOutline.js';
 import {
   TERRAIN_EMPTY,
   TERRAIN_LIST,
@@ -5702,7 +5703,67 @@ function forEachMapCell(vx, vy, view, fn) {
   }
 }
 
-/** 地图范围内的地形、领地、格线和装饰。不含悬停、闪烁和界外空格。 */
+/** 每座城沿领地内侧描一圈白线，算法和客户端内轮廓一致。 */
+function paintCityInnerOutlines(ctx, vx, vy) {
+  const map = editor.map;
+  if (!map || !hex || hex.radius < 2) return;
+  const body = cities();
+  if (!body.length) return;
+  const { radius } = hex;
+  const groups = [];
+  for (let y = 0; y < map.height; y++) {
+    const row = map.grid[y] || '';
+    for (let x = 0; x < map.width; x++) {
+      const index = cityIndexOf(tileCodeAt(row, x));
+      if (index < 0 || index >= body.length) continue;
+      let bucket = groups[index];
+      if (!bucket) {
+        bucket = [];
+        groups[index] = bucket;
+      }
+      bucket.push({ x, y });
+    }
+  }
+  const lineWidth = radius * 0.22;
+  const inset = lineWidth * 0.5 + radius * 0.06;
+  const stroke = colorWithAlpha('#ffffff', 0.72);
+  for (let index = 0; index < groups.length; index++) {
+    const cells = groups[index];
+    if (!cells || !cells.length) continue;
+    const same = (x, y) => {
+      if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
+      return cityIndexOf(tileCodeAt(map.grid[y] || '', x)) === index;
+    };
+    const loops = innerContours(
+      cells,
+      radius,
+      (x, y) => ({ cx: hex.centerX(x, y) - vx, cy: hex.centerY(y) - vy }),
+      same,
+      inset,
+    );
+    if (!loops.length) continue;
+    ctx.save();
+    ctx.beginPath();
+    for (const cell of cells) {
+      traceHex(ctx, hex.centerX(cell.x, cell.y) - vx, hex.centerY(cell.y) - vy, radius, 1);
+    }
+    ctx.clip();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const loop of loops) {
+      ctx.beginPath();
+      ctx.moveTo(loop[0].x, loop[0].y);
+      for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x, loop[i].y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/** 地图范围内的地形、领地、内轮廓、格线和装饰。不含悬停、闪烁和界外空格。 */
 function paintEditorBase(ctx, vx, vy, view) {
   const map = editor.map;
   const { radius } = hex;
@@ -5746,6 +5807,8 @@ function paintEditorBase(ctx, vx, vy, view) {
     const img = decorImage(decorCodeValue);
     if (img) drawDecorSprite(ctx, img, cx, cy, radius, decorCodeValue);
   });
+
+  paintCityInnerOutlines(ctx, vx, vy);
 
   for (const city of cities()) {
     if (city.x === null || city.y === null || city.x === undefined || city.y === undefined) continue;
@@ -8528,8 +8591,14 @@ let lordAdminIndex = 0;
 let skillDraft = [];
 let skillPortraits = [];
 let skillBehaviors = [];
+let skillBehaviorNames = {};
 let skillLoaded = false;
 let skillAdminIndex = 0;
+let skillIdSeq = { active: 0, passive: 0 };
+let skillAdminPage = 0;
+let skillSearchText = '';
+let skillPageSize = 9;
+let skillPageMeasurePending = false;
 
 function blankLord(id) {
   return {
@@ -8873,6 +8942,50 @@ function appendLordSkillBinds(grid, row) {
   grid.append(wrap);
 }
 
+function skillAdminDayMs() {
+  const config = snapshot && snapshot.config ? Number(snapshot.config.daySeconds) : 0;
+  const form = refs.fDay ? Number(refs.fDay.value) : 0;
+  const seconds = config > 0 ? config : form > 0 ? form : 10;
+  return Math.max(1000, seconds * 1000);
+}
+
+function formatGameDays(days) {
+  if (!Number.isFinite(days) || days < 0) return '';
+  if (days === 0) return '0天';
+  const rounded = Math.round(days * 10) / 10;
+  const shown = rounded > 0 ? rounded : 0.1;
+  return `${Number.isInteger(shown) ? shown : shown.toFixed(1)}天`;
+}
+
+function gameTimeLabel(value, unit) {
+  const raw = String(value ?? '').trim();
+  if (raw === '') return '';
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return '';
+  if (unit === 'day') return formatGameDays(n);
+  if (unit === 'ms') return formatGameDays(n / skillAdminDayMs());
+  return '';
+}
+
+function skillFieldTimeUnit(field) {
+  const key = String(field && field.key || '');
+  const label = String(field && field.label || '');
+  if (/Ms$/.test(key) || label.includes('毫秒')) return 'ms';
+  if (/Days$/.test(key) || label.includes('天')) return 'day';
+  return '';
+}
+
+function paintGameTimeTitle(title, base, value, unit) {
+  title.replaceChildren(document.createTextNode(base));
+  const text = gameTimeLabel(value, unit);
+  if (!text) return;
+  title.append(document.createTextNode(' '));
+  const mark = document.createElement('em');
+  mark.className = 'skill-time-days';
+  mark.textContent = text;
+  title.append(mark);
+}
+
 function lordCooldownField(row, index) {
   const input = bindLordInput(row, 'cooldownMs', lordControl('input', row.cooldownMs, {
     type: 'number',
@@ -8886,7 +8999,12 @@ function lordCooldownField(row, index) {
   const line = document.createElement('span');
   line.className = 'lord-cooldown-line';
   line.append(input, unit);
-  return lordField('冷却时间', line, 2);
+  const field = lordField('冷却时间', line);
+  const title = field.querySelector(':scope > span');
+  const paint = () => paintGameTimeTitle(title, '冷却时间', input.value, 'ms');
+  input.addEventListener('input', paint);
+  paint();
+  return field;
 }
 
 function renderLordAdmin() {
@@ -8961,6 +9079,7 @@ async function loadLordAdmin() {
   if (Array.isArray(data.skills)) {
     skillDraft = data.skills.map(flattenSkill);
     skillLoaded = true;
+    rememberSkillIdSeq(data.skillIdSeq);
   }
   if (Array.isArray(data.portraits) && data.portraits.length) skillPortraits = data.portraits;
   lordLoaded = true;
@@ -9004,6 +9123,7 @@ document.getElementById('lordResetBtn')?.addEventListener('click', async () => {
     if (Array.isArray(data.skills)) {
       skillDraft = data.skills.map(flattenSkill);
       skillLoaded = true;
+      rememberSkillIdSeq(data.skillIdSeq);
     }
     lordLoaded = true;
     renderLordAdmin();
@@ -9013,6 +9133,92 @@ document.getElementById('lordResetBtn')?.addEventListener('click', async () => {
   }
 });
 
+function rememberSkillIdSeq(seq) {
+  const row = seq && typeof seq === 'object' ? seq : {};
+  skillIdSeq = {
+    active: Math.max(0, Math.round(Number(row.active) || 0)),
+    passive: Math.max(0, Math.round(Number(row.passive) || 0)),
+  };
+}
+
+function takeDraftSkillId(type) {
+  const passive = type === '被动';
+  const series = passive ? 'passive' : 'active';
+  const base = passive ? 1100000 : 1000000;
+  let maxId = base + skillIdSeq[series];
+  for (const row of skillDraft) {
+    const id = Math.round(Number(row.id) || 0);
+    const inSeries = passive ? id >= 1100001 && id <= 1199999 : id >= 1000001 && id <= 1099999;
+    if (inSeries && id > maxId) maxId = id;
+  }
+  const id = maxId + 1;
+  skillIdSeq[series] = id - base;
+  return id;
+}
+
+function openSkillIconPicker(portraits, currentId, onPick) {
+  const modal = document.createElement('div');
+  modal.className = 'asset-modal skill-icon-modal';
+  const card = document.createElement('div');
+  card.className = 'asset-modal-card skill-icon-card';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', '选择技能图');
+  const title = document.createElement('h3');
+  title.textContent = '选择技能图';
+  const grid = document.createElement('div');
+  grid.className = 'skill-icon-grid';
+  const close = () => {
+    modal.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (event) => {
+    if (event.key === 'Escape') close();
+  };
+  const choose = (id) => {
+    onPick(id);
+    close();
+  };
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'skill-icon-choice';
+  if (!currentId) clearBtn.classList.add('is-selected');
+  const clearLabel = document.createElement('span');
+  clearLabel.textContent = '不选';
+  clearBtn.append(clearLabel);
+  clearBtn.addEventListener('click', () => choose(''));
+  grid.append(clearBtn);
+  for (const portrait of portraits) {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.className = 'skill-icon-choice';
+    if (portrait.id === currentId) choice.classList.add('is-selected');
+    const img = document.createElement('img');
+    img.src = portrait.skillIconUrl || '';
+    img.alt = portrait.name ? `${portrait.name}技能` : '';
+    const caption = document.createElement('span');
+    caption.textContent = portrait.name || portrait.id;
+    choice.append(img, caption);
+    choice.addEventListener('click', () => choose(portrait.id));
+    grid.append(choice);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'asset-modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'btn ghost small';
+  cancel.textContent = '取消';
+  cancel.addEventListener('click', close);
+  actions.append(cancel);
+  card.append(title, grid, actions);
+  modal.append(card);
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) close();
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.append(modal);
+}
+
 function blankSkill(id) {
   return {
     id,
@@ -9020,7 +9226,7 @@ function blankSkill(id) {
     type: '主动',
     behavior: '',
     params: {},
-    cooldown_text: '无',
+    description: '',
     costResource: '',
     costAmount: '',
     costText: '',
@@ -9037,7 +9243,7 @@ function flattenSkill(skill) {
     type: skill.type ?? '',
     behavior: skill.behavior || '',
     params: skill.params && typeof skill.params === 'object' ? { ...skill.params } : {},
-    cooldown_text: skill.cooldown_text ?? '',
+    description: skill.description || '',
     costResource: cost && cost.resource ? cost.resource : '',
     costAmount: cost && cost.amount != null ? cost.amount : '',
     costText: skill.costText ?? '',
@@ -9052,10 +9258,10 @@ function packSkill(row) {
   return {
     id: row.id,
     name: row.name,
-    type: row.type,
+    type: skillBehaviors.length ? skillDisplayType(row.behavior) : (row.type === '被动' ? '被动' : '主动'),
     behavior: row.behavior || '',
     params: row.params && typeof row.params === 'object' ? { ...row.params } : {},
-    cooldown_text: row.cooldown_text,
+    description: String(row.description || '').trim(),
     costText: row.costText,
     icon: row.icon || '',
     cost: costResource || row.costAmount !== '' ? {
@@ -9066,28 +9272,40 @@ function packSkill(row) {
   };
 }
 
-function skillSecondsText(ms) {
-  const rounded = Math.round((Number(ms) || 0) / 100) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-}
-
-function previewSkill(row) {
-  const def = skillBehaviors.find((item) => item.behavior === row.behavior);
-  if (!def) return { effect: '', condition: '' };
-  const params = row.params || {};
-  const fill = (template) => String(template || '').replace(/\{([^}]+)\}/g, (_, key) => (
-    key === '秒' ? `${skillSecondsText(params.durationMs)}秒` : String(params[key] ?? '')
-  ));
-  const parts = [];
-  for (const part of def.conditionParts || []) {
-    if (part.when && params[part.when] !== true) continue;
-    parts.push(part.text);
-  }
-  return { effect: fill(def.effect), condition: parts.join('；') };
-}
-
 function skillLabel(row, index) {
   return row.name ? String(row.name) : `技能 ${index + 1}`;
+}
+
+function skillBehaviorDef(behavior) {
+  return skillBehaviors.find((item) => item.behavior === behavior) || null;
+}
+
+function behaviorTitle(behavior) {
+  const custom = String(skillBehaviorNames[behavior] || '').trim();
+  if (custom) return custom;
+  const def = skillBehaviorDef(behavior);
+  return def && def.name ? def.name : '';
+}
+
+function skillDisplayType(behavior) {
+  const kind = (skillBehaviorDef(behavior) || {}).useKind || '';
+  return kind === 'passive' || kind === 'opening' ? '被动' : '主动';
+}
+
+function skillCanCast(behavior) {
+  const kind = (skillBehaviorDef(behavior) || {}).useKind || '';
+  return kind === 'active' || kind === 'toggle';
+}
+
+function skillDetailBlock(title) {
+  const block = document.createElement('section');
+  block.className = 'skill-detail-block';
+  const head = document.createElement('h4');
+  head.textContent = title;
+  const grid = document.createElement('div');
+  grid.className = 'lord-admin-grid skill-detail-grid';
+  block.append(head, grid);
+  return { block, grid };
 }
 
 function renderSkillEditor(editor, row, index) {
@@ -9101,8 +9319,6 @@ function renderSkillEditor(editor, row, index) {
   const title = document.createElement('h3');
   title.className = 'lord-admin-editor-title';
   title.textContent = skillLabel(row, index);
-  const grid = document.createElement('div');
-  grid.className = 'lord-admin-grid';
   const num = (key, label, min, max) => lordField(
     label,
     bindLordInput(row, key, lordControl('input', row[key], { type: 'number', min: String(min), max: String(max), step: '1' }), index),
@@ -9113,69 +9329,95 @@ function renderSkillEditor(editor, row, index) {
     span,
   );
   const portraits = skillPortraits.length ? skillPortraits : lordPortraits;
-  const iconWrap = document.createElement('label');
-  iconWrap.classList.add('span-6', 'lord-portrait-field');
-  const iconTitle = document.createElement('span');
-  iconTitle.textContent = '技能图';
-  const iconRow = document.createElement('div');
-  iconRow.className = 'lord-portrait-row';
+  const iconButton = document.createElement('button');
+  iconButton.type = 'button';
+  iconButton.className = 'skill-icon-button';
   const iconPreview = document.createElement('img');
   iconPreview.alt = '';
-  const iconSelect = document.createElement('select');
-  const emptyIcon = document.createElement('option');
-  emptyIcon.value = '';
-  emptyIcon.textContent = '不选';
-  iconSelect.append(emptyIcon);
-  for (const portrait of portraits) {
-    const option = document.createElement('option');
-    option.value = portrait.id;
-    option.textContent = portrait.name;
-    iconSelect.append(option);
-  }
-  iconSelect.value = portraits.some((portrait) => portrait.id === row.icon) ? row.icon : '';
+  const iconEmpty = document.createElement('span');
+  iconEmpty.textContent = '选择技能图';
   const paintIcon = () => {
-    const chosen = portraits.find((portrait) => portrait.id === iconSelect.value);
-    iconPreview.hidden = !chosen || !chosen.skillIconUrl;
-    iconPreview.src = chosen && chosen.skillIconUrl ? chosen.skillIconUrl : '';
+    const chosen = portraits.find((portrait) => portrait.id === row.icon);
+    const hasIcon = Boolean(chosen && chosen.skillIconUrl);
+    iconPreview.hidden = !hasIcon;
+    iconPreview.src = hasIcon ? chosen.skillIconUrl : '';
     iconPreview.alt = chosen ? `${chosen.name}技能` : '';
-    row.icon = iconSelect.value;
+    iconEmpty.hidden = hasIcon;
+    iconButton.title = chosen ? `更换技能图，当前是${chosen.name}` : '选择技能图';
   };
-  iconSelect.addEventListener('change', paintIcon);
-  paintIcon();
-  iconRow.append(iconPreview, iconSelect);
-  iconWrap.append(iconTitle, iconRow);
-  const nameInput = bindLordInput(row, 'name', lordControl('input', row.name, { maxlength: '16' }), index);
-  const behaviorSelect = document.createElement('select');
-  const emptyBehavior = document.createElement('option');
-  emptyBehavior.value = '';
-  emptyBehavior.textContent = '无';
-  behaviorSelect.append(emptyBehavior);
-  for (const item of skillBehaviors) {
-    const option = document.createElement('option');
-    option.value = item.behavior;
-    option.textContent = item.behavior;
-    behaviorSelect.append(option);
-  }
-  behaviorSelect.value = skillBehaviors.some((item) => item.behavior === row.behavior) ? row.behavior : '';
-  behaviorSelect.addEventListener('change', () => {
-    row.behavior = behaviorSelect.value;
-    const def = skillBehaviors.find((item) => item.behavior === row.behavior);
-    row.params = {};
-    for (const field of (def && def.fields) || []) row.params[field.key] = field.default;
-    renderSkillEditor(editor, row, index);
+  iconButton.addEventListener('click', () => {
+    openSkillIconPicker(portraits, row.icon, (id) => {
+      row.icon = id;
+      paintIcon();
+    });
   });
-  const fields = [
-    iconWrap,
-    num('id', '编号', 1, 9999),
+  paintIcon();
+  iconButton.append(iconPreview, iconEmpty);
+  const nameInput = bindLordInput(row, 'name', lordControl('input', row.name, { maxlength: '16' }), index);
+  const typeInput = lordControl('input', skillDisplayType(row.behavior), { readonly: 'readonly' });
+  row.type = typeInput.value;
+  const behaviorKnown = skillBehaviors.some((item) => item.behavior === row.behavior);
+  let behaviorControl;
+  if (behaviorKnown) {
+    behaviorControl = lordControl('input', row.behavior, { readonly: 'readonly' });
+  } else {
+    behaviorControl = document.createElement('select');
+    const emptyBehavior = document.createElement('option');
+    emptyBehavior.value = '';
+    emptyBehavior.textContent = '选择服务端行为';
+    behaviorControl.append(emptyBehavior);
+    for (const item of skillBehaviors) {
+      const option = document.createElement('option');
+      option.value = item.behavior;
+      option.textContent = behaviorTitle(item.behavior) || item.behavior;
+      behaviorControl.append(option);
+    }
+    behaviorControl.value = '';
+    behaviorControl.addEventListener('change', () => {
+      row.behavior = behaviorControl.value;
+      row.type = skillDisplayType(row.behavior);
+      const next = skillBehaviors.find((item) => item.behavior === row.behavior);
+      row.params = {};
+      for (const field of (next && next.fields) || []) row.params[field.key] = field.default;
+      if (!skillCanCast(row.behavior)) {
+        row.costResource = '';
+        row.costAmount = '';
+        row.costText = '';
+      }
+      renderSkillEditor(editor, row, index);
+    });
+  }
+  const behaviorNameInput = lordControl('input', behaviorTitle(row.behavior), { maxlength: '16' });
+  behaviorNameInput.disabled = !behaviorKnown;
+  behaviorNameInput.addEventListener('input', () => {
+    const text = behaviorNameInput.value.trim();
+    if (!text || !behaviorKnown) return;
+    skillBehaviorNames[row.behavior] = text;
+    const def = skillBehaviorDef(row.behavior);
+    if (def) def.name = text;
+    const meta = document.querySelector('#skillAdminList .is-selected .lord-admin-card-meta');
+    if (meta) meta.textContent = `${row.type || ''} · ${text}`;
+  });
+  const behaviorNote = document.createElement('p');
+  behaviorNote.className = 'lord-admin-note hint';
+  behaviorNote.textContent = behaviorKnown
+    ? '技能绑定行为编号。编号不能改。名称可以改，结算仍按编号。'
+    : '从服务端已有的行为里选一个编号。选定之后编号不能改，名称可以改。';
+  const show = skillDetailBlock('展示');
+  show.grid.append(
+    lordField('编号', lordControl('input', row.id, { readonly: 'readonly' })),
     lordField('名称', nameInput),
-    text('type', '类型', 16),
-    lordField('行为', behaviorSelect),
-    text('costResource', '消耗资源', 8),
-    num('costAmount', '消耗数量', 0, 1000000),
-    text('costText', '消耗说明', 16),
+    lordField('类型', typeInput),
     lordCooldownField(row, index),
-    text('cooldown_text', '冷却文案', 24, 2),
-  ];
+  );
+  const behavior = skillDetailBlock('行为');
+  behavior.grid.append(
+    lordField('行为编号', behaviorControl),
+    lordField('行为名称', behaviorNameInput),
+    behaviorNote,
+  );
+  const numbers = skillDetailBlock('数值');
+  const fields = [];
   const def = skillBehaviors.find((item) => item.behavior === row.behavior);
   for (const field of (def && def.fields) || []) {
     if (field.kind === 'bool') {
@@ -9197,20 +9439,147 @@ function renderSkillEditor(editor, row, index) {
     input.value = row.params[field.key] == null ? '' : String(row.params[field.key]);
     input.addEventListener('input', () => {
       row.params[field.key] = Math.round(Number(input.value));
-      const preview = editor.querySelector('.skill-param-preview');
-      if (!preview) return;
-      const text = previewSkill(row);
-      preview.textContent = `效果：${text.effect || '无'}\n条件：${text.condition || '无'}`;
     });
-    fields.push(lordField(field.label, input));
+    const wrap = lordField(field.label, input);
+    const timeUnit = skillFieldTimeUnit(field);
+    if (timeUnit) {
+      const title = wrap.querySelector(':scope > span');
+      const paint = () => paintGameTimeTitle(title, field.label, input.value, timeUnit);
+      input.addEventListener('input', paint);
+      paint();
+    }
+    fields.push(wrap);
   }
-  grid.append(...fields);
-  const preview = document.createElement('p');
-  preview.className = 'skill-param-preview hint';
-  preview.style.whiteSpace = 'pre-line';
-  const shown = previewSkill(row);
-  preview.textContent = `效果：${shown.effect || '无'}\n条件：${shown.condition || '无'}`;
-  editor.append(title, grid, preview);
+  if (behaviorKnown && !(def && def.fields && def.fields.length)) {
+    const emptyNumbers = document.createElement('p');
+    emptyNumbers.className = 'lord-admin-note hint';
+    emptyNumbers.textContent = '这个行为没有可配置的数值。';
+    fields.push(emptyNumbers);
+  }
+  numbers.grid.append(...fields);
+  let cast = null;
+  if (skillCanCast(row.behavior)) {
+    cast = skillDetailBlock('释放');
+    cast.grid.append(
+      text('costResource', '消耗资源', 8),
+      num('costAmount', '消耗数量', 0, 1000000),
+      text('costText', '消耗说明', 16, 2),
+    );
+  }
+  const descriptionBox = document.createElement('textarea');
+  descriptionBox.maxLength = 400;
+  descriptionBox.rows = 2;
+  descriptionBox.dataset.skillDescription = '1';
+  descriptionBox.value = String(row.description || '');
+  descriptionBox.addEventListener('input', () => {
+    row.description = descriptionBox.value.trim();
+  });
+  const descriptionNote = document.createElement('p');
+  descriptionNote.className = 'lord-admin-note hint';
+  descriptionNote.textContent = '这段文字会原样显示在主公界面和大厅。留空则不显示技能描述。';
+  show.grid.append(lordField('技能描述', descriptionBox, 2), descriptionNote);
+  const head = document.createElement('div');
+  head.className = 'skill-detail-head';
+  const headText = document.createElement('div');
+  headText.className = 'skill-detail-head-text';
+  const headMeta = document.createElement('p');
+  headMeta.className = 'skill-detail-kicker';
+  headMeta.textContent = `#${row.id ?? ''} · ${row.type || ''} · 点图标更换技能图`;
+  headText.append(title, headMeta);
+  head.append(iconButton, headText);
+  editor.append(head, show.block, behavior.block);
+  if (fields.length) editor.append(numbers.block);
+  if (cast) editor.append(cast.block);
+}
+
+function skillSearchQuery() {
+  return skillSearchText.trim().toLowerCase();
+}
+
+function skillMatchesSearch(row) {
+  const query = skillSearchQuery();
+  if (!query) return true;
+  const behavior = behaviorTitle(row.behavior) || row.behavior || '';
+  const haystack = [
+    row.name,
+    row.id,
+    row.type,
+    row.behavior,
+    behavior,
+  ].join(' ').toLowerCase();
+  return haystack.includes(query);
+}
+
+function skillMatchedIndexes() {
+  const indexes = [];
+  skillDraft.forEach((row, index) => {
+    if (skillMatchesSearch(row)) indexes.push(index);
+  });
+  return indexes;
+}
+
+function paintSkillAdminPager(pages) {
+  const pager = document.getElementById('skillAdminPager');
+  if (!pager) return;
+  pager.replaceChildren();
+  if (pages <= 1) {
+    pager.hidden = true;
+    return;
+  }
+  pager.hidden = false;
+  const prev = document.createElement('button');
+  prev.type = 'button';
+  prev.className = 'btn ghost small';
+  prev.textContent = '上一页';
+  prev.disabled = skillAdminPage <= 0;
+  prev.addEventListener('click', () => {
+    skillAdminPage -= 1;
+    renderSkillAdmin();
+  });
+  const label = document.createElement('span');
+  label.className = 'lord-admin-page';
+  label.textContent = `第 ${skillAdminPage + 1} / ${pages} 页`;
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'btn ghost small';
+  next.textContent = '下一页';
+  next.disabled = skillAdminPage >= pages - 1;
+  next.addEventListener('click', () => {
+    skillAdminPage += 1;
+    renderSkillAdmin();
+  });
+  pager.append(prev, label, next);
+}
+
+function measureSkillPageSize(matchedCount) {
+  const list = document.getElementById('skillAdminList');
+  const frame = list?.closest('.skill-admin-list-frame');
+  const card = list?.querySelector('.lord-admin-card');
+  if (!list || !frame || !card || !matchedCount) return 0;
+  const listStyle = getComputedStyle(list);
+  const frameStyle = getComputedStyle(frame);
+  const gap = parseFloat(listStyle.rowGap) || 10;
+  const cols = Math.max(1, listStyle.gridTemplateColumns.split(' ').filter((part) => part && part !== 'none').length);
+  const cardH = card.getBoundingClientRect().height;
+  const pad = (parseFloat(frameStyle.paddingTop) || 0) + (parseFloat(frameStyle.paddingBottom) || 0);
+  const rowsFor = (available) => Math.max(1, Math.floor((available + gap) / (cardH + gap)));
+  const open = frame.clientHeight - pad;
+  const withoutPager = rowsFor(open) * cols;
+  if (matchedCount <= withoutPager) return withoutPager;
+  const withPager = rowsFor(open - 42) * cols;
+  return Math.max(cols, withPager);
+}
+
+function scheduleSkillPageMeasure(matchedCount) {
+  if (skillPageMeasurePending) return;
+  skillPageMeasurePending = true;
+  requestAnimationFrame(() => {
+    skillPageMeasurePending = false;
+    const next = measureSkillPageSize(matchedCount);
+    if (!next || next === skillPageSize) return;
+    skillPageSize = next;
+    renderSkillAdmin();
+  });
 }
 
 function renderSkillAdmin() {
@@ -9220,15 +9589,35 @@ function renderSkillAdmin() {
   if (!root) return;
   if (skillAdminIndex >= skillDraft.length) skillAdminIndex = Math.max(0, skillDraft.length - 1);
   if (skillAdminIndex < 0) skillAdminIndex = 0;
-  if (status) status.textContent = `共 ${skillDraft.length} 条技能`;
+  if (skillBehaviors.length) {
+    for (const row of skillDraft) row.type = skillDisplayType(row.behavior);
+  }
+  const matched = skillMatchedIndexes();
+  const pageSize = Math.max(1, skillPageSize);
+  const pages = Math.max(1, Math.ceil(matched.length / pageSize));
+  if (skillAdminPage >= pages) skillAdminPage = pages - 1;
+  if (skillAdminPage < 0) skillAdminPage = 0;
+  const visible = matched.slice(skillAdminPage * pageSize, skillAdminPage * pageSize + pageSize);
+  if (status) {
+    const query = skillSearchQuery();
+    status.textContent = query
+      ? `共 ${skillDraft.length} 条技能，搜索到 ${matched.length} 条`
+      : `共 ${skillDraft.length} 条技能`;
+  }
   root.replaceChildren();
   if (!skillDraft.length) {
     const empty = document.createElement('p');
     empty.className = 'hint';
     empty.textContent = '还没有技能。点「添加」新建一条。';
     root.append(empty);
+  } else if (!matched.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = '没有符合搜索的技能。';
+    root.append(empty);
   } else {
-    skillDraft.forEach((row, index) => {
+    for (const index of visible) {
+      const row = skillDraft[index];
       const card = document.createElement('article');
       card.className = 'lord-admin-card';
       if (index === skillAdminIndex) card.classList.add('is-selected');
@@ -9236,7 +9625,7 @@ function renderSkillAdmin() {
       name.textContent = `#${row.id ?? ''} ${skillLabel(row, index)}`;
       const meta = document.createElement('span');
       meta.className = 'lord-admin-card-meta';
-      meta.textContent = row.behavior ? `${row.type || ''} · ${row.behavior}` : (row.type || '');
+      meta.textContent = row.behavior ? `${row.type || ''} · ${behaviorTitle(row.behavior) || row.behavior}` : (row.type || '');
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'btn ghost small lord-admin-remove';
@@ -9255,9 +9644,11 @@ function renderSkillAdmin() {
       });
       card.append(name, meta, remove);
       root.append(card);
-    });
+    }
   }
+  paintSkillAdminPager(matched.length ? pages : 0);
   renderSkillEditor(editor, skillDraft.length ? skillDraft[skillAdminIndex] : null, skillAdminIndex);
+  scheduleSkillPageMeasure(matched.length);
 }
 
 async function loadSkillAdmin() {
@@ -9268,7 +9659,9 @@ async function loadSkillAdmin() {
   const data = await api('/skills');
   skillPortraits = Array.isArray(data.portraits) ? data.portraits : [];
   skillBehaviors = Array.isArray(data.behaviors) ? data.behaviors : [];
+  skillBehaviorNames = data.behaviorNames && typeof data.behaviorNames === 'object' ? { ...data.behaviorNames } : {};
   skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+  rememberSkillIdSeq(data.skillIdSeq);
   if (Array.isArray(data.lords)) {
     lordDraft = data.lords.map(flattenLord);
     lordLoaded = true;
@@ -9278,20 +9671,37 @@ async function loadSkillAdmin() {
 }
 
 document.getElementById('skillAddBtn')?.addEventListener('click', () => {
-  const nextId = skillDraft.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1;
-  skillDraft.push(blankSkill(nextId));
+  skillDraft.push(blankSkill(takeDraftSkillId('主动')));
   skillAdminIndex = skillDraft.length - 1;
+  skillSearchText = '';
+  const search = document.getElementById('skillSearchInput');
+  if (search) search.value = '';
+  skillAdminPage = Number.MAX_SAFE_INTEGER;
   renderSkillAdmin();
+});
+
+document.getElementById('skillSearchInput')?.addEventListener('input', (event) => {
+  skillSearchText = event.target.value;
+  skillAdminPage = 0;
+  renderSkillAdmin();
+});
+
+window.addEventListener('resize', () => {
+  if (document.getElementById('skillAdminPane')?.hidden) return;
+  scheduleSkillPageMeasure(skillMatchedIndexes().length);
 });
 
 document.getElementById('skillSaveBtn')?.addEventListener('click', async () => {
   try {
     const data = await api('/skills', {
       method: 'PUT',
-      body: JSON.stringify({ skills: skillDraft.map(packSkill) }),
+      body: JSON.stringify({ skills: skillDraft.map(packSkill), behaviorNames: skillBehaviorNames }),
     });
     skillPortraits = Array.isArray(data.portraits) ? data.portraits : skillPortraits;
+    skillBehaviors = Array.isArray(data.behaviors) ? data.behaviors : skillBehaviors;
+    skillBehaviorNames = data.behaviorNames && typeof data.behaviorNames === 'object' ? { ...data.behaviorNames } : {};
     skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+    rememberSkillIdSeq(data.skillIdSeq);
     skillLoaded = true;
     renderSkillAdmin();
     toast(`已保存 ${skillDraft.length} 条技能`);
@@ -9305,7 +9715,10 @@ document.getElementById('skillResetBtn')?.addEventListener('click', async () => 
   try {
     const data = await api('/skills/reset', { method: 'POST', body: '{}' });
     skillPortraits = Array.isArray(data.portraits) ? data.portraits : skillPortraits;
+    skillBehaviors = Array.isArray(data.behaviors) ? data.behaviors : skillBehaviors;
+    skillBehaviorNames = data.behaviorNames && typeof data.behaviorNames === 'object' ? { ...data.behaviorNames } : {};
     skillDraft = Array.isArray(data.skills) ? data.skills.map(flattenSkill) : [];
+    rememberSkillIdSeq(data.skillIdSeq);
     if (Array.isArray(data.lords)) lordDraft = data.lords.map(flattenLord);
     skillLoaded = true;
     lordLoaded = true;

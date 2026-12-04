@@ -1,6 +1,6 @@
 /** 主公名单。默认 31 名来自武将表 V1.3 全量，后台每一项都可以改。立绘、界面背景和人物图在 client/assets/lords。技能正文在技能库，主公只保存技能编号。 */
 
-import { behaviorDef, migrateLegacySkill, normalizeSkillParams, skillParams } from './lord-skill-behaviors.js';
+import { behaviorIdOf, behaviorUseKind, describeSkill, migrateLegacySkill, normalizeSkillParams, skillParams } from './lord-skill-behaviors.js';
 
 /** 冷却上限：旧规则最多 365 天，且一天最长 600 秒 */
 export const LORD_COOLDOWN_MS_MAX = 365 * 600 * 1000;
@@ -151,31 +151,173 @@ function skill(name, effect, cost, condition, cooldownMs, cooldownText, type) {
   };
 }
 
+const SKILL_ID_SEQ_MAX = 99999;
+
+export function skillIdParts(id) {
+  const n = Math.round(Number(id));
+  if (!Number.isInteger(n)) return null;
+  if (n >= 1000001 && n <= 1099999) return { series: 'active', seq: n - 1000000, id: n };
+  if (n >= 1100001 && n <= 1199999) return { series: 'passive', seq: n - 1100000, id: n };
+  return null;
+}
+
+export function isFixedSkillId(id) {
+  return skillIdParts(id) !== null;
+}
+
+export function readSkillIdSeq(raw) {
+  const row = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const seq = (value) => {
+    const n = Math.round(Number(value));
+    if (!Number.isInteger(n) || n < 0) return 0;
+    return Math.min(SKILL_ID_SEQ_MAX, n);
+  };
+  return { active: seq(row.active), passive: seq(row.passive) };
+}
+
+export function mergeSkillIdSeq(left, right) {
+  const a = readSkillIdSeq(left);
+  const b = readSkillIdSeq(right);
+  return { active: Math.max(a.active, b.active), passive: Math.max(a.passive, b.passive) };
+}
+
+function noteSkillId(seq, id) {
+  const parts = skillIdParts(id);
+  if (!parts) return;
+  if (parts.seq > seq[parts.series]) seq[parts.series] = parts.seq;
+}
+
+function takeSkillId(seq, type) {
+  const series = type === '被动' ? 'passive' : 'active';
+  const next = (Number(seq[series]) || 0) + 1;
+  if (next > SKILL_ID_SEQ_MAX) return null;
+  seq[series] = next;
+  return (series === 'passive' ? 1100000 : 1000000) + next;
+}
+
+export function skillIdSeqFromSkills(skills) {
+  const seq = { active: 0, passive: 0 };
+  for (const row of Array.isArray(skills) ? skills : []) noteSkillId(seq, row && row.id);
+  return seq;
+}
+
+export function acceptIncomingSkillIds(list, previousIds, seq) {
+  const floor = readSkillIdSeq(seq);
+  const prev = previousIds instanceof Set ? previousIds : new Set(previousIds || []);
+  for (const row of Array.isArray(list) ? list : []) {
+    const parts = skillIdParts(row && row.id);
+    if (!parts) return { ok: false, error: `技能编号 ${row && row.id} 格式不对` };
+    if (prev.has(parts.id)) continue;
+    if (parts.seq <= floor[parts.series]) return { ok: false, error: `技能编号 ${parts.id} 已用过` };
+  }
+  const next = { ...floor };
+  for (const row of list) noteSkillId(next, row.id);
+  return { ok: true, seq: next };
+}
+
+export function migrateSkillIdFormat(skills) {
+  const source = (Array.isArray(skills) ? skills : []).map((row) => ({ ...(row || {}) }));
+  const seq = { active: 0, passive: 0 };
+  for (const row of source) {
+    if (isFixedSkillId(row.id)) noteSkillId(seq, row.id);
+  }
+  let changed = false;
+  const idMap = new Map();
+  for (const row of source) {
+    if (isFixedSkillId(row.id)) continue;
+    const oldId = Math.round(Number(row.id) || 0);
+    let id;
+    if (row.name === '积谷屯粮' && seq.active < 1) {
+      id = 1000001;
+      noteSkillId(seq, id);
+    } else {
+      id = takeSkillId(seq, skillTypeOf(row.behavior));
+    }
+    if (oldId > 0) idMap.set(oldId, id);
+    row.id = id;
+    changed = true;
+  }
+  return { skills: source, seq, changed, idMap };
+}
+
+export function remapLordSkillIds(lords, idMap) {
+  const map = idMap instanceof Map ? idMap : new Map();
+  let changed = false;
+  const next = (Array.isArray(lords) ? lords : []).map((row) => {
+    if (!row || typeof row !== 'object' || !Array.isArray(row.skillIds)) return row;
+    const skillIds = row.skillIds.map((id) => {
+      const n = Math.round(Number(id));
+      if (map.has(n)) {
+        changed = true;
+        return map.get(n);
+      }
+      return n;
+    });
+    return { ...row, skillIds };
+  });
+  return { lords: next, changed };
+}
+
+export function skillDisplayText(skill) {
+  return String(skill && skill.description || '').trim();
+}
+
+export function skillDescriptionFromBehavior(skill) {
+  const text = describeSkill(skill);
+  const parts = [];
+  if (text.effect) parts.push(text.effect);
+  if (text.condition) parts.push(`触发条件 ${text.condition}`);
+  return parts.join('\n');
+}
+
+export function fillSkillDescriptions(skills) {
+  let changed = false;
+  const list = (Array.isArray(skills) ? skills : []).map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    if (String(row.description || '').trim()) return row;
+    const description = skillDescriptionFromBehavior(row);
+    if (!description) return row;
+    changed = true;
+    return { ...row, description };
+  });
+  return { skills: list, changed };
+}
+
 export function defaultLordSkillCatalog() {
+  const seq = { active: 0, passive: 0 };
   return DEFAULT_LORDS.map((row) => {
     const skillRow = structuredClone(row.skill);
-    const behavior = behaviorDef(skillRow.name) ? skillRow.name : '';
+    const behavior = behaviorIdOf(skillRow.name);
     const params = skillParams({ behavior, params: {} });
+    const type = skillTypeOf(behavior);
+    let id;
+    if (skillRow.name === '积谷屯粮' && seq.active < 1) {
+      id = 1000001;
+      noteSkillId(seq, id);
+    } else {
+      id = takeSkillId(seq, type);
+    }
     return {
-      id: row.id,
+      id,
       name: skillRow.name,
       behavior,
       params,
       cost: skillRow.cost,
       costText: skillRow.costText,
       cooldown: skillRow.cooldown,
-      cooldown_text: skillRow.cooldown_text,
-      type: skillRow.type,
+      description: skillDescriptionFromBehavior(skillRow.name ? { behavior, params } : { behavior: '', params: {} }),
+      type,
       icon: PORTRAIT_IDS.has(row.portrait) ? row.portrait : '',
     };
   });
 }
 
 export function defaultLordCatalog() {
-  return DEFAULT_LORDS.map((row) => {
+  const skills = defaultLordSkillCatalog();
+  return DEFAULT_LORDS.map((row, index) => {
     const copy = structuredClone(row);
     delete copy.skill;
-    copy.skillIds = [row.id];
+    copy.skillIds = [skills[index].id];
     return copy;
   });
 }
@@ -204,17 +346,23 @@ function optionalInt(raw, min, max) {
   return intIn(raw, min, max);
 }
 
+function skillTypeOf(behavior) {
+  const kind = behaviorUseKind(behavior);
+  return kind === 'passive' || kind === 'opening' ? '被动' : '主动';
+}
+
 function normalizeSkillBody(skillRow, where) {
   const row = skillRow && typeof skillRow === 'object' ? skillRow : {};
   const skillName = text(row.name, 16);
   if (skillName === null) return { ok: false, error: `${where}的技能名最多 16 个字` };
-  const type = text(row.type, 16);
-  if (!type) return { ok: false, error: `${where}的技能类型需为 1–16 个字` };
-  const cooldownText = text(row.cooldown_text, 24);
-  if (cooldownText === null) return { ok: false, error: `${where}的冷却文案最多 24 个字` };
+  const description = text(row.description, 400);
+  if (description === null) return { ok: false, error: `${where}的技能描述最多 400 个字` };
   const costText = text(row.costText, 16);
   if (costText === null) return { ok: false, error: `${where}的消耗文案最多 16 个字` };
-  const behavior = String(row.behavior || '');
+  const rawBehavior = String(row.behavior || '');
+  const behavior = behaviorIdOf(rawBehavior);
+  if (rawBehavior && !behavior) return { ok: false, error: `${where}的行为「${rawBehavior}」不存在` };
+  const type = skillTypeOf(behavior);
   const parsedParams = normalizeSkillParams(behavior, row.params, where);
   if (!parsedParams.ok) return parsedParams;
 
@@ -260,7 +408,7 @@ function normalizeSkillBody(skillRow, where) {
       cost,
       costText,
       cooldown,
-      cooldown_text: cooldownText,
+      description,
       type,
     },
   };
@@ -274,8 +422,9 @@ export function normalizeLordSkillCatalog(raw) {
   for (let i = 0; i < raw.length; i += 1) {
     const row = raw[i] || {};
     const where = `第 ${i + 1} 条技能`;
-    const id = intIn(row.id, 1, 9999);
-    if (id === null) return { ok: false, error: `${where}的编号需为 1–9999 的整数` };
+    const parts = skillIdParts(row.id);
+    if (!parts) return { ok: false, error: `${where}的编号需为 1000001–1099999 或 1100001–1199999 的整数` };
+    const id = parts.id;
     if (seen.has(id)) return { ok: false, error: `技能编号 ${id} 重复` };
     seen.add(id);
     const body = normalizeSkillBody(row, where);
@@ -328,8 +477,9 @@ export function normalizeLordCatalog(raw, knownSkillIds) {
     if (rawIds.length > 8) return { ok: false, error: `${where}最多绑定 8 个技能` };
     const skillIds = [];
     for (const item of rawIds) {
-      const skillId = intIn(item, 1, 9999);
-      if (skillId === null) return { ok: false, error: `${where}的技能编号需为 1–9999 的整数` };
+      const skillParts = skillIdParts(item);
+      if (!skillParts) return { ok: false, error: `${where}的技能编号需为 1000001–1099999 或 1100001–1199999 的整数` };
+      const skillId = skillParts.id;
       if (skillIds.includes(skillId)) return { ok: false, error: `${where}的技能编号 ${skillId} 重复` };
       if (!known.has(skillId)) return { ok: false, error: `${where}的技能编号 ${skillId} 不在技能库里` };
       skillIds.push(skillId);
@@ -443,15 +593,15 @@ export function openingContributions(skills) {
   let shield = false;
   const seen = new Set();
   for (const skillRow of Array.isArray(skills) ? skills : []) {
-    const behavior = skillRow && skillRow.behavior;
+    const behavior = behaviorIdOf(skillRow && skillRow.behavior);
     if (!behavior || seen.has(behavior)) continue;
     seen.add(behavior);
     const params = skillParams(skillRow);
     const name = skillRow.name || behavior;
-    if (behavior === '积谷屯粮') gains.push({ name, amount: params.food, token: '粮' });
-    if (behavior === '取之有道') gains.push({ name, amount: params.money, token: '钱' });
-    if (behavior === '揭竿而起') gains.push({ name, amount: params.troops, token: '兵' });
-    if (behavior === '据江设防') shield = true;
+    if (behavior === 'grain-store') gains.push({ name, amount: params.food, token: '粮' });
+    if (behavior === 'take-money') gains.push({ name, amount: params.money, token: '钱' });
+    if (behavior === 'raise-troops') gains.push({ name, amount: params.troops, token: '兵' });
+    if (behavior === 'river-wall') shield = true;
   }
   return { gains, shield };
 }

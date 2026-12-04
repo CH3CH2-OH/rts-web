@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  behaviorIdOf,
   behaviorSchemas,
+  normalizeBehaviorNames,
   behaviorUseKind,
   boostMultiplier,
   cutMultiplier,
@@ -28,6 +30,15 @@ test('behavior table has the closed set and empty use kind', () => {
   assert.equal(behaviorUseKind('变法'), 'toggle');
   assert.equal(behaviorUseKind(''), '');
   assert.equal(behaviorUseKind('不存在'), '');
+  assert.equal(behaviorIdOf('汉室宗亲'), 'han-kin');
+  assert.equal(behaviorIdOf('han-kin'), 'han-kin');
+  const renamed = behaviorSchemas({ 'han-kin': '皇家血脉' });
+  assert.equal(renamed.find((row) => row.id === 'han-kin').name, '皇家血脉');
+  assert.equal(renamed.find((row) => row.id === 'han-kin').behavior, 'han-kin');
+  const savedNames = normalizeBehaviorNames({ 'han-kin': '皇家血脉', farm: '屯田' });
+  assert.equal(savedNames.ok, true);
+  assert.deepEqual(savedNames.names, { 'han-kin': '皇家血脉' });
+  assert.equal(normalizeBehaviorNames({ 'no-such': '甲' }).ok, false);
 });
 
 test('params reject unknown behavior, missing keys, and out of range', () => {
@@ -68,7 +79,7 @@ test('describeSkill fills defaults and hides a closed office gate', () => {
 test('legacy text fills parsed numbers and then drops the prose', () => {
   const farm = migrateLegacySkill({ name: '屯田', effect: '获得80粮' });
   assert.equal(farm.changed, true);
-  assert.equal(farm.skill.behavior, '屯田');
+  assert.equal(farm.skill.behavior, 'farm');
   assert.deepEqual(farm.skill.params, { food: 80 });
   assert.equal(farm.skill.effect, undefined);
   assert.equal(farm.skill.condition, undefined);

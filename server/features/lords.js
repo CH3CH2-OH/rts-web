@@ -2,12 +2,12 @@
  * 主公名单。后台在 /api/admin/lords 里改，这里负责读档、玩家选用，并挂到房间上下文。
  */
 
-import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, setMetaValue } from '../db/index.js';
+import { loadGeneralRecord, loadLordPicks, loadLordSkills as dbLoadLordSkills, loadLords as dbLoadLords, loadSkillIdSeq as dbLoadSkillIdSeq, metaValue, saveLordPicks, saveLordSkills as dbSaveLordSkills, saveLords as dbSaveLords, saveSkillIdSeq as dbSaveSkillIdSeq, setMetaValue } from '../db/index.js';
 import {
+  behaviorIdOf,
   behaviorUseKind,
   boostMultiplier,
   cutMultiplier,
-  describeSkill,
   firstSkillWithBehavior,
   foodYieldMultiplier,
   migrateLegacySkill,
@@ -19,7 +19,7 @@ import {
   speedTimeScale,
 } from '../lord-skill-behaviors.js';
 import { extortCollects, nextExtortStage } from '../lord-skills.js';
-import { defaultLordCatalog, defaultLordSkillCatalog, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, migrateEmbeddedLordSkills, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, rebindLordSkillIds } from '../lords.js';
+import { defaultLordCatalog, defaultLordSkillCatalog, fillSkillDescriptions, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, mergeSkillIdSeq, migrateEmbeddedLordSkills, migrateSkillIdFormat, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, readSkillIdSeq, rebindLordSkillIds, remapLordSkillIds, skillDisplayText, skillIdSeqFromSkills } from '../lords.js';
 import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
 
 function withStoredPortraits(raw, list) {
@@ -70,31 +70,44 @@ function migrateStoredSkills(raw) {
   return { list, changed };
 }
 
+function installSkillSeq(seq) {
+  const merged = mergeSkillIdSeq(readSkillIdSeq(dbLoadSkillIdSeq()), seq);
+  dbSaveSkillIdSeq(merged);
+}
+
 function installSkills(raw) {
   const source = Array.isArray(raw) ? raw : [];
   const storedRaw = dbLoadLordSkills();
   const migratedStored = migrateStoredSkills(storedRaw);
-  const stored = normalizeLordSkillCatalog(migratedStored.list);
+  const renumbered = migrateSkillIdFormat(migratedStored.list);
+  const stored = normalizeLordSkillCatalog(renumbered.skills);
   if (stored.ok && stored.list.length) {
-    lordSkillCatalog = stored.list;
-    if (migratedStored.changed) dbSaveLordSkills(lordSkillCatalog);
+    const filled = fillSkillDescriptions(stored.list);
+    lordSkillCatalog = filled.skills;
+    if (migratedStored.changed || renumbered.changed || filled.changed) dbSaveLordSkills(lordSkillCatalog);
+    installSkillSeq(renumbered.seq);
     const rebound = rebindLordSkillIds(source, lordSkillCatalog);
-    const parsed = normalizeLordCatalog(rebound.lords, skillIdSet());
+    const remapped = remapLordSkillIds(rebound.lords, renumbered.idMap);
+    const parsed = normalizeLordCatalog(remapped.lords, skillIdSet());
     if (parsed.ok && parsed.list.length) {
-      lordCatalog = withStoredPortraits(rebound.lords, parsed.list);
-      if (rebound.changed || JSON.stringify(lordCatalog) !== JSON.stringify(parsed.list)) dbSaveLords(lordCatalog);
+      lordCatalog = withStoredPortraits(remapped.lords, parsed.list);
+      if (rebound.changed || remapped.changed || JSON.stringify(lordCatalog) !== JSON.stringify(parsed.list)) dbSaveLords(lordCatalog);
     }
     return;
   }
   const embedded = migrateEmbeddedLordSkills(source);
-  const parsedSkills = normalizeLordSkillCatalog(embedded.skills);
-  lordSkillCatalog = parsedSkills.ok && parsedSkills.list.length
+  const embeddedIds = migrateSkillIdFormat(embedded.skills);
+  const parsedSkills = normalizeLordSkillCatalog(embeddedIds.skills);
+  const filledEmbedded = fillSkillDescriptions(parsedSkills.ok && parsedSkills.list.length
     ? parsedSkills.list
-    : defaultLordSkillCatalog();
-  const parsedLords = normalizeLordCatalog(embedded.lords, skillIdSet());
+    : defaultLordSkillCatalog());
+  lordSkillCatalog = filledEmbedded.skills;
+  const remappedLords = remapLordSkillIds(embedded.lords, embeddedIds.idMap);
+  const parsedLords = normalizeLordCatalog(remappedLords.lords, skillIdSet());
   if (parsedLords.ok && parsedLords.list.length) {
-    lordCatalog = withStoredPortraits(embedded.lords, parsedLords.list);
+    lordCatalog = withStoredPortraits(remappedLords.lords, parsedLords.list);
   }
+  installSkillSeq(skillIdSeqFromSkills(lordSkillCatalog));
   dbSaveLords(lordCatalog);
   dbSaveLordSkills(lordSkillCatalog);
 }
@@ -167,15 +180,13 @@ function skillCostText(skill) {
 
 function publicSkill(skill) {
   const row = skill && typeof skill === 'object' ? skill : {};
-  const text = describeSkill(row);
   return {
     id: Number(row.id) || 0,
     name: row.name || '',
     behavior: row.behavior || '',
-    effect: text.effect,
+    effect: skillDisplayText(row),
     type: row.type || '',
-    condition: text.condition,
-    cooldownText: row.cooldown_text || '',
+    condition: '',
     cooldownMs: lordCooldownMsOf(row.cooldown, 10),
     costText: skillCostText(row),
     iconUrl: lordSkillIconUrl(row.icon),
@@ -327,7 +338,7 @@ function skillOf(uid, skillId) {
 }
 
 function behaviorOf(skill) {
-  return String(skill && skill.behavior || '');
+  return behaviorIdOf(skill && skill.behavior);
 }
 
 function paramsOf(skill) {
@@ -443,7 +454,7 @@ function takeAmbushAt(x, y, accept) {
 
 function ambushLoss(trap) {
   const armed = lordSkillCatalog.find((row) => Number(row.id) === Number(trap && trap.skillId));
-  if (armed && behaviorOf(armed) === '愿者上钩') return paramsOf(armed).troopLoss;
+  if (armed && behaviorOf(armed) === 'ambush') return paramsOf(armed).troopLoss;
   return skillParams({ behavior: '愿者上钩', params: {} }).troopLoss;
 }
 
@@ -579,7 +590,7 @@ function ambushSkillCopy(viewerUid) {
   const viewer = Number(viewerUid);
   const prefer = cabinetCircle(viewer).filter((uid) => uid === viewer || cabinetCircle(uid).includes(viewer));
   for (const uid of prefer) {
-    const skill = boundSkills(uid).find((row) => row && row.behavior === '愿者上钩');
+    const skill = firstBehavior(uid, 'ambush');
     if (skill) return skill;
   }
   return null;
@@ -593,7 +604,7 @@ function sendAmbushView(viewerUid) {
     t: 'lord-ambushes',
     ambushes: visibleAmbushRows(viewerUid),
     name: skill ? skill.name : '愿者上钩',
-    effect: skill ? describeSkill(skill).effect : describeSkill({ behavior: '愿者上钩', params: {} }).effect,
+    effect: skill ? skillDisplayText(skill) : '',
   });
 }
 
@@ -793,12 +804,12 @@ function coolingText(ready) {
 }
 
 const SIMPLE_GAINS = {
-  黄天当立: [['troops', '兵']],
-  屯田: [['food', '粮']],
-  聚宝盆: [['money', '钱']],
-  且耕且守: [['money', '钱'], ['food', '粮']],
-  长钱下谷: [['food', '粮']],
-  汉室宗亲: [['honor', '荣誉']],
+  'yellow-heaven': [['troops', '兵']],
+  farm: [['food', '粮']],
+  treasure: [['money', '钱']],
+  'farm-guard': [['money', '钱'], ['food', '粮']],
+  'cheap-grain': [['food', '粮']],
+  'han-kin': [['honor', '荣誉']],
 };
 
 function simpleCast(skill) {
@@ -815,11 +826,12 @@ function simpleCast(skill) {
       gains.push({ key: stock, label, amount });
     }
   }
-  if (cost && !STOCK_KEYS[cost.resource]) return null;
+  const cost = skill && skill.cost;
+  if (cost && cost.resource && !STOCK_KEYS[cost.resource]) return null;
   return {
     gains,
     honor,
-    cost: cost ? { key: STOCK_KEYS[cost.resource], amount: Math.round(Number(cost.amount) || 0) } : null,
+    cost: cost && cost.resource ? { key: STOCK_KEYS[cost.resource], amount: Math.round(Number(cost.amount) || 0) } : null,
   };
 }
 
@@ -1459,24 +1471,24 @@ function castNamed(p, skill, msg) {
   const name = behaviorOf(skill);
   const pack = runtimeOf(p.uid);
   const label = skillLabelOf(skill);
-  if (name === '知己知彼') return castIntel(p, skill, msg);
-  if (name === '囤积居奇') return castGift(p, skill, msg);
-  if (name === '府兵征募' || name === '巧匠营建' || name === '万里奔袭') {
+  if (name === 'intel') return castIntel(p, skill, msg);
+  if (name === 'invest') return castGift(p, skill, msg);
+  if (name === 'recruit' || name === 'build' || name === 'march') {
     const params = passiveParams(p.uid, name);
     const seconds = secondsLabel(params.durationMs);
-    const field = name === '府兵征募' ? 'recruitUntil' : name === '巧匠营建' ? 'buildUntil' : 'marchUntil';
-    const text = name === '府兵征募'
+    const field = name === 'recruit' ? 'recruitUntil' : name === 'build' ? 'buildUntil' : 'marchUntil';
+    const text = name === 'recruit'
       ? `已使用「${label}」：${seconds} 秒内你和内阁的招兵速度提高 ${params.speedPercent}%`
-      : name === '巧匠营建'
+      : name === 'build'
         ? `已使用「${label}」：${seconds} 秒内你和内阁的建造速度提高 ${params.speedPercent}%`
         : `已使用「${label}」：${seconds} 秒内你的军队移动速度×${params.speedMultiplier}`;
     return castTimed(p, skill, field, params.durationMs, text);
   }
-  if (name === '北筑长城') return castWallRepair(p, skill);
-  if (name === '多计并施') return castTwinSchemes(p, skill, msg);
-  if (name === '疑兵慑敌') return castDecoys(p, skill);
-  if (name === '白衣渡江') return castHide(p, skill, msg);
-  if (name === '横征暴敛') {
+  if (name === 'wall-repair') return castWallRepair(p, skill);
+  if (name === 'twin-scheme') return castTwinSchemes(p, skill, msg);
+  if (name === 'decoy') return castDecoys(p, skill);
+  if (name === 'hide-march') return castHide(p, skill, msg);
+  if (name === 'extort') {
     const rate = extortPercent(p.uid);
     pack.taxStage = 'shown';
     pack.taxNext = true;
@@ -1484,22 +1496,22 @@ function castNamed(p, skill, msg) {
     if (typeof api.broadcastRelations === 'function') api.broadcastRelations();
     return { ok: true, text: `已使用「${label}」：下一轮结算时，附庸钱税、粮税按 ${rate}% 计算` };
   }
-  if (name === '变法') return castReform(p, skill, msg);
-  if (name === '火牛破敌') {
+  if (name === 'reform') return castReform(p, skill, msg);
+  if (name === 'fire-ox') {
     pack.fireOx = true;
     pack.fireOxSkillId = Number(skill.id) || 0;
     const count = castParams(skill).buildings;
     return { ok: true, text: `已使用「${label}」：下一次放火成功时，额外烧毁目标城池的 ${count} 座建筑` };
   }
-  if (name === '图穷匕见') return castAssassination(p, skill, msg);
-  if (name === '水淹七军') return castFlood(p, skill);
-  if (name === '据水断桥') return castBridge(p, skill, msg);
-  if (name === '火烧赤壁') {
+  if (name === 'dagger') return castAssassination(p, skill, msg);
+  if (name === 'flood') return castFlood(p, skill);
+  if (name === 'bridge') return castBridge(p, skill, msg);
+  if (name === 'fire-wall') {
     pack.fireWall = true;
     return { ok: true, text: `已使用「${label}」：下一次火攻成功时，波及周围非己方城池，无视阻断` };
   }
-  if (name === '愿者上钩') return castAmbush(p, skill, msg);
-  if (name === '破釜沉舟') {
+  if (name === 'ambush') return castAmbush(p, skill, msg);
+  if (name === 'boats') {
     const params = passiveParams(p.uid, '破釜沉舟');
     pack.starveNext = true;
     pack.boatsUntil = Date.now() + params.durationMs;
@@ -2136,7 +2148,7 @@ function onLordFireSuccess(p, detail) {
   const pack = runtimeOf(p.uid);
   if (pack.fireOx) {
     const armed = lordSkillCatalog.find((row) => Number(row.id) === Number(pack.fireOxSkillId));
-    const count = armed && behaviorOf(armed) === '火牛破敌'
+    const count = armed && behaviorOf(armed) === 'fire-ox'
       ? paramsOf(armed).buildings
       : skillParams({ behavior: '火牛破敌', params: {} }).buildings;
     pack.fireOx = false;
@@ -2202,27 +2214,27 @@ function lordSkillStatus(uid, name) {
   const pack = runtimeOf(uid);
   const parts = [];
   const reformParams = passiveParams(uid, '变法');
-  if (name === '变法' && pack.reform === 'food') parts.push(`降低${reformParams.cutPercent}%钱收入以提升${reformParams.boostPercent}%粮收入`);
-  if (name === '变法' && pack.reform === 'money') parts.push(`降低${reformParams.cutPercent}%粮收入以提升${reformParams.boostPercent}%钱收入`);
-  if (name === '疑兵慑敌' && lordDecoyCount(uid) > 0) parts.push(`疑兵 ${lordDecoyCount(uid)}`);
-  if (name === '愿者上钩' && pack.ambushes.length) parts.push(`伏兵 ${pack.ambushes.length} 处`);
-  if (name === '火牛破敌' && pack.fireOx) {
+  if (name === 'reform' && pack.reform === 'food') parts.push(`降低${reformParams.cutPercent}%钱收入以提升${reformParams.boostPercent}%粮收入`);
+  if (name === 'reform' && pack.reform === 'money') parts.push(`降低${reformParams.cutPercent}%粮收入以提升${reformParams.boostPercent}%钱收入`);
+  if (name === 'decoy' && lordDecoyCount(uid) > 0) parts.push(`疑兵 ${lordDecoyCount(uid)}`);
+  if (name === 'ambush' && pack.ambushes.length) parts.push(`伏兵 ${pack.ambushes.length} 处`);
+  if (name === 'fire-ox' && pack.fireOx) {
     const armed = lordSkillCatalog.find((row) => Number(row.id) === Number(pack.fireOxSkillId));
-    const count = armed && behaviorOf(armed) === '火牛破敌'
+    const count = armed && behaviorOf(armed) === 'fire-ox'
       ? paramsOf(armed).buildings
       : skillParams({ behavior: '火牛破敌', params: {} }).buildings;
     parts.push(`下一次放火额外烧毁目标城池 ${count} 座建筑`);
   }
-  if (name === '图穷匕见' && lordDaggerCities(uid).length) parts.push('幕府中有计谋「图穷匕见」');
-  if (name === '火烧赤壁' && pack.fireWall) parts.push('下一次火攻触发赤壁');
-  if (name === '横征暴敛' && extortStageOf(uid)) {
+  if (name === 'dagger' && lordDaggerCities(uid).length) parts.push('幕府中有计谋「图穷匕见」');
+  if (name === 'fire-wall' && pack.fireWall) parts.push('下一次火攻触发赤壁');
+  if (name === 'extort' && extortStageOf(uid)) {
     const view = lordExtortView(uid);
     parts.push(view && view.blink ? `本轮结算前附庸税率 ${view.rate}%` : `下一轮结算附庸税率 ${view ? view.rate : extortPercent(uid)}%`);
   }
-  if (name === '破釜沉舟' && pack.starveNext) {
+  if (name === 'boats' && pack.starveNext) {
     parts.push(`下一次结算粮 -${boatsFoodLoss(uid)}，可以扣成负数`);
   }
-  if (name === '破釜沉舟' && pack.boatsUntil > Date.now()) {
+  if (name === 'boats' && pack.boatsUntil > Date.now()) {
     parts.push('狂暴中：不能被增援，也不能作为援军或进入混战');
   }
   return parts.join('；');

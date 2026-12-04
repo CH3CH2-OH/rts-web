@@ -1019,14 +1019,11 @@ function skillCooldownLabel(skill) {
   const daySeconds = Number(lobby.config && lobby.config.daySeconds) || 10;
   const dayMs = Math.max(1000, daySeconds * 1000);
   const cooldownMs = Number(skill && skill.cooldownMs) || 0;
-  if (cooldownMs > 0) {
-    const days = cooldownMs / dayMs;
-    const rounded = Math.round(days * 10) / 10;
-    const shown = rounded > 0 ? rounded : 0.1;
-    return `${Number.isInteger(shown) ? shown : shown.toFixed(1)}天`;
-  }
-  const text = String(skill && skill.cooldownText || '').trim();
-  return text === '无' ? '' : text;
+  if (cooldownMs <= 0) return '';
+  const days = cooldownMs / dayMs;
+  const rounded = Math.round(days * 10) / 10;
+  const shown = rounded > 0 ? rounded : 0.1;
+  return `${Number.isInteger(shown) ? shown : shown.toFixed(1)}天`;
 }
 
 function lordSkillList(lord) {

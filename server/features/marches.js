@@ -1072,6 +1072,38 @@ function attackCitiesTouch(map, cityIds, targetCity) {
   return attackFrontTouches(map, fronts, targetCity, (x, y) => cityIndexAt(map, x, y));
 }
 
+function claimTargetCity(battle) {
+  if (!battle || battle.field || !battle.cityId) return null;
+  const map = api.roomMap();
+  if (!map || !Array.isArray(map.cities)) return null;
+  return map.cities.find((item) => item && item.id === battle.cityId) || null;
+}
+
+function marchClaimUid(march) {
+  if (!march) return '';
+  return march.claimUid || march.uid || '';
+}
+
+/** 占领和出征同一口径：势力里要有一座城和目标共边。接不上时不能获得这座城。 */
+function factionCanOccupy(uid, city) {
+  if (!city) return true;
+  if (uid === undefined || uid === null || uid === '') return false;
+  const map = api.roomMap();
+  if (!map) return true;
+  const root = api.factionRootUid(uid);
+  const ids = [];
+  for (const [cityId, ownerUid] of state.cityOwners) {
+    if (ownerUid && api.factionRootUid(ownerUid) === root) ids.push(cityId);
+  }
+  return attackCitiesTouch(map, ids, city);
+}
+
+function armyCanOccupy(army, city) {
+  if (!city) return true;
+  const march = army && army.marchId ? state.marches.get(army.marchId) : null;
+  return factionCanOccupy(marchClaimUid(march), city);
+}
+
 function cellExists(map, x, y) {
   if (!map || !Number.isInteger(x) || !Number.isInteger(y)) return false;
   if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
@@ -2792,12 +2824,17 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
     const index = armyIndex(armies, marchId);
     return index >= 0 ? Math.max(0, pack.troops[index] || 0) : 0;
   };
+  const occupyCity = claimTargetCity(battle);
+  const canTake = occupyCity
+    ? (battle.attackerArmies || []).map((army) => armyCanOccupy(army, occupyCity))
+    : null;
   const takerIndex = !battle.field && attackerWon
     ? cityTakerIndex(
       preview.attacker.troops,
       preview.attacker.lastHitIndex >= 0
         ? preview.attacker.lastHitIndex
         : armyIndex(battle.attackerArmies, battle.lastHitMarchId),
+      canTake,
     )
     : -1;
   const takerArmy = takerIndex >= 0 ? battle.attackerArmies[takerIndex] : null;
@@ -2805,12 +2842,19 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
   const attackerShare = groupTroops('attacker', battle.attackerMarchId);
   const attackerSupportShare = (battle.attackerSupportMarchIds || []).reduce((sum, id) => sum + groupTroops('attacker', id), 0);
   const attackerSupportTotal = Math.max(0, Number(battle.attackerSupportTotal) || 0);
-  let claimUid = (takerMarch && (takerMarch.claimUid || takerMarch.uid))
-    || (attackerMarch && attackerMarch.claimUid)
-    || battle.claimUid
-    || battle.attacker?.uid
-    || '';
-  const holdForChoice = attackerWon && seizeChoicePending(battle);
+  const claimCandidates = [
+    takerMarch && (takerMarch.claimUid || takerMarch.uid),
+    attackerMarch && (attackerMarch.claimUid || attackerMarch.uid),
+    battle.claimUid,
+    battle.attacker && battle.attacker.uid,
+  ];
+  let claimUid = '';
+  if (occupyCity) {
+    claimUid = claimCandidates.find((uid) => factionCanOccupy(uid, occupyCity)) || '';
+  } else {
+    claimUid = claimCandidates.find((uid) => uid !== undefined && uid !== null && uid !== '') || '';
+  }
+  const holdForChoice = attackerWon && !!claimUid && seizeChoicePending(battle);
   const garrisonMarchIds = [];
   battle.garrisonMarchIds = garrisonMarchIds;
   /** 占领窗口还开着时，胜利方有兵的部队都留在城下，窗口关闭后才返程。 */
@@ -2974,7 +3018,7 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
           : `野外遭遇战结束：${winner}在${place}获胜，剩余 ${survivor} 兵驻守该格`;
   } else if (attackerWon && options && options.skipCapture) {
     text = `「${battle.cityName}」交战结束：守军兵力清零，攻方剩余 ${attackerTroops} 兵撤离`;
-  } else if (attackerWon && seizeChoicePending(battle)) {
+  } else if (attackerWon && claimUid && seizeChoicePending(battle)) {
     api.holdInboundOwnCitiesForSeize(battle.cityId, claimUid, battle.target, garrisonMarchIds);
     const waiting = garrisonMarchIds.reduce((sum, id) => {
       const march = state.marches.get(id);
@@ -3001,7 +3045,7 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
   api.sendTo(api.roundPlayerList(), { t: 'sys', text });
   if (!battle.field && !attackerWon) eliminateCommittedAttackers(battle);
   if (!battle.field) settleInboundRelief(battle, attackerWon, now);
-  if (attackerWon && !battle.field && !(options && options.skipCapture)) {
+  if (attackerWon && claimUid && !battle.field && !(options && options.skipCapture)) {
     if (battle.cityId && typeof api.cancelTasksOfCity === 'function') {
       api.cancelTasksOfCity(battle.cityId, `「${battle.cityName || '城池'}」被攻破，该城的任务已取消`);
     }
