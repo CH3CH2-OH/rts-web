@@ -203,7 +203,7 @@ const MESSAGE_NAMES = [
   'relief-request', 'relief-reply', 'relief-dispatch', 'aid-request', 'aid-cancel',
   'attack', 'march-to', 'recall-march', 'station-march', 'retarget-march', 'retarget-cell', 'reinforce-march', 'chase',
   'transport-resource', 'transport-task-create', 'transport-task-pause', 'transport-task-resume', 'transport-task-cancel',
-  'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'move-capital', 'recruit-troops', 'cancel-recruit',
+  'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'fortress-build', 'fortress-repair', 'move-capital', 'recruit-troops', 'cancel-recruit',
   'trade-create', 'trade-captives', 'trade-accept', 'trade-reject', 'trade-ignore', 'trade-counter',
   'chat', 'room-chat', 'pm', 'faction-chat',
   'friend-add', 'friend-accept', 'friend-reject', 'friend-remove',

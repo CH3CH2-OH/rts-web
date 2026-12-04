@@ -122,6 +122,7 @@ import * as chat from './features/chat.js';
 import * as shop from './features/shop.js';
 import * as trade from './features/trade.js';
 import * as schemes from './features/schemes.js';
+import * as fortresses from './features/fortresses.js';
 import * as buildings from './features/buildings.js';
 import * as transport from './features/transport.js';
 import * as people from './features/people.js';
@@ -150,7 +151,7 @@ import {
 } from './runtime.js';
 
 export const wsHandlers = mergeWsHandlers([
-  accounts.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers,
+  accounts.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
   marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, admin.wsHandlers,
 ]);
