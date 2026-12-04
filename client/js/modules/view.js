@@ -10,10 +10,11 @@ import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { defenseBarBlocks } from '../defenseBar.js';
+import { fortressCellAllowed } from '../fortressPick.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
-import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -25,6 +26,7 @@ import {
   inGameView,
   lobby,
   lordHexPick,
+  fortressPick,
   myAmbushes,
   marchServerNow,
   marchView,
@@ -375,7 +377,7 @@ function applyPendingCityFocus(w, h, layout, gameMap) {
   focusCityRequest = null;
 }
 
-function markSceneDirty() {
+export function markSceneDirty() {
   sceneDirty = true;
 }
 
@@ -479,6 +481,14 @@ function zoomBy(direction) {
 
 /** 数字键 1-7 触发操作区按钮；输入框、可编辑区域、攻打面板和组合键不拦截 */
 function onOpsShortcutKeydown(e) {
+  if (e.key === 'Escape' && fortressPick.active) {
+    fortressPick.active = false;
+    fortressPick.cityId = '';
+    if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+    markSceneDirty();
+    window.dispatchEvent(new Event('rts:redraw'));
+    return;
+  }
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const target = e.target;
   if (
@@ -2417,6 +2427,8 @@ function drawCityNameLabel(name, cx, topY) {
 
 const ambushHits = [];
 let ambushHoverKey = '';
+const fortressHits = [];
+let fortressHoverKey = '';
 
 function clearAmbushHover() {
   if (!ambushHoverKey) return;
@@ -2542,6 +2554,148 @@ function drawAmbushHoverOverlay() {
   effectLines.forEach((line, index) => {
     g.fillText(line, bx + 9, by + 14 + lineH * (index + 1));
   });
+  g.restore();
+}
+
+function fortressRows() {
+  return (Array.isArray(marchView.fortresses) ? marchView.fortresses : []).map((row) => {
+    if (!row) return row;
+    const battle = (marchView.battles || []).find((item) => item && item.fortress && item.fortressKey === `${row.x},${row.y}`);
+    if (!battle) return row;
+    return {
+      ...row,
+      absorbLeft: battle.defenseLeft != null ? battle.defenseLeft : row.absorbLeft,
+      inBattle: true,
+    };
+  });
+}
+
+function fortressCity(gameMap, cityId) {
+  return (gameMap && gameMap.cities || []).find((city) => city && String(city.id) === String(cityId)) || null;
+}
+
+function handleFortressPickClick(cell) {
+  const gameMap = getGameMap();
+  const city = fortressCity(gameMap, fortressPick.cityId);
+  const targetIndex = city && gameMap ? gameMap.cities.indexOf(city) : -1;
+  const occupied = !!(cell && fortressRows().some((row) => row && row.x === cell.x && row.y === cell.y));
+  const allowed = fortressCellAllowed({
+    cityIndex: cell ? cellCityIndex(gameMap, cell.x, cell.y) : -1,
+    targetIndex,
+    core: cell ? cellIsCityCore(gameMap, cell) : false,
+    occupied,
+  });
+  if (!allowed) {
+    if (cell && cellIsCityCore(gameMap, cell) && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice('核心格不能建造堡垒');
+    else if (occupied && cell && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice('这一格已经有堡垒');
+    else showNotice('请点这座城还没有堡垒的领地格');
+    return;
+  }
+  net.send({ t: 'fortress-build', cityId: fortressPick.cityId, x: cell.x, y: cell.y });
+  fortressPick.active = false;
+  fortressPick.cityId = '';
+  if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+}
+
+function drawFortressMarkers(layout, gameMap) {
+  fortressHits.length = 0;
+  const rows = fortressRows();
+  if (!inGameView() || !layout || !gameMap || !rows.length) return;
+  const hex = layout.hex;
+  const size = Math.max(7, layout.radius * 0.28);
+  for (const row of rows) {
+    const x = Math.round(Number(row.x));
+    const y = Math.round(Number(row.y));
+    if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+    const cx = layout.ox + hex.centerX(x, y);
+    const cy = layout.oy + hex.centerY(y);
+    const city = fortressCity(gameMap, row.cityId);
+    g.save();
+    g.fillStyle = (city && city.color) || '#c8a15a';
+    g.fillRect(cx - size / 2, cy - size / 2, size, size);
+    g.lineWidth = 1.5 / camera.scale;
+    g.strokeStyle = '#1a1206';
+    g.strokeRect(cx - size / 2, cy - size / 2, size, size);
+    g.restore();
+    fortressHits.push({
+      key: `${x},${y}`,
+      sx: cx * camera.scale + camera.panX,
+      sy: cy * camera.scale + camera.panY,
+      r: Math.max(10, size),
+      row,
+      city,
+    });
+  }
+}
+
+function drawFortressPickHighlight(layout, gameMap) {
+  if (!fortressPick.active || !layout || !gameMap) return;
+  const city = fortressCity(gameMap, fortressPick.cityId);
+  const targetIndex = city ? gameMap.cities.indexOf(city) : -1;
+  if (targetIndex < 0) return;
+  const hex = layout.hex;
+  for (let y = 0; y < gameMap.height; y += 1) {
+    for (let x = 0; x < gameMap.width; x += 1) {
+      const occupied = fortressRows().some((row) => row && row.x === x && row.y === y);
+      if (!fortressCellAllowed({
+        cityIndex: cellCityIndex(gameMap, x, y),
+        targetIndex,
+        core: cellIsCityCore(gameMap, { x, y }),
+        occupied,
+      })) continue;
+      hexPath(g, layout.ox + hex.centerX(x, y), layout.oy + hex.centerY(y), layout.radius, 0.92);
+      g.fillStyle = 'rgba(200, 161, 90, 0.28)';
+      g.fill();
+    }
+  }
+}
+
+function fortressAtPointer(clientX, clientY) {
+  if (!fortressHits.length || !inGameView()) return null;
+  const { px, py } = pointerOnCanvas(clientX, clientY);
+  let best = null;
+  let bestDist = Infinity;
+  for (const hit of fortressHits) {
+    const dist = Math.hypot(px - hit.sx, py - hit.sy);
+    if (dist <= hit.r && dist < bestDist) {
+      bestDist = dist;
+      best = hit;
+    }
+  }
+  return best;
+}
+
+function drawFortressHoverOverlay() {
+  if (!fortressHoverKey || !inGameView()) return;
+  const hit = fortressHits.find((item) => item.key === fortressHoverKey);
+  if (!hit) {
+    fortressHoverKey = '';
+    return;
+  }
+  const left = Math.max(0, Math.round(Number(hit.row.absorbLeft) || 0));
+  const max = Math.max(0, Math.round(Number(hit.row.absorbMax) || 0));
+  const cityName = (hit.city && hit.city.name) || '城池';
+  const title = `堡垒 ${cityName} ${left}/${max}`;
+  const extra = left <= 0 ? '需要修复' : '';
+  g.save();
+  g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  const bw = Math.max(g.measureText(title).width, extra ? g.measureText(extra).width : 0) + 18;
+  const bh = extra ? 40 : 24;
+  const bx = Math.max(4, Math.min(refs.canvas.clientWidth - bw - 4, hit.sx - bw / 2));
+  const by = Math.max(4, hit.sy - bh - 12);
+  roundedRectPath(g, bx, by, bw, bh, 4);
+  g.fillStyle = 'rgba(5, 12, 13, 0.95)';
+  g.fill();
+  g.strokeStyle = 'rgba(200, 161, 90, 0.8)';
+  g.stroke();
+  g.fillStyle = '#f5d785';
+  g.fillText(title, bx + 9, by + 12);
+  if (extra) {
+    g.fillStyle = '#f6fbf9';
+    g.fillText(extra, bx + 9, by + 28);
+  }
   g.restore();
 }
 
@@ -3093,6 +3247,8 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
   drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
   drawAmbushMarkers(layout, gameMap);
+  drawFortressMarkers(layout, gameMap);
+  drawFortressPickHighlight(layout, gameMap);
 
   drawAttackHover(gameMap, radius, ox, oy, hex);
   drawAttackCellFlash(gameMap, radius, ox, oy, hex, now);
@@ -3381,6 +3537,7 @@ export function drawScene(now) {
 
       drawMarchHoverOverlay(now);
       drawAmbushHoverOverlay();
+      drawFortressHoverOverlay();
       drawBattleHoverOverlay();
       updateOps();
       const zoomText = camera.scale.toFixed(2);
@@ -3610,7 +3767,13 @@ function onCanvasClick(e) {
     return;
   }
   const pickingDest = !!(refs.canvas && refs.canvas.dataset.transportPick === '1');
-  const hit = cellFromPointer(e.clientX, e.clientY, attackState.active || lordHexPick.active || pickingDest);
+  const pickingFortress = fortressPick.active === true;
+  const hit = cellFromPointer(e.clientX, e.clientY, attackState.active || lordHexPick.active || pickingDest || pickingFortress);
+  if (pickingFortress) {
+    handleFortressPickClick(hit);
+    markSceneDirty();
+    return;
+  }
   // 变更驻扎点模式优先：点哪格就把部队改派到哪格
   if (handleReinforcePickClick(hit)) {
     markSceneDirty();
@@ -3722,7 +3885,7 @@ function onCanvasPointerMove(e) {
     syncAttackHover(cellFromPointer(e.clientX, e.clientY, true));
     return;
   }
-  if (reinforcePick.active || retargetPick.active || lordHexPick.active) {
+  if (reinforcePick.active || retargetPick.active || lordHexPick.active || fortressPick.active) {
     clearAmbushHover();
     refs.canvas.style.cursor = 'crosshair';
     return;
@@ -3748,6 +3911,23 @@ function onCanvasPointerMove(e) {
     return;
   }
   const ambushHit = ambushAtPointer(e.clientX, e.clientY);
+  const fortressHit = ambushHit ? null : fortressAtPointer(e.clientX, e.clientY);
+  if (fortressHit) {
+    if (fortressHoverKey !== fortressHit.key) {
+      fortressHoverKey = fortressHit.key;
+      markSceneDirty();
+    }
+    if (marchHoverId) {
+      marchHoverId = '';
+      markSceneDirty();
+    }
+    refs.canvas.style.cursor = 'pointer';
+    return;
+  }
+  if (fortressHoverKey) {
+    fortressHoverKey = '';
+    markSceneDirty();
+  }
   if (ambushHit) {
     if (ambushHoverKey !== ambushHit.key) {
       ambushHoverKey = ambushHit.key;
@@ -3831,6 +4011,13 @@ export function initView() {
     const target = e.target;
     if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
+    if (fortressPick.active) {
+      fortressPick.active = false;
+      fortressPick.cityId = '';
+      if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+      markSceneDirty();
+      window.dispatchEvent(new Event('rts:redraw'));
+    }
   });
 
   new ResizeObserver(resize).observe(refs.canvas);

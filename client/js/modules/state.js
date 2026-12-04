@@ -393,8 +393,8 @@ export const retargetPick = { active: false, marchId: '' };
 /** 驰援模式：true 时点击本势力正在交战的城池核心，把部队派去加入守军 */
 export const reinforcePick = { active: false, marchId: '' };
 
-/** 愿者上钩：点地图格子设伏兵 */
-export const lordHexPick = { active: false };
+/** 城防里建造堡垒：点当前城的非核心领地格 */
+export const fortressPick = { active: false, cityId: '' };
 
 /** 自己设下的伏兵。只存在于使用者客户端，别人看不到这些格子。 */
 export const myAmbushes = { list: [], name: '', effect: '' };
@@ -415,6 +415,7 @@ export const marchView = {
   routeSignature: 0,
   /** 还在生效的据水断桥。所有玩家都能看到城池闪烁，非本势力部队在城里减速。 */
   bridges: [],
+  fortresses: [],
 };
 
 /**

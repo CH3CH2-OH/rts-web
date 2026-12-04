@@ -4024,6 +4024,7 @@ export function initMarch() {
     replaceMarchSnapshot(msg.marches);
     marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
     marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
+    marchView.fortresses = Array.isArray(msg.fortresses) ? msg.fortresses : [];
     syncMarchClock(msg.serverNow);
     updateCityAlertGlow(marchView.marches, marchView.battles);
     syncAttackCellFlash();
@@ -4180,6 +4181,7 @@ function paintAttackResources() {
       replaceMarchSnapshot(msg.marches.filter(Boolean).map((row) => ({ ...row, isOwn: isOwnRow(row) })));
       marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
       marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
+      marchView.fortresses = Array.isArray(msg.fortresses) ? msg.fortresses : marchView.fortresses;
       syncMarchClock(numberOrZero(msg.serverNow) || Date.now());
       updateCityAlertGlow(marchView.marches, marchView.battles);
     } else {

@@ -755,6 +755,8 @@ function battleRow(battle) {
     defenderMarchId: battle.defenderMarchId || '',
     field: battle.field === true,
     encounter: battle.encounter === true,
+    fortress: battle.fortress === true,
+    fortressKey: battle.fortressKey || '',
     attackerTroops: Math.max(0, Number(battle.attackerTroops) || 0),
     defenderTroops: Math.max(0, Number(battle.defenderTroops) || 0),
     ...defenseFields(battle),

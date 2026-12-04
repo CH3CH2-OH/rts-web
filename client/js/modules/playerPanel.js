@@ -11,10 +11,12 @@
 import { net } from '../net.js';
 import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
 import { closeBuildModal } from './buildPanel.js';
+import { setAttackMode } from './march.js';
 import {
   hasEnteredGame,
   lobby,
   marchView,
+  fortressPick,
   onExitGame,
   me,
   myBuildingCount,
@@ -38,9 +40,10 @@ import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
 import { avatarOf } from './avatar.js';
 import { showGameToast } from './modals.js';
 import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
-import { pulseCity, setGiftCityFlash } from './view.js';
+import { markSceneDirty, pulseCity, setGiftCityFlash } from './view.js';
 
 let selectedCityId = '';
+let fortressOpenKey = '';
 let cityDetailOpen = false;
 let cityDetailShown = false;
 /** 城池卡片一行两张，列表固定两行 */
@@ -2870,6 +2873,21 @@ export function paintOpenCityPanels() {
   else syncTaskAlertBadge();
 }
 
+function builtCardKey(item) {
+  if (item && item.fortress) return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${fortressOpenKey}`;
+  return `${item && item.name || ''}:${item && item.id || ''}:${item && item.cityId || ''}`;
+}
+
+function liveFortress(row) {
+  const battle = (marchView.battles || []).find((item) => item && item.fortress && item.fortressKey === `${row.x},${row.y}`);
+  if (!battle) return row;
+  return {
+    ...row,
+    absorbLeft: battle.defenseLeft != null ? battle.defenseLeft : row.absorbLeft,
+    inBattle: true,
+  };
+}
+
 export function renderPlayerPanel() {
   if (!refs.playerPanel) return;
   const preview = panelCities();
@@ -2914,7 +2932,23 @@ export function renderPlayerPanel() {
   renderRecruit(selected);
   renderCityContext(selected, cities);
 
-  const built = (Array.isArray(profile.buildings) ? profile.buildings : []).filter((item) => item && item.built);
+  const builtBuildings = (Array.isArray(profile.buildings) ? profile.buildings : []).filter((item) => item && item.built);
+  const builtFortresses = (Array.isArray(marchView.fortresses) ? marchView.fortresses : [])
+    .filter((row) => row && selected && String(row.cityId) === String(selected.id))
+    .map((row) => liveFortress(row))
+    .map((row) => ({
+      fortress: true,
+      id: `fortress:${row.x},${row.y}`,
+      name: `堡垒 (${row.x},${row.y})`,
+      cityId: row.cityId,
+      x: row.x,
+      y: row.y,
+      absorbLeft: row.absorbLeft,
+      absorbMax: row.absorbMax,
+      inBattle: row.inBattle === true,
+      repairMoney: row.repairMoney,
+    }));
+  const built = builtBuildings.concat(builtFortresses);
   if (builtPageCityId !== selectedCityId) {
     builtPageCityId = selectedCityId;
     builtPage = 0;
@@ -2944,18 +2978,51 @@ export function renderPlayerPanel() {
   const builtCards = refs.ppBuildings ? [...refs.ppBuildings.querySelectorAll('.build-card')] : [];
   const sameBuilt = pageBuilt.length > 0
     && builtCards.length === pageBuilt.length
-    && builtCards.every((card, index) => card.dataset.buildId === `${pageBuilt[index].name || ''}:${pageBuilt[index].id || ''}:${pageBuilt[index].cityId || ''}`);
+    && builtCards.every((card, index) => card.dataset.buildId === builtCardKey(pageBuilt[index]));
   if (!sameBuilt) renderList(
     refs.ppBuildings,
     pageBuilt,
     builtEmpty,
     (li, item) => {
     li.className = 'build-card';
-    li.dataset.buildId = `${item.name || ''}:${item.id || ''}:${item.cityId || ''}`;
+    li.dataset.buildId = builtCardKey(item);
     const name = document.createElement('strong');
     name.className = 'build-card-name';
     name.textContent = item.name || '建筑';
     li.append(name);
+    if (item.fortress) {
+      const stat = document.createElement('span');
+      stat.className = 'build-card-cost';
+      stat.textContent = `可抵消 ${item.absorbLeft || 0}/${item.absorbMax || 0}`;
+      li.append(stat);
+      const key = `${item.x},${item.y}`;
+      li.addEventListener('click', () => {
+        fortressOpenKey = fortressOpenKey === key ? '' : key;
+        renderPlayerPanel();
+      });
+      if (fortressOpenKey === key) {
+        const repair = document.createElement('button');
+        repair.type = 'button';
+        repair.className = 'ghost small';
+        const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
+        if (item.inBattle) {
+          repair.disabled = true;
+          repair.textContent = '交战中';
+        } else if (full) {
+          repair.disabled = true;
+          repair.textContent = '完好';
+        } else {
+          repair.textContent = `修复 ${item.repairMoney || 0} 钱`;
+          repair.addEventListener('click', (event) => {
+            event.stopPropagation();
+            repair.disabled = true;
+            net.send({ t: 'fortress-repair', cityId: item.cityId, x: item.x, y: item.y });
+          });
+        }
+        li.append(repair);
+      }
+      return;
+    }
     if (!item.readOnly) {
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -2983,6 +3050,7 @@ function setPanelOpen(open) {
   if (!refs.playerPanel) return;
   if (!open) {
     stopTransportDestPick();
+    stopFortressPick();
     closeManageModals();
     closeBuildModal();
     closeOfficeModal();
@@ -3573,6 +3641,22 @@ function defenseAffordable(cost) {
   });
 }
 
+function stopFortressPick() {
+  fortressPick.active = false;
+  fortressPick.cityId = '';
+  if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+  markSceneDirty();
+}
+
+function startFortressPick(cityId) {
+  stopTransportDestPick();
+  setAttackMode(false);
+  fortressPick.active = true;
+  fortressPick.cityId = cityId;
+  if (refs.canvas) refs.canvas.dataset.fortressPick = '1';
+  markSceneDirty();
+}
+
 function openDefenseModal(city) {
   document.getElementById('cityDefenseMask')?.remove();
   if (!city || city.isVassal === true) return;
@@ -3594,6 +3678,7 @@ function openDefenseModal(city) {
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseNext' }),
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCost' }),
     Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseRepair' }),
+    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseFortress' }),
   );
   card.append(head, body);
   const actions = document.createElement('div');
@@ -3610,7 +3695,19 @@ function openDefenseModal(city) {
   upgradeBtn.type = 'button';
   upgradeBtn.id = 'cityDefenseUpgradeBtn';
   upgradeBtn.textContent = '升级';
-  const close = () => mask.remove();
+  const buildBtn = document.createElement('button');
+  buildBtn.type = 'button';
+  buildBtn.id = 'cityDefenseFortressBtn';
+  buildBtn.textContent = '建造堡垒';
+  const cancelPickBtn = document.createElement('button');
+  cancelPickBtn.type = 'button';
+  cancelPickBtn.id = 'cityDefenseFortressCancel';
+  cancelPickBtn.className = 'ghost';
+  cancelPickBtn.textContent = '取消选格';
+  const close = () => {
+    stopFortressPick();
+    mask.remove();
+  };
   closeBtn.addEventListener('click', close);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) close();
@@ -3623,7 +3720,12 @@ function openDefenseModal(city) {
     upgradeBtn.disabled = true;
     net.send({ t: 'city-defense-upgrade', cityId: city.id });
   });
-  actions.append(closeBtn, repairBtn, upgradeBtn);
+  buildBtn.addEventListener('click', () => startFortressPick(city.id));
+  cancelPickBtn.addEventListener('click', () => {
+    stopFortressPick();
+    refreshDefenseModal(city);
+  });
+  actions.append(closeBtn, repairBtn, upgradeBtn, buildBtn, cancelPickBtn);
   card.append(actions);
   mask.append(card);
   presentManageModal(mask, 'defense');
@@ -3670,9 +3772,25 @@ function refreshDefenseModal(city) {
   if (repairBtn) {
     repairBtn.disabled = !damaged || defense.inBattle === true || !defenseAffordable(defense.repairCost);
   }
+  const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10, repairMoney: 50 };
+  const fortressLine = document.getElementById('cityDefenseFortress');
+  const buildBtn = document.getElementById('cityDefenseFortressBtn');
+  const cancelPickBtn = document.getElementById('cityDefenseFortressCancel');
+  if (fortressLine) {
+    fortressLine.textContent = rules.absorb > 0
+      ? `堡垒建造 ${rules.buildMoney || 0} 钱，可抵消 ${rules.absorb} 兵力，从 0 补满修复 ${rules.repairMoney || 0} 钱`
+      : '本局不能建造堡垒';
+  }
+  if (buildBtn) buildBtn.hidden = !(Number(rules.absorb) > 0);
+  if (cancelPickBtn) cancelPickBtn.hidden = !(fortressPick.active && fortressPick.cityId === current.id);
 }
 
 export function initPlayerPanel() {
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !fortressPick.active) return;
+    stopFortressPick();
+    refreshDefenseModal(selectedCity());
+  });
   registerCityView('transport', renderTransportView);
   if (!transportDestPickBound) {
     transportDestPickBound = true;
@@ -3704,6 +3822,7 @@ export function initPlayerPanel() {
     if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
     const selected = panelCities().find((city) => city && city.id === selectedCityId) || null;
     paintCityStats(selected);
+    if (activeView === 'build' || document.getElementById('cityDefenseMask')) renderPlayerPanel();
   });
   registerCityView('npc', renderNpcView);
   onNpcState(() => {
@@ -3854,6 +3973,14 @@ export function initPlayerPanel() {
       : String((msg && msg.text) || (repair ? '城防没有修复' : '城防没有提升'));
     setManageModalNote(mask, text, ok);
     refreshDefenseModal(selectedCity());
+  });
+  net.on('fortress-result', (msg) => {
+    const mask = document.getElementById('cityDefenseMask');
+    const ok = !!(msg && msg.ok);
+    const text = String((msg && msg.text) || (ok ? '堡垒已更新' : '堡垒没有变更'));
+    if (mask) setManageModalNote(mask, text, ok);
+    if (ok) stopFortressPick();
+    renderPlayerPanel();
   });
   net.on('transport-tasks', (msg) => {
     const rows = Array.isArray(msg && msg.tasks) ? msg.tasks : [];
