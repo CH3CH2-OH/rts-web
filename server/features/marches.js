@@ -799,6 +799,7 @@ function marchStatePayload(viewerUid = null) {
     }),
     battles: [...state.battles.values()].map(battleRow),
     bridges: typeof api.lordBridgeWindows === 'function' ? api.lordBridgeWindows() : [],
+    fortresses: typeof api.fortressPublic === 'function' ? api.fortressPublic() : [],
   };
 }
 
@@ -2276,6 +2277,21 @@ function finishDefense(battle, row) {
 function battleCountsAt(battle, now) {
   const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
   const interval = battleLossIntervalMs(battle);
+  if (battle.fortress) {
+    const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
+    const shield = defensePools(battle).total;
+    const ticks = Math.min(Math.floor(elapsed / interval), attacker0, shield);
+    return finishDefense(battle, {
+      attacker: Math.max(0, attacker0 - ticks),
+      defender: 0,
+      parties: EMPTY_NUMBERS,
+      done: ticks >= attacker0 || ticks >= shield,
+      eliminatedAttacker: false,
+      eliminatedDefender: false,
+      eliminatedParties: EMPTY_NUMBERS,
+      defenseLeft: Math.max(0, shield - ticks),
+    });
+  }
   const parties = Array.isArray(battle.parties) ? battle.parties : EMPTY_NUMBERS;
   const shield = defensePools(battle).total;
   const hits = parties.length ? { attacker: 1, defender: 1 } : battleHits(battle);
@@ -2831,6 +2847,10 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
   defenderTroops = settled.defender;
 
   const preview = previewGroupArmies(battle, { attacker: attackerTroops, defender: defenderTroops });
+  if (battle.fortress) {
+    finishFortressBattle(battle, preview, now);
+    return;
+  }
   if (!battle.lossesNoted) {
     rememberArmyLosses(battle, battle.attackerArmies, preview.attacker.troops);
     rememberArmyLosses(battle, battle.defenderArmies, preview.defender.troops);
@@ -4099,6 +4119,168 @@ function tickNonCoreEncounters(now) {
   return started;
 }
 
+function finishFortressBattle(battle, preview, now) {
+  const counts = battleCountsAt(battle, now);
+  const left = Math.max(0, Math.round(Number(counts.defenseLeft) || 0));
+  const cell = battle.target || { x: 0, y: 0 };
+  if (typeof api.setFortressAbsorb === 'function') api.setFortressAbsorb(cell.x, cell.y, left);
+  const armies = Array.isArray(battle.attackerArmies) ? battle.attackerArmies : [];
+  armies.forEach((army, index) => {
+    const march = army && army.marchId ? state.marches.get(army.marchId) : null;
+    const troops = Math.max(0, Math.round(Number(preview.attacker.troops[index]) || 0));
+    if (!march) return;
+    if (troops <= 0) {
+      state.marches.delete(march.id);
+      return;
+    }
+    resumeFortressMarch(march, troops, now, cell);
+  });
+}
+
+function resumeFortressMarch(march, troops, now, cell) {
+  const count = Math.max(0, Math.round(Number(troops) || 0));
+  const motion = march.motionBeforeBattle || 'marching';
+  march.motionBeforeBattle = '';
+  march.battleId = '';
+  march.troops = count;
+  if (motion === 'garrison') {
+    garrisonMarchAtCell(march, cell, count, now, march.targetCityName || '驻守点');
+    march.fortressSeenKey = `${cell.x},${cell.y}`;
+    return;
+  }
+  const full = motion === 'returning'
+    ? (Array.isArray(march.returnPath) ? march.returnPath : [])
+    : (Array.isArray(march.path) ? march.path : []);
+  const index = full.findIndex((item) => item && item.x === cell.x && item.y === cell.y);
+  const rest = index >= 0 ? full.slice(index) : [{ x: cell.x, y: cell.y }];
+  const steps = Array.isArray(march.stepMs) ? march.stepMs.slice(index >= 0 ? index : 0) : [];
+  if (rest.length < 2) {
+    garrisonMarchAtCell(march, cell, count, now, march.targetCityName || '驻扎点');
+    march.fortressSeenKey = `${cell.x},${cell.y}`;
+    return;
+  }
+  march.status = motion === 'returning' ? 'returning' : 'marching';
+  if (motion === 'returning') march.returnPath = rest;
+  else march.path = rest;
+  march.from = { x: cell.x, y: cell.y };
+  march.stepMs = steps;
+  march.startAt = now;
+  const duration = steps.reduce((sum, ms) => sum + Math.max(0, Math.round(Number(ms) || 0)), 0);
+  march.arriveAt = now + duration;
+  march.travelMs = duration;
+  march.fortressSeenKey = `${cell.x},${cell.y}`;
+  bumpMarchStruct(march);
+}
+
+function openFortressBattle(march, row, cell, now) {
+  const absorb = Math.max(0, Math.round(Number(row.absorbLeft) || 0));
+  const id = `F-${state.nextBattleId++}`;
+  march.motionBeforeBattle = march.status;
+  march.status = 'fighting';
+  march.battleId = id;
+  const battle = {
+    id,
+    fortress: true,
+    fortressKey: `${cell.x},${cell.y}`,
+    fortressOwnerUid: row.ownerUid,
+    field: false,
+    cityId: row.cityId,
+    cityName: '堡垒',
+    target: { x: cell.x, y: cell.y },
+    attacker: { uid: march.uid, name: march.playerName || '' },
+    defender: { uid: row.ownerUid, name: '堡垒' },
+    attackerMarchId: march.id,
+    defenderMarchId: '',
+    attackerTroops: march.troops,
+    defenderTroops: 0,
+    initialAttacker: march.troops,
+    initialDefender: 0,
+    attackerArmies: [{ marchId: march.id, initial: march.troops, uid: march.uid }],
+    defenderArmies: [],
+    defenseStart: absorb,
+    defenseOrigin: absorb,
+    defenseLeft: absorb,
+    defenseExtraStart: 0,
+    defenseWallStart: absorb,
+    defenseExtraLeft: 0,
+    defenseWallLeft: absorb,
+    startedAt: now,
+    lossIntervalMs: battleLossIntervalMs(),
+  };
+  state.battles.set(id, battle);
+  march.fortressSeenKey = battle.fortressKey;
+  bumpMarchStruct(march);
+  return battle;
+}
+
+function joinFortressAttack(battle, march, now) {
+  const counts = battleCountsAt(battle, now);
+  const absorbLeft = Math.max(0, Math.round(Number(counts.defenseLeft) || 0));
+  const attacker = Math.max(0, Math.round(Number(counts.attacker) || 0)) + Math.max(0, Math.round(Number(march.troops) || 0));
+  battle.initialAttacker = attacker;
+  battle.attackerTroops = attacker;
+  battle.initialDefender = 0;
+  battle.defenderTroops = 0;
+  battle.defenseStart = absorbLeft;
+  battle.defenseOrigin = absorbLeft;
+  battle.defenseLeft = absorbLeft;
+  battle.defenseExtraStart = 0;
+  battle.defenseWallStart = absorbLeft;
+  battle.defenseExtraLeft = 0;
+  battle.defenseWallLeft = absorbLeft;
+  battle.startedAt = now;
+  battle.attackerArmies = Array.isArray(battle.attackerArmies) ? battle.attackerArmies : [];
+  battle.attackerArmies.push({ marchId: march.id, initial: march.troops, uid: march.uid });
+  march.motionBeforeBattle = march.status;
+  march.status = 'fighting';
+  march.battleId = battle.id;
+  march.fortressSeenKey = battle.fortressKey;
+  bumpMarchStruct(march);
+}
+
+function considerFortressMarch(march, now, allowGarrison) {
+  if (!march || march.battleId || march.status === 'fighting' || march.seizeHold) return false;
+  if (march.status !== 'marching' && march.status !== 'returning' && !(allowGarrison && march.status === 'garrison')) return false;
+  const cell = marchCellAt(march, now);
+  if (!cell || typeof api.fortressAt !== 'function') return false;
+  const key = `${cell.x},${cell.y}`;
+  if (march.fortressSeenKey && march.fortressSeenKey !== key) march.fortressSeenKey = '';
+  if (march.fortressSeenKey === key) return false;
+  const row = api.fortressAt(cell.x, cell.y);
+  if (!row || row.absorbLeft <= 0) return false;
+  const owner = row.inBattle
+    ? ([...state.battles.values()].find((item) => item && item.fortressKey === key) || {}).fortressOwnerUid
+    : row.ownerUid;
+  if (api.fortressFriendly(march, owner || row.ownerUid)) return false;
+  if (row.inBattle) {
+    const battle = [...state.battles.values()].find((item) => item && item.fortress && item.fortressKey === key);
+    if (!battle) return false;
+    joinFortressAttack(battle, march, now);
+    return true;
+  }
+  openFortressBattle(march, row, cell, now);
+  return true;
+}
+
+function tickFortressEntries(now) {
+  let started = false;
+  for (const march of [...state.marches.values()]) {
+    if (considerFortressMarch(march, now, false)) started = true;
+  }
+  return started;
+}
+
+function engageFortressAt(x, y, now) {
+  let started = false;
+  for (const march of [...state.marches.values()]) {
+    const cell = marchCellAt(march, now);
+    if (!cell || cell.x !== x || cell.y !== y) continue;
+    march.fortressSeenKey = '';
+    if (considerFortressMarch(march, now, true)) started = true;
+  }
+  return started;
+}
+
 function tickMarchEngine() {
   if (state.phase !== 'playing') {
     stopMarchTimer();
@@ -4116,6 +4298,8 @@ function tickMarchEngine() {
   // 0) 追击：跟踪目标位置、重算路线、追上就开战（必须在到达结算之前）
   tickChases(now, tickChanged);
   let changed = tickChanged.value;
+
+  if (tickFortressEntries(now)) changed = true;
 
   // 1) 到达目的地的部队：攻方进入交战，援军加入守方
 
@@ -7056,6 +7240,8 @@ Object.assign(api, {
   retargetChase,
   tickChases,
   tickNonCoreEncounters,
+  tickFortressEntries,
+  engageFortressAt,
   tickMarchEngine,
   chaseOrder,
   startFieldBattle,
