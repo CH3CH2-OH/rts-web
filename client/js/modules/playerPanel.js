@@ -9,7 +9,7 @@
  */
 
 import { net } from '../net.js';
-import { cityTroopLines } from '../unitKinds.js';
+import { cityTroopLines, marchKindLabel } from '../unitKinds.js';
 import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
 import { closeBuildModal } from './buildPanel.js';
 import { setAttackMode } from './march.js';
@@ -1970,9 +1970,6 @@ function cityHasCompletedBuilding(cityId, buildingId) {
 function openRecruitModal() {
   const current = cityList().find((city) => city.id === selectedCityId) || null;
   if (!current || current.isVassal) return;
-  const recruitJob = activeRecruitJob(current);
-  const periodic = !!(recruitJob && recruitJob.continuous === true);
-  const oneShotJob = !!(recruitJob && !periodic);
   setTaskPanelOpen(false);
   const product = recruitRule();
   closeRecruitModal();
@@ -2007,129 +2004,124 @@ function openRecruitModal() {
   once.value = 'once';
   onceLabel.append(once, document.createTextNode('单次招兵'));
   modeBox.append(continuousLabel, onceLabel);
-  const kindLabel = document.createElement('label');
-  kindLabel.className = 'recruit-amount';
-  kindLabel.append(document.createTextNode('兵种'));
-  const kind = document.createElement('select');
-  const kindOptions = [
-    ['infantry', '步兵', true],
-    ['archer', '弓兵', cityHasCompletedBuilding(current.id, 'archerBarracks')],
-    ['cavalry', '骑兵', cityHasCompletedBuilding(current.id, 'cavalryBarracks')],
+  const kinds = document.createElement('div');
+  kinds.className = 'recruit-kind-list';
+  const kindDefs = [
+    ['infantry', '步兵', true, ''],
+    ['archer', '弓兵', cityHasCompletedBuilding(current.id, 'archerBarracks'), '需建造弓兵营'],
+    ['cavalry', '骑兵', cityHasCompletedBuilding(current.id, 'cavalryBarracks'), '需建造骑兵营'],
   ];
-  for (const [value, label, enabled] of kindOptions) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = enabled ? label : `${label}（${value === 'archer' ? '需建造弓兵营' : '需建造骑兵营'}）`;
-    option.disabled = !enabled;
-    kind.append(option);
-  }
-  kind.value = 'infantry';
-  kindLabel.append(kind);
-  const amountLabel = document.createElement('label');
-  amountLabel.className = 'recruit-amount';
-  amountLabel.append(document.createTextNode('招兵数量'));
-  const amount = document.createElement('input');
-  amount.type = 'number';
-  amount.min = '1';
-  amount.step = '1';
-  amount.value = '1';
-  amountLabel.append(amount);
-  const clampAmount = () => {
+  const clampAmount = (input, notify) => {
     const city = cityList().find((item) => item.id === current.id) || current;
     const rule = recruitRule();
-    if (!rule || amount.disabled || amountLabel.hidden) return 0;
-    const max = maxAffordableRecruits(city, rule);
-    amount.max = String(max);
-    if (amount.value.trim() === '') return max;
-    const qty = Math.floor(Number(amount.value));
-    if (!Number.isFinite(qty) || qty <= max) return max;
-    amount.value = String(max);
-    const payLabel = RECRUIT_PAY_LABELS[rule.payKind] || '资源';
-    setManageModalNote(mask, max < 1 ? `这座城的${payLabel}不够招兵。` : `${payLabel}只够招 ${max} 兵。`, false);
+    const max = rule ? maxAffordableRecruits(city, rule) : 0;
+    if (!input) return max;
+    input.max = String(max);
+    const digits = input.value.replace(/[^\d]/g, '');
+    if (digits === '') {
+      if (input.value !== '') input.value = '';
+      return max;
+    }
+    const qty = Number(digits);
+    if (qty > max) {
+      input.value = String(max);
+      if (notify) {
+        const payLabel = RECRUIT_PAY_LABELS[rule && rule.payKind] || '资源';
+        setManageModalNote(mask, max < 1 ? `这座城的${payLabel}不够招兵。` : `最多招 ${max} 兵。`, false);
+      }
+    } else if (input.value !== digits) {
+      input.value = digits;
+    }
     return max;
   };
-  amount.addEventListener('input', clampAmount);
-  const progressBox = document.createElement('div');
-  progressBox.className = 'recruit-job-progress';
-  progressBox.hidden = !recruitJob;
-  const progressHead = document.createElement('div');
-  progressHead.className = 'recruit-progress-head';
-  const progressMeta = document.createElement('div');
-  progressMeta.className = 'pp-task-meta';
-  const progressBoost = recruitBoostLine();
-  progressHead.append(progressMeta, progressBoost);
-  const progressBar = document.createElement('div');
-  progressBar.className = 'pp-task-progress';
-  const progressFill = document.createElement('span');
-  progressBar.append(progressFill);
-  progressBox.append(progressHead, progressBar);
-  const error = document.createElement('p');
-  error.className = 'transport-task-error';
+  for (const [unitType, label, enabled, lockText] of kindDefs) {
+    const kindCard = document.createElement('article');
+    kindCard.className = 'recruit-kind-card';
+    kindCard.dataset.unit = unitType;
+    if (!enabled) kindCard.classList.add('is-locked');
+    const kindHead = document.createElement('div');
+    kindHead.className = 'recruit-kind-head';
+    const name = document.createElement('strong');
+    name.textContent = label;
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.dataset.recruitKind = unitType;
+    ok.disabled = !enabled || !product || product.enabled === false;
+    ok.textContent = '确定';
+    const lock = document.createElement('span');
+    lock.className = 'recruit-kind-lock';
+    lock.hidden = enabled;
+    lock.textContent = lockText;
+    const amountLabel = document.createElement('label');
+    amountLabel.className = 'recruit-amount';
+    const amount = document.createElement('input');
+    amount.type = 'number';
+    amount.min = '1';
+    amount.step = '1';
+    amount.value = '1';
+    amount.placeholder = '数量';
+    amount.setAttribute('aria-label', `${label}招兵数量`);
+    amount.disabled = !enabled;
+    amountLabel.append(amount);
+    kindHead.append(name, lock, amountLabel, ok);
+    amount.addEventListener('input', () => clampAmount(amount, true));
+    amount.addEventListener('blur', () => clampAmount(amount, false));
+    const progressBox = document.createElement('div');
+    progressBox.className = 'recruit-job-progress';
+    progressBox.dataset.recruitProgress = unitType;
+    progressBox.hidden = true;
+    const progressHead = document.createElement('div');
+    progressHead.className = 'recruit-progress-head';
+    const progressMeta = document.createElement('div');
+    progressMeta.className = 'pp-task-meta';
+    const progressBoost = recruitBoostLine();
+    progressHead.append(progressMeta, progressBoost);
+    const progressBar = document.createElement('div');
+    progressBar.className = 'pp-task-progress';
+    const progressFill = document.createElement('span');
+    progressBar.append(progressFill);
+    progressBox.append(progressHead, progressBar);
+    ok.addEventListener('click', () => {
+      const city = cityList().find((item) => item.id === current.id) || current;
+      const job = recruitJobOfType(city, unitType);
+      setManageModalNote(mask, '', true);
+      if (job) {
+        ok.disabled = true;
+        net.send({ t: 'cancel-recruit', cityId: current.id, unitType });
+        return;
+      }
+      const oneShot = once.checked;
+      const affordable = oneShot ? clampAmount(amount, false) : 0;
+      const qty = Math.floor(Number(amount.value));
+      if (oneShot && (!Number.isFinite(qty) || qty < 1)) {
+        const rule = recruitRule();
+        const payLabel = RECRUIT_PAY_LABELS[rule && rule.payKind] || '资源';
+        setManageModalNote(mask, affordable < 1 ? `这座城的${payLabel}不够招兵。` : '招兵数量至少为 1。', false);
+        return;
+      }
+      ok.disabled = true;
+      net.send({
+        t: 'recruit-troops',
+        cityId: current.id,
+        continuous: !oneShot,
+        qty: oneShot ? qty : 0,
+        unitType,
+      });
+    });
+    kindCard.append(kindHead, progressBox);
+    kinds.append(kindCard);
+  }
+  const syncMode = () => paintRecruitProgress(current);
+  continuous.addEventListener('change', syncMode);
+  once.addEventListener('change', syncMode);
   const actions = document.createElement('div');
   actions.className = 'modal-actions';
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.textContent = '关闭';
   cancel.addEventListener('click', () => closeRecruitModal());
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.dataset.recruitOk = '1';
-  ok.dataset.recruitCancel = periodic || oneShotJob ? '1' : '0';
-  ok.disabled = !product || product.enabled === false;
-  if (oneShotJob) {
-    continuous.disabled = true;
-    once.disabled = true;
-    once.checked = true;
-    continuous.checked = false;
-    amount.disabled = true;
-  }
-  const syncMode = () => {
-    const pickingOnce = once.checked;
-    amountLabel.hidden = !pickingOnce || oneShotJob;
-    if (oneShotJob) {
-      ok.textContent = '取消招兵';
-      return;
-    }
-    ok.textContent = ok.dataset.recruitCancel === '1' && !pickingOnce ? '取消持续招兵' : '确定';
-    if (pickingOnce) clampAmount();
-  };
-  continuous.addEventListener('change', syncMode);
-  once.addEventListener('change', syncMode);
-  syncMode();
-  ok.addEventListener('click', () => {
-    if (oneShotJob || (ok.dataset.recruitCancel === '1' && continuous.checked)) {
-      error.textContent = '';
-      setManageModalNote(mask, '', true);
-      ok.disabled = true;
-      net.send({ t: 'cancel-recruit', cityId: current.id, unitType: (recruitJob && recruitJob.unitType) || kind.value || 'infantry' });
-      return;
-    }
-    const oneShot = once.checked;
-    const affordable = oneShot ? clampAmount() : 0;
-    const qty = Math.floor(Number(amount.value));
-    if (oneShot && (!Number.isFinite(qty) || qty < 1)) {
-      const rule = recruitRule();
-      const payLabel = RECRUIT_PAY_LABELS[rule && rule.payKind] || '资源';
-      setManageModalNote(mask, affordable < 1 ? `这座城的${payLabel}不够招兵。` : '招兵数量至少为 1。', false);
-      return;
-    }
-    error.textContent = '';
-    setManageModalNote(mask, '', true);
-    ok.disabled = true;
-    if (!oneShot) {
-      ok.dataset.recruitCancel = '1';
-      syncMode();
-    }
-    net.send({
-      t: 'recruit-troops',
-      cityId: current.id,
-      continuous: !oneShot,
-      qty: oneShot ? qty : 0,
-      unitType: kind.value || 'infantry',
-    });
-  });
-  actions.append(cancel, ok);
-  body.append(modeBox, kindLabel, amountLabel, progressBox, error);
+  actions.append(cancel);
+  body.append(modeBox, kinds);
   card.append(head, body, actions);
   mask.append(card);
   mask.addEventListener('click', (event) => {
@@ -2276,6 +2268,7 @@ function syncTaskFilters() {
 function taskListSignature() {
   const recruit = recruitTaskList().map((job) => [
     job.cityId,
+    job.unitType || 'infantry',
     job.continuous ? '1' : '0',
     job.total,
     job.done,
@@ -2308,7 +2301,7 @@ function paintTaskProgress(list) {
     const fill = card.querySelector('.pp-task-progress > span');
     const meta = card.querySelector('.pp-task-meta');
     if (card.dataset.kind === 'recruit') {
-      const job = recruitTaskList().find((item) => item.cityId === card.dataset.id);
+      const job = recruitTaskList().find((item) => `${item.cityId}:${item.unitType || 'infantry'}` === card.dataset.id);
       if (!job) continue;
       const view = recruitJobView(job);
       if (fill) fill.style.width = `${Math.round(view.ratio * 100)}%`;
@@ -2375,7 +2368,7 @@ function stalledTaskAlerts() {
     if (!job || !job.waitingPay) continue;
     const payLabel = RECRUIT_PAY_LABELS[job.payKind] || '钱';
     rows.push({
-      id: `recruit:${job.cityId}`,
+      id: `recruit:${job.cityId}:${job.unitType || 'infantry'}`,
       tone: 'warn',
       text: `「${job.cityName || '本城'}」${payLabel}费用不足招兵`,
     });
@@ -2495,9 +2488,9 @@ function renderTransportTasks(announce = true) {
     const card = document.createElement('li');
     card.className = 'pp-task-card';
     card.dataset.kind = 'recruit';
-    card.dataset.id = job.cityId;
+    card.dataset.id = `${job.cityId}:${job.unitType || 'infantry'}`;
     const title = document.createElement('strong');
-    title.textContent = `${job.cityName || '城池'} 招兵`;
+    title.textContent = `${job.cityName || '城池'} ${marchKindLabel(job.unitType)}招兵`;
     const meta = document.createElement('div');
     meta.className = 'pp-task-meta';
     const boost = recruitBoostLine();
@@ -2678,42 +2671,98 @@ function recruitJobView(job) {
 }
 
 function paintRecruitProgress(city) {
-  const box = document.querySelector('#recruitModalMask .recruit-job-progress');
-  if (!box) return;
-  const job = activeRecruitJob(city);
-  const meta = box.querySelector('.pp-task-meta');
-  const fill = box.querySelector('.pp-task-progress > span');
-  if (!job) {
-    box.hidden = true;
-    return;
+  const mask = document.getElementById('recruitModalMask');
+  if (!mask) return;
+  const fresh = cityList().find((item) => item && city && item.id === city.id) || city;
+  const once = mask.querySelector('input[name="recruitMode"][value="once"]');
+  const oneShot = !!(once && once.checked);
+  for (const card of mask.querySelectorAll('.recruit-kind-card')) {
+    const unitType = card.dataset.unit || 'infantry';
+    const job = recruitJobOfType(fresh, unitType);
+    const box = card.querySelector('.recruit-job-progress');
+    const amount = card.querySelector('.recruit-amount');
+    const input = amount && amount.querySelector('input');
+    const button = card.querySelector('[data-recruit-kind]');
+    const product = recruitRule();
+    const open = !!(product && product.enabled !== false);
+    if (amount) amount.hidden = !oneShot;
+    if (input) {
+      input.disabled = card.classList.contains('is-locked') || !!job || !open;
+      const rule = recruitRule();
+      const max = rule ? maxAffordableRecruits(fresh, rule) : 0;
+      input.max = String(max);
+      const digits = input.value.replace(/[^\d]/g, '');
+      if (digits !== '' && Number(digits) > max) input.value = String(max);
+    }
+    if (button && !card.classList.contains('is-locked')) {
+      button.disabled = !open && !job;
+      button.textContent = job ? (job.continuous ? '取消持续招兵' : '取消招兵') : '确定';
+    }
+    if (!box) continue;
+    if (!job) {
+      box.hidden = true;
+      continue;
+    }
+    box.hidden = false;
+    const view = recruitJobView(job);
+    const meta = box.querySelector('.pp-task-meta');
+    const fill = box.querySelector('.pp-task-progress > span');
+    if (meta && meta.textContent !== view.text) meta.textContent = view.text;
+    if (fill) fill.style.width = `${Math.round(view.ratio * 100)}%`;
+    paintRecruitBoost(box.querySelector('.recruit-boost-line'), box.querySelector('.pp-task-progress'));
   }
-  box.hidden = false;
-  const view = recruitJobView(job);
-  if (meta && meta.textContent !== view.text) meta.textContent = view.text;
-  if (fill) fill.style.width = `${Math.round(view.ratio * 100)}%`;
-  paintRecruitBoost(box.querySelector('.recruit-boost-line'), box.querySelector('.pp-task-progress'));
+}
+
+function recruitJobAlive(job) {
+  if (!job) return false;
+  if (job.continuous === true) return true;
+  return Number(job.total) > Number(job.done);
+}
+
+function recruitJobsOf(city) {
+  if (!city) return [];
+  const rows = Array.isArray(city.recruits) ? city.recruits : (city.recruit ? [city.recruit] : []);
+  return rows.filter(recruitJobAlive);
+}
+
+function recruitJobOfType(city, unitType) {
+  return recruitJobsOf(city).find((job) => (job.unitType || 'infantry') === unitType) || null;
+}
+
+function applyRecruitResult(city, msg) {
+  const unitType = msg.unitType || 'infantry';
+  const alive = msg.cancelled !== true && (msg.continuous === true || Number(msg.total) > Number(msg.done));
+  const kept = recruitJobsOf(city).filter((job) => (job.unitType || 'infantry') !== unitType);
+  if (alive) {
+    kept.push({
+      continuous: msg.continuous === true,
+      total: Number(msg.total) || 0,
+      done: Number(msg.done) || 0,
+      startedAt: Number(msg.startedAt) || 0,
+      finishAt: Number(msg.finishAt) || 0,
+      waitingPay: msg.waitingPay === true,
+      pausedRemainingMs: Number(msg.pausedRemainingMs) || 0,
+      cityId: msg.cityId,
+      cityName: msg.cityName || city.name || '',
+      unitType,
+    });
+  }
+  city.recruits = kept;
+  city.recruit = kept.length ? kept[kept.length - 1] : null;
 }
 
 function activeRecruitJob(selected) {
-  const job = selected && selected.recruit;
-  if (!job) return null;
-  if (job.continuous === true) return job;
-  if (!(Number(job.total) > Number(job.done))) return null;
-  return job;
+  const jobs = recruitJobsOf(selected);
+  return jobs.length ? jobs[jobs.length - 1] : null;
 }
 
 function recruitTaskList() {
-  return cityList()
-    .map((city) => {
-      const job = activeRecruitJob(city);
-      if (!job) return null;
-      return {
-        ...job,
-        cityId: job.cityId || city.id,
-        cityName: job.cityName || city.name || '城池',
-      };
-    })
-    .filter(Boolean);
+  return cityList().flatMap((city) => recruitJobsOf(city).map((job) => ({
+    ...job,
+    cityId: job.cityId || city.id,
+    cityName: job.cityName || city.name || '城池',
+    unitType: job.unitType || 'infantry',
+  })));
 }
 
 let recruitFanRaf = 0;
@@ -3976,55 +4025,22 @@ export function initPlayerPanel() {
     recruitBusy = false;
     if (msg && msg.ok && msg.cityId) {
       const city = myCities.list.find((item) => item && item.id === msg.cityId);
-      if (city) {
-        const alive = msg.cancelled !== true && (msg.continuous === true || Number(msg.total) > Number(msg.done));
-        city.recruit = alive
-          ? {
-            continuous: msg.continuous === true,
-            total: Number(msg.total) || 0,
-            done: Number(msg.done) || 0,
-            startedAt: Number(msg.startedAt) || 0,
-            finishAt: Number(msg.finishAt) || 0,
-            waitingPay: msg.waitingPay === true,
-            pausedRemainingMs: Number(msg.pausedRemainingMs) || 0,
-            cityId: msg.cityId,
-            cityName: msg.cityName || city.name || '',
-          }
-          : null;
-      }
+      if (city) applyRecruitResult(city, msg);
       if (msg.cancelled === true) {
+        setManageModalNote(recruitModalMask, '招兵已取消', true);
         renderPlayerPanel();
-        if (recruitModalMask) openRecruitModal();
+        paintRecruitProgress(city);
         renderTransportTasks();
         return;
       }
       setManageModalNote(recruitModalMask, '已成功创建招兵', true);
       paintRecruitProgress(city);
-      const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
-      if (ok) {
-        ok.disabled = false;
-        if (msg.continuous === true) {
-          ok.dataset.recruitCancel = '1';
-          const once = recruitModalMask.querySelector('input[name="recruitMode"][value="once"]');
-          ok.textContent = once && once.checked ? '确定' : '取消持续招兵';
-        }
-      }
       renderTransportTasks();
       return;
     }
     setManageModalNote(recruitModalMask, msg && msg.text ? String(msg.text) : '招兵未开始', false);
-    const ok = recruitModalMask && recruitModalMask.querySelector('[data-recruit-ok]');
-    if (ok) {
-      ok.disabled = false;
-      if (ok.dataset.recruitCancel === '1') {
-        const city = msg && msg.cityId ? myCities.list.find((item) => item && item.id === msg.cityId) : null;
-        const still = city && city.recruit && city.recruit.continuous === true;
-        if (!still) {
-          ok.dataset.recruitCancel = '0';
-          ok.textContent = '确定';
-        }
-      }
-    }
+    const city = msg && msg.cityId ? myCities.list.find((item) => item && item.id === msg.cityId) : null;
+    paintRecruitProgress(city);
   });
   net.on('city-defense-result', (msg) => {
     const mask = document.getElementById('cityDefenseMask');

@@ -727,7 +727,13 @@ function applyMyResources(players, patch = false) {
     }
     if (p.avatar) row.avatar = p.avatar;
     if ('cityIcon' in p) row.cityIcon = p.cityIcon || '';
-    if ('troopIcon' in p) row.troopIcon = p.troopIcon || '';
+    if ('troopIcons' in p && p.troopIcons && typeof p.troopIcons === 'object') {
+      row.troopIcons = {
+        infantry: String(p.troopIcons.infantry || ''),
+        archer: String(p.troopIcons.archer || ''),
+        cavalry: String(p.troopIcons.cavalry || ''),
+      };
+    }
     if ('avatarFrame' in p) row.avatarFrame = p.avatarFrame || '';
     if (p.name) row.name = p.name;
     if (p.color) row.color = p.color;

@@ -303,8 +303,11 @@ function bagIntro(token) {
     return `${token.name}。地图核心点标志，可作为主城图标。${using}`;
   }
   if (token.kind === 'troop-icon') {
-    const using = token.equipped ? '当前正在使用。取消使用后，对局部队恢复默认圆点。' : '尚未使用。使用后，对局里你的部队标记换成这个图标，其他玩家看到的是他们自己的选择。';
-    return `${token.name}。对局地图上的部队标记。${using}`;
+    const label = token.unitLabel || '步兵皮肤';
+    const using = token.equipped
+      ? `当前正在使用。取消使用后，这个兵种恢复默认圆点，其他兵种的皮肤不变。`
+      : `尚未使用。使用后，只替换对局里你的${label.replace(/皮肤$/, '')}，其他兵种仍用各自的皮肤。`;
+    return `${token.name}。${label}。${using}`;
   }
   if (token.kind === 'avatar-frame') {
     const using = token.equipped
@@ -334,7 +337,10 @@ function paintBagDetail(token) {
     }
     return;
   }
-  if (name) name.textContent = isMapCosmetic(token) ? token.name : (token.tokenName || `${token.name}信物`);
+  if (name) {
+    const label = token.kind === 'troop-icon' ? token.unitLabel : '';
+    name.textContent = label ? `${token.name} · ${label}` : (isMapCosmetic(token) ? token.name : (token.tokenName || `${token.name}信物`));
+  }
   if (text) text.textContent = bagIntro(token);
   if (sell) sell.disabled = isMapCosmetic(token);
   if (use) {
@@ -372,7 +378,9 @@ function renderBag(data) {
     card.setAttribute('aria-pressed', selected ? 'true' : 'false');
     if (token.portraitUrl) card.style.backgroundImage = `url("${String(token.portraitUrl).replace(/"/g, '')}")`;
     const name = document.createElement('strong');
-    name.textContent = token.name || token.tokenName || '信物';
+    name.textContent = token.kind === 'troop-icon'
+      ? `${token.name || '部队'}·${String(token.unitLabel || '步兵皮肤').replace(/皮肤$/, '')}`
+      : (token.name || token.tokenName || '信物');
     const count = document.createElement('span');
     count.className = 'bag-count';
     count.textContent = isMapCosmetic(token) ? (token.equipped ? '使用中' : '') : `×${token.count}`;
@@ -840,6 +848,8 @@ function appendTroopIconCards(board, data) {
     img.src = `/img/troops/${item.file}`;
     const name = document.createElement('strong');
     name.textContent = item.name;
+    const unit = document.createElement('span');
+    unit.textContent = item.unitLabel || '步兵皮肤';
     const kind = document.createElement('span');
     const onSale = item.listed !== false && mallOnSale(item);
     kind.textContent = item.owned ? '已拥有' : (onSale ? mallPriceLabel(item.price) : '已下架');
@@ -849,7 +859,7 @@ function appendTroopIconCards(board, data) {
     buy.dataset.troopBuy = item.code;
     buy.textContent = item.owned ? '已拥有' : (onSale ? '购买' : '已下架');
     buy.disabled = !!item.owned || !onSale;
-    card.append(img, name, kind, buy);
+    card.append(img, name, unit, kind, buy);
     const limit = onSale ? mallLimitLabel(item) : '';
     if (limit) {
       const left = document.createElement('em');
@@ -1644,6 +1654,12 @@ function cityIconBagRows(data) {
     }));
 }
 
+function troopIconIsEquipped(equipped, item) {
+  if (!item || !item.code) return false;
+  if (equipped && typeof equipped === 'object') return equipped[item.unitType] === item.code;
+  return equipped === item.code;
+}
+
 function troopIconBagRows(data) {
   return (Array.isArray(data && data.owned) ? data.owned : (data && data.icons) || [])
     .filter((item) => item && item.owned !== false && item.code)
@@ -1653,7 +1669,9 @@ function troopIconBagRows(data) {
       code: item.code,
       name: item.name,
       file: item.file,
-      equipped: !!(data.equipped ? item.code === data.equipped : item.equipped),
+      unitType: item.unitType || 'infantry',
+      unitLabel: item.unitLabel || '步兵皮肤',
+      equipped: troopIconIsEquipped(data.equipped, item) || item.equipped === true,
     }));
 }
 
@@ -1673,7 +1691,10 @@ function avatarFrameBagRows(data) {
 async function loadBagTokens() {
   const [state, icons, troops, frames] = await Promise.all([loadState(), loadCityIcons(), loadTroopIcons(), loadAvatarFrames()]);
   const cityOwned = (icons.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === icons.equipped }));
-  const troopOwned = (troops.icons || []).filter((item) => item.owned).map((item) => ({ ...item, equipped: item.code === troops.equipped }));
+  const troopOwned = (troops.icons || []).filter((item) => item.owned).map((item) => ({
+    ...item,
+    equipped: troopIconIsEquipped(troops.equipped, item),
+  }));
   return [
     ...(state.tokens || []),
     ...cityIconBagRows({ owned: cityOwned, equipped: icons.equipped }),
@@ -2068,7 +2089,11 @@ export function initGenerals() {
       const res = await fetch(equipUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: net.token, code: wasEquipped ? '' : token.code }),
+        body: JSON.stringify({
+          token: net.token,
+          code: wasEquipped ? '' : token.code,
+          unitType: token.unitType || '',
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '使用失败');
@@ -2076,7 +2101,7 @@ export function initGenerals() {
       renderBag({ tokens: await loadBagTokens() });
       if (hint) {
         if (token.kind === 'avatar-frame') hint.textContent = wasEquipped ? '已恢复原来的头像' : '已使用这个头像框';
-        else if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? '已恢复默认部队标记' : '已使用这个部队图标';
+        else if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? `已恢复默认${(token.unitLabel || '步兵皮肤').replace(/皮肤$/, '')}标记` : `已使用这个${token.unitLabel || '皮肤'}`;
         else hint.textContent = wasEquipped ? '已恢复默认主城图标' : '已使用这个主城图标';
       }
     } catch (err) {

@@ -16,6 +16,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeRankSettingSchemes } from '../rankTable.js';
+import { troopMarkerUnitType } from '../../client/js/troopMarkers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -252,6 +253,34 @@ db.exec(`
   if (!columns.includes('wild_terrain')) {
     db.exec(`ALTER TABLE maps ADD COLUMN wild_terrain TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] maps 表已补 wild_terrain 列');
+  }
+  if (!columns.includes('cell_attrs')) {
+    db.exec(`ALTER TABLE maps ADD COLUMN cell_attrs TEXT NOT NULL DEFAULT '[]'`);
+    console.log('[存储] maps 表已补 cell_attrs 列');
+  }
+}
+
+{
+  const columns = db.prepare('PRAGMA table_info(player_troop_icons)').all().map((c) => c.name);
+  if (columns.length && !columns.includes('unit_type')) {
+    const rows = db.prepare('SELECT uid, code FROM player_troop_icons').all();
+    db.exec(`
+      CREATE TABLE player_troop_icons_next (
+        uid       INTEGER NOT NULL,
+        unit_type TEXT NOT NULL,
+        code      TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (uid, unit_type)
+      )
+    `);
+    const insert = db.prepare('INSERT INTO player_troop_icons_next (uid, unit_type, code) VALUES (?, ?, ?)');
+    for (const row of rows) {
+      const code = String(row.code || '');
+      if (!code) continue;
+      insert.run(Number(row.uid), troopMarkerUnitType(code), code);
+    }
+    db.exec('DROP TABLE player_troop_icons');
+    db.exec('ALTER TABLE player_troop_icons_next RENAME TO player_troop_icons');
+    console.log('[存储] player_troop_icons 已按兵种分开');
   }
 }
 
@@ -903,7 +932,7 @@ export function loadMaps() {
     return null;
   }
   return db
-    .prepare('SELECT id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, updated_at FROM maps ORDER BY pos, id')
+    .prepare('SELECT id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, updated_at FROM maps ORDER BY pos, id')
     .all()
     .map((row) => ({
       id: row.id,
@@ -916,6 +945,7 @@ export function loadMaps() {
       decor: parseDecor(row.decor),
       levelMarkers: parseLevelMarkers(row.level_markers),
       wildTerrain: String(row.wild_terrain || ''),
+      cellAttrs: parseTerrain(row.cell_attrs),
       updatedAt: Number(row.updated_at) || 0,
     }));
 }
@@ -960,8 +990,8 @@ export function saveMaps(maps) {
   tx(() => {
     db.exec('DELETE FROM maps');
     const insert = db.prepare(`
-      INSERT INTO maps (id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, updated_at, pos)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO maps (id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, updated_at, pos)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     maps.forEach((map, i) => {
       insert.run(
@@ -975,6 +1005,7 @@ export function saveMaps(maps) {
         JSON.stringify(map.decor || []),
         JSON.stringify(map.levelMarkers || {}),
         String(map.wildTerrain || ''),
+        JSON.stringify(map.cellAttrs || []),
         Number(map.updatedAt) || Date.now(),
         i,
       );
@@ -1808,23 +1839,32 @@ export function setEquippedAvatarFrame(uid, code) {
   return next;
 }
 
-export function equippedTroopIcon(uid) {
-  const row = db.prepare('SELECT code FROM player_troop_icons WHERE uid = ?').get(Number(uid));
-  return row && row.code ? String(row.code) : '';
+const TROOP_ICON_TYPES = ['infantry', 'archer', 'cavalry'];
+
+export function equippedTroopIcons(uid) {
+  const out = { infantry: '', archer: '', cavalry: '' };
+  const id = Number(uid);
+  if (!id) return out;
+  const rows = db.prepare('SELECT unit_type, code FROM player_troop_icons WHERE uid = ?').all(id);
+  for (const row of rows) {
+    if (TROOP_ICON_TYPES.includes(row.unit_type)) out[row.unit_type] = String(row.code || '');
+  }
+  return out;
 }
 
-export function setEquippedTroopIcon(uid, code) {
+export function setEquippedTroopIcon(uid, unitType, code) {
   const id = Number(uid);
+  const type = TROOP_ICON_TYPES.includes(unitType) ? unitType : '';
   const next = String(code || '');
-  if (!id) return '';
+  if (!id || !type) return '';
   if (!next) {
-    db.prepare('DELETE FROM player_troop_icons WHERE uid = ?').run(id);
+    db.prepare('DELETE FROM player_troop_icons WHERE uid = ? AND unit_type = ?').run(id, type);
     return '';
   }
   db.prepare(`
-    INSERT INTO player_troop_icons (uid, code) VALUES (?, ?)
-    ON CONFLICT(uid) DO UPDATE SET code = excluded.code
-  `).run(id, next);
+    INSERT INTO player_troop_icons (uid, unit_type, code) VALUES (?, ?, ?)
+    ON CONFLICT(uid, unit_type) DO UPDATE SET code = excluded.code
+  `).run(id, type, next);
   return next;
 }
 

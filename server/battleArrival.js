@@ -216,16 +216,19 @@ export function reinforceCityGarrison(own, support, add) {
 }
 
 /** 新招的守军加进守军本体。交战总数和守军卡片必须一起增加，否则守军显示归零后攻方仍会继续减员。 */
-export function creditGarrisonArmy(armies, add) {
+export function creditGarrisonArmy(armies, add, unitType = 'infantry') {
   const extra = Math.max(0, Math.round(Number(add) || 0));
+  const type = unitType === 'archer' || unitType === 'cavalry' ? unitType : 'infantry';
   const list = (Array.isArray(armies) ? armies : []).map((army) => ({ ...army }));
   if (extra <= 0) return list;
-  let garrison = list.find((army) => army && army.garrison);
+  let garrison = list.find((army) => army && army.garrison && (army.unitType || 'infantry') === type);
   if (!garrison) {
-    list.unshift({ marchId: '', garrison: true, initial: extra });
+    const joinedAt = type === 'archer' ? 1 : type === 'cavalry' ? 2 : 0;
+    list.push({ marchId: '', garrison: true, initial: extra, unitType: type, joinedAt });
     return list;
   }
   garrison.initial = Math.max(0, Math.round(Number(garrison.initial) || 0)) + extra;
+  if (!garrison.unitType) garrison.unitType = type;
   return list;
 }
 

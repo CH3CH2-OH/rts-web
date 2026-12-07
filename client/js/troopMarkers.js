@@ -1,21 +1,27 @@
 /** 商城「部队图标」货品，也是对局里替换默认圆点的部队标记。 */
 
+const SKIN_UNIT = Object.freeze({
+  infantry: '步兵',
+  archer: '弓兵',
+  cavalry: '骑兵',
+});
+
 export const TROOP_MARKERS = Object.freeze([
-  { code: 'spear', name: '枪兵', file: 'spear.png' },
-  { code: 'sword', name: '刀兵', file: 'sword.png' },
-  { code: 'bow', name: '弓兵', file: 'bow.png' },
-  { code: 'crossbow', name: '弩兵', file: 'crossbow.png' },
-  { code: 'light', name: '轻骑', file: 'light.png' },
-  { code: 'heavy', name: '重骑', file: 'heavy.png' },
-  { code: 'chariot', name: '战车', file: 'chariot.png' },
-  { code: 'scout', name: '斥候', file: 'scout.png' },
-  { code: 'ram', name: '冲车', file: 'ram.png' },
-  { code: 'catapult', name: '投石', file: 'catapult.png' },
-  { code: 'drum', name: '中军', file: 'drum.png' },
-  { code: 'supply', name: '辎重', file: 'supply.png' },
-  { code: 'guard', name: '亲卫', file: 'guard.png' },
-  { code: 'ambush', name: '伏兵', file: 'ambush.png' },
-  { code: 'support', name: '援军', file: 'support.png' },
+  { code: 'spear', name: '枪兵', file: 'spear.png', unitType: 'infantry' },
+  { code: 'sword', name: '刀兵', file: 'sword.png', unitType: 'infantry' },
+  { code: 'bow', name: '弓兵', file: 'bow.png', unitType: 'archer' },
+  { code: 'crossbow', name: '弩兵', file: 'crossbow.png', unitType: 'archer' },
+  { code: 'light', name: '轻骑', file: 'light.png', unitType: 'cavalry' },
+  { code: 'heavy', name: '重骑', file: 'heavy.png', unitType: 'cavalry' },
+  { code: 'chariot', name: '战车', file: 'chariot.png', unitType: 'infantry' },
+  { code: 'scout', name: '斥候', file: 'scout.png', unitType: 'infantry' },
+  { code: 'ram', name: '冲车', file: 'ram.png', unitType: 'infantry' },
+  { code: 'catapult', name: '投石', file: 'catapult.png', unitType: 'infantry' },
+  { code: 'drum', name: '中军', file: 'drum.png', unitType: 'infantry' },
+  { code: 'supply', name: '辎重', file: 'supply.png', unitType: 'infantry' },
+  { code: 'guard', name: '亲卫', file: 'guard.png', unitType: 'infantry' },
+  { code: 'ambush', name: '伏兵', file: 'ambush.png', unitType: 'infantry' },
+  { code: 'support', name: '援军', file: 'support.png', unitType: 'infantry' },
 ]);
 
 const byCode = new Map(TROOP_MARKERS.map((item) => [item.code, item]));
@@ -27,11 +33,22 @@ export function isTroopMarker(code) {
   return byCode.has(String(code || ''));
 }
 
+export function troopMarkerUnitType(code) {
+  const item = byCode.get(String(code || ''));
+  return item && SKIN_UNIT[item.unitType] ? item.unitType : 'infantry';
+}
+
+export function troopSkinLabel(unitType) {
+  return `${SKIN_UNIT[unitType] || SKIN_UNIT.infantry}皮肤`;
+}
+
 export function troopMarkerCatalog() {
   return TROOP_MARKERS.map((item) => ({
     code: item.code,
     name: item.name,
     file: item.file,
+    unitType: item.unitType,
+    unitLabel: troopSkinLabel(item.unitType),
   }));
 }
 

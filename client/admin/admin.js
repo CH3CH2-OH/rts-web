@@ -8214,7 +8214,7 @@ function mallIconSaleRow(parent, icon, codeKey) {
   row.dataset.inherit = saved ? '0' : '1';
   const name = document.createElement('strong');
   name.className = 'shop-admin-name';
-  name.textContent = icon.name;
+  name.textContent = icon.unitLabel ? `${icon.name} · ${icon.unitLabel}` : icon.name;
   const price = document.createElement('label');
   price.className = 'shop-admin-field';
   price.append('价格');

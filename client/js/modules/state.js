@@ -393,6 +393,9 @@ export const retargetPick = { active: false, marchId: '' };
 /** 驰援模式：true 时点击本势力正在交战的城池核心，把部队派去加入守军 */
 export const reinforcePick = { active: false, marchId: '' };
 
+/** 领主技能：点地图格子选目标 */
+export const lordHexPick = { active: false };
+
 /** 城防里建造堡垒：点当前城的非核心领地格 */
 export const fortressPick = { active: false, cityId: '' };
 

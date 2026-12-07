@@ -7,6 +7,8 @@ import './features/marches.js';
 import './features/cities.js';
 import './features/transport.js';
 
+const realBroadcastMarchState = api.broadcastMarchState;
+
 test('旧库存的兵数读成步兵，加弓兵后总数跟着变', () => {
   const state = createRoomState();
   gate.fallbackState = state;
@@ -255,6 +257,77 @@ test('同一次出征的步兵和弓兵各成一支部队，没写兵种则拒�
     });
     assert.deepEqual(api.troopCountsOfCity('c1'), before);
   });
+});
+
+test('同一座城的三种兵可以一起驻军，召回后仍是原来的兵种', () => {
+  const state = createRoomState();
+  state.phase = 'playing';
+  state.nextMarchId = 1;
+  gate.fallbackState = state;
+  const sent = [];
+  const player = {
+    uid: 7,
+    id: 'P-007',
+    name: '甲',
+    color: '#3fe0c8',
+    ws: { readyState: 1, send(raw) { sent.push(JSON.parse(raw)); } },
+  };
+  const map = {
+    width: 3,
+    height: 1,
+    grid: ['000000'],
+    cities: [{ id: 'c1', name: '甲城', x: 0, y: 0 }],
+  };
+  const previousOwned = api.ownedCityIdsOf;
+  roomContext.run(state, () => {
+    state.roundPlayers.add(7);
+    state.players.set(7, player);
+    state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 0, food: 0, infantry: 2, archer: 3, cavalry: 4, troops: 9 });
+    api.roomMap = () => map;
+    api.tileCodeAt = (row, x) => String(row || '').slice(x * 2, x * 2 + 2);
+    api.tileIndexOfCode = (code) => {
+      const n = parseInt(code, 16);
+      return Number.isInteger(n) ? n : -1;
+    };
+    api.cfg = () => ({ marchMsPerTile: 1000, marchInsideMsPerTile: 1000 });
+    api.roundPlayerList = () => [player];
+    api.factionRootUid = (uid) => uid;
+    api.playerCity = () => map.cities[0];
+    api.broadcastResources = () => {};
+    api.broadcastMarchState = realBroadcastMarchState;
+    api.conscriptReservedTroops = () => 0;
+    api.ownedCityIdsOf = () => ['c1'];
+    api.marchToTileOrder(player, {
+      x: 2,
+      y: 0,
+      sources: [
+        { type: 'city', cityId: 'c1', unitType: 'infantry', troops: 1 },
+        { type: 'city', cityId: 'c1', unitType: 'archer', troops: 2 },
+        { type: 'city', cityId: 'c1', unitType: 'cavalry', troops: 3 },
+      ],
+    });
+    const marches = [...state.marches.values()];
+    assert.equal(marches.length, 3);
+    assert.deepEqual(marches.map((march) => [march.unitType, march.troops, march.role]).sort(), [
+      ['archer', 2, 'move'],
+      ['cavalry', 3, 'move'],
+      ['infantry', 1, 'move'],
+    ]);
+    const shown = sent.filter((msg) => msg.t === 'march-state').pop();
+    assert.deepEqual((shown.marches || []).map((march) => march.unitType).sort(), ['archer', 'cavalry', 'infantry']);
+    assert.deepEqual(api.troopCountsOfCity('c1'), {
+      infantry: 1, archer: 1, cavalry: 1, troops: 3,
+    });
+    for (const march of marches) {
+      march.troops = march.initialTroops;
+      api.creditReturningTroops(march);
+    }
+    assert.deepEqual(api.troopCountsOfCity('c1'), {
+      infantry: 2, archer: 3, cavalry: 4, troops: 9,
+    });
+  });
+  api.ownedCityIdsOf = previousOwned;
 });
 
 test('弓兵打步兵一拍打掉两名，堡垒战仍是一对一', () => {

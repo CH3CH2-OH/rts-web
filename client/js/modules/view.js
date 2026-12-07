@@ -12,7 +12,7 @@ import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerS
 import { defenseBarBlocks } from '../defenseBar.js';
 import { fortressCellAllowed } from '../fortressPick.js';
 import { marchKindLabel } from '../unitKinds.js';
-import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite } from '../troopMarkers.js';
+import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite, troopMarkerUnitType } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
 import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -185,16 +185,17 @@ function resetMarkerHits() {
   battleIconHitUsed = 0;
 }
 
-function addMarkerHit(march, sx, sy, r = 16) {
+function addMarkerHit(march, sx, sy, r = 16, stackKey = '') {
   let hit = markerHits[markerHitUsed];
   if (!hit) {
-    hit = { march: null, sx: 0, sy: 0, r: 16 };
+    hit = { march: null, sx: 0, sy: 0, r: 16, stackKey: '' };
     markerHits.push(hit);
   }
   hit.march = march;
   hit.sx = sx;
   hit.sy = sy;
   hit.r = r;
+  hit.stackKey = stackKey || '';
   markerHitUsed += 1;
 }
 
@@ -1001,6 +1002,40 @@ function garrisonStackShift(gameMap, march, radius) {
   return { dx: Math.cos(angle) * dist, dy: Math.sin(angle) * dist };
 }
 
+const UNIT_HOVER_RANK = { infantry: 0, archer: 1, cavalry: 2 };
+
+/** 行军中叠在同一点的标记绕开，并记下同一路的 stackKey，悬停时一起列出。 */
+function spreadStackedMarchMarkers(items, radius) {
+  const groups = new Map();
+  for (const item of items) {
+    const march = item && item.march;
+    if (!march || march.status === 'garrison') continue;
+    const key = `${march.playerId || ''}|${Math.round(item.x)}|${Math.round(item.y)}`;
+    item.stackKey = key;
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(item);
+  }
+  const dist = Math.min((Number(radius) || 0) * 0.46, 16);
+  for (const list of groups.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => {
+      const rankA = UNIT_HOVER_RANK[a.march.unitType] ?? 9;
+      const rankB = UNIT_HOVER_RANK[b.march.unitType] ?? 9;
+      if (rankA !== rankB) return rankA - rankB;
+      return String(a.march.id).localeCompare(String(b.march.id));
+    });
+    for (let i = 0; i < list.length; i += 1) {
+      const angle = (i / list.length) * Math.PI * 2 - Math.PI / 2;
+      list[i].x += Math.cos(angle) * dist;
+      list[i].y += Math.sin(angle) * dist;
+    }
+  }
+}
+
 function placeMarchMarker(layout, gameMap, march, geom, along, parked) {
   const marker = troopMarkerPoint(layout, gameMap, marchRoute(march), geom, along, parked);
   if (!marker || !parked) return marker;
@@ -1642,6 +1677,17 @@ function strokeArrowRoute(path, points, color, alpha = 1) {
   eachRouteRun(path, points, (run) => drawArrowRun(run, color, alpha));
 }
 
+/** 相同格子顺序、颜色和透明度只画一次。方向相反或颜色不同仍各画一条。 */
+function routeDrawKey(path, color, alpha) {
+  const cells = Array.isArray(path) ? path : [];
+  let key = `${alpha}|${color}|${cells.length}`;
+  for (let i = 0; i < cells.length; i += 1) {
+    const cell = cells[i];
+    key += cell ? `|${cell.x},${cell.y}` : '|';
+  }
+  return key;
+}
+
 function drawArrowRun(points, color, alpha) {
   const scale = camera.scale || 1;
   const spacing = 18 / scale;
@@ -1691,11 +1737,14 @@ function drawArrowRun(points, color, alpha) {
   g.restore();
 }
 
-/** 该玩家正在使用的部队图标。空字符串表示画默认圆点。 */
+/** 该玩家正在使用的、与这支部队兵种相符的皮肤。空字符串表示画默认圆点。 */
 function troopIconOf(march) {
   const player = playerById(march && march.playerId);
-  const code = player && player.troopIcon ? String(player.troopIcon) : '';
-  return isTroopMarker(code) ? code : '';
+  const icons = player && player.troopIcons;
+  if (!icons || typeof icons !== 'object') return '';
+  const kind = march && ['infantry', 'archer', 'cavalry'].includes(march.unitType) ? march.unitType : 'infantry';
+  const code = String(icons[kind] || '');
+  return isTroopMarker(code) && troopMarkerUnitType(code) === kind ? code : '';
 }
 
 function drawTroopMarker(item, layout, dotRadius) {
@@ -1742,7 +1791,13 @@ function drawTroopMarker(item, layout, dotRadius) {
     g.stroke();
   }
   const hitRadius = sprite ? sprite.width / (2 * (dpr || 1)) : 16 / divisor;
-  addMarkerHit(item.march, item.x * camera.scale + camera.panX, item.y * camera.scale + camera.panY, hitRadius);
+  addMarkerHit(
+    item.march,
+    item.x * camera.scale + camera.panX,
+    item.y * camera.scale + camera.panY,
+    hitRadius,
+    item.stackKey || '',
+  );
   const badgeRadius = sprite ? iconSize * 0.5 : markerRadius;
   if (item.hidden) drawStealthBadge(item.x, item.y, badgeRadius);
   if (item.rush) drawRushBadge(item.x, item.y, badgeRadius);
@@ -1946,6 +2001,15 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
   const dotRadius = Math.max(3.2, layout.radius * 0.16);
   const pendingMarkers = [];
   const crowdOf = routesOnly ? null : emptyCellGarrisonCrowd(gameMap, marches);
+  const drawnRoutes = new Set();
+  const drawnEnds = new Set();
+  const strokeSharedArrow = (path, points, color, alpha) => {
+    if (!points || points.length < 2) return;
+    const key = routeDrawKey(path, color, alpha);
+    if (drawnRoutes.has(key)) return;
+    drawnRoutes.add(key);
+    strokeArrowRoute(path, points, color, alpha);
+  };
 
   for (const march of marches) {
     // 兵力为 0 的残留部队不绘制，避免地图上留下空标记
@@ -1975,22 +2039,27 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
     const trailGeom = trailPath.length ? marchPathGeom(trailPath, layout) : null;
     const trail = trailGeom ? trailGeom.points : [];
     if (!routesOnly && clip && !geomHitsClip(movingGeom, clip) && !geomHitsClip(trailGeom, clip)) continue;
-    if (moving && !skipRoutes && trail.length > 1) strokeArrowRoute(trailPath, trail, color, 0.55);
+    if (moving && !skipRoutes && trail.length > 1) strokeSharedArrow(trailPath, trail, color, 0.55);
     if (moving && !routesOnly && blink > 0.05 && trail.length > 1) {
       strokeCityRoute(trailPath, trail, `rgba(255, 214, 90, ${0.55 * blink})`, baseWidth + 2.8, null);
     }
 
-    if (moving && !skipRoutes && points.length > 1) strokeArrowRoute(path, points, color, 1);
+    if (moving && !skipRoutes && points.length > 1) strokeSharedArrow(path, points, color, 1);
     if (moving && !routesOnly && blink > 0.05 && points.length > 1) {
       strokeCityRoute(path, points, `rgba(255, 226, 120, ${0.85 * blink})`, baseWidth + 5.5, null);
     }
 
     if (moving && !skipRoutes && points.length > 1) {
-      const end = points[points.length - 1];
-      hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
-      g.strokeStyle = `${color}bb`;
-      g.lineWidth = 2 / camera.scale;
-      g.stroke();
+      const endCell = path[path.length - 1];
+      const endKey = `${color}|${endCell ? endCell.x : ''},${endCell ? endCell.y : ''}`;
+      if (!drawnEnds.has(endKey)) {
+        drawnEnds.add(endKey);
+        const end = points[points.length - 1];
+        hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
+        g.strokeStyle = `${color}bb`;
+        g.lineWidth = 2 / camera.scale;
+        g.stroke();
+      }
     }
     if (routesOnly) continue;
 
@@ -2018,6 +2087,9 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
       });
     }
   }
+
+  // 同一时刻叠在同一个点上的行军标记错开，避免只能点到先画的那一支。
+  spreadStackedMarchMarkers(pendingMarkers, layout.radius);
 
   // 路线先画完，部队标记盖在上面，箭头不会从图标中间穿过去。
   for (const item of pendingMarkers) {
@@ -2779,6 +2851,7 @@ function hitMarchAt(px, py, maxDist, predicate) {
   let bestDist = Infinity;
   for (let i = 0; i < markerHitUsed; i += 1) {
     const hit = markerHits[i];
+    if (!hit || !hit.march) continue;
     if (predicate && !predicate(hit.march)) continue;
     const dist = Math.hypot(px - hit.sx, py - hit.sy);
     const reach = Math.max(maxDist, Number(hit.r) || 0);
@@ -2790,15 +2863,44 @@ function hitMarchAt(px, py, maxDist, predicate) {
   return best;
 }
 
+/** 点中叠在一起的行军时，返回这一路上的全部部队，最近的一支排在前面。 */
+function hitMarchStack(px, py, maxDist, predicate) {
+  let best = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < markerHitUsed; i += 1) {
+    const hit = markerHits[i];
+    if (!hit || !hit.march) continue;
+    if (predicate && !predicate(hit.march)) continue;
+    const dist = Math.hypot(px - hit.sx, py - hit.sy);
+    const reach = Math.max(maxDist, Number(hit.r) || 0);
+    if (dist <= reach && dist < bestDist) {
+      bestDist = dist;
+      best = hit;
+    }
+  }
+  if (!best) return [];
+  if (!best.stackKey) return [best.march];
+  const group = [best.march];
+  for (let i = 0; i < markerHitUsed; i += 1) {
+    const hit = markerHits[i];
+    if (!hit || !hit.march || hit.march === best.march) continue;
+    if (hit.stackKey !== best.stackKey) continue;
+    if (predicate && !predicate(hit.march)) continue;
+    group.push(hit.march);
+  }
+  return group;
+}
+
 function marchHoverAtPointer(clientX, clientY) {
   const gameMap = getGameMap();
-  if (!gameMap || !inGameView()) return null;
+  if (!gameMap || !inGameView()) return [];
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
-  if (!marches.length) return null;
+  if (!marches.length) return [];
   const { px, py } = pointerOnCanvas(clientX, clientY);
-  if (markerHitUsed) return hitMarchAt(px, py, 16, null);
+  if (markerHitUsed) return hitMarchStack(px, py, 16, null);
   const layout = mapLayout(refs.canvas.clientWidth, refs.canvas.clientHeight, gameMap);
   const srvNow = serverNow();
+  const near = [];
   let best = null;
   let bestDist = Infinity;
   for (const march of marches) {
@@ -2819,12 +2921,54 @@ function marchHoverAtPointer(clientX, clientY) {
     const sx = marker.x * camera.scale + camera.panX;
     const sy = marker.y * camera.scale + camera.panY;
     const dist = Math.hypot(px - sx, py - sy);
+    if (dist <= 16) near.push({ march, x: marker.x, y: marker.y });
     if (dist <= 16 && dist < bestDist) {
       bestDist = dist;
-      best = march;
+      best = { march, x: marker.x, y: marker.y };
     }
   }
-  return best;
+  if (!best) return [];
+  if (best.march.status === 'garrison') return [best.march];
+  const group = [];
+  for (const item of near) {
+    if (item.march.playerId !== best.march.playerId) continue;
+    if (item.march.status === 'garrison') continue;
+    if (Math.hypot(item.x - best.x, item.y - best.y) > 2) continue;
+    group.push(item.march);
+  }
+  return group.length ? group : [best.march];
+}
+
+function marchHoverLines(marches) {
+  const first = marches[0];
+  const owner =
+    first.playerName ||
+    (playerById(first.playerId) && playerById(first.playerId).name) ||
+    first.playerId ||
+    '未知部队';
+  const roleText = first.role === 'support' ? ' · 援军' : first.status === 'returning' ? ' · 返程' : '';
+  const lines = [`所属：${owner}${roleText}`];
+  const sourceNames = marches.map((march) => marchSourceCityName(march));
+  const sameSource = sourceNames.every((name) => name === sourceNames[0]);
+  if (sameSource) lines.push(`来自：${sourceNames[0]}`);
+  const sorted = [...marches].sort((a, b) => {
+    const rankA = UNIT_HOVER_RANK[a.unitType] ?? 9;
+    const rankB = UNIT_HOVER_RANK[b.unitType] ?? 9;
+    if (rankA !== rankB) return rankA - rankB;
+    return String(a.id).localeCompare(String(b.id));
+  });
+  for (const march of sorted) {
+    const troops = Math.max(0, Math.round(Number(march.troops) || 0));
+    const decoys = Math.min(troops, Math.max(0, Math.round(Number(march.decoyTroops) || 0)));
+    const ownMarch = march.isOwn === true || (me.id && march.playerId === me.id);
+    const kind = marchKindLabel(march.unitType);
+    let text = ownMarch && decoys > 0
+      ? `兵力：${troops - decoys} ${kind} · 疑兵：${decoys}`
+      : `兵力：${troops} ${kind}`;
+    if (!sameSource) text += ` · ${marchSourceCityName(march)}`;
+    lines.push(text);
+  }
+  return lines;
 }
 
 function drawMarchHoverOverlay(now = performance.now()) {
@@ -2835,12 +2979,15 @@ function drawMarchHoverOverlay(now = performance.now()) {
   if (marchHoverExpired) return;
   const gameMap = getGameMap();
   if (!gameMap) return;
-  const march = (Array.isArray(marchView.marches) ? marchView.marches : []).find((m) => m.id === marchHoverId);
-  if (!march) {
+  const ids = String(marchHoverId).split('|').filter(Boolean);
+  const listed = Array.isArray(marchView.marches) ? marchView.marches : [];
+  const marches = ids.map((id) => listed.find((m) => m.id === id)).filter(Boolean);
+  if (!marches.length) {
     marchHoverId = '';
     marchHoverExpired = false;
     return;
   }
+  const march = marches[0];
   const layout = mapLayout(refs.canvas.clientWidth, refs.canvas.clientHeight, gameMap);
   const geom = marchPathGeom(marchRoute(march), layout);
   const points = geom ? geom.points : [];
@@ -2858,28 +3005,15 @@ function drawMarchHoverOverlay(now = performance.now()) {
   if (!marker) return;
   const sx = marker.x * camera.scale + camera.panX;
   const sy = marker.y * camera.scale + camera.panY;
-  const troops = Math.max(0, Math.round(Number(march.troops) || 0));
-  const decoys = Math.min(troops, Math.max(0, Math.round(Number(march.decoyTroops) || 0)));
-  const ownMarch = march.isOwn === true || (me.id && march.playerId === me.id);
-  const owner =
-    march.playerName ||
-    (playerById(march.playerId) && playerById(march.playerId).name) ||
-    march.playerId ||
-    '未知部队';
-  const roleText = march.role === 'support' ? ' · 援军' : march.status === 'returning' ? ' · 返程' : '';
-  const line1 = `所属：${owner}${roleText}`;
-  const line2 = `来自：${marchSourceCityName(march)}`;
-  const kind = marchKindLabel(march.unitType);
-  const line3 = ownMarch && decoys > 0
-    ? `兵力：${troops - decoys} ${kind} · 疑兵：${decoys}`
-    : `兵力：${troops} ${kind}`;
+  const lines = marchHoverLines(marches);
   g.save();
   g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
-  g.textAlign = 'center';
+  g.textAlign = 'left';
   g.textBaseline = 'middle';
-  const tw = Math.max(g.measureText(line1).width, g.measureText(line2).width, g.measureText(line3).width);
-  const bw = tw + 18;
-  const bh = 56;
+  let tw = 0;
+  for (const line of lines) tw = Math.max(tw, g.measureText(line).width);
+  const bw = tw + 24;
+  const bh = 12 + lines.length * 16;
   const bx = Math.max(4, Math.min(refs.canvas.clientWidth - bw - 4, sx - bw / 2));
   const by = Math.max(4, sy - bh - 12);
   roundedRectPath(g, bx, by, bw, bh, 4);
@@ -2893,12 +3027,12 @@ function drawMarchHoverOverlay(now = performance.now()) {
   g.arc(bx + 9, by + 13, 3, 0, Math.PI * 2);
   g.fillStyle = marchCityColor(march);
   g.fill();
-  g.textAlign = 'left';
   g.fillStyle = '#f5d785';
-  g.fillText(line1, bx + 16, by + 13);
+  g.fillText(lines[0], bx + 16, by + 13);
   g.fillStyle = '#f6fbf9';
-  g.fillText(line2, bx + 9, by + 29);
-  g.fillText(line3, bx + 9, by + 45);
+  for (let i = 1; i < lines.length; i += 1) {
+    g.fillText(lines[i], bx + 9, by + 13 + i * 16);
+  }
   g.restore();
 }
 
@@ -4011,7 +4145,7 @@ function onCanvasPointerMove(e) {
   }
   clearAmbushHover();
   const hovered = marchHoverAtPointer(e.clientX, e.clientY);
-  const hoverId = hovered ? hovered.id : '';
+  const hoverId = hovered.map((march) => march.id).sort().join('|');
   if (hoverId !== marchHoverId) {
     marchHoverId = hoverId;
     marchHoverStartedAt = performance.now();
@@ -4022,7 +4156,7 @@ function onCanvasPointerMove(e) {
     marchHoverExpired = true;
     markSceneDirty();
   }
-  if (hovered) {
+  if (hovered.length) {
     refs.canvas.style.cursor = 'pointer';
     return;
   }

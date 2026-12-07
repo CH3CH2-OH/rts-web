@@ -37,6 +37,14 @@ function withRoom(run) {
     row.money -= Number(cost.money) || 0;
     return true;
   };
+  api.ensureRoundResources = (uid) => {
+    let row = state.roundResources.get(uid);
+    if (!row) {
+      row = { money: 0, food: 0, troops: 0, honor: 0 };
+      state.roundResources.set(uid, row);
+    }
+    return row;
+  };
   return roomContext.run(state, () => run(state));
 }
 
@@ -106,6 +114,25 @@ test('核心格、别人的城和兵力为 0 不能建造', () => {
   });
 });
 
+test('拆除堡垒按两成折损退钱，交战中不能拆，同城按建造顺序命名', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.roundResources.set(7, { money: 0, food: 0, troops: 0, honor: 0 });
+    state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 10, buildMoney: 100 });
+    state.fortresses.set('2,0', { cityId: 'c1', x: 2, y: 0, absorbLeft: 10, buildMoney: 100 });
+    assert.deepEqual(api.fortressPublic().map((row) => row.name), ['堡垒一', '堡垒二']);
+    const p = player(7);
+    fortresses.wsHandlers['fortress-demolish'](p, { cityId: 'c1', x: 0, y: 0 });
+    assert.equal(state.fortresses.has('0,0'), false);
+    assert.equal(state.roundResources.get(7).money, 80);
+    assert.equal(api.fortressPublic()[0].name, '堡垒一');
+    state.battles.set('b1', { fortress: true, fortressKey: '2,0' });
+    fortresses.wsHandlers['fortress-demolish'](p, { cityId: 'c1', x: 2, y: 0 });
+    assert.equal(state.fortresses.has('2,0'), true);
+    assert.equal(state.roundResources.get(7).money, 80);
+  });
+});
+
 test('修复按损失比例向上取整，交战中不能修', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
@@ -155,9 +182,11 @@ test('非友方走进堡垒格后按折损间隔抵消，还有兵就继续原�
       startAt: now - 1000,
       arriveAt: now + 1000,
     }));
+    api.roundPlayerList = () => [{ uid: 7, id: 'p7', name: '城主' }];
     assert.equal(api.tickFortressEntries(now), true);
     const battle = [...state.battles.values()][0];
     assert.equal(battle.fortress, true);
+    assert.deepEqual(battle.defender, { uid: 7, id: 'p7', name: '城主' });
     assert.equal(api.battleCountsAt(battle, now + 1000).attacker, 3);
     assert.equal(api.battleCountsAt(battle, now + 1000).defenseLeft, 1);
     api.finishBattle(battle, 2, 0, now + 2000);

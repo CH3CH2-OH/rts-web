@@ -275,14 +275,44 @@ function cooldownDays(kind) {
   return Math.max(0, Number(configOf(kind).cooldownDays) || 0);
 }
 
+function gameDayMs() {
+  return Math.max(1000, (Number(roundClock.daySeconds) || 10) * 1000);
+}
+
 function publicityConfiguredMs(conf) {
   const row = conf && typeof conf === 'object' ? conf : configOf('publicity');
   if (row.cooldownMs !== undefined && row.cooldownMs !== null && row.cooldownMs !== '') {
     return Math.max(0, Math.round(Number(row.cooldownMs) || 0));
   }
   const days = Math.max(0, Math.round(Number(row.cooldownDays) || 0));
-  const dayMs = Math.max(1000, (Number(roundClock.daySeconds) || 10) * 1000);
-  return days * dayMs;
+  return days * gameDayMs();
+}
+
+function configuredCooldownMs(kind) {
+  if (kind === 'publicity') return publicityConfiguredMs(configOf('publicity'));
+  const conf = configOf(kind);
+  if (conf.cooldownMs !== undefined && conf.cooldownMs !== null && conf.cooldownMs !== '') {
+    return Math.max(0, Math.round(Number(conf.cooldownMs) || 0));
+  }
+  return Math.max(0, Number(conf.cooldownDays) || 0) * gameDayMs();
+}
+
+function configuredDurationMs(kind) {
+  const conf = configOf(kind);
+  if (conf.durationMs !== undefined && conf.durationMs !== null && conf.durationMs !== '') {
+    return Math.max(0, Math.round(Number(conf.durationMs) || 0));
+  }
+  return 0;
+}
+
+/** 毫秒按当前对局的一天折成天。0 显示 0 天。 */
+function formatSpanDays(ms) {
+  const n = Math.max(0, Number(ms) || 0);
+  if (n === 0) return '0 天';
+  const days = n / gameDayMs();
+  const rounded = Math.round(days * 100) / 100;
+  const text = rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  return `${text} 天`;
 }
 
 function cooldownLeftMs(kind) {
@@ -317,12 +347,6 @@ function cooldownLeft(kind) {
   return Math.max(0, Number(item.untilDay) - currentDay());
 }
 
-function officeActives() {
-  const office = selectedOffice();
-  const bag = office && runtime.actives ? runtime.actives[office.key] : null;
-  return bag && typeof bag === 'object' ? bag : {};
-}
-
 function officeBlockRow() {
   const office = selectedOffice();
   const row = office && runtime.blocks ? runtime.blocks[office.key] : null;
@@ -352,29 +376,18 @@ function blockClock() {
       left = 0;
     }
   } else if (running && phase === 'cooldown' && left <= 0) {
-    phase = 'idle';
     left = 0;
+    running = false;
   }
   const blocking = phase === 'hold'
     ? !!(row.engaged || row.blocking || row.active)
     : phase === 'duration' && left > 0 && !!row.engaged;
-  return { phase, left, total, running, blocking };
+  return { phase, left, total, running, blocking, needsPay: !!row.needsPay };
 }
 
 /** 当前这座幕府的阻断是否正在挡住别人的计谋。 */
 function officeBlockActive() {
   return blockClock().blocking;
-}
-
-/** 成功后的有效剩余时间。0 表示当前没有持续时间，或这招计谋配置为没有持续时间。 */
-function effectLeftMs(kind) {
-  if (kind === 'block') {
-    const clock = blockClock();
-    return clock.phase === 'duration' ? clock.left : 0;
-  }
-  const item = officeActives()[kind];
-  const until = Number(item && item.until) || 0;
-  return until > serverNow() ? until - serverNow() : 0;
 }
 
 /**
@@ -443,25 +456,15 @@ function applySchemeState(msg) {
   }
 }
 
-function statusText(kind) {
-  if (kind === 'dagger') return '可使用';
-  const activeLeft = effectLeftMs(kind);
-  if (kind === 'block') {
-    const clock = blockClock();
-    if (clock.phase === 'duration') return clock.running ? `持续 ${Math.ceil(clock.left)} 毫秒` : '持续暂停';
-    if (clock.phase === 'cooldown') return clock.running ? `冷却 ${Math.ceil(clock.left)} 毫秒` : '冷却暂停';
-    if (clock.phase === 'hold' && clock.blocking) return '阻断中';
-    return '可使用';
-  }
-  if (activeLeft > 0) return `生效 ${Math.ceil(activeLeft)} 毫秒`;
-  return cooldownLeftMs(kind) > 0 ? '冷却中' : '可使用';
-}
-
 function renderSkillCards(skills) {
   if (!refs.schemeSkills) return;
   const keys = skills.map((skill) => skill.key).join('\u0001');
   const shown = [...refs.schemeSkills.querySelectorAll('.scheme-skill-card')].map((button) => button.dataset.skill || '').join('\u0001');
   if (keys && keys === shown && skillNodes.size === skills.length) {
+    for (const skill of skills) {
+      const node = skillNodes.get(skill.key);
+      if (node) node.button.dataset.desc = skill.desc || '';
+    }
     updateCooldownUI();
     return;
   }
@@ -495,21 +498,25 @@ function renderSkillCards(skills) {
     const name = document.createElement('strong');
     name.className = 'scheme-skill-name';
     name.textContent = skill.name;
-    const tag = document.createElement('span');
-    tag.className = 'scheme-skill-tag';
-    head.append(name, tag);
-    const desc = document.createElement('span');
-    desc.className = 'scheme-skill-desc';
-    desc.textContent = skill.desc;
+    head.append(name);
+    const cooldown = document.createElement('span');
+    cooldown.className = 'scheme-skill-meta';
+    const duration = document.createElement('span');
+    duration.className = 'scheme-skill-meta';
     const cost = document.createElement('span');
     cost.className = 'scheme-skill-cost';
     cost.textContent = `消耗 ${costText(costOf(skill.key))}`;
-    body.append(head, desc, cost);
+    body.append(head, cooldown, duration, cost);
+    button.dataset.desc = skill.desc || '';
 
     button.append(ring, body);
     button.addEventListener('click', () => onSkillClick(skill));
+    button.addEventListener('mouseenter', () => showSkillTip(button));
+    button.addEventListener('mouseleave', hideSkillTip);
+    button.addEventListener('focus', () => showSkillTip(button));
+    button.addEventListener('blur', hideSkillTip);
     refs.schemeSkills.append(button);
-    skillNodes.set(skill.key, { button, ring, tag, cost });
+    skillNodes.set(skill.key, { button, ring, cooldown, duration, cost });
   }
   updateCooldownUI();
 }
@@ -521,10 +528,12 @@ function blockSwitchOn(clock = blockClock()) {
 function updateBlockBanner() {
   if (!refs.schemeBlockBanner) return;
   const clock = blockClock();
-  const show = clock.phase === 'duration' || clock.phase === 'cooldown' || (clock.phase === 'hold' && clock.blocking);
+  const show = clock.needsPay || clock.phase === 'duration' || clock.phase === 'cooldown' || (clock.phase === 'hold' && clock.blocking);
   refs.schemeBlockBanner.classList.toggle('hidden', !show);
   if (!show) return;
-  if (clock.phase === 'duration') {
+  if (clock.needsPay) {
+    refs.schemeBlockBanner.textContent = '冷却结束，这座城库存不足，阻断已暂停';
+  } else if (clock.phase === 'duration') {
     refs.schemeBlockBanner.textContent = clock.running
       ? `阻断生效中 · 剩余 ${Math.ceil(clock.left)} 毫秒`
       : `阻断已暂停 · 持续时间还剩 ${Math.ceil(clock.left)} 毫秒`;
@@ -553,17 +562,44 @@ function updateCooldownUI() {
     node.ring.classList.toggle('is-cooldown', !!(blockClockView && blockClockView.phase === 'cooldown' && ratio > 0));
     node.button.classList.toggle('block-active', blockOn);
     node.button.disabled = cooling;
-    node.tag.textContent = statusText(kind);
-    const blockPhase = blockClockView ? blockClockView.phase : '';
-    node.tag.dataset.state = blockPhase === 'cooldown'
-      ? 'cooldown'
-      : cooling
-        ? 'cooling'
-        : blockOn
-          ? 'block'
-          : 'ready';
+    if (node.cooldown) node.cooldown.textContent = `冷却 ${formatSpanDays(configuredCooldownMs(kind))}`;
+    if (node.duration) node.duration.textContent = `持续 ${formatSpanDays(configuredDurationMs(kind))}`;
     node.cost.textContent = `消耗 ${costText(costOf(kind))}`;
   }
+}
+
+let skillTipEl = null;
+
+function ensureSkillTip() {
+  if (skillTipEl) return skillTipEl;
+  skillTipEl = document.createElement('div');
+  skillTipEl.className = 'scheme-skill-tip';
+  skillTipEl.hidden = true;
+  document.body.append(skillTipEl);
+  window.addEventListener('scroll', hideSkillTip, true);
+  return skillTipEl;
+}
+
+function showSkillTip(button) {
+  const text = button && button.dataset ? button.dataset.desc : '';
+  if (!text) return;
+  const tip = ensureSkillTip();
+  tip.textContent = text;
+  tip.hidden = false;
+  const rect = button.getBoundingClientRect();
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  let left = rect.left;
+  let top = rect.bottom + 6;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (left < 8) left = 8;
+  if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hideSkillTip() {
+  if (skillTipEl) skillTipEl.hidden = true;
 }
 
 function renderOfficeSwitch(offices) {
@@ -1014,7 +1050,9 @@ function openBlockModal() {
   status.className = 'scheme-modal-tip';
   const clock = blockClock();
   const blockDuration = Math.max(0, Math.round(Number(configOf('block').durationMs) || 0));
-  status.textContent = clock.phase === 'duration'
+  status.textContent = clock.needsPay
+    ? '冷却已结束。这座城的库存不够再次开启，阻断已暂停。补足后再次开启会支付消耗，并开始新的持续时间。'
+    : clock.phase === 'duration'
     ? (clock.running
       ? `持续时间还剩 ${Math.ceil(clock.left)} 毫秒，阻断生效中。`
       : `持续时间已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走。`)
@@ -1029,7 +1067,7 @@ function openBlockModal() {
 
   const cost = document.createElement('p');
   cost.className = 'scheme-modal-cost';
-  const resume = clock.phase === 'duration' || clock.phase === 'cooldown';
+  const resume = !clock.needsPay && (clock.phase === 'duration' || clock.phase === 'cooldown');
   cost.textContent = resume
     ? '接着走剩余时间，不重复扣除开启消耗。'
     : `开启消耗：${costText(costOf('block'))}`;
@@ -1044,7 +1082,7 @@ function openBlockModal() {
   const cooldownHint = blockDuration > 0 && blockCooldown > 0
     ? `持续时间结束后进入冷却 ${blockCooldown} 毫秒，用灰色进度显示，阻断不再生效。`
     : '没有接在持续时间后面的冷却。';
-  hint.textContent = `关闭只停止阻断，并暂停当前的持续时间或冷却；再次开启会把剩下的时间走完。${durationHint}${cooldownHint}`;
+  hint.textContent = `关闭只停止阻断，并暂停当前的持续时间或冷却；再次开启会把剩下的时间走完。冷却走完后，若这座城的库存够开启消耗，会自动再开一轮；不够则暂停。${durationHint}${cooldownHint}`;
   body.append(hint);
 
   openSchemeModal('阻断', body, [

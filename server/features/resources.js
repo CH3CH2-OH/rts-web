@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, isLevelMarkerDecor, normalizeDecorGrid } from '../../client/js/decor.js';
-import { isTroopMarker } from '../../client/js/troopMarkers.js';
+import { isTroopMarker, troopMarkerUnitType } from '../../client/js/troopMarkers.js';
 import { isAvatarFrame } from '../../client/js/avatarFrames.js';
 import {
   DATA_DIR,
@@ -54,7 +54,7 @@ import {
   adminFromSession,
   revokeAdminSession,
   equippedCityIcon,
-  equippedTroopIcon,
+  equippedTroopIcons,
   equippedAvatarFrame,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
@@ -461,6 +461,16 @@ function playerCities(p) {
     .filter(Boolean);
 }
 
+function troopIconsOf(uid) {
+  const equipped = equippedTroopIcons(uid);
+  const icons = { infantry: '', archer: '', cavalry: '' };
+  for (const type of Object.keys(icons)) {
+    const code = equipped[type];
+    icons[type] = isTroopMarker(code) && troopMarkerUnitType(code) === type ? code : '';
+  }
+  return icons;
+}
+
 function playerInfoRow(p) {
   const city = api.playerCity(p);
   const mainId = api.designatedMainCityId(p);
@@ -477,10 +487,7 @@ function playerInfoRow(p) {
       const code = equippedCityIcon(p.uid);
       return isLevelMarkerDecor(code) ? code : '';
     })(),
-    troopIcon: (() => {
-      const code = equippedTroopIcon(p.uid);
-      return isTroopMarker(code) ? code : '';
-    })(),
+    troopIcons: troopIconsOf(p.uid),
     avatarFrame: (() => {
       const code = equippedAvatarFrame(p.uid);
       return isAvatarFrame(code) ? code : '';
@@ -534,6 +541,7 @@ function playerInfoRow(p) {
       // 该城招兵冷却结束的游戏内天数（0 = 不在冷却）
       recruitCooldownUntilDay: recruitCooldownUntilDayOf(c.id),
       recruit: api.recruitJobPublic(c.id),
+      recruits: typeof api.recruitJobsPublic === 'function' ? api.recruitJobsPublic(c.id) : [],
       // 该城作为运输源城时的冷却结束时刻（毫秒时间戳，0 = 不在冷却）
       transportCooldownUntilMs: transportCooldownUntilMsOf(c.id),
     })),
@@ -1011,6 +1019,7 @@ function resourcePublicView(raw, prev, partial) {
     color: raw.color || '',
     avatar: raw.avatar || '',
     avatarFrame: isAvatarFrame(raw.avatarFrame) ? raw.avatarFrame : '',
+    troopIcons: raw.troopIcons && typeof raw.troopIcons === 'object' ? raw.troopIcons : { infantry: '', archer: '', cavalry: '' },
     badge: raw.badge,
     badgeColor: raw.badgeColor,
     badgeKey: raw.badgeKey,
@@ -1691,6 +1700,7 @@ function resourcePlayerSnapshot(p, cityFilter) {
           const code = equippedAvatarFrame(p.uid);
           return isAvatarFrame(code) ? code : '';
         })(),
+        troopIcons: troopIconsOf(p.uid),
         badge: factionBadge.glyph,
         badgeColor: factionBadge.color,
         badgeKey: factionBadge.key,
@@ -1722,6 +1732,7 @@ function resourcePlayerSnapshot(p, cityFilter) {
           recruitCooldownUntilDay: api.recruitCooldownUntilDayOf(c.id),
           // 这座城正在逐个招的兵：完成数 / 总数，以及当前这一个兵的起止时间
           recruit: api.recruitJobPublic(c.id),
+          recruits: typeof api.recruitJobsPublic === 'function' ? api.recruitJobsPublic(c.id) : [],
           // 该城作为运输源城时的冷却结束时刻（毫秒时间戳，0 = 不在冷却）
           transportCooldownUntilMs: api.transportCooldownUntilMsOf(c.id),
           // 该城自己的产出（已按收益系数折算），供城池详情在切换城池时同步

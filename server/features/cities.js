@@ -967,10 +967,7 @@ function recruitJobActive(job) {
   return Number(job.done) < Number(job.total);
 }
 
-function recruitJobPublic(cityId) {
-  const jobs = recruitJobsOfCity(cityId).map(([, job]) => job).filter(recruitJobActive);
-  const job = jobs.sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0))[0];
-  if (!job) return null;
+function recruitJobRow(job) {
   return {
     continuous: job.continuous === true,
     total: Math.max(0, Number(job.total) || 0),
@@ -984,6 +981,19 @@ function recruitJobPublic(cityId) {
     payKind: job.payKind || 'money',
     unitType: job.unitType || 'infantry',
   };
+}
+
+function recruitJobsPublic(cityId) {
+  return recruitJobsOfCity(cityId)
+    .map(([, job]) => job)
+    .filter(recruitJobActive)
+    .sort((a, b) => (Number(a.startedAt) || 0) - (Number(b.startedAt) || 0))
+    .map(recruitJobRow);
+}
+
+function recruitJobPublic(cityId) {
+  const jobs = recruitJobsPublic(cityId);
+  return jobs.length ? jobs[jobs.length - 1] : null;
 }
 
 function grantSoldier(job) {
@@ -1298,6 +1308,7 @@ function recruitTroopsOrder(p, msg) {
     finishAt: live.finishAt,
     waitingPay: live.waitingPay === true,
     pausedRemainingMs: live.paused ? Math.max(0, Number(live.pausedRemainingMs) || 0) : 0,
+    unitType,
     price,
     amount,
     payKind: payKind.id,
@@ -1355,7 +1366,12 @@ function cancelRecruitOrder(p, msg) {
   const refundText = give > 0 ? `，退还 ${give} ${kindName}` : '';
   const text = `「${city.name || '本城'}」招兵已取消${refundText}`;
   send(p.ws, {
-    ...recruitResultPayload(null, { cityId: city.id, cityName: city.name || '', done: job.done }),
+    ...recruitResultPayload(null, {
+      cityId: city.id,
+      cityName: city.name || '',
+      done: job.done,
+      unitType: job.unitType || 'infantry',
+    }),
     text,
     cancelled: true,
   });
@@ -1634,6 +1650,7 @@ Object.assign(api, {
   refundFundedSoldier,
   recruitJobActive,
   recruitJobPublic,
+  recruitJobsPublic,
   grantSoldier,
   armSoldierTimer,
   holdSoldierForPay,
