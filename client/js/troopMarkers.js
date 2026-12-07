@@ -38,6 +38,23 @@ export function troopMarkerUnitType(code) {
   return item && SKIN_UNIT[item.unitType] ? item.unitType : 'infantry';
 }
 
+const DEFAULT_UNIT_ICON = Object.freeze({
+  infantry: 'spear',
+  archer: 'bow',
+  cavalry: 'light',
+});
+
+/** 兵种对应的部队图标文件。玩家给这个兵种装备了皮肤时用那张图。 */
+export function unitIconFile(unitType, troopIcons) {
+  const kind = SKIN_UNIT[unitType] ? unitType : 'infantry';
+  const equipped = troopIcons && typeof troopIcons === 'object' ? String(troopIcons[kind] || '') : '';
+  const code = isTroopMarker(equipped) && troopMarkerUnitType(equipped) === kind
+    ? equipped
+    : DEFAULT_UNIT_ICON[kind];
+  const item = byCode.get(code);
+  return item ? item.file : `${DEFAULT_UNIT_ICON.infantry}.png`;
+}
+
 export function troopSkinLabel(unitType) {
   return `${SKIN_UNIT[unitType] || SKIN_UNIT.infantry}皮肤`;
 }

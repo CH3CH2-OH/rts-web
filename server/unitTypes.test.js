@@ -29,7 +29,7 @@ test('优先打克制兵种里人数最多的，人数相同打先入场的', ()
   assert.equal(pickTarget({ unitType: 'archer' }, enemies).id, 'early');
 });
 
-test('弓兵和步兵打骑兵时，骑兵只还手打弓兵', () => {
+test('攻方有弓兵和步兵、守方只有骑兵时，这一拍只由先入场的弓兵交手', () => {
   const result = resolveExchange({
     ticks: 1,
     wall: 0,
@@ -40,7 +40,7 @@ test('弓兵和步兵打骑兵时，骑兵只还手打弓兵', () => {
     ],
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.deepEqual(byId, { arch: 98, foot: 100, horse: 97 });
+  assert.deepEqual(byId, { arch: 98, foot: 100, horse: 99 });
 });
 
 test('步兵克制骑兵，损失 1 名步兵对应 2 名骑兵', () => {
@@ -123,10 +123,10 @@ test('双方都有多个兵种时，守方按给定顺序一种扣完再换，�
     armies,
   });
   const atTick1 = Object.fromEntries(first.armies.map((row) => [row.id, row.troops]));
-  assert.equal(atTick1['def-horse'], 0);
+  assert.equal(atTick1['def-horse'], 2);
   assert.equal(atTick1['def-foot'], 10);
   assert.equal(atTick1['def-arch'], 10);
-  assert.equal(atTick1['atk-arch'], 26);
+  assert.equal(atTick1['atk-arch'], 28);
   assert.equal(atTick1['atk-foot'], 30);
 
   const second = resolveExchange({
@@ -137,28 +137,45 @@ test('双方都有多个兵种时，守方按给定顺序一种扣完再换，�
   });
   const atTick2 = Object.fromEntries(second.armies.map((row) => [row.id, row.troops]));
   assert.equal(atTick2['def-horse'], 0);
-  assert.equal(atTick2['def-foot'], 7);
+  assert.equal(atTick2['def-foot'], 10);
   assert.equal(atTick2['def-arch'], 10);
-  assert.equal(atTick2['atk-arch'], 26);
-  assert.equal(atTick2['atk-foot'], 27);
+  assert.equal(atTick2['atk-arch'], 28);
+  assert.equal(atTick2['atk-foot'], 29);
 });
 
-test('只有一方一种兵时，仍先打克制的兵种', () => {
+test('攻方只剩骑兵时，守方其他兵种不会在同一拍一起开火', () => {
   const result = resolveExchange({
     ticks: 1,
     wall: 0,
-    defenderLossOrder: ['infantry', 'archer', 'cavalry'],
+    defenderLossOrder: ['archer', 'infantry'],
     armies: [
-      { id: 'horse', side: 'attacker', unitType: 'cavalry', troops: 10, joinedAt: 0 },
-      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 10, joinedAt: 0 },
-      { id: 'arch', side: 'defender', unitType: 'archer', troops: 10, joinedAt: 1 },
-      { id: 'cav', side: 'defender', unitType: 'cavalry', troops: 10, joinedAt: 2 },
+      { id: 'horse', side: 'attacker', unitType: 'cavalry', troops: 4, joinedAt: 0 },
+      { id: 'arch', side: 'defender', unitType: 'archer', troops: 14, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 23, joinedAt: 1 },
     ],
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.equal(byId.arch, 8);
-  assert.equal(byId.foot, 10);
-  assert.equal(byId.cav, 10);
+  assert.equal(byId.horse, 3);
+  assert.equal(byId.arch, 12);
+  assert.equal(byId.foot, 23);
+  const trace = [];
+  resolveExchange({
+    ticks: 1,
+    wall: 0,
+    defenderLossOrder: ['archer', 'infantry'],
+    trace,
+    armies: [
+      { id: 'horse', side: 'attacker', unitType: 'cavalry', name: '234', troops: 4, joinedAt: 0 },
+      { id: 'arch', side: 'defender', unitType: 'archer', name: '345', troops: 14, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', name: '345', troops: 23, joinedAt: 1 },
+    ],
+  });
+  assert.equal(trace.length, 1);
+  assert.deepEqual(trace[0].changes.map((row) => [row.name, row.unitType, row.from, row.to, row.countered]), [
+    ['234', 'cavalry', 4, 3, false],
+    ['345', 'archer', 14, 12, true],
+  ]);
+  assert.deepEqual(trace[0].countered.map((row) => row.unitType), ['archer']);
 });
 
 test('城防按攻方入场顺序吸收，溢出打到当前扣血的守军', () => {
@@ -175,8 +192,10 @@ test('城防按攻方入场顺序吸收，溢出打到当前扣血的守军', ()
   });
   assert.equal(result.wall, 0);
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.equal(byId.foot, 9);
+  assert.equal(byId.foot, 10);
   assert.equal(byId.arch, 10);
+  assert.equal(byId.first, 9);
+  assert.equal(byId.second, 10);
 });
 
 test('粮耗高的兵种先裁，粮耗相同人数多的先裁', () => {

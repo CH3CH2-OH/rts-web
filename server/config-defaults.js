@@ -159,8 +159,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     ]),
     repairCost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
   }),
-  // 堡垒：非核心领地格上的可抵消兵力。建造和修复只扣钱。兵力 0 表示不能建造。
-  fortress: Object.freeze({ buildMoney: 100, absorb: 10, repairMoney: 50 }),
+  // 堡垒：非核心领地格上的可抵消兵力。建造和修复只扣钱。兵力 0 表示不能建造。修复冷却按每座堡垒单独计算，0 表示不冷却。
+  fortress: Object.freeze({ buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 }),
   minDailyMoney: 0, // 每座有主城每天的钱底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   minDailyFood: 0, // 每座有主城每天的粮底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   troopFoodPerDay: 1, // 每名兵每日消耗的粮（0 = 不消耗，0-99）：粮不足时按剩余粮裁减兵员
@@ -719,6 +719,7 @@ function normalizeFortress(src, fallback) {
     buildMoney: clampInt(raw.buildMoney ?? fb.buildMoney, 0, 99999, fb.buildMoney ?? 100),
     absorb: clampInt(raw.absorb ?? fb.absorb, 0, 9999, fb.absorb ?? 10),
     repairMoney: clampInt(raw.repairMoney ?? fb.repairMoney, 0, 99999, fb.repairMoney ?? 50),
+    repairCooldownMs: clampInt(raw.repairCooldownMs ?? fb.repairCooldownMs, 0, RECRUIT_COOLDOWN_MS_MAX, fb.repairCooldownMs ?? 6000),
   };
 }
 

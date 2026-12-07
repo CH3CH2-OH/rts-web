@@ -501,8 +501,9 @@
             <span class="res"><em>建造费用</em><input id="fFortressBuildMoney" type="number" min="0" max="99999" step="1" /></span>
             <span class="res"><em>堡垒兵力</em><input id="fFortressAbsorb" type="number" min="0" max="9999" step="1" /></span>
             <span class="res"><em>修复费用</em><input id="fFortressRepairMoney" type="number" min="0" max="99999" step="1" /></span>
+            <span class="res"><em>修复冷却</em><input id="fFortressRepairCooldown" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
           </div>
-          <p class="field-tip">建造费用是在当前城的非核心领地格上建一座堡垒要花的钱。堡垒兵力是这座堡垒能抵消的攻方兵力，填 0 表示不能建造。修复费用是把可抵消数从 0 补满的钱，实际按损失比例向上取整。三项都只使用钱。</p>
+          <p class="field-tip">建造费用是在当前城的非核心领地格上建一座堡垒要花的钱。堡垒兵力是这座堡垒能抵消的攻方兵力，填 0 表示不能建造。修复费用是把可抵消数从 0 补满的钱，实际按损失比例向上取整。建造和修复都只使用钱。修复冷却按每座堡垒单独计算，单位是真实毫秒，默认 6000。0 表示修完可以马上再修。</p>
         </div>
 
         <div class="rule-sub-section">

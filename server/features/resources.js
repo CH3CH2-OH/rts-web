@@ -3,7 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { behaviorIdOf } from '../lord-skill-behaviors.js';
-import { countsOf, cutOrder, unitTypeOf } from '../unitTypes.js';
+import { countsOf, cutOrder, UNIT_LABELS, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -846,6 +846,8 @@ function resetRoundResources() {
   state.roundBuildQueue.clear();
   state.marches.clear();
   state.battles.clear();
+  if (state.finishedBattles) state.finishedBattles.clear();
+  if (state.dismissedBattles) state.dismissedBattles.clear();
   state.vassalInfo.clear();
   state.vassals.clear();
   if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
@@ -1428,12 +1430,15 @@ function settleTroopFood(p) {
       if (applyTroopGroupShares(typed, survivors)) marchesChanged = true;
     };
 
+    const survived = { infantry: counts.infantry, archer: counts.archer, cavalry: counts.cavalry };
     if (rawFood < 0) {
       foodUsed = 0;
       after = 0;
       for (const type of FOOD_TYPES) {
-        if (rates[type] > 0 && counts[type] > 0) applyType(type, 0);
-        else after += counts[type];
+        if (rates[type] > 0 && counts[type] > 0) {
+          survived[type] = 0;
+          applyType(type, 0);
+        } else after += counts[type];
       }
     } else if (foodBefore >= fullNeed) {
       stock.food = rawFood - fullNeed;
@@ -1443,16 +1448,19 @@ function settleTroopFood(p) {
       foodUsed = Math.min(foodBefore, fit.need);
       stock.food = foodBefore - foodUsed;
       for (const type of FOOD_TYPES) {
+        survived[type] = fit.counts[type];
         if (fit.counts[type] !== counts[type]) applyType(type, fit.counts[type]);
       }
     }
 
     afterTotal += after;
     foodUsedTotal += foodUsed;
-    const lost = before - after;
+    const losses = { infantry: 0, archer: 0, cavalry: 0 };
+    for (const type of FOOD_TYPES) losses[type] = Math.max(0, counts[type] - survived[type]);
+    const lost = FOOD_TYPES.reduce((sum, type) => sum + losses[type], 0);
     if (lost > 0) {
       const city = api.mapCities().find((item) => item && item.id === group.cityId);
-      cities.push({ name: (city && city.name) || '城池', deducted: lost });
+      cities.push({ name: (city && city.name) || '城池', deducted: lost, losses });
     }
   }
 
@@ -1477,21 +1485,39 @@ function publishMarchFoodLoss(changed) {
   api.broadcastMarchState();
 }
 
+function foodLossSubtitle(losses) {
+  const parts = [];
+  for (const type of FOOD_TYPES) {
+    const count = Math.max(0, Math.round(Number(losses && losses[type]) || 0));
+    if (count > 0) parts.push(`${UNIT_LABELS[type]} ${count}`);
+  }
+  return parts.join('、');
+}
+
+function sendFoodShortNotice(player, name, losses) {
+  if (!player || !player.ws) return;
+  const subtitle = foodLossSubtitle(losses);
+  const lost = FOOD_TYPES.reduce((sum, type) => sum + Math.max(0, Math.round(Number(losses && losses[type]) || 0)), 0);
+  if (lost <= 0) return;
+  const cityName = name || '城池';
+  const text = `「${cityName}」粮草不足：损失 ${lost} 名兵力`;
+  send(player.ws, { t: 'toast', tone: 'danger', category: 'loss', text });
+  send(player.ws, { t: 'player-notice', kind: 'loss', at: Date.now(), text });
+  send(player.ws, {
+    t: 'player-notice',
+    kind: 'attack',
+    at: Date.now(),
+    text: subtitle,
+    title: `${cityName}粮耗不足损兵`,
+    subtitle,
+    cityName,
+  });
+}
+
 function sendTroopUpkeepNotice(p, upkeep) {
   if (!upkeep || !p || !p.ws) return;
   const cities = Array.isArray(upkeep.cities) ? upkeep.cities : [];
-  for (const city of cities) {
-    const lost = Math.max(0, Math.round(Number(city.deducted) || 0));
-    if (lost <= 0) continue;
-    const text = `「${city.name || '城池'}」粮草不足：损失 ${lost} 名兵力`;
-    send(p.ws, { t: 'toast', tone: 'danger', category: 'loss', text });
-    send(p.ws, {
-      t: 'player-notice',
-      kind: 'loss',
-      at: Date.now(),
-      text,
-    });
-  }
+  for (const city of cities) sendFoodShortNotice(p, city.name, city.losses);
 }
 
 function advanceDay() {
@@ -1579,6 +1605,8 @@ function stopGameClock() {
   state.roundBuildQueue.clear();
   state.marches.clear();
   state.battles.clear();
+  if (state.finishedBattles) state.finishedBattles.clear();
+  if (state.dismissedBattles) state.dismissedBattles.clear();
   state.vassalInfo.clear();
   state.vassals.clear();
   if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
@@ -1639,7 +1667,11 @@ function catchUpDays(now = Date.now()) {
         bucket.deducted += upkeep.deducted;
         for (const city of upkeep.cities || []) {
           const name = city.name || '城池';
-          bucket.cities.set(name, (bucket.cities.get(name) || 0) + city.deducted);
+          const row = bucket.cities.get(name) || { infantry: 0, archer: 0, cavalry: 0 };
+          for (const type of FOOD_TYPES) {
+            row[type] += Math.max(0, Math.round(Number(city.losses && city.losses[type]) || 0));
+          }
+          bucket.cities.set(name, row);
         }
       }
     }
@@ -1649,13 +1681,7 @@ function catchUpDays(now = Date.now()) {
   if (upkeepTotals.length) {
     for (const item of upkeepTotals) {
       if (!item.p || !item.p.ws || !(item.cities instanceof Map)) continue;
-      for (const [name, deducted] of item.cities) {
-        const lost = Math.max(0, Math.round(Number(deducted) || 0));
-        if (lost <= 0) continue;
-        const text = `「${name}」粮草不足：损失 ${lost} 名兵力`;
-        send(item.p.ws, { t: 'toast', tone: 'danger', category: 'loss', text });
-        send(item.p.ws, { t: 'player-notice', kind: 'loss', at: Date.now(), text });
-      }
+      for (const [name, losses] of item.cities) sendFoodShortNotice(item.p, name, losses);
     }
     console.log(
       `[兵粮] 离线补算 ${days} 天裁兵：${upkeepTotals.map(({ p, deducted }) => `${p.name} -${deducted}`).join('，')}`,

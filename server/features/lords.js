@@ -491,6 +491,9 @@ function applyOutboundCoreAmbushes() {
     const trap = takeAmbushAt(core.x, core.y, (item) => !owner || !sameFaction(item.uid, owner));
     if (!trap) continue;
     const cityName = city.name || '这座城';
+    if (typeof api.sendAmbushBattleNotice === 'function') {
+      api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y });
+    }
     damageMarchByAmbush(
       march,
       trap,
@@ -517,6 +520,9 @@ function triggerCityAttackAmbush(march) {
   const trap = takeAmbushAt(core.x, core.y, (item) => sameFaction(item.uid, owner));
   if (!trap) return false;
   const cityName = (city && city.name) || march.targetCityName || '这座城';
+  if (typeof api.sendAmbushBattleNotice === 'function') {
+    api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y });
+  }
   damageMarchByAmbush(
     march,
     trap,
@@ -2123,6 +2129,7 @@ function applyLordAmbushes(now) {
         removed = true;
         const target = playerOf(march.uid);
         const caster = playerOf(uid);
+        if (typeof api.sendAmbushBattleNotice === 'function') api.sendAmbushBattleNotice(march, uid, cell);
         damageMarchByAmbush(
           march,
           { ...trap, uid: Number(uid) },

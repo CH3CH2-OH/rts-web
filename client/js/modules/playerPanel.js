@@ -1020,8 +1020,10 @@ function cityCardTroopCounts(city) {
 }
 
 function cityCardShowsTroopSplit(card) {
-  const labels = [...card.querySelectorAll('.pp-city-card-stock em')].map((el) => el.textContent);
-  return labels.includes('城内步兵') && labels.includes('城外骑兵');
+  const labels = [...card.querySelectorAll('.pp-city-card-troops em')].map((el) => el.textContent);
+  const outside = [...card.querySelectorAll('.pp-city-card-stock > span em')]
+    .some((el) => String(el.textContent || '').startsWith('城外'));
+  return labels.join(',') === '步兵,弓兵,骑兵' && !outside;
 }
 
 function renderCityCards() {
@@ -1091,10 +1093,10 @@ function renderCityCards() {
       const resources = city.resources || {};
       const daily = shownCityOutput(city);
       const troops = cityCardTroopCounts(city);
-      const lines = cityTroopLines(troops);
-      const values = [resources.money, resources.food, ...lines.map((line) => line.value)];
+      const inside = cityTroopLines(troops).slice(0, 3);
+      const values = [resources.money, resources.food];
       const deltas = [daily.money, daily.food];
-      const nums = card.querySelectorAll('.pp-city-card-stock b');
+      const nums = card.querySelectorAll('.pp-city-card-stock > span b');
       nums.forEach((num, slot) => {
         const text = num.childNodes[0];
         if (text && text.nodeType === Node.TEXT_NODE) text.nodeValue = String(numberOrZero(values[slot]));
@@ -1102,6 +1104,11 @@ function renderCityCards() {
           const plus = num.querySelector('i');
           if (plus) plus.textContent = ` +${numberOrZero(deltas[slot])}/天`;
         }
+      });
+      const troopNums = card.querySelectorAll('.pp-city-card-troops b');
+      inside.forEach((line, slot) => {
+        const num = troopNums[slot];
+        if (num) num.textContent = String(numberOrZero(line.value));
       });
     });
     return cities;
@@ -1155,11 +1162,22 @@ function renderCityCards() {
       return row;
     };
     const troops = cityCardTroopCounts(city);
-    const lines = cityTroopLines(troops);
+    const inside = cityTroopLines(troops).slice(0, 3);
+    const troopCards = document.createElement('div');
+    troopCards.className = 'pp-city-card-troops';
+    for (const line of inside) {
+      const cell = document.createElement('span');
+      const title = document.createElement('em');
+      title.textContent = String(line.label || '').replace(/^城内/, '');
+      const num = document.createElement('b');
+      num.textContent = String(numberOrZero(line.value));
+      cell.append(title, num);
+      troopCards.append(cell);
+    }
     stock.append(
       stockRow('钱', resources.money, daily.money),
       stockRow('粮', resources.food, daily.food),
-      ...lines.map((line) => stockRow(line.label, line.value)),
+      troopCards,
     );
 
     card.append(top, stock);
@@ -2971,7 +2989,6 @@ export function paintOpenCityPanels() {
 }
 
 function builtCardKey(item) {
-  if (item && item.fortress) return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${item.name || ''}`;
   return `${item && item.name || ''}:${item && item.id || ''}:${item && item.cityId || ''}`;
 }
 
@@ -3029,23 +3046,7 @@ export function renderPlayerPanel() {
   renderRecruit(selected);
   renderCityContext(selected, cities);
 
-  const builtBuildings = (Array.isArray(profile.buildings) ? profile.buildings : []).filter((item) => item && item.built);
-  const builtFortresses = (Array.isArray(marchView.fortresses) ? marchView.fortresses : [])
-    .filter((row) => row && selected && String(row.cityId) === String(selected.id))
-    .map((row) => liveFortress(row))
-    .map((row) => ({
-      fortress: true,
-      id: `fortress:${row.x},${row.y}`,
-      name: row.name || '堡垒',
-      cityId: row.cityId,
-      x: row.x,
-      y: row.y,
-      absorbLeft: row.absorbLeft,
-      absorbMax: row.absorbMax,
-      inBattle: row.inBattle === true,
-      repairMoney: row.repairMoney,
-    }));
-  const built = builtBuildings.concat(builtFortresses);
+  const built = (Array.isArray(profile.buildings) ? profile.buildings : []).filter((item) => item && item.built);
   if (builtPageCityId !== selectedCityId) {
     builtPageCityId = selectedCityId;
     builtPage = 0;
@@ -3081,59 +3082,12 @@ export function renderPlayerPanel() {
     pageBuilt,
     builtEmpty,
     (li, item) => {
-    const fortressBroken = item.fortress && Math.round(Number(item.absorbLeft) || 0) <= 0;
-    li.className = fortressBroken ? 'build-card is-broken' : 'build-card';
+    li.className = 'build-card';
     li.dataset.buildId = builtCardKey(item);
     const name = document.createElement('strong');
     name.className = 'build-card-name';
     name.textContent = item.name || '建筑';
     li.append(name);
-    if (item.fortress) {
-      const line = document.createElement('div');
-      line.className = 'build-card-line';
-      const stat = document.createElement('span');
-      stat.className = 'build-card-cost';
-      stat.textContent = `${item.absorbLeft || 0}/${item.absorbMax || 0}`;
-      line.append(name, stat);
-      li.append(line);
-      const actions = document.createElement('div');
-      actions.className = 'build-card-actions';
-      const repair = document.createElement('button');
-      repair.type = 'button';
-      repair.className = 'ghost small';
-      repair.textContent = '修复';
-      const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
-      if (item.inBattle) {
-        repair.disabled = true;
-        repair.title = '交战中';
-      } else if (full) {
-        repair.disabled = true;
-        repair.title = '完好';
-      } else {
-        repair.title = `修复 ${item.repairMoney || 0} 钱`;
-        repair.addEventListener('click', () => {
-          repair.disabled = true;
-          net.send({ t: 'fortress-repair', cityId: item.cityId, x: item.x, y: item.y });
-        });
-      }
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'ghost small';
-      remove.textContent = '拆除';
-      if (item.inBattle) {
-        remove.disabled = true;
-        remove.title = '交战中';
-      } else {
-        remove.title = '按建造折损 20% 退款';
-        remove.addEventListener('click', () => {
-          remove.disabled = true;
-          net.send({ t: 'fortress-demolish', cityId: item.cityId, x: item.x, y: item.y });
-        });
-      }
-      actions.append(repair, remove);
-      li.append(actions);
-      return;
-    }
     if (!item.readOnly) {
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -3194,7 +3148,8 @@ export function closePlayerPanel() {
 function tickPanelCooldowns() {
   const cityOpen = refs.playerPanel && !refs.playerPanel.classList.contains('hidden');
   const taskOpen = refs.taskPanel && !refs.taskPanel.classList.contains('hidden');
-  if (!cityOpen && !taskOpen) return;
+  const defenseOpen = !!document.getElementById('cityDefenseMask');
+  if (!cityOpen && !taskOpen && !defenseOpen) return;
   if (cityOpen) {
     const city = cityList().find((item) => item.id === selectedCityId) || null;
     renderManageActions(city);
@@ -3202,6 +3157,7 @@ function tickPanelCooldowns() {
     if (activeView === 'transport' && transportSubTab === 'in') renderIncomingList(city);
     if (activeView === 'transport' && transportSubTab !== 'in') renderOutgoingList(city);
   }
+  if (defenseOpen) tickFortressRepairButtons();
   if (taskOpen) renderTransportTasks();
 }
 
@@ -3768,6 +3724,164 @@ function startFortressPick(cityId) {
   markSceneDirty();
 }
 
+function cityFortressItems(city) {
+  if (!city) return [];
+  return (Array.isArray(marchView.fortresses) ? marchView.fortresses : [])
+    .filter((row) => row && String(row.cityId) === String(city.id))
+    .map((row) => liveFortress(row))
+    .map((row) => ({
+      fortress: true,
+      id: `fortress:${row.x},${row.y}`,
+      name: row.name || '堡垒',
+      cityId: row.cityId,
+      x: row.x,
+      y: row.y,
+      absorbLeft: row.absorbLeft,
+      absorbMax: row.absorbMax,
+      inBattle: row.inBattle === true,
+      repairMoney: row.repairMoney,
+      repairing: row.repairing === true,
+      repairUntil: Math.max(0, Math.round(Number(row.repairUntil) || 0)),
+      repairCooldownMs: Math.max(0, Math.round(Number(row.repairCooldownMs) || 0)),
+    }));
+}
+
+function fortressCardKey(item) {
+  return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${item.repairUntil || 0}:${item.name || ''}`;
+}
+
+function fortressRepairRatio(until, total, now) {
+  if (!until || !total) return 0;
+  const left = Math.max(0, until - now);
+  return Math.max(0, Math.min(1, (total - left) / total));
+}
+
+function tickFortressRepairButtons() {
+  const list = document.getElementById('cityDefenseFortresses');
+  if (!list) return;
+  const now = Date.now();
+  for (const track of list.querySelectorAll('[data-repair-track]')) {
+    const until = Number(track.dataset.repairUntil) || 0;
+    const total = Number(track.dataset.repairTotal) || 0;
+    const fill = track.querySelector('[data-repair-fill]');
+    const row = track.parentElement;
+    if (!until || !total) {
+      if (row) row.hidden = true;
+      continue;
+    }
+    if (row) row.hidden = false;
+    const left = Math.max(0, until - now);
+    if (fill) fill.style.width = `${Math.round(fortressRepairRatio(until, total, now) * 100)}%`;
+    const label = track.querySelector('[data-repair-label]');
+    if (label) {
+      label.hidden = false;
+      label.textContent = left > 0 ? `${Math.ceil(left / 1000)}秒` : '';
+    }
+  }
+  for (const btn of list.querySelectorAll('[data-repair-until]')) {
+    const until = Number(btn.dataset.repairUntil) || 0;
+    if (btn.dataset.repairBlocked === '1') continue;
+    if (until > Date.now()) {
+      btn.disabled = true;
+      btn.textContent = '修复';
+      continue;
+    }
+    btn.disabled = false;
+    btn.textContent = '修复';
+    btn.title = btn.dataset.repairTitle || '修复';
+  }
+}
+
+function paintFortressCard(li, item) {
+  const broken = Math.round(Number(item.absorbLeft) || 0) <= 0;
+  const cooling = item.repairing === true || (item.repairUntil || 0) > Date.now();
+  li.className = broken ? 'defense-fort-row is-broken' : 'defense-fort-row';
+  if (cooling) li.classList.add('is-cooling');
+  li.dataset.buildId = fortressCardKey(item);
+  const name = document.createElement('strong');
+  name.textContent = item.name || '堡垒';
+  const stat = document.createElement('span');
+  stat.className = 'defense-fort-stat';
+  stat.textContent = `${item.absorbLeft || 0}/${item.absorbMax || 0}`;
+  const repair = document.createElement('button');
+  repair.type = 'button';
+  repair.className = 'ghost';
+  repair.textContent = '修复';
+  const repairTitle = `修复 ${item.repairMoney || 0} 钱`;
+  repair.dataset.repairTitle = repairTitle;
+  repair.dataset.repairUntil = String(item.repairUntil || 0);
+  const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
+  if (item.inBattle) {
+    repair.disabled = true;
+    repair.dataset.repairBlocked = '1';
+    repair.title = '交战中';
+  } else if (full) {
+    repair.disabled = true;
+    repair.dataset.repairBlocked = '1';
+    repair.title = '完好';
+  } else {
+    repair.title = repairTitle;
+    if (cooling) repair.disabled = true;
+    repair.addEventListener('click', () => {
+      repair.disabled = true;
+      net.send({ t: 'fortress-repair', cityId: item.cityId, x: item.x, y: item.y });
+    });
+  }
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'ghost';
+  remove.textContent = '拆除';
+  if (item.inBattle) {
+    remove.disabled = true;
+    remove.title = '交战中';
+  } else {
+    remove.title = '按建造折损 20% 退款';
+    remove.addEventListener('click', () => {
+      remove.disabled = true;
+      net.send({ t: 'fortress-demolish', cityId: item.cityId, x: item.x, y: item.y });
+    });
+  }
+  const main = document.createElement('div');
+  main.className = 'defense-fort-main';
+  main.append(name, stat, repair, remove);
+  const cd = document.createElement('div');
+  cd.className = 'defense-fort-cd-row';
+  cd.hidden = !cooling;
+  const track = document.createElement('div');
+  track.className = 'defense-fort-cd';
+  track.dataset.repairTrack = '1';
+  track.dataset.repairUntil = String(cooling ? (item.repairUntil || 0) : 0);
+  track.dataset.repairTotal = String(cooling ? (item.repairCooldownMs || 0) : 0);
+  const fill = document.createElement('span');
+  fill.className = 'defense-fort-cd-fill';
+  fill.dataset.repairFill = '1';
+  const label = document.createElement('em');
+  label.className = 'defense-fort-cd-label';
+  label.dataset.repairLabel = '1';
+  if (cooling) {
+    fill.style.width = `${Math.round(fortressRepairRatio(item.repairUntil, item.repairCooldownMs, Date.now()) * 100)}%`;
+    const left = Math.max(0, (item.repairUntil || 0) - Date.now());
+    label.textContent = left > 0 ? `${Math.ceil(left / 1000)}秒` : '';
+  }
+  track.append(fill, label);
+  cd.append(track);
+  li.append(main, cd);
+}
+
+function paintDefenseFortresses(city) {
+  const list = document.getElementById('cityDefenseFortresses');
+  const count = document.getElementById('cityDefenseFortressCount');
+  if (!list) return;
+  const items = cityFortressItems(city);
+  if (count) count.textContent = String(items.length);
+  const cards = [...list.querySelectorAll('.defense-fort-row')];
+  const same = items.length > 0
+    && cards.length === items.length
+    && cards.every((card, index) => card.dataset.buildId === fortressCardKey(items[index]));
+  if (same) return;
+  renderList(list, items, '本城还没有堡垒', paintFortressCard);
+}
+
 function openDefenseModal(city) {
   document.getElementById('cityDefenseMask')?.remove();
   if (!city || city.isVassal === true) return;
@@ -3783,43 +3897,109 @@ function openDefenseModal(city) {
   title.textContent = '城防';
   head.append(title, manageModalNote());
   const body = document.createElement('div');
-  body.className = 'manage-modal-body';
-  body.append(
-    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCurrent' }),
-    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseNext' }),
-    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseCost' }),
-    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseRepair' }),
-    Object.assign(document.createElement('p'), { className: 'attack-desc', id: 'cityDefenseFortress' }),
-  );
-  card.append(head, body);
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'ghost';
-  closeBtn.textContent = '关闭';
+  body.className = 'manage-modal-body defense-body';
+
+  const info = document.createElement('article');
+  info.id = 'cityDefenseInfo';
+  info.className = 'defense-info-card';
+  const infoHead = document.createElement('div');
+  infoHead.className = 'defense-info-head';
+  const infoName = document.createElement('strong');
+  infoName.textContent = '城防';
+  const battleChip = document.createElement('span');
+  battleChip.id = 'cityDefenseBattle';
+  battleChip.className = 'defense-battle';
+  battleChip.hidden = true;
+  battleChip.textContent = '交战中';
+  const levelBadge = document.createElement('span');
+  levelBadge.id = 'cityDefenseLevel';
+  levelBadge.className = 'defense-level';
+  infoHead.append(infoName, battleChip, levelBadge);
+  const meter = document.createElement('div');
+  meter.className = 'defense-meter';
+  const meterTop = document.createElement('div');
+  meterTop.className = 'defense-meter-top';
+  const meterLabel = document.createElement('span');
+  meterLabel.textContent = '可抵消';
+  const meterValue = document.createElement('b');
+  meterValue.id = 'cityDefenseHp';
+  meterTop.append(meterLabel, meterValue);
+  const track = document.createElement('div');
+  track.className = 'defense-meter-track';
+  const fill = document.createElement('span');
+  fill.id = 'cityDefenseFill';
+  fill.className = 'defense-meter-fill';
+  track.append(fill);
+  meter.append(meterTop, track);
+  const extraLine = document.createElement('p');
+  extraLine.id = 'cityDefenseExtra';
+  extraLine.className = 'defense-extra';
+  extraLine.hidden = true;
+  const tiles = document.createElement('div');
+  tiles.className = 'defense-tiles';
+  const tile = (label, id) => {
+    const cell = document.createElement('div');
+    const term = document.createElement('span');
+    term.textContent = label;
+    const value = document.createElement('b');
+    value.id = id;
+    cell.append(term, value);
+    return cell;
+  };
+  tiles.append(tile('下一级', 'cityDefenseNext'), tile('升级', 'cityDefenseCost'));
+  const repairNote = document.createElement('p');
+  repairNote.id = 'cityDefenseRepair';
+  repairNote.className = 'defense-repair-note';
+  repairNote.hidden = true;
   const repairBtn = document.createElement('button');
   repairBtn.type = 'button';
   repairBtn.id = 'cityDefenseRepairBtn';
+  repairBtn.className = 'ghost';
   repairBtn.textContent = '修复';
   const upgradeBtn = document.createElement('button');
   upgradeBtn.type = 'button';
   upgradeBtn.id = 'cityDefenseUpgradeBtn';
   upgradeBtn.textContent = '升级';
+  const infoActions = document.createElement('div');
+  infoActions.className = 'defense-info-actions';
+  infoActions.append(repairBtn, upgradeBtn);
+  info.append(infoHead, meter, extraLine, tiles, repairNote, infoActions);
+
+  const fortress = document.createElement('section');
+  fortress.className = 'defense-fortress';
+  const fortHead = document.createElement('div');
+  fortHead.className = 'defense-fortress-head';
+  const fortTitle = document.createElement('strong');
+  fortTitle.textContent = '堡垒';
+  const fortCount = document.createElement('span');
+  fortCount.id = 'cityDefenseFortressCount';
+  fortCount.className = 'defense-count';
+  fortCount.textContent = '0';
   const buildBtn = document.createElement('button');
   buildBtn.type = 'button';
   buildBtn.id = 'cityDefenseFortressBtn';
-  buildBtn.textContent = '建造堡垒';
+  buildBtn.className = 'small';
+  buildBtn.textContent = '建造';
   const cancelPickBtn = document.createElement('button');
   cancelPickBtn.type = 'button';
   cancelPickBtn.id = 'cityDefenseFortressCancel';
-  cancelPickBtn.className = 'ghost';
+  cancelPickBtn.className = 'ghost small';
   cancelPickBtn.textContent = '取消选格';
+  fortHead.append(fortTitle, fortCount, buildBtn, cancelPickBtn);
+  const fortList = document.createElement('ul');
+  fortList.id = 'cityDefenseFortresses';
+  fortList.className = 'defense-fort-list';
+  fortress.append(
+    fortHead,
+    Object.assign(document.createElement('p'), { className: 'defense-fortress-hint', id: 'cityDefenseFortress' }),
+    fortList,
+  );
+  body.append(info, fortress);
+  card.append(head, body);
   const close = () => {
     stopFortressPick();
     mask.remove();
   };
-  closeBtn.addEventListener('click', close);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) close();
   });
@@ -3836,8 +4016,6 @@ function openDefenseModal(city) {
     stopFortressPick();
     refreshDefenseModal(city);
   });
-  actions.append(closeBtn, repairBtn, upgradeBtn, buildBtn, cancelPickBtn);
-  card.append(actions);
   mask.append(card);
   presentManageModal(mask, 'defense');
   refreshDefenseModal(city);
@@ -3853,27 +4031,47 @@ function refreshDefenseModal(city) {
   const defense = current.defense && typeof current.defense === 'object'
     ? current.defense
     : { level: 0, hp: 0, max: 0, next: null, repairCost: null, inBattle: false };
-  const currentLine = document.getElementById('cityDefenseCurrent');
+  const info = document.getElementById('cityDefenseInfo');
+  const levelBadge = document.getElementById('cityDefenseLevel');
+  const battleChip = document.getElementById('cityDefenseBattle');
+  const hpLine = document.getElementById('cityDefenseHp');
+  const fill = document.getElementById('cityDefenseFill');
   const nextLine = document.getElementById('cityDefenseNext');
   const costLine = document.getElementById('cityDefenseCost');
   const repairLine = document.getElementById('cityDefenseRepair');
   const upgradeBtn = document.getElementById('cityDefenseUpgradeBtn');
   const repairBtn = document.getElementById('cityDefenseRepairBtn');
-  if (currentLine) {
-    currentLine.textContent = `当前 ${defense.level || 0} 级，城防 ${defense.hp || 0}/${defense.max || 0}，可抵消攻方 ${defense.hp || 0} 兵力`;
+  const level = Math.max(0, Math.round(Number(defense.level) || 0));
+  const hp = Math.max(0, Math.round(Number(defense.hp) || 0));
+  const max = Math.max(0, Math.round(Number(defense.max) || 0));
+  const damaged = level > 0 && hp < max;
+  if (info) {
+    info.classList.toggle('is-damaged', damaged);
+    info.classList.toggle('is-empty', max <= 0);
+    info.classList.toggle('is-battle', defense.inBattle === true);
+  }
+  if (levelBadge) levelBadge.textContent = `${level}级`;
+  if (battleChip) battleChip.hidden = defense.inBattle !== true;
+  if (hpLine) hpLine.textContent = `${hp}/${max}`;
+  if (fill) fill.style.width = `${max > 0 ? Math.round((Math.min(hp, max) / max) * 100) : 0}%`;
+  const extraLine = document.getElementById('cityDefenseExtra');
+  const extra = extraDefenseNow(current);
+  if (extraLine) {
+    extraLine.hidden = extra === null;
+    extraLine.textContent = extra ? `额外城防 ${extra.current}/${extra.max}` : '';
   }
   const next = defense.next;
   if (nextLine) {
     nextLine.textContent = next
-      ? `下一级 ${next.level} 级，城防属性 ${next.absorb || 0}，可抵消攻方 ${next.absorb || 0} 兵力`
-      : '已经是 3 级，不能再升级';
+      ? `${next.level}级 · 抵消 ${next.absorb || 0}`
+      : '已满级';
   }
-  if (costLine) costLine.textContent = next ? `升级消耗 ${defenseCostText(next.cost)}` : '升级消耗 —';
-  const damaged = (defense.level || 0) > 0 && (defense.hp || 0) < (defense.max || 0);
+  if (costLine) costLine.textContent = next ? defenseCostText(next.cost) : '—';
   if (repairLine) {
+    repairLine.hidden = !damaged;
     repairLine.textContent = damaged
-      ? `修复消耗 ${defenseCostText(defense.repairCost)}，按损失 ${Math.max(0, (defense.max || 0) - (defense.hp || 0))}/${defense.max || 0} 计算。交战中不能修复`
-      : '城防完好时不用修复';
+      ? `修复 ${defenseCostText(defense.repairCost)} · 损失 ${Math.max(0, max - hp)}/${max}`
+      : '';
   }
   if (upgradeBtn) {
     const blocked = !next || defense.inBattle === true || !defenseAffordable(next && next.cost);
@@ -3883,17 +4081,22 @@ function refreshDefenseModal(city) {
   if (repairBtn) {
     repairBtn.disabled = !damaged || defense.inBattle === true || !defenseAffordable(defense.repairCost);
   }
-  const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10, repairMoney: 50 };
+  const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 };
   const fortressLine = document.getElementById('cityDefenseFortress');
   const buildBtn = document.getElementById('cityDefenseFortressBtn');
   const cancelPickBtn = document.getElementById('cityDefenseFortressCancel');
   if (fortressLine) {
+    const cooldown = Math.max(0, Math.round(Number(rules.repairCooldownMs) || 0));
+    const cooldownText = cooldown > 0
+      ? (cooldown % 1000 === 0 ? ` · 冷却 ${cooldown / 1000} 秒后恢复` : ` · 冷却 ${cooldown} 毫秒后恢复`)
+      : '';
     fortressLine.textContent = rules.absorb > 0
-      ? `堡垒建造 ${rules.buildMoney || 0} 钱，可抵消 ${rules.absorb} 兵力，从 0 补满修复 ${rules.repairMoney || 0} 钱`
+      ? `建造 ${rules.buildMoney || 0} 钱 · 抵消 ${rules.absorb} · 修复 ${rules.repairMoney || 0} 钱${cooldownText}`
       : '本局不能建造堡垒';
   }
   if (buildBtn) buildBtn.hidden = !(Number(rules.absorb) > 0);
   if (cancelPickBtn) cancelPickBtn.hidden = !(fortressPick.active && fortressPick.cityId === current.id);
+  paintDefenseFortresses(current);
 }
 
 export function initPlayerPanel() {

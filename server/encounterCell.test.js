@@ -65,6 +65,39 @@ test('非己方部队停在同一个空格就交战，追击和返程也算', ()
   });
 });
 
+test('同一空格上的多支驻军合成一场，按攻城规则每拍只交手一对', () => {
+  withRoom((state) => {
+    const now = Date.now();
+    const cell = { x: 1, y: 0 };
+    const types = ['infantry', 'archer', 'cavalry'];
+    for (const type of types) {
+      state.marches.set(`a-${type}`, march(`a-${type}`, 'p1', cell, { unitType: type, troops: 1, playerName: '甲' }));
+      state.marches.set(`b-${type}`, march(`b-${type}`, 'p2', cell, { unitType: type, troops: 10, playerName: '乙' }));
+    }
+    assert.equal(api.tickNonCoreEncounters(now), true);
+    assert.equal(state.battles.size, 1);
+    const battle = [...state.battles.values()][0];
+    assert.equal(battle.encounter, true);
+    assert.equal(battle.attackerArmies.length, 3);
+    assert.equal(battle.defenderArmies.length, 3);
+    for (const type of types) {
+      assert.equal(state.marches.get(`a-${type}`).battleId, battle.id);
+      assert.equal(state.marches.get(`b-${type}`).battleId, battle.id);
+    }
+    const counts = api.battleCountsAt(battle, now + 1000);
+    assert.ok(counts.attacker >= 1 && counts.attacker <= 2);
+    assert.ok(counts.defender >= 28 && counts.defender <= 29);
+    api.finishBattle(battle, 3, 0, now);
+    for (const type of types) {
+      const own = state.marches.get(`a-${type}`);
+      assert.equal(own.status, 'garrison');
+      assert.equal(own.troops, 1);
+      assert.equal(own.battleId, '');
+      assert.equal(state.marches.has(`b-${type}`), false);
+    }
+  });
+});
+
 test('同一势力停在同一个空格不开战', () => {
   withRoom((state) => {
     const cell = { x: 0, y: 0 };

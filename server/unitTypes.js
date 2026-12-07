@@ -117,7 +117,7 @@ function pushPlan(plans, army, target, scaleOf) {
   });
 }
 
-/** 双方都有多个兵种时：攻方按入场顺序轮流挨打，守方按给定兵种顺序一种扣完再换下一种。 */
+/** 每拍只让攻守各一支部队交手。被克制扣 2，否则扣 1。一方只剩一个兵种时也是这样。 */
 function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cursor) {
   const plans = [];
   const defTypes = livingTypes(rows, 'defender');
@@ -128,9 +128,9 @@ function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cu
     if (defTypes.has(type) && !order.includes(type)) order.push(type);
   }
   const focusType = order[0] || '';
-  const defStacks = rows
+  const defender = rows
     .filter((row) => row.side === 'defender' && row.troops > 0 && (row.unitType || 'infantry') === focusType)
-    .sort(byArrival);
+    .sort(byArrival)[0] || null;
   let focus = null;
   let nextCursor = cursor;
   if (attackerOrder.length) {
@@ -142,33 +142,16 @@ function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cu
       break;
     }
   }
-  const attackers = attackerOrder.filter((row) => row.troops > 0).sort(byArrival);
-  const room = new Map(defStacks.map((stack) => [stack.id, stack.troops]));
-  for (const army of attackers) {
-    let left = defStacks.length
-      ? hitDamage(army.unitType, focusType) * armyScale(scaleOf, army)
-      : 0;
-    for (const stack of defStacks) {
-      if (left <= 0) break;
-      const open = room.get(stack.id) || 0;
-      if (open <= 0) continue;
-      const take = Math.min(open, left);
-      plans.push({ army, target: stack, damage: take });
-      room.set(stack.id, open - take);
-      left -= take;
-    }
-    if (left > 0 && defStacks.length) plans.push({ army, target: defStacks[defStacks.length - 1], damage: left });
-  }
-  for (const army of rows) {
-    if (army.side !== 'defender' || army.troops <= 0) continue;
-    pushPlan(plans, army, focus, scaleOf);
+  if (focus && defender) {
+    pushPlan(plans, focus, defender, scaleOf);
+    pushPlan(plans, defender, focus, scaleOf);
   }
   for (const army of rows) {
     if (army.troops <= 0 || army.side === 'attacker' || army.side === 'defender') continue;
     const enemies = rows.filter((row) => row.side !== army.side && row.troops > 0);
     pushPlan(plans, army, pickTarget(army, enemies), scaleOf);
   }
-  return { plans, focusType, nextCursor };
+  return { plans, focusType, nextCursor, focus };
 }
 
 function settlePlans(plans, rows, shield, focusType) {
@@ -231,33 +214,69 @@ function settlePlans(plans, rows, shield, focusType) {
   return landed.shield;
 }
 
-export function resolveExchange({ armies, wall, ticks, damageOf, defenderLossOrder }) {
+export function resolveExchange({ armies, wall, ticks, damageOf, defenderLossOrder, trace }) {
   const rows = (armies || []).map((row) => ({ ...row, troops: Math.max(0, Math.floor(Number(row.troops) || 0)) }));
   let shield = Math.max(0, Math.floor(Number(wall) || 0));
   const steps = Math.max(0, Math.floor(Number(ticks) || 0));
   const scaleOf = typeof damageOf === 'function' ? damageOf : () => 1;
   const attackerOrder = rows.filter((row) => row.side === 'attacker').sort(byArrival);
+  const log = Array.isArray(trace) ? trace : null;
   let attackerCursor = 0;
   for (let tick = 0; tick < steps; tick += 1) {
-    const multi = livingTypes(rows, 'attacker').size >= 2 && livingTypes(rows, 'defender').size >= 2;
-    let plans = [];
-    let focusType = '';
-    if (multi) {
-      const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
-      plans = built.plans;
-      focusType = built.focusType;
-      attackerCursor = built.nextCursor;
-    } else {
-      for (const army of rows) {
-        if (army.troops <= 0) continue;
-        const enemies = rows.filter((row) => row.side !== army.side && row.troops > 0);
-        pushPlan(plans, army, pickTarget(army, enemies), scaleOf);
-      }
+    const beforeTroops = log ? new Map(rows.map((row) => [row.id, row.troops])) : null;
+    const beforeWall = shield;
+    const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
+    attackerCursor = built.nextCursor;
+    if (!built.plans.length) break;
+    const counteredIds = new Set();
+    for (const plan of built.plans) {
+      if (COUNTER[plan.army.unitType] === (plan.target.unitType || 'infantry')) counteredIds.add(plan.target.id);
     }
-    if (!plans.length) break;
-    shield = settlePlans(plans, rows, shield, multi ? focusType : '');
+    shield = settlePlans(built.plans, rows, shield, built.focusType);
+    if (!log) continue;
+    log.push({
+      tick: tick + 1,
+      wallFrom: beforeWall,
+      wallTo: shield,
+      countered: rows.flatMap((row) => (
+        counteredIds.has(row.id)
+          ? [{ side: row.side, unitType: row.unitType || 'infantry', name: row.name || '' }]
+          : []
+      )),
+      changes: rows.flatMap((row) => {
+        const from = beforeTroops.get(row.id);
+        if (from === row.troops) return [];
+        return [{
+          id: row.id,
+          side: row.side,
+          unitType: row.unitType || 'infantry',
+          name: row.name || '',
+          from,
+          to: row.troops,
+          countered: counteredIds.has(row.id),
+        }];
+      }),
+    });
   }
-  return { armies: rows, wall: shield };
+  const focus = nextBattleFocus(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
+  return {
+    armies: rows,
+    wall: shield,
+    attackerFocusId: focus.attackerFocusId,
+    defenderFocusId: focus.defenderFocusId,
+  };
+}
+
+/** 下一拍会挨打的那一支：攻方按入场轮换，守方按扣兵顺序。 */
+function nextBattleFocus(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor) {
+  const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
+  const defender = rows
+    .filter((row) => row.side === 'defender' && row.troops > 0 && (row.unitType || 'infantry') === built.focusType)
+    .sort(byArrival)[0];
+  return {
+    attackerFocusId: built.focus && built.focus.troops > 0 ? built.focus.id : '',
+    defenderFocusId: defender ? defender.id : '',
+  };
 }
 
 export function cutOrder(rows) {

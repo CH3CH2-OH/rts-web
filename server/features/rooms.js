@@ -1290,7 +1290,7 @@ function publicConfig() {
     cityDefense: api.defenseRules(),
     fortress: typeof api.fortressRules === 'function'
       ? api.fortressRules()
-      : { buildMoney: 100, absorb: 10, repairMoney: 50 },
+      : { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 },
     // 产出周期：游戏内一天等于多少秒（服务端对局时钟按它推进）
     daySeconds: cfg().daySeconds,
     // 招兵（游戏规则里配置）：开放、结算货币、单位价格 / 单位数量、按城冷却

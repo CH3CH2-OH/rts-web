@@ -245,6 +245,7 @@ const refs = {
   fFortressBuildMoney: el('fFortressBuildMoney'),
   fFortressAbsorb: el('fFortressAbsorb'),
   fFortressRepairMoney: el('fFortressRepairMoney'),
+  fFortressRepairCooldown: el('fFortressRepairCooldown'),
   fPublicityPayKind: el('fPublicityPayKind'),
   fPublicityCostAmount: el('fPublicityCostAmount'),
   fCooldownPublicity: el('fCooldownPublicity'),
@@ -3256,6 +3257,10 @@ function fillFortress(config) {
   refs.fFortressBuildMoney.value = fortress.buildMoney === undefined ? 100 : Math.max(0, Math.round(Number(fortress.buildMoney) || 0));
   refs.fFortressAbsorb.value = fortress.absorb === undefined ? 10 : Math.max(0, Math.round(Number(fortress.absorb) || 0));
   refs.fFortressRepairMoney.value = fortress.repairMoney === undefined ? 50 : Math.max(0, Math.round(Number(fortress.repairMoney) || 0));
+  const cooldown = fortress.repairCooldownMs;
+  refs.fFortressRepairCooldown.value = cooldown === undefined || cooldown === null
+    ? 6000
+    : Math.max(0, Math.round(Number(cooldown) || 0));
 }
 
 function readDefenseNumber(input) {
@@ -3873,6 +3878,7 @@ function readRulesForm() {
       buildMoney: readDefenseNumber(refs.fFortressBuildMoney),
       absorb: Math.max(0, Math.min(9999, readDefenseNumber(refs.fFortressAbsorb))),
       repairMoney: readDefenseNumber(refs.fFortressRepairMoney),
+      repairCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fFortressRepairCooldown && refs.fFortressRepairCooldown.value) || 0))),
     },
     scheme,
     depriveCost: readCost(refs.fDepriveCost),
@@ -8767,6 +8773,7 @@ for (const id of [
   'fFortressBuildMoney',
   'fFortressAbsorb',
   'fFortressRepairMoney',
+  'fFortressRepairCooldown',
   'fRaidPercent',
   'fRaidHonorCost',
   'fSeizeGarrisonSeconds',

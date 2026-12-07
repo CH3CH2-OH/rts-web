@@ -8,7 +8,29 @@ export function handleHttp() {
 
 function fortressRules() {
   const raw = typeof api.cfg === 'function' ? api.cfg() : {};
-  return (raw && raw.fortress) || normalizeConfig({}, {}).fortress || DEFAULT_CONFIG.fortress;
+  return normalizeConfig({ fortress: raw && raw.fortress }, {}).fortress || DEFAULT_CONFIG.fortress;
+}
+
+function fortressRepairState(row, now = Date.now()) {
+  const wait = Math.max(0, Math.round(Number(fortressRules().repairCooldownMs) || 0));
+  const at = Math.max(0, Math.round(Number(row && row.repairedAt) || 0));
+  if (!at || wait <= 0) return { repairing: false, repairUntil: 0, repairCooldownMs: wait, now };
+  return { repairing: true, repairUntil: at + wait, repairCooldownMs: wait, now };
+}
+
+/** 冷却走完才把抵消数补满。补满后格子上的非友方会立刻交战。 */
+function settleFortressRepairs(now = Date.now()) {
+  const max = Math.max(0, Math.round(Number(fortressRules().absorb) || 0));
+  let changed = false;
+  for (const row of [...state.fortresses.values()]) {
+    const info = fortressRepairState(row, now);
+    if (!info.repairing || now < info.repairUntil) continue;
+    row.absorbLeft = max;
+    delete row.repairedAt;
+    changed = true;
+    if (typeof api.engageFortressAt === 'function') api.engageFortressAt(row.x, row.y, now);
+  }
+  return changed;
 }
 
 function fortressKey(x, y) {
@@ -53,6 +75,7 @@ function fortressAt(x, y) {
   const row = state.fortresses.get(fortressKey(x, y));
   if (!row) return null;
   const max = Math.max(0, Math.round(Number(fortressRules().absorb) || 0));
+  const repair = fortressRepairState(row);
   const battle = [...state.battles.values()].find((item) => item && item.fortress && item.fortressKey === fortressKey(x, y));
   let absorbLeft = Math.max(0, Math.round(Number(row.absorbLeft) || 0));
   if (battle && typeof api.battleCountsAt === 'function') {
@@ -67,6 +90,9 @@ function fortressAt(x, y) {
     inBattle: !!battle,
     ownerUid: ownerUid(row.cityId),
     repairMoney: fortressRepairCost({ absorbLeft, absorbMax: max }).money,
+    repairing: repair.repairing,
+    repairUntil: repair.repairUntil,
+    repairCooldownMs: repair.repairCooldownMs,
   };
 }
 
@@ -155,12 +181,31 @@ function onFortressRepair(p, msg) {
   if (!row || row.cityId !== cityId) return reply(p, false, 'repair', '这座堡垒不存在', cityId, x, y);
   if (String(row.ownerUid) !== String(p.uid)) return reply(p, false, 'repair', '这不是你的城池', cityId, x, y);
   if (row.inBattle) return reply(p, false, 'repair', '这座堡垒正在交战，不能修复', cityId, x, y);
-  if (row.absorbLeft >= row.absorbMax) return reply(p, false, 'repair', '堡垒是完好的，不用修复', cityId, x, y);
-  const cost = fortressRepairCost(row);
+  const restored = settleFortressRepairs(Date.now());
+  if (restored) {
+    if (typeof api.broadcastResources === 'function') api.broadcastResources();
+    if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  }
+  const current = fortressAt(x, y);
+  if (!current || current.cityId !== cityId) return reply(p, false, 'repair', '这座堡垒不存在', cityId, x, y);
+  if (current.inBattle) return reply(p, false, 'repair', '这座堡垒正在交战，不能修复', cityId, x, y);
+  if (current.absorbLeft >= current.absorbMax) return reply(p, false, 'repair', '堡垒是完好的，不用修复', cityId, x, y);
+  if (current.repairing) {
+    const left = Math.max(1, Math.ceil((current.repairUntil - Date.now()) / 1000));
+    return reply(p, false, 'repair', `这座堡垒还在修复冷却，还需 ${left} 秒`, cityId, x, y);
+  }
+  const cost = fortressRepairCost(current);
   if (!api.canAffordCost(p.uid, cost)) return reply(p, false, 'repair', '钱不够，不能修复堡垒', cityId, x, y);
   api.payCost(p.uid, cost);
-  setFortressAbsorb(x, y, row.absorbMax);
-  reply(p, true, 'repair', `堡垒已修复，可抵消 ${row.absorbMax} 兵力`, cityId, x, y);
+  const wait = Math.max(0, Math.round(Number(current.repairCooldownMs) || 0));
+  const stored = state.fortresses.get(fortressKey(x, y));
+  if (wait <= 0) {
+    setFortressAbsorb(x, y, current.absorbMax);
+    reply(p, true, 'repair', `堡垒已修复，可抵消 ${current.absorbMax} 兵力`, cityId, x, y);
+  } else if (stored) {
+    stored.repairedAt = Date.now();
+    reply(p, true, 'repair', '堡垒开始修复，冷却结束后恢复防御', cityId, x, y);
+  }
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
   if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
   if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
@@ -206,4 +251,5 @@ Object.assign(api, {
   fortressSnapshot,
   restoreFortresses,
   fortressPublic,
+  settleFortressRepairs,
 });

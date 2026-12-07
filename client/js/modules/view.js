@@ -959,6 +959,12 @@ function factionGroupKey(playerId) {
   return `f:${cursor}`;
 }
 
+/** 领主、内阁、附庸算同一势力，能在部队标签上看到兵种。 */
+function marchSharesMyFaction(march) {
+  if (!march || !me.id) return !!(march && march.isOwn === true);
+  return factionGroupKey(march.playerId) === factionGroupKey(me.id);
+}
+
 /** 空格子上，同一势力或同一玩家的驻军要按支数缩小。城池格不缩。 */
 function emptyCellGarrisonCrowd(gameMap, marches) {
   const rows = [];
@@ -1297,23 +1303,59 @@ function pruneBattleLossFlash() {
   }
 }
 
-function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0) {
+function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0, unitType = '') {
   const text = String(Math.max(0, Math.round(Number(troops) || 0)));
   const fontSize = Math.max(8 / camera.scale, Math.min(size * 0.34, size * 0.72 / Math.max(1, text.length * 0.45)));
   const y = cy + size * 0.24;
   cx += shiftX;
   const blink = flashing ? 0.5 + 0.5 * Math.sin(performance.now() / 70) : 1;
+  const label = unitType ? marchKindLabel(unitType) : '';
   g.save();
-  g.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.globalAlpha = flashing ? 0.35 + 0.65 * blink : 1;
   g.lineWidth = 3 / camera.scale;
   g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
+  if (label) {
+    const labelSize = Math.max(7 / camera.scale, fontSize * 0.62);
+    g.font = `700 ${labelSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+    const labelY = y - fontSize * 0.95;
+    g.strokeText(label, cx, labelY);
+    g.fillStyle = '#fff6d8';
+    g.fillText(label, cx, labelY);
+  }
+  g.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
   g.strokeText(text, cx, y);
   g.fillStyle = flashing && blink > 0.65 ? '#fff4b0' : color;
   g.fillText(text, cx, y);
   g.restore();
+}
+
+function battleKindLines(row) {
+  const kinds = Array.isArray(row && row.kinds) ? row.kinds.filter((item) => item && Number(item.troops) > 0) : [];
+  if (kinds.length) return kinds;
+  const troops = Math.max(0, Math.round(Number(row && row.troops) || 0));
+  if (troops <= 0) return [];
+  return [{ unitType: (row && row.unitType) || 'infantry', troops }];
+}
+
+function battleArmyLines(row) {
+  if (Array.isArray(row && row.armies) && row.armies.length) {
+    return row.armies.filter((item) => item && Number(item.troops) > 0);
+  }
+  return battleKindLines(row).map((item) => ({ ...item, current: false }));
+}
+
+function drawBattleUnitCounts(cx, cy, size, row, color, flashing, shiftX = 0) {
+  const lines = battleArmyLines(row);
+  const friendly = ownerInMyFaction({ id: row && row.id });
+  if (!friendly) {
+    const total = lines.reduce((sum, item) => sum + Math.max(0, Math.round(Number(item && item.troops) || 0)), 0);
+    drawBattleTroopCount(cx, cy, size, total || (row && row.troops), color, flashing, shiftX, '');
+    return;
+  }
+  const one = lines[0];
+  drawBattleTroopCount(cx, cy, size, one ? one.troops : (row && row.troops), color, flashing, shiftX, one && one.unitType);
 }
 
 const DEFENSE_BAR_COLOR = '#8fd4ff';
@@ -1461,7 +1503,7 @@ function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashi
   } else if (stat && stat.kind === 'defense') {
     drawBattleTroopCount(cx, contentY, size, stat.value, defenseInk(tone), flashing, size * 0.12);
   } else {
-    drawBattleTroopCount(cx, contentY, size, stat ? stat.value : row.troops, color, flashing, stat ? size * 0.12 : 0);
+    drawBattleUnitCounts(cx, contentY, size, row, color, flashing, stat ? size * 0.12 : 0);
   }
   if (!showDefenseBar) {
     if (berserkActive(row.berserkUntil)) drawBerserkBadge(cx + size * 0.36, centerY - size * 0.36, size * 0.42, true);
@@ -1513,6 +1555,40 @@ function drawBattleSwords(cx, cy, radius, now) {
   g.restore();
 }
 
+/** 收起时每方只留正在挨打的那一个头像。悬停展开后，每一支部队各画一个头像。 */
+function battleAvatarEntries(battle, rows, role, expanded) {
+  const entries = [];
+  for (const row of rows) {
+    const lines = battleArmyLines(row);
+    const current = lines.filter((item) => item.current);
+    const focus = (current.length ? current : lines).slice(0, 1);
+    const stat = role === '守' ? defenderStat(battle, row) : null;
+    const wall = !!(stat && stat.kind === 'defense');
+    const friendly = ownerInMyFaction({ id: row && row.id });
+    const total = lines.reduce((sum, item) => sum + Math.max(0, Math.round(Number(item && item.troops) || 0)), 0);
+    const totalLine = total > 0 ? [{
+      troops: total,
+      unitType: '',
+      current: lines.some((item) => item.current),
+    }] : [];
+    const troopLines = !friendly ? (wall ? [] : totalLine) : (expanded ? lines : (wall ? [] : focus));
+    if (wall || !troopLines.length) entries.push({ row, stat, flashId: row.id });
+    troopLines.forEach((army, index) => {
+      entries.push({
+        row: {
+          ...row,
+          troops: army.troops,
+          unitType: army.unitType,
+          armies: [army],
+        },
+        stat: null,
+        flashId: `${row.id}:${army.unitType}:${index}`,
+      });
+    });
+  }
+  return entries;
+}
+
 /** 己方势力参与的交战用头像。第三方加入后也算参与，不再画非己方交叉剑。城池交战指向城主标记，空地交战指向这一格。 */
 function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   if (!battle) return false;
@@ -1535,7 +1611,12 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   const defenders = battleSideRows(battle, 'defender');
   const parties = battlePartyRows(battle);
   pruneBattleLossFlash();
-  const count = attackers.length + defenders.length + parties.length;
+  const expanded = battleHoverId === battle.id;
+  const attackEntries = battleAvatarEntries(battle, attackers, '攻', expanded);
+  const partyEntries = battleAvatarEntries(battle, parties, '战', expanded);
+  const defenseEntries = battleAvatarEntries(battle, defenders, '守', expanded);
+  const entries = attackEntries.concat(partyEntries, defenseEntries);
+  const count = entries.length;
   if (!count) return true;
   const base = avatarLayoutSize();
   const size = count > 2 ? base * 0.7 : count > 1 ? base * 0.78 : base;
@@ -1549,20 +1630,20 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   const gap = size * 0.18;
   const total = count * size + (count - 1) * gap;
   let x = cx - total / 2 + size / 2;
-  for (const row of attackers) {
-    drawBattlePlayerAvatar(row, x, 0, size, '攻', tailTipY, battleTroopFlashing(battle, row, 'attacker'));
-    x += size + gap;
-  }
-  for (const row of parties) {
-    drawBattlePlayerAvatar(row, x, 0, size, '战', tailTipY, battleTroopFlashing(battle, row, 'party'));
-    x += size + gap;
-  }
-  for (const row of defenders) {
-    const stat = defenderStat(battle, row);
-    const flashing = battleTroopFlashing(battle, stat ? { ...row, troops: stat.value, id: `${row.id}:${stat.kind}` } : row, 'defender');
-    drawBattlePlayerAvatar(row, x, 0, size, '守', tailTipY, flashing, stat);
-    x += size + gap;
-  }
+  const paint = (list, role, side) => {
+    for (const entry of list) {
+      const flashing = battleTroopFlashing(
+        battle,
+        { ...entry.row, id: entry.flashId, troops: entry.stat ? entry.stat.value : entry.row.troops },
+        side,
+      );
+      drawBattlePlayerAvatar(entry.row, x, 0, size, role, tailTipY, flashing, entry.stat);
+      x += size + gap;
+    }
+  };
+  paint(attackEntries, '攻', 'attacker');
+  paint(partyEntries, '战', 'party');
+  paint(defenseEntries, '守', 'defender');
   const avatarY = tailTipY - size * 0.17 - size / 2;
   addBattleIconHit(
     battle,
@@ -1799,10 +1880,36 @@ function drawTroopMarker(item, layout, dotRadius) {
     item.stackKey || '',
   );
   const badgeRadius = sprite ? iconSize * 0.5 : markerRadius;
+  const showKind = marchSharesMyFaction(item.march);
+  if (showKind) drawUnitKindBadge(item.x, item.y, badgeRadius, item.march && item.march.unitType);
   if (item.hidden) drawStealthBadge(item.x, item.y, badgeRadius);
-  if (item.rush) drawRushBadge(item.x, item.y, badgeRadius);
+  if (item.rush) drawRushBadge(item.x, item.y, badgeRadius, showKind);
   if (item.slow) drawSlowBadge(item.x, item.y, badgeRadius);
   if (item.berserk) drawBerserkBadge(item.x, item.y, badgeRadius);
+}
+
+const UNIT_KIND_MARK = { infantry: '步', archer: '弓', cavalry: '骑' };
+
+/** 部队标记右上角的兵种字。有加速标志时，加速标志让到它左边。 */
+function drawUnitKindBadge(x, y, radius, unitType) {
+  const mark = UNIT_KIND_MARK[unitType] || UNIT_KIND_MARK.infantry;
+  const badge = Math.max(8 / camera.scale, radius * 0.72);
+  const bx = x + radius * 0.7;
+  const by = y - radius * 0.7;
+  g.save();
+  g.beginPath();
+  g.arc(bx, by, badge * 0.58, 0, Math.PI * 2);
+  g.fillStyle = unitType === 'archer' ? '#14532d' : unitType === 'cavalry' ? '#a16207' : '#1e3a5f';
+  g.fill();
+  g.lineWidth = 1 / camera.scale;
+  g.strokeStyle = '#f4fff8';
+  g.stroke();
+  g.fillStyle = '#f4fff8';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `700 ${Math.max(7 / camera.scale, badge * 0.62)}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+  g.fillText(mark, bx, by);
+  g.restore();
 }
 
 /** 隐身部队标记左上角的闭眼标志。只有能看到这支部队的人会画到。 */
@@ -1827,10 +1934,10 @@ function drawStealthBadge(x, y, radius) {
   g.restore();
 }
 
-/** 万里奔袭作用期内，部队标记右上角的双箭加速标志。 */
-function drawRushBadge(x, y, radius) {
+/** 万里奔袭作用期内的双箭加速标志。兵种字占着右上角时，加速标志排在它左边。 */
+function drawRushBadge(x, y, radius, besideKind = false) {
   const badge = Math.max(8 / camera.scale, radius * 0.72);
-  const bx = x + radius * 0.7;
+  const bx = x + radius * 0.7 - (besideKind ? badge * 1.25 : 0);
   const by = y - radius * 0.7;
   g.save();
   g.beginPath();
@@ -2740,9 +2847,12 @@ function drawFortressMarkers(layout, gameMap) {
     const city = fortressCity(gameMap, row.cityId);
     const broken = Math.round(Number(row.absorbLeft) || 0) <= 0;
     const base = fortressArt.base;
-    const flag = base && fortressFlagSprite(broken ? '#9aa0a6' : fortressFlagColor(city));
+    const flag = base && fortressFlagSprite(fortressFlagColor(city));
     g.save();
-    if (broken) g.filter = 'grayscale(1) brightness(0.78)';
+    if (broken) {
+      g.filter = 'grayscale(1)';
+      g.globalAlpha = 0.7;
+    }
     if (base) {
       drawFortressIcon(base, cx, cy, layout.radius);
       if (flag) drawFortressIcon(flag, cx, cy, layout.radius);
@@ -2957,14 +3067,27 @@ function marchHoverLines(marches) {
     if (rankA !== rankB) return rankA - rankB;
     return String(a.id).localeCompare(String(b.id));
   });
+  const friendly = marches.every((march) => marchSharesMyFaction(march));
+  if (!friendly) {
+    const names = [];
+    let total = 0;
+    for (const march of sorted) {
+      const troops = Math.max(0, Math.round(Number(march.troops) || 0));
+      total += troops;
+      const name = String(march.name || '').trim();
+      if (name && !names.includes(name)) names.push(name);
+    }
+    return [names.join('、') || '部队', `兵力：${total}`];
+  }
   for (const march of sorted) {
     const troops = Math.max(0, Math.round(Number(march.troops) || 0));
     const decoys = Math.min(troops, Math.max(0, Math.round(Number(march.decoyTroops) || 0)));
     const ownMarch = march.isOwn === true || (me.id && march.playerId === me.id);
     const kind = marchKindLabel(march.unitType);
+    const name = String(march.name || '').trim() || '部队';
     let text = ownMarch && decoys > 0
-      ? `兵力：${troops - decoys} ${kind} · 疑兵：${decoys}`
-      : `兵力：${troops} ${kind}`;
+      ? `${name}：${troops - decoys} ${kind} · 疑兵：${decoys}`
+      : `${name}：${troops} ${kind}`;
     if (!sameSource) text += ` · ${marchSourceCityName(march)}`;
     lines.push(text);
   }
@@ -3062,7 +3185,20 @@ function battleHoverLines(battle) {
     for (const row of rows) {
       const person = playerById(row.id);
       const name = (person && person.name) || row.name || role;
-      lines.push(`${role} ${name} ${Math.max(0, Math.round(Number(row.troops) || 0))}`);
+      const armies = Array.isArray(row.armies) && row.armies.length
+        ? row.armies
+        : [{ unitType: row.unitType || 'infantry', troops: row.troops }];
+      const friendly = ownerInMyFaction({ id: row.id });
+      if (!friendly) {
+        const total = armies.reduce((sum, army) => sum + Math.max(0, Math.round(Number(army && army.troops) || 0)), 0);
+        if (total > 0) lines.push(`${role} ${name} ${total}`);
+      } else {
+        for (const army of armies) {
+          const troops = Math.max(0, Math.round(Number(army.troops) || 0));
+          if (troops <= 0) continue;
+          lines.push(`${role} ${name} ${marchKindLabel(army.unitType)} ${troops}`);
+        }
+      }
     }
   };
   write('攻', battleSideRows(battle, 'attacker'));
@@ -3441,14 +3577,13 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawCityMarkers(layout, gameMap, cities, radius, hex, ox, oy);
   drawOccupationShields(gameMap, radius, hex, ox, oy);
 
-  // 行军路线与交战标记：压在地形与核心星标之上，选中格之下
-  marchDrawMode.routesOnly = false;
+  // 路线先画。堡垒贴图盖住路线，部队标志和交战再盖住堡垒。
+  marchDrawMode.routesOnly = true;
   marchDrawMode.skipRoutes = false;
   marchDrawMode.skipTraveled = false;
   marchDrawMode.clip = mode.clip || null;
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
   drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
-  drawAmbushMarkers(layout, gameMap);
   drawFortressPickHighlight(layout, gameMap);
 
   drawAttackHover(gameMap, radius, ox, oy, hex);
@@ -3484,6 +3619,10 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   }
 
   drawFortressMarkers(layout, gameMap);
+  drawAmbushMarkers(layout, gameMap);
+  marchDrawMode.routesOnly = false;
+  marchDrawMode.skipRoutes = true;
+  drawMarchLayer(layout, gameMap, now, marchDrawMode);
 }
 
 const ATTACK_HOVER_COLOR = {

@@ -59,14 +59,14 @@ function player(uid) {
 
 test('堡垒规则缺省为建造 100、兵力 10、修复 50', () => {
   const config = normalizeConfig({}, {});
-  assert.deepEqual(config.fortress, { buildMoney: 100, absorb: 10, repairMoney: 50 });
+  assert.deepEqual(config.fortress, { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 });
 });
 
 test('堡垒规则按整数夹到范围内', () => {
   const config = normalizeConfig({
     fortress: { buildMoney: -5, absorb: 20000, repairMoney: 12.6 },
   }, {});
-  assert.deepEqual(config.fortress, { buildMoney: 0, absorb: 9999, repairMoney: 13 });
+  assert.deepEqual(config.fortress, { buildMoney: 0, absorb: 9999, repairMoney: 13, repairCooldownMs: 6000 });
 });
 
 test('堡垒记录写入对局快照，恢复后还在', () => {
@@ -141,12 +141,49 @@ test('修复按损失比例向上取整，交战中不能修', () => {
     const p = player(7);
     fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.roundResources.get(7).money, 65);
-    assert.equal(state.fortresses.get('0,0').absorbLeft, 10);
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 7);
+    delete state.fortresses.get('0,0').repairedAt;
     state.fortresses.get('0,0').absorbLeft = 6;
     state.battles.set('b1', { fortress: true, fortressKey: '0,0' });
     fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.fortresses.get('0,0').absorbLeft, 6);
     assert.equal(state.roundResources.get(7).money, 65);
+  });
+});
+
+test('同一座堡垒修复后要等冷却，冷却结束才能再修', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.roundResources.set(7, { money: 200, food: 0, troops: 0, honor: 0 });
+    state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 7 });
+    const p = player(7);
+    fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 7);
+    assert.equal(api.fortressAt(0, 0).repairing, true);
+    fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 7);
+    assert.equal(state.roundResources.get(7).money, 185);
+    assert.equal(p.sent.at(-1).ok, false);
+    state.fortresses.get('0,0').repairedAt = Date.now() - 6000;
+    assert.equal(api.settleFortressRepairs(Date.now()), true);
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 10);
+    assert.equal(api.fortressAt(0, 0).repairing, false);
+  });
+});
+
+test('修复冷却期内非友方经过不交战，冷却结束后恢复防御', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 4, repairedAt: Date.now() });
+    const now = Date.now();
+    state.marches.set('enemy', standing('enemy', 8, { x: 0, y: 0 }));
+    assert.equal(api.tickFortressEntries(now), false);
+    assert.equal(state.battles.size, 0);
+    state.fortresses.get('0,0').repairedAt = now - 6000;
+    assert.equal(api.settleFortressRepairs(now), true);
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 10);
+    assert.equal(state.battles.size, 1);
+    assert.equal([...state.battles.values()][0].fortress, true);
   });
 });
 
@@ -278,5 +315,55 @@ test('无主城的堡垒留在原格，占领后归新城主', () => {
     state.cityOwners.set('c1', 9);
     assert.equal(api.fortressAt(0, 0).ownerUid, 9);
     assert.equal(api.fortressFriendly({ uid: 9 }, 9), true);
+  });
+});
+
+test('野战同格有堡垒时先打堡垒，驻军留到堡垒打完再交战', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 2 });
+    const now = Date.now();
+    const cell = { x: 0, y: 0 };
+    state.marches.set('hold', standing('hold', 7, cell, {
+      status: 'garrison',
+      troops: 6,
+      from: { ...cell },
+      target: { ...cell },
+      path: [{ ...cell }],
+    }));
+    state.marches.set('foot', standing('foot', 8, cell, {
+      status: 'garrison',
+      troops: 1,
+      unitType: 'infantry',
+      from: { ...cell },
+      target: { ...cell },
+      path: [{ ...cell }],
+    }));
+    state.marches.set('horse', standing('horse', 8, cell, {
+      status: 'garrison',
+      troops: 1,
+      unitType: 'cavalry',
+      from: { ...cell },
+      target: { ...cell },
+      path: [{ ...cell }],
+    }));
+    assert.equal(api.tickNonCoreEncounters(now), true);
+    assert.equal(state.battles.size, 1);
+    const fort = [...state.battles.values()][0];
+    assert.equal(fort.fortress, true);
+    assert.equal(fort.attackerArmies.length, 2);
+    assert.equal(state.marches.get('hold').status, 'garrison');
+    assert.equal(state.marches.get('hold').battleId || '', '');
+    assert.equal(state.marches.get('foot').status, 'fighting');
+    assert.equal(state.marches.get('horse').status, 'fighting');
+    api.finishBattle(fort, 2, 0, now + 2000);
+    assert.equal(state.fortresses.get('0,0').absorbLeft, 0);
+    assert.equal(api.tickNonCoreEncounters(now), true);
+    const field = [...state.battles.values()][0];
+    assert.equal(field.field, true);
+    assert.equal(field.fortress || false, false);
+    assert.equal(state.marches.get('hold').status, 'fighting');
+    assert.equal(state.marches.get('foot').battleId, field.id);
+    assert.equal(state.marches.get('horse').battleId, field.id);
   });
 });

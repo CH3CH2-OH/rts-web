@@ -10,6 +10,7 @@ import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarc
 import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../cellAttrs.js';
 import { net } from '../net.js';
 import { garrisonSendRows, marchKindLabel } from '../unitKinds.js';
+import { unitIconFile } from '../troopMarkers.js';
 import { applyOwnMarchCommands, createInspectCell, renderTroopPanel, runOwnMarchCommand, syncInspectCell } from './troopPanel.js';
 import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
@@ -2707,11 +2708,47 @@ function placeStealthTip(mark, tip) {
 
 function nameMark(name, className) {
   let node = name.nextElementSibling;
-  while (node && node.classList && (node.classList.contains('ap-stealth-icon') || node.classList.contains('ap-slow-icon') || node.classList.contains('ap-berserk-icon'))) {
+  while (node && node.classList && (node.classList.contains('ap-unit-icon') || node.classList.contains('ap-stealth-icon') || node.classList.contains('ap-slow-icon') || node.classList.contains('ap-berserk-icon'))) {
     if (node.classList.contains(className)) return node;
     node = node.nextElementSibling;
   }
   return null;
+}
+
+function myTroopIcons() {
+  const self = (roundRoster.players || []).find((row) => row && String(row.id) === String(me.id));
+  return self && self.troopIcons;
+}
+
+/** 状态图标排在兵种图标后面。 */
+function afterTroopName(name) {
+  const next = name && name.nextElementSibling;
+  if (next && next.classList && next.classList.contains('ap-unit-icon')) return next;
+  return name;
+}
+
+/** 已经派出的部队，名字后面标上这支部队的兵种图标。 */
+function paintUnitKindIcon(name, src) {
+  if (!name) return;
+  const show = !!(src && src.marchId && src.unitType);
+  let icon = name.nextElementSibling;
+  const exists = !!(icon && icon.classList && icon.classList.contains('ap-unit-icon'));
+  if (!show) {
+    if (exists) icon.remove();
+    return;
+  }
+  const kind = ['infantry', 'archer', 'cavalry'].includes(src.unitType) ? src.unitType : 'infantry';
+  const label = src.decoyArmy ? '疑军' : (src.troopKind || marchKindLabel(kind));
+  const file = unitIconFile(kind, myTroopIcons());
+  if (!exists) {
+    icon = document.createElement('img');
+    icon.className = 'ap-unit-icon';
+    name.after(icon);
+  }
+  const url = `/img/troops/${file}`;
+  if (icon.getAttribute('src') !== url) icon.src = url;
+  icon.alt = label;
+  icon.title = label;
 }
 
 function bindNameTip(mark, tip) {
@@ -2740,7 +2777,7 @@ function paintSourceName(name, text, hidden, slowPercent = 0, berserk = false) {
     bindNameTip(mark, tip);
     const slow = nameMark(name, 'ap-slow-icon');
     if (slow) slow.after(mark);
-    else name.after(mark);
+    else afterTroopName(name).after(mark);
   } else if (!hidden && stealth) stealth.remove();
   paintSourceSlow(name, slowPercent);
   paintSourceBerserk(name, berserk);
@@ -2773,7 +2810,7 @@ function paintSourceSlow(name, slowPercent) {
   tip.textContent = text;
   made.append(tip);
   bindNameTip(made, tip);
-  name.after(made);
+  afterTroopName(name).after(made);
 }
 
 function sourceBerserk(src) {
@@ -2803,7 +2840,7 @@ function paintSourceBerserk(name, active) {
   tip.textContent = BERSERK_TIP;
   made.append(tip);
   bindNameTip(made, tip);
-  name.after(made);
+  afterTroopName(name).after(made);
 }
 
 /** 破釜沉舟开始或结束时，己方标签页上的狂暴标志跟着变。 */
@@ -2826,6 +2863,7 @@ export function syncAttackSlowMarks() {
 
 function paintAttackSourceText(row, src) {
   const name = row.querySelector('.ap-source-name');
+  paintUnitKindIcon(name, src);
   paintSourceName(name, src.name || '', src.hidden === true, sourceSlowPercent(src), sourceBerserk(src));
   const detail = attackSourceDetail(src);
   const station = row.querySelector('.ap-source-station');
