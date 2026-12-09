@@ -1,4 +1,4 @@
-/** 商城「部队图标」货品，也是对局里替换默认圆点的部队标记。 */
+/** 商城「部队图标」货品，也是对局里替换默认圆点的部队标记。玩家选中的一件皮肤，步兵、弓兵、骑兵共用。 */
 
 const SKIN_UNIT = Object.freeze({
   infantry: '步兵',
@@ -7,21 +7,21 @@ const SKIN_UNIT = Object.freeze({
 });
 
 export const TROOP_MARKERS = Object.freeze([
-  { code: 'spear', name: '枪兵', file: 'spear.png', unitType: 'infantry' },
-  { code: 'sword', name: '刀兵', file: 'sword.png', unitType: 'infantry' },
-  { code: 'bow', name: '弓兵', file: 'bow.png', unitType: 'archer' },
-  { code: 'crossbow', name: '弩兵', file: 'crossbow.png', unitType: 'archer' },
-  { code: 'light', name: '轻骑', file: 'light.png', unitType: 'cavalry' },
-  { code: 'heavy', name: '重骑', file: 'heavy.png', unitType: 'cavalry' },
-  { code: 'chariot', name: '战车', file: 'chariot.png', unitType: 'infantry' },
-  { code: 'scout', name: '斥候', file: 'scout.png', unitType: 'infantry' },
-  { code: 'ram', name: '冲车', file: 'ram.png', unitType: 'infantry' },
-  { code: 'catapult', name: '投石', file: 'catapult.png', unitType: 'infantry' },
-  { code: 'drum', name: '中军', file: 'drum.png', unitType: 'infantry' },
-  { code: 'supply', name: '辎重', file: 'supply.png', unitType: 'infantry' },
-  { code: 'guard', name: '亲卫', file: 'guard.png', unitType: 'infantry' },
-  { code: 'ambush', name: '伏兵', file: 'ambush.png', unitType: 'infantry' },
-  { code: 'support', name: '援军', file: 'support.png', unitType: 'infantry' },
+  { code: 'spear', name: '枪兵', file: 'spear.png' },
+  { code: 'sword', name: '刀兵', file: 'sword.png' },
+  { code: 'bow', name: '弓兵', file: 'bow.png' },
+  { code: 'crossbow', name: '弩兵', file: 'crossbow.png' },
+  { code: 'light', name: '轻骑', file: 'light.png' },
+  { code: 'heavy', name: '重骑', file: 'heavy.png' },
+  { code: 'chariot', name: '战车', file: 'chariot.png' },
+  { code: 'scout', name: '斥候', file: 'scout.png' },
+  { code: 'ram', name: '冲车', file: 'ram.png' },
+  { code: 'catapult', name: '投石', file: 'catapult.png' },
+  { code: 'drum', name: '中军', file: 'drum.png' },
+  { code: 'supply', name: '辎重', file: 'supply.png' },
+  { code: 'guard', name: '亲卫', file: 'guard.png' },
+  { code: 'ambush', name: '伏兵', file: 'ambush.png' },
+  { code: 'support', name: '援军', file: 'support.png' },
 ]);
 
 const byCode = new Map(TROOP_MARKERS.map((item) => [item.code, item]));
@@ -33,30 +33,19 @@ export function isTroopMarker(code) {
   return byCode.has(String(code || ''));
 }
 
-export function troopMarkerUnitType(code) {
-  const item = byCode.get(String(code || ''));
-  return item && SKIN_UNIT[item.unitType] ? item.unitType : 'infantry';
-}
-
 const DEFAULT_UNIT_ICON = Object.freeze({
   infantry: 'spear',
   archer: 'bow',
   cavalry: 'light',
 });
 
-/** 兵种对应的部队图标文件。玩家给这个兵种装备了皮肤时用那张图。 */
-export function unitIconFile(unitType, troopIcons) {
+/** 没选皮肤时按兵种用默认图。选了一件皮肤后，所有兵种都用这一张。 */
+export function unitIconFile(unitType, troopIcon) {
   const kind = SKIN_UNIT[unitType] ? unitType : 'infantry';
-  const equipped = troopIcons && typeof troopIcons === 'object' ? String(troopIcons[kind] || '') : '';
-  const code = isTroopMarker(equipped) && troopMarkerUnitType(equipped) === kind
-    ? equipped
-    : DEFAULT_UNIT_ICON[kind];
+  const equipped = typeof troopIcon === 'string' ? troopIcon : '';
+  const code = isTroopMarker(equipped) ? equipped : DEFAULT_UNIT_ICON[kind];
   const item = byCode.get(code);
   return item ? item.file : `${DEFAULT_UNIT_ICON.infantry}.png`;
-}
-
-export function troopSkinLabel(unitType) {
-  return `${SKIN_UNIT[unitType] || SKIN_UNIT.infantry}皮肤`;
 }
 
 export function troopMarkerCatalog() {
@@ -64,8 +53,6 @@ export function troopMarkerCatalog() {
     code: item.code,
     name: item.name,
     file: item.file,
-    unitType: item.unitType,
-    unitLabel: troopSkinLabel(item.unitType),
   }));
 }
 
@@ -119,6 +106,33 @@ export function garrisonIconDivisors(rows) {
     out.set(String(row.id), n > 1 ? n : 1);
   }
   return out;
+}
+
+/**
+ * 皮肤原画朝左。当前这段往右（dx>0）时要水平镜像。
+ * 纯上下走时沿用最近一段有左右分量的方向，避免每格来回翻面。
+ */
+export function troopFacesRight(points, index) {
+  if (!Array.isArray(points) || points.length < 2) return false;
+  const last = points.length - 2;
+  const start = Math.max(0, Math.min(last, Math.round(Number(index) || 0)));
+  const dxAt = (i) => {
+    const a = points[i];
+    const b = points[i + 1];
+    if (!a || !b) return 0;
+    return b.x - a.x;
+  };
+  let dx = dxAt(start);
+  if (Math.abs(dx) >= 0.5) return dx > 0;
+  for (let i = start - 1; i >= 0; i -= 1) {
+    dx = dxAt(i);
+    if (Math.abs(dx) >= 0.5) return dx > 0;
+  }
+  for (let i = start + 1; i <= last; i += 1) {
+    dx = dxAt(i);
+    if (Math.abs(dx) >= 0.5) return dx > 0;
+  }
+  return false;
 }
 
 export function crispSpriteRect(deviceX, deviceY, spriteWidth, spriteHeight) {

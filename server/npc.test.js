@@ -143,6 +143,38 @@ test('叛乱代价等级随游戏规则保存', () => {
   assert.equal(defense.cityDefense.levels.length, 2);
   assert.equal(defense.cityDefense.levels[1].absorb, 4);
   assert.equal(defense.cityDefense.levels[1].cost.money, 2);
+  assert.equal(defense.cityDefense.levels[0].repairCost.money, 50);
+  assert.equal(defense.cityDefense.levels[1].repairCost.money, 50);
+  const sharedRepair = normalizeConfig({
+    cityDefense: {
+      levels: [
+        { level: 1, absorb: 5, cost: { money: 1 } },
+        { level: 2, absorb: 6, cost: { money: 2 } },
+      ],
+      repairCost: { money: 80, food: 3 },
+    },
+  }, {});
+  assert.equal(sharedRepair.cityDefense.levels[1].repairCost.money, 80);
+  assert.equal(sharedRepair.cityDefense.levels[1].repairCost.food, 3);
+  const leveled = normalizeConfig({
+    cityDefense: {
+      levels: [
+        { level: 1, absorb: 5, cost: { money: 100 }, repairCost: { money: 10, food: 1 } },
+        { level: 2, absorb: 8, cost: { money: 200 }, repairCost: { money: 30, food: 4, troops: 2 } },
+      ],
+      repairCost: { money: 50 },
+    },
+  }, {});
+  assert.equal(leveled.cityDefense.levels[0].repairCost.money, 10);
+  assert.equal(leveled.cityDefense.levels[0].repairCost.food, 1);
+  assert.equal(leveled.cityDefense.levels[1].cost.money, 200);
+  assert.equal(leveled.cityDefense.levels[1].repairCost.money, 30);
+  assert.equal(leveled.cityDefense.levels[1].repairCost.food, 4);
+  assert.equal(leveled.cityDefense.levels[1].repairCost.troops, 2);
+  const again = normalizeConfig(leveled, {});
+  assert.equal(again.cityDefense.levels[1].cost.money, 200);
+  assert.equal(again.cityDefense.levels[1].repairCost.money, 30);
+  assert.equal(again.cityDefense.levels[0].repairCost.money, 10);
   const padded = Array.from({ length: 12 }, (_, index) => ({ level: index + 1, absorb: 1 }));
   assert.equal(normalizeConfig({ cityDefense: { levels: padded } }, {}).cityDefense.levels.length, 10);
 });
@@ -218,6 +250,22 @@ test('折损速度按毫秒保存，旧的秒数乘 1000', () => {
   assert.equal(normalizeConfig({ battleLossMs: 0 }, {}).battleLossMs, 1);
   assert.equal(normalizeConfig({ battleLossMs: 999999 }, {}).battleLossMs, 60000);
   assert.equal(normalizeConfig({}, { battleLossMs: 1500 }).battleLossMs, 1500);
+  assert.deepEqual(normalizeConfig({}, {}).battleLossTiers, []);
+  assert.deepEqual(
+    normalizeConfig({
+      battleLossTiers: [
+        { troops: 500, percent: 150 },
+        { troops: 20, percent: 200 },
+        { troops: 20, percent: 300 },
+        { troops: -1, percent: 50 },
+      ],
+    }, {}).battleLossTiers,
+    [
+      { troops: 0, percent: 50 },
+      { troops: 20, percent: 300 },
+      { troops: 500, percent: 150 },
+    ],
+  );
 });
 
 test('招兵时间按毫秒保存，旧的游戏天数按一天多少秒换算', () => {

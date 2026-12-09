@@ -229,37 +229,15 @@ function clearPairTrades(fromUid, toUid) {
   }
 }
 
-function createTrade(p, msg, toPublicId) {
-  if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
-  const target = api.roundPlayerByPublicId(toPublicId);
-  if (!target) return send(p.ws, { t: 'toast', text: '找不到该玩家' });
-  if (target.uid === p.uid) return send(p.ws, { t: 'toast', text: '不能和自己交易' });
-  if (!state.players.get(target.uid)) return send(p.ws, { t: 'toast', text: '对方当前不在线，无法发起交易' });
+const TRADE_CLOSED = '已不再支持玩家间交易';
 
-  const give = parseTradePart(msg.give);
-  const want = parseTradePart(msg.want);
-  const error = validateTradeParts(p.uid, target.uid, give, want, { checkFrom: true, checkTo: false });
-  if (error) return send(p.ws, { t: 'toast', text: error });
+function refuseTrade(p, action) {
+  if (action) return send(p.ws, { t: 'trade-result', ok: false, action, text: TRADE_CLOSED });
+  return send(p.ws, { t: 'toast', text: TRADE_CLOSED });
+}
 
-  clearPairTrades(p.uid, target.uid);
-  const id = `T-${state.nextTradeOfferId++}`;
-  const offer = {
-    id,
-    fromUid: p.uid,
-    toUid: target.uid,
-    give,
-    want,
-    createdAt: Date.now(),
-    expiresAt: 0,
-  };
-  state.tradeOffers.set(id, offer);
-  sendTradeOffer(offer);
-  send(p.ws, {
-    t: 'trade-created',
-    tradeId: id,
-    text: `交易请求已发送给 ${target.name}：你提供 ${tradeTextOf(give)}，希望获得 ${tradeTextOf(want)}`,
-  });
-  return;
+function createTrade(p) {
+  return refuseTrade(p);
 }
 
 function findTradeFor(p, tradeId) {
@@ -490,70 +468,8 @@ function settleTradeTasks() {
     completeTradeTask(task);
   }
 }
-function acceptTrade(p, msg) {
-  const found = findTradeFor(p, msg.tradeId);
-  if (found.error) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: found.error });
-  const offer = found.offer;
-  const fromOnline = state.players.get(offer.fromUid);
-  if (!fromOnline) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '发起方当前不在线，无法完成交易' });
-  const error = validateTradeParts(offer.fromUid, offer.toUid, offer.give, offer.want, { checkFrom: true, checkTo: true });
-  if (error) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: error });
-
-  const giveEscrow = escrowPart(offer.fromUid, offer.give);
-  if (!giveEscrow) return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '发起方的提供物已经不够' });
-  const wantEscrow = escrowPart(offer.toUid, offer.want);
-  if (!wantEscrow) {
-    refundPart(offer.fromUid, giveEscrow);
-    return send(p.ws, { t: 'trade-result', ok: false, action: 'accept', text: '你的提供物已经不够' });
-  }
-  state.tradeOffers.delete(offer.id);
-  for (const escrow of [giveEscrow, wantEscrow]) {
-    if (escrow && escrow.kind === 'captive') {
-      api.dropFamilyLink(escrow.fromUid, escrow.captiveId);
-      api.dropBreedCount(escrow.fromUid, escrow.captiveId);
-    }
-  }
-  const from = api.relationProfile(offer.fromUid);
-  const to = api.relationProfile(offer.toUid);
-  const task = {
-    id: `TR-${state.nextTradeTaskId++}`,
-    fromUid: offer.fromUid,
-    toUid: offer.toUid,
-    fromName: from ? from.name : '玩家',
-    toName: to ? to.name : '玩家',
-    give: offer.give,
-    want: offer.want,
-    giveEscrow,
-    wantEscrow,
-  };
-  const ms = tradeDeliveryMs();
-  if (ms <= 0) {
-    completeTradeTask(task);
-    return;
-  }
-  const now = Date.now();
-  task.cycleMs = ms;
-  task.startedAt = now;
-  task.finishAt = now + ms;
-  state.tradeTasks.set(task.id, task);
-  const seconds = Math.max(1, Math.ceil(ms / 1000));
-  const held = `交易已达成。服务器已收下双方提供物，${seconds} 秒后交给对方，双方不能取消`;
-  send(fromOnline.ws, { t: 'trade-result', ok: true, action: 'accept', text: held });
-  send(p.ws, { t: 'trade-result', ok: true, action: 'accept', text: held });
-  api.sendTo(api.roundPlayerList(), {
-    t: 'sys',
-    text: `${task.fromName} 与 ${task.toName} 达成交易：${tradeTextOf(offer.give)} ⇄ ${tradeTextOf(offer.want)}，${seconds} 秒后交付`,
-  });
-  if (offer.give.key === 'premium' || offer.want.key === 'premium') {
-    api.saveAccounts();
-    api.sendPremiumNow(offer.fromUid);
-    api.sendPremiumNow(offer.toUid);
-  }
-  if (offer.give.key === 'captive' || offer.want.key === 'captive') {
-    api.refreshNpcEconomy(new Set([offer.fromUid, offer.toUid]));
-  } else api.broadcastResources();
-  notifyTradeLists(task);
-  api.saveRoundSnapshotNow();
+function acceptTrade(p) {
+  return refuseTrade(p, 'accept');
 }
 
 function rejectTrade(p, msg) {
@@ -576,36 +492,8 @@ function ignoreTrade(p, msg) {
   send(p.ws, { t: 'trade-result', ok: true, action: 'ignore', text: '已忽略该交易' });
 }
 
-function counterTrade(p, msg) {
-  const found = findTradeFor(p, msg.tradeId);
-  if (found.error) return send(p.ws, { t: 'trade-result', ok: false, action: 'counter', text: found.error });
-  const old = found.offer;
-  const give = parseTradePart(msg.give);
-  const want = parseTradePart(msg.want);
-  const error = validateTradeParts(p.uid, old.fromUid, give, want, { checkFrom: true, checkTo: false });
-  if (error) return send(p.ws, { t: 'trade-result', ok: false, action: 'counter', text: error });
-
-  const target = state.players.get(old.fromUid);
-  if (!target) return send(p.ws, { t: 'trade-result', ok: false, action: 'counter', text: '对方当前不在线，无法还价' });
-  state.tradeOffers.delete(old.id);
-  const id = `T-${state.nextTradeOfferId++}`;
-  const offer = {
-    id,
-    fromUid: p.uid,
-    toUid: old.fromUid,
-    give,
-    want,
-    createdAt: Date.now(),
-    expiresAt: 0,
-  };
-  state.tradeOffers.set(id, offer);
-  sendTradeOffer(offer);
-  send(p.ws, {
-    t: 'trade-result',
-    ok: true,
-    action: 'counter',
-    text: `已还价：你提供 ${tradeTextOf(give)}，希望获得 ${tradeTextOf(want)}，等待对方回应`,
-  });
+function counterTrade(p) {
+  return refuseTrade(p, 'counter');
 }
 
 /* BEGIN API */
@@ -646,20 +534,8 @@ function onTradeCreate(p, msg) {
   return createTrade(p, msg, msg.toId);
 }
 
-function onTradeCaptives(p, msg) {
-  const target = api.roundPlayerByPublicId(String(msg.toId || ''));
-  const captives = target && target.uid !== p.uid
-    ? api.captiveViewFor(target.uid).map((row) => ({
-      id: row.id,
-      name: row.name,
-      ownerName: row.ownerName,
-      gender: row.gender,
-      politics: row.politics,
-      commerce: row.commerce,
-      military: row.military,
-    }))
-    : [];
-  return send(p.ws, { t: 'trade-captives', toId: target ? target.id : String(msg.toId || ''), captives });
+function onTradeCaptives(p) {
+  return refuseTrade(p);
 }
 
 function onTradeAccept(p, msg) {

@@ -1,11 +1,11 @@
 /**
  * 商城部队图标：货品是对局地图上的部队标记。
- * 购买后放进背包。每种兵可以同时使用一件皮肤，只替换对应兵种的标记。
+ * 购买后放进背包。玩家同时只使用一件皮肤，步兵、弓兵、骑兵都用这一张。
  */
 
-import { isTroopMarker, troopMarkerCatalog, troopMarkerUnitType } from '../../client/js/troopMarkers.js';
+import { isTroopMarker, troopMarkerCatalog } from '../../client/js/troopMarkers.js';
 import {
-  equippedTroopIcons,
+  equippedTroopIcon,
   grantCosmetic,
   hallMallListed,
   hasCosmetic,
@@ -42,14 +42,10 @@ function accountOf(token) {
 
 function equippedOf(user) {
   const owned = new Set(listCosmetics(user.uid, KIND).map((row) => row.code));
-  const current = equippedTroopIcons(user.uid);
-  const equipped = { infantry: '', archer: '', cavalry: '' };
-  for (const type of Object.keys(equipped)) {
-    const code = current[type];
-    if (code && owned.has(code) && troopMarkerUnitType(code) === type) equipped[type] = code;
-    else if (code) setEquippedTroopIcon(user.uid, type, '');
-  }
-  return equipped;
+  const code = equippedTroopIcon(user.uid);
+  if (code && owned.has(code) && isTroopMarker(code)) return code;
+  if (code) setEquippedTroopIcon(user.uid, '');
+  return '';
 }
 
 function refreshMatchTroops(uid) {
@@ -97,7 +93,7 @@ function ownedRows(user) {
     .filter(Boolean)
     .map((item) => ({
       ...item,
-      equipped: item.code === equipped[item.unitType],
+      equipped: item.code === view.equipped,
     }));
 }
 
@@ -166,23 +162,11 @@ export function handleHttp(req, res, url) {
           return;
         }
         const code = String((body && body.code) || '');
-        if (!code) {
-          const requested = String((body && body.unitType) || '');
-          if (!['infantry', 'archer', 'cavalry'].includes(requested)) {
-            sendJson(res, 400, { ok: false, error: '请指定要取消的兵种' });
-            return;
-          }
-          setEquippedTroopIcon(user.uid, requested, '');
-          refreshMatchTroops(user.uid);
-          sendJson(res, 200, { ok: true, equipped: equippedOf(user), owned: ownedRows(user) });
-          return;
-        }
-        if (!isTroopMarker(code) || !hasCosmetic(user.uid, KIND, code)) {
+        if (code && (!isTroopMarker(code) || !hasCosmetic(user.uid, KIND, code))) {
           sendJson(res, 400, { ok: false, error: '还没有这个部队图标' });
           return;
         }
-        const type = troopMarkerUnitType(code);
-        setEquippedTroopIcon(user.uid, type, code);
+        setEquippedTroopIcon(user.uid, code);
         refreshMatchTroops(user.uid);
         sendJson(res, 200, { ok: true, equipped: equippedOf(user), owned: ownedRows(user) });
       })

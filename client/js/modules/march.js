@@ -286,18 +286,6 @@ function ownerOfCity(cityId) {
   return roundRoster.players.find((p) => playerCitiesOf(p).some((city) => city.id === cityId)) || null;
 }
 
-/** 自己已经是攻方、并且这场交战的守方就是这座城的主人。 */
-function alreadyAttackingOwner(owner) {
-  if (!owner || !owner.id) return false;
-  return (marchView.battles || []).some((battle) =>
-    battle
-    && battle.attacker
-    && battle.attacker.id === me.id
-    && battle.defender
-    && battle.defender.id === owner.id
-  );
-}
-
 /**
  * 攻打模式下鼠标所在格的高亮：
  * own = 己方势力核心（红），core = 接壤可攻打的核心（绿），
@@ -532,6 +520,11 @@ function cellExistsOnMap(map, x, y) {
   return tileIndexOfCode(code) >= 0;
 }
 
+function marchableCellOnMap(map, x, y) {
+  if (!cellExistsOnMap(map, x, y)) return false;
+  return tileIndexOfCode(tileCodeAt(map.grid[y], x)) >= 0;
+}
+
 function coreBlockOnMap(map) {
   const blocked = new Uint8Array(map.width * map.height);
   const cities = Array.isArray(map.cities) ? map.cities : [];
@@ -628,7 +621,7 @@ function routeHeapPop(heap) {
 function mapRoutePlan(map, from, to) {
   if (!map || !from || !to || !Array.isArray(map.grid)) return null;
   const { width, height } = map;
-  if (!cellExistsOnMap(map, from.x, from.y) || !cellExistsOnMap(map, to.x, to.y)) return null;
+  if (!marchableCellOnMap(map, from.x, from.y) || !marchableCellOnMap(map, to.x, to.y)) return null;
   const startIdx = from.y * width + from.x;
   const goalIdx = to.y * width + to.x;
   if (startIdx === goalIdx) return { steps: 0, ms: 0 };
@@ -661,7 +654,7 @@ function mapRoutePlan(map, from, to) {
     const slow = slowsMarch(cellAttrAt(map.cellAttrs, cx, cy)) ? SLOW_MARCH_FACTOR : 1;
     const step = (fast[cur] ? inside : outside) * slow;
     for (const n of hexNeighbors(cx, cy, width, height)) {
-      if (!cellExistsOnMap(map, n.x, n.y)) continue;
+      if (!marchableCellOnMap(map, n.x, n.y)) continue;
       const idx = n.y * width + n.x;
       if (idx !== goalIdx && blocked[idx]) continue;
       const nextCost = dist[cur] + step;
@@ -1106,16 +1099,16 @@ export function handleRetargetPickClick(hit) {
       showNotice(owner.id === me.id ? '不能把己方城池设为新目标' : '不能攻打同一势力的城池');
       return true;
     }
-    if (alreadyAttackingOwner(owner) && !cityInBattle(city.id)) {
-      showNotice('交战期间不能继续向该守方派兵');
-      return true;
-    }
     net.send({ t: 'retarget-march', id, cityId: city.id });
     showNotice(`部队改派攻打「${city.name}」`);
     return true;
   }
   if (!city) {
     showNotice('非城池格子不能驻军');
+    return true;
+  }
+  if (blocksMarch(cellAttrAt(map.cellAttrs, hit.x, hit.y))) {
+    showNotice('禁行军的格子不能驻军');
     return true;
   }
   net.send({ t: 'retarget-cell', id, x: hit.x, y: hit.y });
@@ -1342,6 +1335,15 @@ function ownerLine(owner) {
   return `归属：${(owner && owner.name) || '中立'}`;
 }
 
+const GARRISON_FORBIDDEN_TEXT = '该位置禁止驻军';
+
+function moveCellBlocksGarrison(t) {
+  if (!t || t.mode !== 'move' || !t.hit) return false;
+  const map = getGameMap();
+  if (!map) return false;
+  return blocksMarch(cellAttrAt(map.cellAttrs, t.hit.x, t.hit.y));
+}
+
 function setAttackBlockHelp(reason) {
   if (refs.apTargetHelp) refs.apTargetHelp.classList.toggle('hidden', !reason);
   if (refs.apTargetHelpTip) refs.apTargetHelpTip.textContent = reason || '';
@@ -1363,7 +1365,10 @@ function renderAttackTargetBox() {
   const t = attackPanelState.target;
   if (!t) {
     if (refs.apTargetName) refs.apTargetName.textContent = '';
-    if (refs.apTargetMeta) refs.apTargetMeta.textContent = '';
+    if (refs.apTargetMeta) {
+      refs.apTargetMeta.textContent = '';
+      refs.apTargetMeta.classList.remove('is-warn');
+    }
     paintSelectedTone(false, false);
     setAttackBlockHelp('');
     return;
@@ -1374,21 +1379,28 @@ function renderAttackTargetBox() {
     const march = t.march;
     const block = selectedAttackBlock(t);
     if (refs.apTargetName) refs.apTargetName.textContent = march ? `${march.playerName || '对方'} 的部队` : '部队';
-    if (refs.apTargetMeta) refs.apTargetMeta.textContent = march ? chaseTargetWhere(march) : '';
+    if (refs.apTargetMeta) {
+      refs.apTargetMeta.textContent = march ? chaseTargetWhere(march) : '';
+      refs.apTargetMeta.classList.remove('is-warn');
+    }
     paintSelectedTone(!!march, !!block);
     setAttackBlockHelp(block);
     return;
   }
   const block = selectedAttackBlock(t);
   const owner = t.owner || (t.city && ownerOfCity(t.city.id));
+  const garrisonForbidden = block === GARRISON_FORBIDDEN_TEXT;
   if (refs.apTargetName) {
     refs.apTargetName.textContent = t.city
       ? attackTargetLabel(t.city, t.mode !== 'move')
       : `空地 (${t.hit.x}, ${t.hit.y})`;
   }
-  if (refs.apTargetMeta) refs.apTargetMeta.textContent = ownerLine(owner);
+  if (refs.apTargetMeta) {
+    refs.apTargetMeta.textContent = garrisonForbidden ? GARRISON_FORBIDDEN_TEXT : ownerLine(owner);
+    refs.apTargetMeta.classList.toggle('is-warn', garrisonForbidden);
+  }
   paintSelectedTone(true, !!block);
-  setAttackBlockHelp(block);
+  setAttackBlockHelp(garrisonForbidden ? '' : block);
 }
 
 function attackCoreBlockReason(city, owner) {
@@ -1408,7 +1420,6 @@ function attackCoreBlockReason(city, owner) {
   }
   const shield = shieldedAttackText(city);
   if (shield) return shield;
-  if (alreadyAttackingOwner(owner) && !cityInBattle(city.id)) return '交战期间不能继续向该守方派兵';
   if (!attackTargetTouches(map, city)) {
     return `「${city.name}」与你的势力都不接壤：不能攻打核心，只能驻军到它的空格子`;
   }
@@ -1424,6 +1435,7 @@ function selectedAttackBlock(t) {
     if (alreadyChasing(march.id)) return '你已经派出部队追击这支部队了';
     return '';
   }
+  if (moveCellBlocksGarrison(t)) return GARRISON_FORBIDDEN_TEXT;
   if (!t || !t.city || t.mode === 'move' || t.mode === 'relief' || t.mode === 'assist') return '';
   return attackCoreBlockReason(t.city, t.owner || ownerOfCity(t.city.id));
 }
@@ -2715,9 +2727,9 @@ function nameMark(name, className) {
   return null;
 }
 
-function myTroopIcons() {
+function myTroopIcon() {
   const self = (roundRoster.players || []).find((row) => row && String(row.id) === String(me.id));
-  return self && self.troopIcons;
+  return self && typeof self.troopIcon === 'string' ? self.troopIcon : '';
 }
 
 /** 状态图标排在兵种图标后面。 */
@@ -2739,7 +2751,7 @@ function paintUnitKindIcon(name, src) {
   }
   const kind = ['infantry', 'archer', 'cavalry'].includes(src.unitType) ? src.unitType : 'infantry';
   const label = src.decoyArmy ? '疑军' : (src.troopKind || marchKindLabel(kind));
-  const file = unitIconFile(kind, myTroopIcons());
+  const file = unitIconFile(kind, myTroopIcon());
   if (!exists) {
     icon = document.createElement('img');
     icon.className = 'ap-unit-icon';
@@ -2757,7 +2769,13 @@ function bindNameTip(mark, tip) {
   mark.addEventListener('focus', place);
 }
 
-/** 隐身部队在名称后面加图标。悬停时说明隐身状态只对内阁和领主可见。 */
+/** 隐身部队在名称后面加图标。悬停时说明当前谁能看见。 */
+function stealthAudienceTip() {
+  const lord = myLordRelation();
+  if (lord && lord.cabinet !== true) return '状态：隐身，只对你和领主可见';
+  return '状态：隐身，只对你、领主和内阁可见';
+}
+
 function paintSourceName(name, text, hidden, slowPercent = 0, berserk = false) {
   if (!name) return;
   const label = text || '';
@@ -2767,12 +2785,13 @@ function paintSourceName(name, text, hidden, slowPercent = 0, berserk = false) {
     const mark = document.createElement('span');
     mark.className = 'ap-stealth-icon';
     mark.tabIndex = 0;
-    mark.setAttribute('aria-label', '状态：隐身 ，对内阁成员/领主可见');
+    const tipText = stealthAudienceTip();
+    mark.setAttribute('aria-label', tipText);
     mark.innerHTML = STEALTH_ICON;
     const tip = document.createElement('span');
     tip.className = 'pp-help-tip ap-stealth-tip';
     tip.setAttribute('role', 'tooltip');
-    tip.textContent = '状态：隐身 ，对内阁成员/领主可见';
+    tip.textContent = tipText;
     mark.append(tip);
     bindNameTip(mark, tip);
     const slow = nameMark(name, 'ap-slow-icon');
@@ -3452,10 +3471,6 @@ function submitAttackPanel() {
     net.send({ t: 'march-to', x: t.hit.x, y: t.hit.y, troops: total, sources: chosen });
     clearAttackPickFlash();
   } else {
-    if (t.mode !== 'move' && alreadyAttackingOwner(t.owner) && !cityInBattle(t.city && t.city.id)) {
-      setAttackPanelError('交战期间不能继续向该守方派兵。');
-      return;
-    }
     net.send({ t: 'attack', x: t.hit.x, y: t.hit.y, cityId: t.city.id, troops: total, sources: chosen });
     commitAttackCellFlash(t.hit, t.city.id);
   }
@@ -3477,10 +3492,6 @@ function submitGroupMarch(kind) {
   }
   if (!pledgedConscriptForTarget(t.city && t.city.id, kind)) {
     setAttackPanelError(`没有已就绪的${noun}征召部队。`);
-    return;
-  }
-  if (alreadyAttackingOwner(t.owner) && !cityInBattle(t.city && t.city.id)) {
-    setAttackPanelError('交战期间不能继续向该守方派兵。');
     return;
   }
   net.send({
@@ -3622,17 +3633,28 @@ function chaseSourceOptions() {
   );
   const cityOptions = cities
     .filter((city) => city && city.id && !occupied.has(String(city.id)) && cityCoreOf(city))
-    .map((city) => ({
-      kind: 'city',
-      key: `city:${city.id}`,
-      id: String(city.id),
-      name: city.name || '城池',
-      label: `${city.isMain === true || (main && main.id === city.id) ? '主城' : '副城'} · ${city.name || '城池'}`,
-      troops: Math.max(0, cityTroopsOf(city) - conscriptReservedOf(city.id)),
-      isMain: city.isMain === true || !!(main && main.id === city.id),
-    }))
-    .filter((city) => city.troops > 0 || (city.isMain && myDecoys.count > 0))
-    .sort((a, b) => Number(b.label.startsWith('主城')) - Number(a.label.startsWith('主城')) || a.name.localeCompare(b.name, 'zh'));
+    .flatMap((city) => {
+      const isMain = city.isMain === true || !!(main && main.id === city.id);
+      const counts = cityKindCounts(city);
+      const reserved = conscriptReservedOf(city.id);
+      return ['infantry', 'archer', 'cavalry'].flatMap((unitType) => {
+        const raw = Math.max(0, Math.floor(numberOrZero(counts[unitType])));
+        const troops = unitType === 'infantry' ? Math.max(0, raw - reserved) : raw;
+        const decoyHome = isMain && unitType === 'infantry' && myDecoys.count > 0;
+        if (troops <= 0 && !decoyHome) return [];
+        return [{
+          kind: 'city',
+          key: `city:${city.id}:${unitType}`,
+          id: String(city.id),
+          unitType,
+          name: city.name || '城池',
+          label: `${isMain ? '主城' : '副城'} · ${city.name || '城池'} · ${marchKindLabel(unitType)}`,
+          troops,
+          isMain: decoyHome || (isMain && unitType === 'infantry'),
+        }];
+      });
+    })
+    .sort((a, b) => Number(b.label.startsWith('主城')) - Number(a.label.startsWith('主城')) || a.label.localeCompare(b.label, 'zh'));
   const garrisonOptions = [];
   for (const march of marchView.marches || []) {
     if (!march || !isOwnMarch(march) || march.status !== 'garrison' || march.battleId || march.seizeHold) continue;
@@ -3644,8 +3666,9 @@ function chaseSourceOptions() {
       kind: 'garrison',
       key: `garrison:${march.id}`,
       id: String(march.id),
+      unitType: march.unitType || 'infantry',
       name: `驻军 (${Number(cell.x) + 1}, ${Number(cell.y) + 1})`,
-      label: `驻军 (${Number(cell.x) + 1}, ${Number(cell.y) + 1})`,
+      label: `驻军 (${Number(cell.x) + 1}, ${Number(cell.y) + 1}) · ${marchKindLabel(march.unitType)}`,
       troops,
     });
   }

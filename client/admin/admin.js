@@ -239,9 +239,6 @@ const refs = {
   fMarchSeconds: el('fMarchSeconds'),
   fMarchInsideMs: el('fMarchInsideMs'),
   fBattleSeconds: el('fBattleSeconds'),
-  fDefenseRepairMoney: el('fDefenseRepairMoney'),
-  fDefenseRepairFood: el('fDefenseRepairFood'),
-  fDefenseRepairTroops: el('fDefenseRepairTroops'),
   fFortressBuildMoney: el('fFortressBuildMoney'),
   fFortressAbsorb: el('fFortressAbsorb'),
   fFortressRepairMoney: el('fFortressRepairMoney'),
@@ -403,6 +400,7 @@ const refs = {
   ruleCityLevelsStatus: el('ruleCityLevelsStatus'),
   ruleIncomeDecayStatus: el('ruleIncomeDecayStatus'),
   fCityDecay: el('fCityDecay'),
+  fCityDecayFrom: el('fCityDecayFrom'),
   createRoomStatus: el('createRoomStatus'),
   saveRoomDraftBtn: el('saveRoomDraftBtn'),
   applyRoomConfigBtn: el('applyRoomConfigBtn'),
@@ -492,8 +490,137 @@ async function api(path, options = {}) {
     localStorage.removeItem(ADMIN_TOKEN_KEY);
     showAdminLogin(data.error || '请先登录管理后台');
   }
-  if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
+  if (!res.ok) {
+    const error = new Error(data.error || `请求失败（${res.status}）`);
+    error.code = data.code || '';
+    throw error;
+  }
   return data;
+}
+
+let mapLockId = '';
+let ruleLockId = '';
+let mapEditBlocked = false;
+let editLockEpoch = 0;
+
+function editLockPath(kind, id, action) {
+  const base = kind === 'map' ? 'maps' : 'rule-sets';
+  return `/${base}/${encodeURIComponent(id)}/${action}`;
+}
+
+function acquireEditLock(kind, id) {
+  return api(editLockPath(kind, id, 'lock'), { method: 'POST', body: '{}' });
+}
+
+function releaseEditLockQuiet(kind, id) {
+  if (!id || !adminToken) return;
+  fetch(`/api/admin${editLockPath(kind, id, 'unlock')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: '{}',
+    keepalive: true,
+  }).catch(() => {});
+}
+
+function loseMapLock(message) {
+  mapLockId = '';
+  mapEditBlocked = true;
+  showMapStatus(message, 'warn', true);
+  toast(message, 'error');
+}
+
+function loseRuleLock(message) {
+  ruleLockId = '';
+  toast(message, 'error');
+  showRuleList();
+  if (refs.rulesStatus) {
+    refs.rulesStatus.className = 'status-line warn';
+    refs.rulesStatus.textContent = message;
+  }
+}
+
+function editPageHidden() {
+  return document.visibilityState === 'hidden';
+}
+
+function pauseEditLocks() {
+  editLockEpoch += 1;
+  const mapId = mapLockId;
+  const ruleId = ruleLockId;
+  mapLockId = '';
+  ruleLockId = '';
+  if (mapId) releaseEditLockQuiet('map', mapId);
+  if (ruleId) releaseEditLockQuiet('rule', ruleId);
+}
+
+function resumeEditLocks() {
+  if (!adminAuthed || editPageHidden()) return;
+  const epoch = editLockEpoch;
+  if (activeView === 'maps' && editor.map && editor.map.id) {
+    const id = editor.map.id;
+    const wasBlocked = mapEditBlocked;
+    acquireEditLock('map', id).then(() => {
+      if (epoch !== editLockEpoch || editPageHidden() || !adminAuthed || activeView !== 'maps' || !editor.map || editor.map.id !== id) {
+        releaseEditLockQuiet('map', id);
+        return;
+      }
+      mapLockId = id;
+      mapEditBlocked = false;
+      if (wasBlocked) clearMapStatus();
+    }).catch((err) => {
+      if (epoch !== editLockEpoch || editPageHidden()) return;
+      if (err && err.code === 'edit-lock') {
+        loseMapLock(err.message);
+        return;
+      }
+      if (!wasBlocked && activeView === 'maps' && editor.map && editor.map.id === id) mapLockId = id;
+    });
+  }
+  if (activeView === 'ruleEdit' && ruleFormMode === 'edit' && editingRuleId) {
+    const id = editingRuleId;
+    acquireEditLock('rule', id).then(() => {
+      if (epoch !== editLockEpoch || editPageHidden() || !adminAuthed || activeView !== 'ruleEdit' || editingRuleId !== id) {
+        releaseEditLockQuiet('rule', id);
+        return;
+      }
+      ruleLockId = id;
+    }).catch((err) => {
+      if (epoch !== editLockEpoch || editPageHidden()) return;
+      if (err && err.code === 'edit-lock') {
+        loseRuleLock(err.message);
+        return;
+      }
+      if (activeView === 'ruleEdit' && editingRuleId === id) ruleLockId = id;
+    });
+  }
+}
+
+function keepEditLocks() {
+  if (!adminAuthed || editPageHidden()) return;
+  const epoch = editLockEpoch;
+  if (activeView === 'maps' && mapLockId && !mapEditBlocked) {
+    const id = mapLockId;
+    acquireEditLock('map', id).then(() => {
+      if (epoch !== editLockEpoch || editPageHidden() || !adminAuthed || activeView !== 'maps' || mapLockId !== id) releaseEditLockQuiet('map', id);
+    }).catch((err) => {
+      if (err && err.code === 'edit-lock' && mapLockId === id && epoch === editLockEpoch) loseMapLock(err.message);
+    });
+  }
+  if (activeView === 'ruleEdit' && ruleFormMode === 'edit' && ruleLockId) {
+    const id = ruleLockId;
+    acquireEditLock('rule', id).then(() => {
+      if (epoch !== editLockEpoch || editPageHidden() || !adminAuthed || activeView !== 'ruleEdit' || ruleLockId !== id) releaseEditLockQuiet('rule', id);
+    }).catch((err) => {
+      if (err && err.code === 'edit-lock' && ruleLockId === id && epoch === editLockEpoch) loseRuleLock(err.message);
+    });
+  }
+}
+
+function mapEditDenied() {
+  if (!mapEditBlocked) return false;
+  const message = (refs.mapStatus && refs.mapStatus.textContent) || '这张地图正由其他账号编辑';
+  toast(message, 'error');
+  return true;
 }
 
 function setLive(ok, text) {
@@ -586,7 +713,7 @@ function renderRoom(state) {
     ['最大施工量', `${applied.maxConcurrentBuilds} 座/人`],
     ['城外移动速度', `${marchMsShown(applied)} 毫秒/格`],
     ['城内移动速度', `${marchInsideMsShown(applied)} 毫秒/格`],
-    ['折损速度', `${battleLossMsShown(applied)} 毫秒/人`],
+    ['折损速度', battleLossSpeedText(applied)],
     ['计谋冷却', `情报 ${schemeCooldownMsShown(applied.scheme?.intel, applied.daySeconds, 20000)} / 盗窃 ${schemeCooldownMsShown(applied.scheme?.steal, applied.daySeconds, 20000)} / 策反 ${schemeCooldownMsShown(applied.scheme?.incite, applied.daySeconds, 30000)} / 放火 ${schemeCooldownMsShown(applied.scheme?.fire, applied.daySeconds, 30000)} 毫秒`],
     ['宣传', publicityRuleText(applied.scheme, applied.daySeconds)],
     ['内阁人数上限', `${applied.cabinetMax ?? 3} 人`],
@@ -598,7 +725,7 @@ function renderRoom(state) {
     ['驰援出兵时限', `${applied.reliefDispatchSeconds ?? 30} 秒`],
     ['求援拒绝冷却', `${applied.aidRejectSeconds ?? 30} 秒`],
     ['求援出兵时限', `${applied.aidDispatchSeconds ?? 30} 秒`],
-    ['发起附庸冷却', `${applied.vassalRequestCooldownSeconds ?? 30} 秒`],
+    ['邀请内阁冷却', `${applied.vassalRequestCooldownSeconds ?? 30} 秒`],
     ['剥夺附庸消耗', costSummary(applied.depriveCost)],
     ['抗命消耗', costSummary(applied.defyCost)],
     ['附庸叛乱代价', rebelPriceRuleSummary(applied.rebelPriceMax, applied.rebelPriceLevels, applied.rebelCost)],
@@ -641,7 +768,7 @@ function renderRoom(state) {
           ['地图 ID', roomMap.id || '—'],
           ['地图尺寸', `${roomMap.width || 0} × ${roomMap.height || 0}`],
           ['城池数量', `${Array.isArray(roomMap.cities) ? roomMap.cities.length : 0} 座`],
-          ['地图格数', `${Array.isArray(roomMap.grid) ? roomMap.grid.length : 0} 行 × ${Array.isArray(roomMap.grid) && roomMap.grid[0] ? roomMap.grid[0].length : 0} 列`],
+          ['地图格数', `${roomMap.gridRows ?? (Array.isArray(roomMap.grid) ? roomMap.grid.length : 0)} 行 × ${roomMap.gridCols ?? (Array.isArray(roomMap.grid) && roomMap.grid[0] ? roomMap.grid[0].length : 0)} 列`],
           ['说明', '地图为创建房间时的快照，之后修改地图模板不会影响本房间'],
         ]
       : [['地图', '未记录（旧房间）']];
@@ -3110,6 +3237,127 @@ function battleLossMsShown(rule) {
   return 1000;
 }
 
+const BATTLE_LOSS_TIER_CAP = 8;
+let battleLossTierPage = 0;
+
+function showBattleLossTierPage(page) {
+  const rows = [...document.querySelectorAll('#battleLossTiers .battle-loss-tier')];
+  const count = rows.length;
+  battleLossTierPage = count ? Math.max(0, Math.min(count - 1, page)) : 0;
+  rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== battleLossTierPage));
+  const title = !count ? '' : `${battleLossTierPage + 1} 档`;
+  paintLevelPager(document.getElementById('battleLossTierPager'), battleLossTierPage, count, title);
+}
+
+function battleLossTiersOf(rule) {
+  const list = Array.isArray(rule && rule.battleLossTiers) ? rule.battleLossTiers : [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const troops = Math.max(0, Math.min(999999, Math.round(Number(row.troops) || 0)));
+    const percent = Math.max(0, Math.min(900, Math.round(Number(row.percent) || 0)));
+    const same = out.findIndex((item) => item.troops === troops);
+    const next = { troops, percent };
+    if (same >= 0) out[same] = next;
+    else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
+  }
+  out.sort((a, b) => a.troops - b.troops);
+  return out;
+}
+
+function battleLossSpeedText(rule) {
+  const base = `${battleLossMsShown(rule)} 毫秒/人`;
+  const tiers = battleLossTiersOf(rule);
+  if (!tiers.length) return base;
+  const extra = tiers.map((tier) => `攻方超过 ${tier.troops} 人加速 ${tier.percent}%`).join('，');
+  return `${base}；${extra}`;
+}
+
+function renderBattleLossTiers(tiers, page) {
+  const box = document.getElementById('battleLossTiers');
+  if (!box) return;
+  const list = Array.isArray(tiers) ? tiers : [];
+  box.innerHTML = '';
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'battle-loss-empty';
+    empty.textContent = '还没有梯度。';
+    box.appendChild(empty);
+    showBattleLossTierPage(0);
+    return;
+  }
+  for (const [index, tier] of list.entries()) {
+    const row = document.createElement('div');
+    row.className = 'battle-loss-tier';
+    const troops = document.createElement('span');
+    troops.className = 'res';
+    troops.innerHTML = '<em>超过人数</em>';
+    const troopsInput = document.createElement('input');
+    troopsInput.type = 'number';
+    troopsInput.min = '0';
+    troopsInput.max = '999999';
+    troopsInput.step = '1';
+    troopsInput.value = tier.troops === undefined || tier.troops === null ? '' : String(tier.troops);
+    troopsInput.dataset.tierField = 'troops';
+    troops.appendChild(troopsInput);
+    const percent = document.createElement('span');
+    percent.className = 'res';
+    percent.innerHTML = '<em>加速</em>';
+    const percentInput = document.createElement('input');
+    percentInput.type = 'number';
+    percentInput.min = '0';
+    percentInput.max = '900';
+    percentInput.step = '1';
+    percentInput.value = tier.percent === undefined || tier.percent === null ? '' : String(tier.percent);
+    percentInput.dataset.tierField = 'percent';
+    percent.appendChild(percentInput);
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = '%';
+    percent.appendChild(unit);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn ghost tiny';
+    remove.textContent = '删除';
+    remove.dataset.tierRemove = String(index);
+    row.append(troops, percent, remove);
+    box.appendChild(row);
+  }
+  showBattleLossTierPage(page === undefined ? battleLossTierPage : page);
+}
+
+function readBattleLossTierInputs() {
+  const box = document.getElementById('battleLossTiers');
+  if (!box) return [];
+  return [...box.querySelectorAll('.battle-loss-tier')].map((row) => ({
+    troops: row.querySelector('[data-tier-field="troops"]')?.value ?? '',
+    percent: row.querySelector('[data-tier-field="percent"]')?.value ?? '',
+  }));
+}
+
+function readBattleLossTiers() {
+  return battleLossTiersOf({ battleLossTiers: readBattleLossTierInputs() });
+}
+
+function addBattleLossTier() {
+  const tiers = readBattleLossTierInputs();
+  if (tiers.length >= BATTLE_LOSS_TIER_CAP) return;
+  const lastTroops = Number(tiers.length ? tiers[tiers.length - 1].troops : NaN);
+  tiers.push({
+    troops: Number.isFinite(lastTroops) ? String(lastTroops + 10) : '10',
+    percent: '20',
+  });
+  renderBattleLossTiers(tiers, tiers.length - 1);
+  markRuleDirty();
+}
+
+function removeBattleLossTier(index) {
+  const tiers = readBattleLossTierInputs();
+  tiers.splice(index, 1);
+  renderBattleLossTiers(tiers, Math.min(index, Math.max(0, tiers.length - 1)));
+  markRuleDirty();
+}
+
 /** 招兵时间按毫秒显示。旧规则只有游戏天数时，按这一天多少秒换算，避免把 1 天填成 1 毫秒。 */
 function recruitCooldownMsOf(rule, dayLen) {
   const row = rule && typeof rule === 'object' ? rule : {};
@@ -3176,11 +3424,14 @@ function defenseInput(key, name, max, value) {
 function readDefenseLevels() {
   const root = el('fDefenseLevels');
   if (!root) return [];
-  return [...root.querySelectorAll('[data-defense-page]')].map((row) => ({
+  return [...root.querySelectorAll(':scope > [data-defense-page]')].map((row) => ({
     absorb: Math.max(0, Math.min(9999, readDefenseNumber(row.querySelector('[data-key="absorb"]')))),
     money: readDefenseNumber(row.querySelector('[data-key="money"]')),
     food: readDefenseNumber(row.querySelector('[data-key="food"]')),
     troops: readDefenseNumber(row.querySelector('[data-key="troops"]')),
+    repairMoney: readDefenseNumber(row.querySelector('[data-key="repairMoney"]')),
+    repairFood: readDefenseNumber(row.querySelector('[data-key="repairFood"]')),
+    repairTroops: readDefenseNumber(row.querySelector('[data-key="repairTroops"]')),
   }));
 }
 
@@ -3210,7 +3461,18 @@ function renderDefenseLevels(levels, page) {
       defenseInput('food', '粮', 99999, row.food),
       defenseInput('troops', '兵', 99999, row.troops),
     );
-    block.append(powerTitle, powerRow, costTitle, costRow);
+    const repairTitle = defensePartTitle(
+      '修复消耗',
+      '这里填的是把这一级城防从 0 补满要支付的资源。实际修复按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。每一级各自保存。攻方在破城前撤退、并且城里已经没有交战时才能修复。交战中不能修复。',
+    );
+    const repairRow = document.createElement('div');
+    repairRow.className = 'res-row defense-cost-row';
+    repairRow.append(
+      defenseInput('repairMoney', '钱', 99999, row.repairMoney),
+      defenseInput('repairFood', '粮', 99999, row.repairFood),
+      defenseInput('repairTroops', '兵', 99999, row.repairTroops),
+    );
+    block.append(powerTitle, powerRow, costTitle, costRow, repairTitle, repairRow);
     root.append(block);
   });
   showDefensePage(page == null ? 0 : page);
@@ -3219,7 +3481,7 @@ function renderDefenseLevels(levels, page) {
 function addDefenseLevel() {
   const rows = readDefenseLevels();
   if (rows.length >= 10) return;
-  rows.push({ absorb: 0, money: 0, food: 0, troops: 0 });
+  rows.push({ absorb: 0, money: 0, food: 0, troops: 0, repairMoney: 0, repairFood: 0, repairTroops: 0 });
   renderDefenseLevels(rows, rows.length - 1);
   markRuleDirty();
 }
@@ -3232,8 +3494,20 @@ function removeDefenseLevel() {
   markRuleDirty();
 }
 
+function defenseRepairOf(row, shared) {
+  const own = row && row.repairCost && typeof row.repairCost === 'object' ? row.repairCost : null;
+  const repair = own || (shared && typeof shared === 'object' ? shared : null);
+  if (!repair) return { repairMoney: 50, repairFood: 0, repairTroops: 0 };
+  return {
+    repairMoney: Math.max(0, Math.round(Number(repair.money) || 0)),
+    repairFood: Math.max(0, Math.round(Number(repair.food) || 0)),
+    repairTroops: Math.max(0, Math.round(Number(repair.troops) || 0)),
+  };
+}
+
 function fillCityDefense(config) {
   const source = config && Array.isArray(config.levels) ? config.levels : [];
+  const shared = config && config.repairCost && typeof config.repairCost === 'object' ? config.repairCost : null;
   const rows = source.length
     ? source.slice(0, 10).map((row) => {
       const cost = row && row.cost && typeof row.cost === 'object' ? row.cost : {};
@@ -3242,14 +3516,11 @@ function fillCityDefense(config) {
         money: Math.max(0, Math.round(Number(cost.money) || 0)),
         food: Math.max(0, Math.round(Number(cost.food) || 0)),
         troops: Math.max(0, Math.round(Number(cost.troops) || 0)),
+        ...defenseRepairOf(row, shared),
       };
     })
-    : [{ absorb: 5, money: 100, food: 0, troops: 0 }];
+    : [{ absorb: 5, money: 100, food: 0, troops: 0, repairMoney: 50, repairFood: 0, repairTroops: 0 }];
   renderDefenseLevels(rows, 0);
-  const repair = config && config.repairCost && typeof config.repairCost === 'object' ? config.repairCost : {};
-  refs.fDefenseRepairMoney.value = repair.money === undefined ? 50 : Math.max(0, Math.round(Number(repair.money) || 0));
-  refs.fDefenseRepairFood.value = Math.max(0, Math.round(Number(repair.food) || 0));
-  refs.fDefenseRepairTroops.value = Math.max(0, Math.round(Number(repair.troops) || 0));
 }
 
 function fillFortress(config) {
@@ -3267,27 +3538,33 @@ function readDefenseNumber(input) {
   return Math.max(0, Math.min(99999, Math.round(Number(input && input.value) || 0)));
 }
 
+function defenseCostOf(money, food, troops) {
+  return {
+    money,
+    food,
+    troops,
+    honor: 0,
+    premium: 0,
+  };
+}
+
 function readCityDefense() {
   const levels = readDefenseLevels().map((row, index) => ({
     level: index + 1,
     absorb: row.absorb,
-    cost: {
-      money: row.money,
-      food: row.food,
-      troops: row.troops,
-      honor: 0,
-      premium: 0,
-    },
+    cost: defenseCostOf(row.money, row.food, row.troops),
+    repairCost: defenseCostOf(row.repairMoney, row.repairFood, row.repairTroops),
   }));
+  const fallback = {
+    level: 1,
+    absorb: 5,
+    cost: defenseCostOf(100, 0, 0),
+    repairCost: defenseCostOf(50, 0, 0),
+  };
+  const saved = levels.length ? levels : [fallback];
   return {
-    levels: levels.length ? levels : [{ level: 1, absorb: 5, cost: { money: 100, food: 0, troops: 0, honor: 0, premium: 0 } }],
-    repairCost: {
-      money: readDefenseNumber(refs.fDefenseRepairMoney),
-      food: readDefenseNumber(refs.fDefenseRepairFood),
-      troops: readDefenseNumber(refs.fDefenseRepairTroops),
-      honor: 0,
-      premium: 0,
-    },
+    levels: saved,
+    repairCost: { ...saved[0].repairCost },
   };
 }
 
@@ -3334,6 +3611,7 @@ function fillRulesValues(d) {
   refs.fMarchSeconds.value = marchMsShown(d);
   refs.fMarchInsideMs.value = marchInsideMsShown(d);
   refs.fBattleSeconds.value = battleLossMsShown(d);
+  renderBattleLossTiers(d.battleLossTiers);
   fillCityDefense(d.cityDefense);
   fillFortress(d.fortress);
   const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
@@ -3417,6 +3695,7 @@ function fillRulesValues(d) {
   ruleNeutralCityDraft = normalizeNeutralCityDraft(d.neutralCity);
   renderRuleNeutralCity();
   ruleIncomeDecayPercent = ruleDecayPercentOf(d);
+  ruleIncomeDecayFrom = ruleDecayFromOf(d);
   renderRuleIncomeDecay();
   paintMsDayHints();
 }
@@ -3433,6 +3712,7 @@ function fillRulesForm(state) {
 let ruleLevelMapId = '';
 let ruleLevelDraft = [];
 let ruleIncomeDecayPercent = 0;
+let ruleIncomeDecayFrom = 4;
 let ruleMapCityCount = 0;
 let ruleNeutralCityDraft = { troops: 0, buildings: [] };
 // 「单局时长 / 胜利条件 / 荣誉目标」已从规则表单移除，保存规则时沿用草稿里的原值，避免提交 undefined
@@ -3448,32 +3728,44 @@ function ruleDecayPercentOf(fixed) {
   return Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
 }
 
-// 副城收益系数预览：从第 1 座副城起衰减，每多 1 座副城，
-// 所有副城的衰减都再增加一档（副城数 × 每档百分比）
+/** 从第几座城开始衰减。旧规则没有这项时默认第 4 座：主城和前两座副城不衰减 */
+function ruleDecayFromOf(fixed) {
+  const src = fixed && typeof fixed === 'object' ? fixed : {};
+  const value = Number(src.cityDecayFrom);
+  if (!Number.isFinite(value)) return 4;
+  return Math.max(2, Math.min(99, Math.floor(value)));
+}
+
+// 副城收益系数预览：起点之前的城始终 100%，起点及之后的城共用一档，每多一座再加一档
 function ruleDecayPreviewText() {
   const percent = ruleIncomeDecayPercent;
+  const from = ruleIncomeDecayFrom;
+  const freeVassals = Math.max(0, from - 2);
+  const exempt = freeVassals
+    ? `主城和前 ${freeVassals} 座副城始终 100%`
+    : '主城始终 100%';
   if (!percent) {
-    const maxSub = ruleMapCityCount ? Math.max(1, ruleMapCityCount - 1) : 0;
-    return `不衰减：所有城池都按 100% 产出${maxSub ? `（副城最多 ${maxSub} 座）` : ''}。`;
+    const maxCities = ruleMapCityCount ? `（地图共 ${ruleMapCityCount} 座城）` : '';
+    return `不衰减：所有城池都按 100% 产出${maxCities}。衰减起点为第 ${from} 座。`;
   }
-  if (!ruleMapCityCount) {
-    return `每多 1 座副城衰减 +${percent}%；选择地图后显示副城收益系数预览。`;
-  }
-  const maxSub = Math.max(1, ruleMapCityCount - 1);
-  const shown = Math.min(maxSub, 5);
+  const last = ruleMapCityCount ? Math.min(ruleMapCityCount, from + 2) : from + 2;
   const rows = [];
-  for (let sub = 1; sub <= shown; sub += 1) {
-    const multiplier = Math.max(0, 1 - (sub * percent) / 100);
-    rows.push(`${Math.round(multiplier * 100)}%`);
+  for (let total = from; total <= Math.max(from, last); total += 1) {
+    const steps = Math.max(0, total - from + 1);
+    const decay = Math.min(100, steps * percent);
+    rows.push(`持有 ${total} 座时第 ${from} 座起衰减 ${decay}%`);
   }
-  const tail = maxSub > shown ? ` …（最多 ${maxSub} 座副城）` : `（最多 ${maxSub} 座副城）`;
-  return `每多 1 座副城衰减 +${percent}%；副城收益系数 ${rows.join(' → ')}${tail}`;
+  const tail = ruleMapCityCount && ruleMapCityCount > last ? ` …（地图共 ${ruleMapCityCount} 座）` : '';
+  return `从第 ${from} 座城开始衰减，${exempt}。每多 1 座再 +${percent}%。${rows.join('，')}${tail}`;
 }
 
 /** 卡片里的输入框是固定 DOM，这里只同步数值和下面的预览文案 */
 function renderRuleIncomeDecay() {
   if (refs.fCityDecay) {
     refs.fCityDecay.value = String(Math.max(0, Math.min(100, Number(ruleIncomeDecayPercent) || 0)));
+  }
+  if (refs.fCityDecayFrom) {
+    refs.fCityDecayFrom.value = String(Math.max(2, Math.min(99, Math.floor(Number(ruleIncomeDecayFrom) || 4))));
   }
   if (refs.ruleIncomeDecayStatus) refs.ruleIncomeDecayStatus.textContent = ruleDecayPreviewText();
 }
@@ -3483,12 +3775,23 @@ function readRuleIncomeDecay() {
   return Math.max(0, Math.min(100, Number(refs.fCityDecay.value) || 0));
 }
 
-if (refs.fCityDecay) {
-  refs.fCityDecay.addEventListener('input', () => {
-    ruleIncomeDecayPercent = readRuleIncomeDecay();
-    if (refs.ruleIncomeDecayStatus) refs.ruleIncomeDecayStatus.textContent = ruleDecayPreviewText();
-  });
+function readRuleDecayFrom() {
+  if (!refs.fCityDecayFrom) return ruleIncomeDecayFrom;
+  const raw = refs.fCityDecayFrom.value;
+  if (raw === '' || raw === null || raw === undefined) return 4;
+  const value = Math.floor(Number(raw));
+  if (!Number.isFinite(value)) return 4;
+  return Math.max(2, Math.min(99, value));
 }
+
+function syncRuleIncomeDecayPreview() {
+  ruleIncomeDecayPercent = readRuleIncomeDecay();
+  ruleIncomeDecayFrom = readRuleDecayFrom();
+  if (refs.ruleIncomeDecayStatus) refs.ruleIncomeDecayStatus.textContent = ruleDecayPreviewText();
+}
+
+if (refs.fCityDecay) refs.fCityDecay.addEventListener('input', syncRuleIncomeDecayPreview);
+if (refs.fCityDecayFrom) refs.fCityDecayFrom.addEventListener('input', syncRuleIncomeDecayPreview);
 
 function normalizeNeutralCityDraft(seed) {
   const src = seed && typeof seed === 'object' ? seed : {};
@@ -3873,6 +4176,7 @@ function readRulesForm() {
     marchInsideMsPerTile: Math.max(1, Math.min(60000, Math.round(Number(refs.fMarchInsideMs.value) || 1000))),
     ownCityMarchBonusPercent: 0,
     battleLossMs: Math.max(1, Math.min(60000, Math.round(Number(refs.fBattleSeconds.value) || 1000))),
+    battleLossTiers: readBattleLossTiers(),
     cityDefense: readCityDefense(),
     fortress: {
       buildMoney: readDefenseNumber(refs.fFortressBuildMoney),
@@ -3932,6 +4236,7 @@ function readRulesForm() {
     vassalTaxFoodMax: foodTax.max,
     neutralCity: readRuleNeutralCity(),
     cityDecayPercent: readRuleIncomeDecay(),
+    cityDecayFrom: readRuleDecayFrom(),
   };
 }
 
@@ -3967,7 +4272,15 @@ function renderRuleSets(state) {
     edit.className = 'btn small';
     edit.type = 'button';
     edit.textContent = '编辑';
-    edit.addEventListener('click', () => showRuleEdit(rule));
+    edit.addEventListener('click', () => {
+      showRuleEdit(rule).catch((err) => {
+        if (refs.rulesStatus) {
+          refs.rulesStatus.className = 'status-line warn';
+          refs.rulesStatus.textContent = err.message;
+        }
+        toast(err.message, 'error');
+      });
+    });
     const copy = document.createElement('button');
     copy.className = 'btn ghost small';
     copy.type = 'button';
@@ -4022,7 +4335,14 @@ function applyRuleFormMode() {
   setRuleSetEditUI();
 }
 
+function releaseRuleLock() {
+  const id = ruleLockId;
+  ruleLockId = '';
+  if (id) releaseEditLockQuiet('rule', id);
+}
+
 function exitRuleSetEdit() {
+  releaseRuleLock();
   editingRuleId = null;
   ruleFormMode = 'create';
   if (refs.ruleSetNameInput) refs.ruleSetNameInput.value = '';
@@ -4064,7 +4384,14 @@ function loadRuleSetForm(rule) {
   setRuleSetEditUI();
 }
 
-function showRuleEdit(rule) {
+async function showRuleEdit(rule) {
+  if (rule && rule.id) {
+    await acquireEditLock('rule', rule.id);
+    if (ruleLockId && ruleLockId !== rule.id) releaseEditLockQuiet('rule', ruleLockId);
+    ruleLockId = rule.id;
+  } else {
+    releaseRuleLock();
+  }
   ruleFormMode = rule ? 'edit' : 'create';
   rulesViewMode = 'edit';
   switchView('ruleEdit');
@@ -4080,6 +4407,7 @@ function showRuleEdit(rule) {
 }
 
 function showRuleView(rule) {
+  releaseRuleLock();
   ruleFormMode = 'view';
   rulesViewMode = 'view';
   editingRuleId = null;
@@ -4143,8 +4471,17 @@ function renderRuleView(rule) {
     ['最大施工量', `${d.maxConcurrentBuilds ?? '—'} 座/人`],
     ['城外移动速度', `${marchMsShown(d)} 毫秒/格`],
     ['城内移动速度', `${marchInsideMsShown(d)} 毫秒/格`],
-    ['折损速度', `${battleLossMsShown(d)} 毫秒/人`],
+    ['折损速度', battleLossSpeedText(d)],
   ]);
+
+  const defense = d.cityDefense && typeof d.cityDefense === 'object' ? d.cityDefense : {};
+  const defenseLevels = Array.isArray(defense.levels) ? defense.levels : [];
+  const sharedRepair = defense.repairCost && typeof defense.repairCost === 'object' ? defense.repairCost : {};
+  sec('城防', defenseLevels.map((row) => {
+    const cost = row && row.cost && typeof row.cost === 'object' ? row.cost : {};
+    const repair = row && row.repairCost && typeof row.repairCost === 'object' ? row.repairCost : sharedRepair;
+    return [`${row.level || 1} 级`, `防御力 ${row.absorb ?? 0} · 升级 ${costSummary(cost)} · 修复 ${costSummary(repair)}`];
+  }));
 
   // 建筑配置：随规则固定的四种建筑参数
   const buildingRows = (rule.buildings || []).map((b) => {
@@ -4208,7 +4545,7 @@ function renderRuleView(rule) {
     ['驰援出兵时限', `${d.reliefDispatchSeconds ?? 30} 秒`],
     ['求援拒绝冷却', `${d.aidRejectSeconds ?? 30} 秒`],
     ['求援出兵时限', `${d.aidDispatchSeconds ?? 30} 秒`],
-    ['发起附庸冷却', `${d.vassalRequestCooldownSeconds ?? 30} 秒`],
+    ['邀请内阁冷却', `${d.vassalRequestCooldownSeconds ?? 30} 秒`],
     ['附庸税率范围（对钱）', `${d.vassalTaxMoneyMin ?? d.vassalTaxMin ?? 0}% – ${d.vassalTaxMoneyMax ?? d.vassalTaxMax ?? 100}%`],
     ['附庸税率范围（对粮）', `${d.vassalTaxFoodMin ?? d.vassalTaxMin ?? 0}% – ${d.vassalTaxFoodMax ?? d.vassalTaxMax ?? 100}%`],
     ['剥夺附庸消耗', costSummary(d.depriveCost)],
@@ -4249,12 +4586,15 @@ function renderRuleView(rule) {
   ]);
 
   const decayPercent = ruleDecayPercentOf(d);
-  sec('副城收益衰减', [[
-    '每多 1 座副城',
-    decayPercent
-      ? `所有副城统一衰减：持有 1 座副城时衰减 ${decayPercent}%，持有 2 座副城时都衰减 ${Math.min(100, decayPercent * 2)}%，持有 3 座副城时都衰减 ${Math.min(100, decayPercent * 3)}%（每多 1 座副城再加 ${decayPercent}%）；副城减少时自动回落。主城收益不受副城收益衰减（始终按 100% 计算）`
-      : '不衰减（所有城池均按 100% 产出）。主城收益不受副城收益衰减',
-  ]]);
+  const decayFrom = ruleDecayFromOf(d);
+  const freeVassals = Math.max(0, decayFrom - 2);
+  const exemptText = freeVassals ? `主城和前 ${freeVassals} 座副城` : '主城';
+  sec('副城收益衰减', [
+    ['从第几座开始', `第 ${decayFrom} 座`],
+    ['每多 1 座', decayPercent
+      ? `从第 ${decayFrom} 座起统一衰减：持有 ${decayFrom} 座时衰减 ${decayPercent}%，持有 ${decayFrom + 1} 座时都衰减 ${Math.min(100, decayPercent * 2)}%，持有 ${decayFrom + 2} 座时都衰减 ${Math.min(100, decayPercent * 3)}%（每多 1 座再加 ${decayPercent}%）。${exemptText}不衰减；城池减少时自动回落`
+      : `不衰减（所有城池均按 100% 产出）。衰减起点为第 ${decayFrom} 座，${exemptText}始终不衰减`],
+  ]);
 
   for (const section of sections) {
     const h = document.createElement('h3');
@@ -4339,11 +4679,15 @@ async function copyRuleSet(rule) {
 async function deleteRuleSet(rule) {
   const ok = window.confirm(`删除已保存的规则「${rule.name}」？\n\n不会影响已经创建的房间。`);
   if (!ok) return;
-  if (editingRuleId === rule.id) exitRuleSetEdit();
-  const data = await api(`/rule-sets/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
-  snapshot = data;
-  renderRuleSets(data);
-  toast(`已删除规则：${rule.name}`);
+  try {
+    if (editingRuleId === rule.id) exitRuleSetEdit();
+    const data = await api(`/rule-sets/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+    snapshot = data;
+    renderRuleSets(data);
+    toast(`已删除规则：${rule.name}`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -4366,6 +4710,9 @@ const editor = {
   painting: false,
   panning: false,
   dragOnly: false,
+  hideTerrainLayer: false,
+  hideDecorLayer: false,
+  showWildLayer: false,
   attrMarksHidden: false,
   hover: null,
   // 无限画布：view 是视口左上角对应的画布坐标（像素），右键拖动改它
@@ -5018,9 +5365,23 @@ function toggleCityLocate(id) {
 function selectCity(id, tool) {
   editor.cityId = id;
   editor.tool = tool;
+  editor.painting = false;
+  editor.panning = false;
+  editor.panFrom = null;
+  editor.layoutCopyMode = null;
+  editor.cityTemplate = null;
+  if (editor.cityInspect) {
+    editor.cityInspect = false;
+    editor.inspectCityId = null;
+  }
+  if (editor.dragOnly) {
+    editor.dragOnly = false;
+    syncDragMode();
+  }
   if (tool === 'core') {
     editor.cityFlash = { cityId: id, until: performance.now() + 2400 };
   }
+  if (refs.mapCanvas) refs.mapCanvas.style.cursor = mapCursor();
   renderCities();
   drawMap();
   clearMapStatus();
@@ -5034,12 +5395,39 @@ function mapCursor() {
   return '';
 }
 
+function syncLayerToggles() {
+  const terrainBtn = document.getElementById('toggleTerrainBtn');
+  const decorBtn = document.getElementById('toggleDecorBtn');
+  if (terrainBtn) {
+    terrainBtn.textContent = editor.hideTerrainLayer ? '显示地形' : '隐藏地形';
+    terrainBtn.setAttribute('aria-pressed', editor.hideTerrainLayer ? 'true' : 'false');
+  }
+  if (decorBtn) {
+    decorBtn.textContent = editor.hideDecorLayer ? '显示装饰' : '隐藏装饰';
+    decorBtn.setAttribute('aria-pressed', editor.hideDecorLayer ? 'true' : 'false');
+  }
+}
+
+function toggleTerrainLayer() {
+  editor.hideTerrainLayer = !editor.hideTerrainLayer;
+  syncLayerToggles();
+  if (editor.map) drawMap();
+}
+
+function toggleDecorLayer() {
+  editor.hideDecorLayer = !editor.hideDecorLayer;
+  syncLayerToggles();
+  if (editor.map) drawMap();
+}
+
 function syncDragMode() {
   const btn = document.getElementById('mapDragBtn');
   if (btn) {
     btn.classList.toggle('primary', editor.dragOnly);
     btn.setAttribute('aria-pressed', editor.dragOnly ? 'true' : 'false');
   }
+  const hint = document.getElementById('mapDragHint');
+  if (hint) hint.hidden = !editor.dragOnly;
   if (refs.mapCanvas) refs.mapCanvas.style.cursor = mapCursor();
 }
 
@@ -5469,13 +5857,13 @@ function terrainAt(x, y) {
   return terrainCodeAt(terrainRows(map)[y], x);
 }
 
-/** 编辑器预览用：单格涂色优先；城池外没涂过的格子显示非城池区地形。 */
+/** 编辑器预览用：单格涂色优先。非城池区地形只在打开该标签时铺到城池外没涂过的格子上。 */
 function shownTerrainAt(x, y) {
   const painted = terrainAt(x, y);
   if (painted !== TERRAIN_EMPTY) return painted;
   const map = editor.map;
   if (!map || x < 0 || y < 0 || x >= map.width || y >= map.height) return TERRAIN_EMPTY;
-  if (cityIndexOf(cellChar(x, y)) >= 0) return TERRAIN_EMPTY;
+  if (!editor.showWildLayer || cityIndexOf(cellChar(x, y)) >= 0) return TERRAIN_EMPTY;
   return normalizeWildTerrain(map.wildTerrain) || TERRAIN_EMPTY;
 }
 
@@ -6166,16 +6554,31 @@ function zoomTo(nextZoom, pivotX, pivotY) {
   editor.view.y = Math.round(hex.radius + hex.rowStep * rowF - py);
   editor.hover = null;
   syncZoomLabel();
+  noteZoom();
   scheduleDraw();
 }
 
-// 地形/装饰整表只规范化一次。省级图一帧里若按格子重建整表，会卡到几百毫秒。
-let mapBake = null;
+let zoomTimer = 0;
+
+/** 缩放过程中先拉伸已有地块，停稳后再按新比例重画。 */
+function noteZoom() {
+  if (zoomTimer) clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    zoomTimer = 0;
+    scheduleDraw();
+  }, 140);
+}
+
+// 地图按小块缓存。平移只贴已经画好的块；涂地形只重画笔下那几格，不再整图重建地面。
+const TILE_COLS = 16;
+const TILE_ROWS = 12;
+const TILE_PAD_CELLS = 3;
+let mapTiles = null;
+let scaledTiles = null;
+let pendingCells = [];
 let gridTile = null;
 let spriteEpoch = 0;
 let mapDrawQueued = 0;
-let bakeTimer = 0;
-let bakeFailKey = null;
 
 function scheduleDraw() {
   if (mapDrawQueued) return;
@@ -6185,31 +6588,18 @@ function scheduleDraw() {
   });
 }
 
-function mixBakeKey(hash, text) {
+function mixTileKey(hash, text) {
   const value = String(text ?? '');
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash, 33) ^ value.charCodeAt(i);
   return hash;
 }
 
-function editorBakeKey(map, radius, dpr) {
-  let hash = Math.imul(map.width, 1315423911)
-    ^ Math.imul(map.height, 2654435761)
-    ^ Math.imul(radius, 97531)
-    ^ Math.imul(Math.round(dpr * 100), 2246822519)
-    ^ spriteEpoch;
-  const terrainGrid = terrainRows(map);
-  const decorGrid = decorRows(map);
-  for (let y = 0; y < map.height; y++) {
-    hash = mixBakeKey(hash, map.grid[y]);
-    hash = mixBakeKey(hash, terrainGrid[y]);
-    hash = mixBakeKey(hash, decorGrid[y]);
-  }
-  hash = mixBakeKey(hash, map.wildTerrain || '');
-  const markers = map.levelMarkers && typeof map.levelMarkers === 'object' ? map.levelMarkers : {};
-  for (const key of Object.keys(markers).sort()) hash = mixBakeKey(hash, `${key}=${markers[key]}`);
-  for (const city of map.cities || []) {
-    hash = mixBakeKey(hash, `${city.color}|${city.level}|${city.x}|${city.y}`);
-  }
+/** 城池颜色变了，地块里的填色要整块重画。等级标志和核心位置每帧单独画。 */
+function cityStyleKey(map) {
+  let hash = 2166136261;
+  const body = map.cities || [];
+  hash = Math.imul(hash, 33) ^ body.length;
+  for (let i = 0; i < body.length; i++) hash = mixTileKey(hash, body[i].color || '');
   return hash;
 }
 
@@ -6233,12 +6623,28 @@ function forEachMapCell(vx, vy, view, fn) {
   }
 }
 
-/** 每座城沿领地内侧描一圈白线，算法和客户端内轮廓一致。 */
-function paintCityInnerOutlines(ctx, vx, vy) {
+let outlineEpoch = 0;
+let outlineLoops = null;
+
+/** 领地变化后内轮廓要重算。涂地形、装饰不改轮廓。 */
+function bumpOutlines() {
+  outlineEpoch += 1;
+  outlineLoops = null;
+}
+
+/** 每座城沿领地内侧的白线，世界坐标缓存。半径或领地变了才重算。 */
+function ensureOutlineLoops() {
   const map = editor.map;
-  if (!map || !hex || hex.radius < 2) return;
+  if (!map || !hex || hex.radius < 2) return [];
+  if (outlineLoops && outlineLoops.epoch === outlineEpoch && outlineLoops.radius === hex.radius && outlineLoops.map === map) {
+    return outlineLoops.entries;
+  }
   const body = cities();
-  if (!body.length) return;
+  const entries = [];
+  if (!body.length) {
+    outlineLoops = { epoch: outlineEpoch, radius: hex.radius, map, entries };
+    return entries;
+  }
   const { radius } = hex;
   const groups = [];
   for (let y = 0; y < map.height; y++) {
@@ -6256,7 +6662,6 @@ function paintCityInnerOutlines(ctx, vx, vy) {
   }
   const lineWidth = radius * 0.22;
   const inset = lineWidth * 0.5 + radius * 0.06;
-  const stroke = colorWithAlpha('#ffffff', 0.72);
   for (let index = 0; index < groups.length; index++) {
     const cells = groups[index];
     if (!cells || !cells.length) continue;
@@ -6264,25 +6669,49 @@ function paintCityInnerOutlines(ctx, vx, vy) {
       if (x < 0 || y < 0 || x >= map.width || y >= map.height) return false;
       return cityIndexOf(tileCodeAt(map.grid[y] || '', x)) === index;
     };
-    const loops = innerContours(
+    const rings = innerContours(
       cells,
       radius,
-      (x, y) => ({ cx: hex.centerX(x, y) - vx, cy: hex.centerY(y) - vy }),
+      (x, y) => ({ cx: hex.centerX(x, y), cy: hex.centerY(y) }),
       same,
       inset,
     );
-    if (!loops.length) continue;
+    if (rings.length) entries.push({ cells, rings });
+  }
+  outlineLoops = { epoch: outlineEpoch, radius: hex.radius, map, entries };
+  return entries;
+}
+
+/** 把内轮廓画进已经按世界坐标摆好的 ctx。只描和这块范围相交的城。 */
+function strokeOutlineRange(ctx, minX, minY, maxX, maxY) {
+  const map = editor.map;
+  if (!map || !hex || hex.radius < 2) return;
+  const entries = ensureOutlineLoops();
+  if (!entries.length) return;
+  const { radius } = hex;
+  const lineWidth = radius * 0.22;
+  const stroke = colorWithAlpha('#ffffff', 0.72);
+  for (const entry of entries) {
+    let hit = false;
+    for (const cell of entry.cells) {
+      if (cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) continue;
     ctx.save();
     ctx.beginPath();
-    for (const cell of cells) {
-      traceHex(ctx, hex.centerX(cell.x, cell.y) - vx, hex.centerY(cell.y) - vy, radius, 1);
+    for (const cell of entry.cells) {
+      if (cell.x < minX - 1 || cell.x > maxX + 1 || cell.y < minY - 1 || cell.y > maxY + 1) continue;
+      traceHex(ctx, hex.centerX(cell.x, cell.y), hex.centerY(cell.y), radius, 1);
     }
     ctx.clip();
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lineWidth;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    for (const loop of loops) {
+    for (const loop of entry.rings) {
       ctx.beginPath();
       ctx.moveTo(loop[0].x, loop[0].y);
       for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x, loop[i].y);
@@ -6363,58 +6792,115 @@ function strokeFocusedCityOutlines(ctx, vx, vy, indexes, bakeKey) {
   }
 }
 
-/** 地图范围内的地形、领地、内轮廓、格线和装饰。不含悬停、闪烁和界外空格。 */
-function paintEditorBase(ctx, vx, vy, view) {
+function terrainBoundsToken(minX, minY, maxX, maxY) {
   const map = editor.map;
+  let hash = editor.hideTerrainLayer ? 1 : 2;
+  hash = mixTileKey(hash, map && map.wildTerrain);
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const code = shownTerrainAt(x, y);
+      hash = Math.imul(hash, 33) ^ (code ? code.charCodeAt(0) : 0);
+    }
+  }
+  return hash;
+}
+
+/** 山、树和装饰会高出格子，清一块时按这个范围，避免留下半截旧图。 */
+function cellCoverBox(x, y) {
+  const r = hex.radius;
+  const cx = hex.centerX(x, y);
+  const cy = hex.centerY(y);
+  const side = r * 1.8;
+  const top = r * 2.8;
+  const bottom = r * 1.5;
+  return { x: cx - side, y: cy - top, w: side * 2, h: top + bottom };
+}
+
+/** 把若干格的地面、城色、地形、装饰和核心标志画进世界坐标系的 ctx。 */
+function paintCells(ctx, cells, clip) {
+  const map = editor.map;
+  if (!map || !hex || !cells.length) return;
   const { radius } = hex;
-  const terrainGrid = terrainRows(map);
-  const decorGrid = decorRows(map);
-  const wild = normalizeWildTerrain(map.wildTerrain);
-  const shownAt = (x, y) => {
-    const painted = terrainCodeAt(terrainGrid[y], x);
-    if (painted !== TERRAIN_EMPTY) return painted;
-    if (cityIndexOf(tileCodeAt(map.grid[y] || '', x)) >= 0) return TERRAIN_EMPTY;
-    return wild || TERRAIN_EMPTY;
-  };
-  const decorCode = (x, y) => decorCodeAt(decorGrid[y], x);
-
-  drawGroundBase(ctx, map, { radius, hex, ox: -vx, oy: -vy }, shownAt);
-
-  forEachMapCell(vx, vy, view, (x, y, cx, cy) => {
-    if (view && (cx < -radius * 4 || cx > view.cssW + radius * 4 || cy < -radius * 6 || cy > view.cssH + radius * 4)) return;
-    const shown = shownAt(x, y);
-    const decor = decorCode(x, y);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const cell of cells) {
+    if (cell.x < minX) minX = cell.x;
+    if (cell.y < minY) minY = cell.y;
+    if (cell.x > maxX) maxX = cell.x;
+    if (cell.y > maxY) maxY = cell.y;
+  }
+  ctx.save();
+  if (clip) {
+    ctx.beginPath();
+    ctx.rect(clip.x, clip.y, clip.w, clip.h);
+    ctx.clip();
+  }
+  if (!editor.hideTerrainLayer) {
+    drawGroundBase(ctx, map, {
+      radius,
+      hex,
+      ox: 0,
+      oy: 0,
+      cacheToken: terrainBoundsToken(minX, minY, maxX, maxY),
+      alignWorldPattern: true,
+    }, (x, y) => shownTerrainAt(x, y), { minX, minY, maxX, maxY });
+  }
+  const terrainVisible = (x, y) => (editor.hideTerrainLayer ? TERRAIN_EMPTY : shownTerrainAt(x, y));
+  const decorVisible = (x, y) => (editor.hideDecorLayer ? DECOR_EMPTY : decorAt(x, y));
+  for (const cell of cells) {
+    const shown = terrainVisible(cell.x, cell.y);
+    const decor = decorVisible(cell.x, cell.y);
+    const cx = hex.centerX(cell.x, cell.y);
+    const cy = hex.centerY(cell.y);
     if (shown === TERRAIN_EMPTY) {
       hexPath(ctx, cx, cy, radius, 1.03);
-      ctx.fillStyle = cityColorOf(cellChar(x, y));
+      ctx.fillStyle = cityColorOf(cellChar(cell.x, cell.y));
       ctx.fill();
     }
     if (shown === TERRAIN_EMPTY && decor === DECOR_EMPTY) {
       ctx.strokeStyle = 'rgba(6, 16, 15, 0.62)';
       ctx.lineWidth = 1;
       strokeHexEdges(ctx, cx, cy, radius, (edge) => {
-        const n = hexEdgeNeighbor(x, y, edge);
+        const n = hexEdgeNeighbor(cell.x, cell.y, edge);
         if (n.x < 0 || n.y < 0 || n.x >= map.width || n.y >= map.height) return false;
-        return shownAt(n.x, n.y) !== TERRAIN_EMPTY || decorCode(n.x, n.y) !== DECOR_EMPTY;
+        return terrainVisible(n.x, n.y) !== TERRAIN_EMPTY || decorVisible(n.x, n.y) !== DECOR_EMPTY;
       });
     }
-  });
+  }
+  const ordered = cells.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  for (const cell of ordered) {
+    const cx = hex.centerX(cell.x, cell.y);
+    const cy = hex.centerY(cell.y);
+    if (!editor.hideTerrainLayer) drawNaturalFeature(ctx, shownTerrainAt(cell.x, cell.y), cx, cy, radius, cell.x, cell.y);
+    if (!editor.hideDecorLayer) {
+      const decorCodeValue = decorAt(cell.x, cell.y);
+      const img = decorImage(decorCodeValue);
+      if (img) drawDecorSprite(ctx, img, cx, cy, radius, decorCodeValue);
+    }
+    const owner = cityIndexOf(cellChar(cell.x, cell.y));
+    const covered = (shownTerrainAt(cell.x, cell.y) !== TERRAIN_EMPTY && !editor.hideTerrainLayer)
+      || (decorAt(cell.x, cell.y) !== DECOR_EMPTY && !editor.hideDecorLayer);
+    if (owner >= 0 && covered) {
+      hexPath(ctx, cx, cy, radius, 1.02);
+      ctx.fillStyle = colorWithAlpha(cityColorOf(cellChar(cell.x, cell.y)), 0.42);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
 
-  forEachMapCell(vx, vy, view, (x, y, cx, cy) => {
-    if (view && (cx < -radius * 4 || cx > view.cssW + radius * 4 || cy < -radius * 6 || cy > view.cssH + radius * 3)) return;
-    drawNaturalFeature(ctx, shownAt(x, y), cx, cy, radius, x, y);
-    const decorCodeValue = decorCode(x, y);
-    const img = decorImage(decorCodeValue);
-    if (img) drawDecorSprite(ctx, img, cx, cy, radius, decorCodeValue);
-  });
-
-  paintCityInnerOutlines(ctx, vx, vy);
-
+/** 核心标志盖在内轮廓上，城的数量很少，每帧直接画，不放进地形块。 */
+function paintLevelMarkers(ctx, vx, vy, cssW, cssH) {
+  const map = editor.map;
+  if (!map || !hex) return;
+  const { radius } = hex;
   for (const city of cities()) {
     if (city.x === null || city.y === null || city.x === undefined || city.y === undefined) continue;
     const cx = hex.centerX(city.x, city.y) - vx;
     const cy = hex.centerY(city.y) - vy;
-    if (view && (cx < -radius * 3 || cx > view.cssW + radius * 3 || cy < -radius * 3 || cy > view.cssH + radius * 3)) continue;
+    if (cx < -radius * 3 || cx > cssW + radius * 3 || cy < -radius * 4 || cy > cssH + radius * 3) continue;
     const level = Math.max(1, Math.min(10, Number(city.level) || 1));
     const code = levelMarkerCodeOf(map.levelMarkers, level);
     const markerImg = code ? decorImage(code) : null;
@@ -6424,39 +6910,368 @@ function paintEditorBase(ctx, vx, vy, view) {
   }
 }
 
-function scheduleBakeRebuild() {
-  if (bakeTimer) clearTimeout(bakeTimer);
-  bakeTimer = setTimeout(() => {
-    bakeTimer = 0;
-    if (!editor.map || !hex || !refs.mapCanvas) return;
-    buildEditorBake(editor.map, Number(refs.mapCanvas.dataset.dpr || 1));
-    drawMap();
-  }, 90);
+function tileFrame(tx, ty) {
+  const map = editor.map;
+  const x0 = tx * TILE_COLS;
+  const y0 = ty * TILE_ROWS;
+  const x1 = Math.min(map.width - 1, x0 + TILE_COLS - 1);
+  const y1 = Math.min(map.height - 1, y0 + TILE_ROWS - 1);
+  const dx0 = Math.max(0, x0 - TILE_PAD_CELLS);
+  const dy0 = Math.max(0, y0 - TILE_PAD_CELLS);
+  const dx1 = Math.min(map.width - 1, x1 + TILE_PAD_CELLS);
+  const dy1 = Math.min(map.height - 1, y1 + TILE_PAD_CELLS);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let y = dy0; y <= dy1; y++) {
+    for (let x = dx0; x <= dx1; x++) {
+      const box = cellCoverBox(x, y);
+      if (box.x < minX) minX = box.x;
+      if (box.y < minY) minY = box.y;
+      if (box.x + box.w > maxX) maxX = box.x + box.w;
+      if (box.y + box.h > maxY) maxY = box.y + box.h;
+    }
+  }
+  return {
+    x0, y0, x1, y1, dx0, dy0, dx1, dy1,
+    originX: minX,
+    originY: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
 }
 
-function buildEditorBake(map, dpr) {
-  const radius = hex.radius;
-  const key = editorBakeKey(map, radius, dpr);
-  if (mapBake && mapBake.key === key) return mapBake;
-  const pad = radius * 2;
-  const worldW = hex.totalW;
-  const worldH = hex.totalH;
-  const pw = Math.ceil((worldW + pad * 2) * dpr);
-  const ph = Math.ceil((worldH + pad * 2) * dpr);
-  if (pw < 1 || ph < 1 || pw > 8192 || ph > 8192 || pw * ph > 14000000) {
-    bakeFailKey = key;
-    return null;
+function tileWorldMatrix(tile, dpr) {
+  const frame = tile.frame;
+  return [dpr, 0, 0, dpr, -frame.originX * dpr, -frame.originY * dpr];
+}
+
+function cellsInRect(x0, y0, x1, y1) {
+  const map = editor.map;
+  const cells = [];
+  const left = Math.max(0, x0);
+  const top = Math.max(0, y0);
+  const right = Math.min(map.width - 1, x1);
+  const bottom = Math.min(map.height - 1, y1);
+  for (let y = top; y <= bottom; y++) {
+    for (let x = left; x <= right; x++) cells.push({ x, y });
   }
-  bakeFailKey = null;
-  const canvas = mapBake && mapBake.canvas ? mapBake.canvas : document.createElement('canvas');
-  if (canvas.width !== pw) canvas.width = pw;
-  if (canvas.height !== ph) canvas.height = ph;
-  const bctx = canvas.getContext('2d');
-  bctx.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
-  bctx.clearRect(-pad, -pad, worldW + pad * 2, worldH + pad * 2);
-  paintEditorBase(bctx, 0, 0, null);
-  mapBake = { canvas, key, pad, radius, worldW, worldH };
-  return mapBake;
+  return cells;
+}
+
+function paintTileCanvas(tile, canvas, kind) {
+  const dpr = tile.dpr;
+  const frame = tile.frame;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(...tileWorldMatrix(tile, dpr));
+  if (kind === 'outline') {
+    strokeOutlineRange(ctx, frame.x0, frame.y0, frame.x1, frame.y1);
+  } else {
+    paintCells(ctx, cellsInRect(frame.dx0, frame.dy0, frame.dx1, frame.dy1), null);
+  }
+  return ctx;
+}
+
+function makeTileCanvas(store, tx, ty) {
+  const frame = tileFrame(tx, ty);
+  const dpr = store.dpr;
+  const pw = Math.max(1, Math.ceil(frame.width * dpr));
+  const ph = Math.max(1, Math.ceil(frame.height * dpr));
+  const canvas = document.createElement('canvas');
+  canvas.width = pw;
+  canvas.height = ph;
+  const outline = document.createElement('canvas');
+  outline.width = pw;
+  outline.height = ph;
+  const tile = { tx, ty, frame, dpr, canvas, outline, outlineEpoch: -1 };
+  paintTileCanvas(tile, canvas, 'content');
+  return tile;
+}
+
+function sameTileContent(store) {
+  const map = editor.map;
+  if (!store || !map) return false;
+  return store.map === map
+    && store.width === map.width
+    && store.height === map.height
+    && store.dpr === Number(refs.mapCanvas.dataset.dpr || 1)
+    && store.epoch === spriteEpoch
+    && store.hideT === !!editor.hideTerrainLayer
+    && store.hideD === !!editor.hideDecorLayer
+    && store.showWild === !!editor.showWildLayer
+    && store.wild === (map.wildTerrain || '')
+    && store.style === cityStyleKey(map);
+}
+
+function freshTileStore() {
+  const map = editor.map;
+  return {
+    map,
+    width: map.width,
+    height: map.height,
+    radius: hex.radius,
+    dpr: Number(refs.mapCanvas.dataset.dpr || 1),
+    epoch: spriteEpoch,
+    hideT: !!editor.hideTerrainLayer,
+    hideD: !!editor.hideDecorLayer,
+    showWild: !!editor.showWildLayer,
+    wild: map.wildTerrain || '',
+    style: cityStyleKey(map),
+    tiles: new Map(),
+  };
+}
+
+function ensureTileStore() {
+  if (sameTileContent(mapTiles) && mapTiles.radius === hex.radius) return mapTiles;
+  if (sameTileContent(mapTiles) && mapTiles.tiles.size) scaledTiles = mapTiles;
+  else if (!sameTileContent(scaledTiles)) scaledTiles = null;
+  mapTiles = freshTileStore();
+  return mapTiles;
+}
+
+function zoomPreviewStore() {
+  if (sameTileContent(mapTiles) && mapTiles.radius !== hex.radius && mapTiles.tiles.size) return mapTiles;
+  if (sameTileContent(scaledTiles) && scaledTiles.radius !== hex.radius && scaledTiles.tiles.size) return scaledTiles;
+  return null;
+}
+
+function tileKeyOf(tx, ty) {
+  return `${tx}:${ty}`;
+}
+
+function tilesForCell(x, y) {
+  const map = editor.map;
+  const out = [];
+  const tx0 = Math.floor((x - TILE_PAD_CELLS) / TILE_COLS);
+  const tx1 = Math.floor((x + TILE_PAD_CELLS) / TILE_COLS);
+  const ty0 = Math.floor((y - TILE_PAD_CELLS) / TILE_ROWS);
+  const ty1 = Math.floor((y + TILE_PAD_CELLS) / TILE_ROWS);
+  const maxTx = Math.floor((map.width - 1) / TILE_COLS);
+  const maxTy = Math.floor((map.height - 1) / TILE_ROWS);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    if (ty < 0 || ty > maxTy) continue;
+    for (let tx = tx0; tx <= tx1; tx++) {
+      if (tx < 0 || tx > maxTx) continue;
+      out.push({ tx, ty });
+    }
+  }
+  return out;
+}
+
+function ensureTile(store, tx, ty) {
+  const key = tileKeyOf(tx, ty);
+  let tile = store.tiles.get(key);
+  if (tile) return tile;
+  tile = makeTileCanvas(store, tx, ty);
+  store.tiles.set(key, tile);
+  return tile;
+}
+
+function ensureTileOutline(tile) {
+  if (tile.outlineEpoch === outlineEpoch) return;
+  paintTileCanvas(tile, tile.outline, 'outline');
+  tile.outlineEpoch = outlineEpoch;
+}
+
+function patchTile(tile, seeds) {
+  const map = editor.map;
+  const seen = new Set();
+  const cells = [];
+  let clip = null;
+  for (const seed of seeds) {
+    const box = cellCoverBox(seed.x, seed.y);
+    const right = box.x + box.w;
+    const bottom = box.y + box.h;
+    clip = clip
+      ? {
+        x: Math.min(clip.x, box.x),
+        y: Math.min(clip.y, box.y),
+        r: Math.max(clip.r, right),
+        b: Math.max(clip.b, bottom),
+      }
+      : { x: box.x, y: box.y, r: right, b: bottom };
+    for (let y = seed.y - TILE_PAD_CELLS; y <= seed.y + TILE_PAD_CELLS; y++) {
+      for (let x = seed.x - TILE_PAD_CELLS; x <= seed.x + TILE_PAD_CELLS; x++) {
+        if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
+        const id = `${x},${y}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        cells.push({ x, y });
+      }
+    }
+  }
+  clip.w = clip.r - clip.x;
+  clip.h = clip.b - clip.y;
+  const ctx = tile.canvas.getContext('2d');
+  ctx.setTransform(...tileWorldMatrix(tile, tile.dpr));
+  ctx.clearRect(clip.x, clip.y, clip.w, clip.h);
+  paintCells(ctx, cells, clip);
+}
+
+function queueCellRefresh(x, y, outline) {
+  pendingCells.push({ x, y, outline: !!outline });
+  scheduleDraw();
+}
+
+function flushPendingPaints() {
+  if (!pendingCells.length || !editor.map || !hex) return;
+  const batch = pendingCells;
+  pendingCells = [];
+  let outlines = false;
+  const store = ensureTileStore();
+  const groups = new Map();
+  for (const item of batch) {
+    if (item.outline) outlines = true;
+    for (const pos of tilesForCell(item.x, item.y)) {
+      const key = tileKeyOf(pos.tx, pos.ty);
+      let group = groups.get(key);
+      if (!group) {
+        group = { tx: pos.tx, ty: pos.ty, cells: [] };
+        groups.set(key, group);
+      }
+      group.cells.push(item);
+    }
+  }
+  for (const group of groups.values()) {
+    const key = tileKeyOf(group.tx, group.ty);
+    const existed = store.tiles.has(key);
+    if (!existed) ensureTile(store, group.tx, group.ty);
+    else patchTile(store.tiles.get(key), group.cells);
+  }
+  if (outlines) bumpOutlines();
+}
+
+let tileClipCache = null;
+
+function tileCorePath(tx, ty) {
+  const map = editor.map;
+  if (!tileClipCache || tileClipCache.radius !== hex.radius || tileClipCache.map !== map) {
+    tileClipCache = { radius: hex.radius, map, paths: new Map() };
+  }
+  const key = tileKeyOf(tx, ty);
+  let path = tileClipCache.paths.get(key);
+  if (path) return path;
+  path = new Path2D();
+  const x0 = tx * TILE_COLS;
+  const y0 = ty * TILE_ROWS;
+  const x1 = Math.min(map.width - 1, x0 + TILE_COLS - 1);
+  const y1 = Math.min(map.height - 1, y0 + TILE_ROWS - 1);
+  const { radius } = hex;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) traceHex(path, hex.centerX(x, y), hex.centerY(y), radius, 1.02);
+  }
+  tileClipCache.paths.set(key, path);
+  return path;
+}
+
+function blitTile(ctx, tile, vx, vy, scale, withOutline) {
+  const frame = tile.frame;
+  const s = scale || 1;
+  ctx.save();
+  ctx.translate(-vx, -vy);
+  ctx.clip(tileCorePath(tile.tx, tile.ty));
+  ctx.translate(vx, vy);
+  ctx.drawImage(
+    tile.canvas,
+    frame.originX * s - vx,
+    frame.originY * s - vy,
+    frame.width * s,
+    frame.height * s,
+  );
+  if (s === 1 && withOutline) ensureTileOutline(tile);
+  if (tile.outline.width && tile.outlineEpoch === outlineEpoch) {
+    ctx.drawImage(
+      tile.outline,
+      frame.originX * s - vx,
+      frame.originY * s - vy,
+      frame.width * s,
+      frame.height * s,
+    );
+  }
+  ctx.restore();
+}
+
+function visibleTileRange(vx, vy, cssW, cssH) {
+  const map = editor.map;
+  const rowFrom = Math.max(0, Math.floor((vy - hex.radius) / hex.rowStep) - 1);
+  const rowTo = Math.min(map.height - 1, Math.ceil((vy + cssH) / hex.rowStep) + 1);
+  const colFrom = Math.max(0, Math.floor(vx / hex.colStep) - 2);
+  const colTo = Math.min(map.width - 1, Math.ceil((vx + cssW) / hex.colStep) + 2);
+  return {
+    tx0: Math.floor(colFrom / TILE_COLS),
+    tx1: Math.floor(Math.max(colFrom, colTo) / TILE_COLS),
+    ty0: Math.floor(rowFrom / TILE_ROWS),
+    ty1: Math.floor(Math.max(rowFrom, rowTo) / TILE_ROWS),
+  };
+}
+
+function drawVisibleTiles(ctx, vx, vy, cssW, cssH) {
+  const range = visibleTileRange(vx, vy, cssW, cssH);
+  const preview = zoomPreviewStore();
+  if (zoomTimer && preview) {
+    const scale = hex.radius / preview.radius;
+    for (let ty = range.ty0; ty <= range.ty1; ty++) {
+      for (let tx = range.tx0; tx <= range.tx1; tx++) {
+        const tile = preview.tiles.get(tileKeyOf(tx, ty));
+        if (tile) blitTile(ctx, tile, vx, vy, scale, false);
+      }
+    }
+    return;
+  }
+  const store = ensureTileStore();
+  const fallback = scaledTiles && scaledTiles.radius !== hex.radius && sameTileContent(scaledTiles) ? scaledTiles : null;
+  const fallbackScale = fallback ? hex.radius / fallback.radius : 1;
+  const holes = [];
+  const stale = [];
+  const rowStart = fallback ? range.ty1 : range.ty0;
+  const rowEnd = fallback ? range.ty0 - 1 : range.ty1 + 1;
+  const rowStep = fallback ? -1 : 1;
+  for (let ty = rowStart; ty !== rowEnd; ty += rowStep) {
+    for (let tx = range.tx0; tx <= range.tx1; tx++) {
+      const key = tileKeyOf(tx, ty);
+      if (store.tiles.has(key)) continue;
+      const old = fallback && fallback.tiles.get(key);
+      if (old) stale.push({ tx, ty });
+      else holes.push({ tx, ty });
+    }
+  }
+  const started = performance.now();
+  const slice = 14;
+  let index = 0;
+  while (index < holes.length && (index === 0 || performance.now() - started < slice)) {
+    ensureTile(store, holes[index].tx, holes[index].ty);
+    index += 1;
+  }
+  const holesLeft = index < holes.length;
+  if (!holesLeft) {
+    let sharpened = 0;
+    while (sharpened < stale.length && (sharpened === 0 || performance.now() - started < slice)) {
+      ensureTile(store, stale[sharpened].tx, stale[sharpened].ty);
+      sharpened += 1;
+    }
+  }
+  let outlineLeft = false;
+  const paintOutline = !holesLeft && stale.every((item) => store.tiles.has(tileKeyOf(item.tx, item.ty)));
+  for (let ty = range.ty0; ty <= range.ty1; ty++) {
+    for (let tx = range.tx0; tx <= range.tx1; tx++) {
+      const key = tileKeyOf(tx, ty);
+      const tile = store.tiles.get(key);
+      if (tile) {
+        const wantOutline = paintOutline && tile.outlineEpoch !== outlineEpoch && performance.now() - started < slice;
+        if (paintOutline && tile.outlineEpoch !== outlineEpoch && !wantOutline) outlineLeft = true;
+        if (wantOutline) ensureTileOutline(tile);
+        blitTile(ctx, tile, vx, vy, 1, false);
+      } else if (fallback) {
+        const old = fallback.tiles.get(key);
+        if (old) blitTile(ctx, old, vx, vy, fallbackScale, false);
+      }
+    }
+  }
+  const staleLeft = stale.some((item) => !store.tiles.has(tileKeyOf(item.tx, item.ty)));
+  if (holesLeft || staleLeft || outlineLeft) scheduleDraw();
 }
 
 function ensureGridTile(dpr) {
@@ -6506,7 +7321,7 @@ function syncAttrMarks() {
   const btn = document.getElementById('toggleAttrMarksBtn');
   if (!btn) return;
   btn.textContent = editor.attrMarksHidden ? '显示属性' : '隐藏属性';
-  btn.classList.toggle('active', editor.attrMarksHidden);
+  btn.setAttribute('aria-pressed', editor.attrMarksHidden ? 'true' : 'false');
 }
 
 function paintCellAttrs(ctx, vx, vy) {
@@ -6515,15 +7330,11 @@ function paintCellAttrs(ctx, vx, vy) {
   const rows = cellAttrRows(map);
   const { radius } = hex;
   ctx.save();
-  for (let y = 0; y < map.height; y++) {
-    for (let x = 0; x < map.width; x++) {
-      const flags = cellAttrAt(rows, x, y);
-      if (!flags) continue;
-      const cx = hex.centerX(x, y) - vx;
-      const cy = hex.centerY(y) - vy;
-      drawCellAttrIcons(ctx, cx, cy, radius, flags);
-    }
-  }
+  forEachMapCell(vx, vy, { cssW: refs.mapCanvas.clientWidth, cssH: refs.mapCanvas.clientHeight }, (x, y, cx, cy) => {
+    const flags = cellAttrAt(rows, x, y);
+    if (!flags) return;
+    drawCellAttrIcons(ctx, cx, cy, radius, flags);
+  });
   ctx.restore();
 }
 
@@ -6545,23 +7356,10 @@ function drawMap() {
   const vx = editor.view.x;
   const vy = editor.view.y;
   const view = { cssW, cssH };
-  const key = editorBakeKey(map, radius, dpr);
-  const sharp = mapBake && mapBake.key === key;
+  flushPendingPaints();
   strokeOutsideGrid(ctx, cssW, cssH, dpr);
-  if (mapBake) {
-    const scale = radius / mapBake.radius;
-    const pad = mapBake.pad * scale;
-    ctx.drawImage(
-      mapBake.canvas,
-      -vx - pad,
-      -vy - pad,
-      (mapBake.worldW + mapBake.pad * 2) * scale,
-      (mapBake.worldH + mapBake.pad * 2) * scale,
-    );
-  } else {
-    paintEditorBase(ctx, vx, vy, view);
-  }
-  if (!sharp && bakeFailKey !== key) scheduleBakeRebuild();
+  drawVisibleTiles(ctx, vx, vy, cssW, cssH);
+  paintLevelMarkers(ctx, vx, vy, cssW, cssH);
   paintCellAttrs(ctx, vx, vy);
 
   const flashNow = performance.now();
@@ -6641,7 +7439,9 @@ function drawMap() {
   }
 
   const focusIndexes = focusedCityIndexes();
-  if (focusIndexes && focusIndexes.length) strokeFocusedCityOutlines(ctx, vx, vy, focusIndexes, key);
+  if (focusIndexes && focusIndexes.length) {
+    strokeFocusedCityOutlines(ctx, vx, vy, focusIndexes, `${radius}|${outlineEpoch}|${spriteEpoch}`);
+  }
 
   if (editor.hover) {
     const { x, y } = editor.hover;
@@ -6713,22 +7513,36 @@ function ensureCell(x, y) {
   return { left, top };
 }
 
-/** 领地（非空格子）的最外圈：保存时据此算实际尺寸 */
+/** 保存范围：城池领地，加上城外单独涂上的地形、装饰和格子属性。 */
 function contentBoundsOf(map) {
   if (!map) return null;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
+  const consider = (x, y) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
   for (let y = 0; y < map.height; y++) {
     const row = map.grid[y] || '';
     for (let x = 0; x < map.width; x++) {
       const code = tileCodeAt(row, x);
       if (!code || code === EMPTY_CODE) continue;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
+      consider(x, y);
+    }
+  }
+  const terrain = terrainRows(map);
+  const decor = decorRows(map);
+  const attrs = cellAttrRows(map);
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      if (terrainCodeAt(terrain[y], x) === TERRAIN_EMPTY
+        && decorCodeAt(decor[y], x) === DECOR_EMPTY
+        && !cellAttrAt(attrs, x, y)) continue;
+      consider(x, y);
     }
   }
   if (minX === Infinity) return null;
@@ -6782,7 +7596,7 @@ function croppedMapPayload(map, name) {
   };
 }
 
-/** 按领地外缘裁掉四周空地，尺寸/坐标一起更新 */
+/** 按领地和城外涂抹的外缘裁掉四周空地，尺寸/坐标一起更新 */
 function cropToContent() {
   const map = editor.map;
   const bounds = contentBounds();
@@ -6828,7 +7642,7 @@ function eventCell(evt) {
 
 function paintAt(evt) {
   const map = editor.map;
-  if (!map || !hex) return;
+  if (!map || !hex || mapEditBlocked) return;
   const rect = refs.mapCanvas.getBoundingClientRect();
   const cell = pxToCell(evt.clientX - rect.left, evt.clientY - rect.top);
   if (!cell) return;
@@ -6917,16 +7731,22 @@ function paintAt(evt) {
     if (!city) return;
     const cityIdx = body.indexOf(city);
     if (index !== cityIdx) {
-      toast('核心点必须落在该城的领地内：先用「增加领地」把这一格涂成它的颜色', 'err');
+      const message = '核心点必须落在该城的领地内：先用「增加领地」把这一格涂成它的颜色';
+      showMapStatus(message);
+      toast(message, 'error');
       return;
     }
     if (city.x === cell.x && city.y === cell.y) return;
     city.x = cell.x;
     city.y = cell.y;
     renderCities();
+    scheduleDraw();
+    return;
   }
 
-  drawMap();
+  const touchOutline = editor.tool === 'erase' || editor.tool === 'shrink' || editor.tool === 'city';
+  if (editor.tool === 'attr') scheduleDraw();
+  else queueCellRefresh(cell.x, cell.y, touchOutline);
 }
 
 function updateHover(evt) {
@@ -6954,7 +7774,7 @@ function renderMapMeta() {
 }
 
 let mapStatusTimer = null;
-function showMapStatus(text, kind = 'warn') {
+function showMapStatus(text, kind = 'warn', persist = false) {
   const node = refs.mapStatus;
   if (!node) return;
   if (mapStatusTimer) {
@@ -6965,7 +7785,7 @@ function showMapStatus(text, kind = 'warn') {
   node.className = `map-head-status${message ? (kind === 'ok' ? ' ok' : ' warn') : ''}`;
   node.textContent = message;
   node.hidden = !message;
-  if (!message) return;
+  if (!message || persist) return;
   mapStatusTimer = setTimeout(() => {
     mapStatusTimer = null;
     node.textContent = '';
@@ -6983,8 +7803,8 @@ function closeMapRename() {
 }
 
 function openMapRename() {
-  if (!editor.map) {
-    toast('请先选择地图', 'error');
+  if (!editor.map || mapEditDenied()) {
+    if (!editor.map) toast('请先选择地图', 'error');
     return;
   }
   const modal = document.getElementById('mapRenameModal');
@@ -6997,8 +7817,8 @@ function openMapRename() {
 }
 
 async function renameMap(raw) {
-  if (!editor.map) {
-    toast('请先选择地图', 'error');
+  if (!editor.map || mapEditDenied()) {
+    if (!editor.map) toast('请先选择地图', 'error');
     return;
   }
   const name = String(raw || '').trim().slice(0, 6);
@@ -7161,7 +7981,16 @@ async function importMapFile(file) {
 }
 
 async function loadMap(id) {
-  const { map } = await api(`/maps/${encodeURIComponent(id)}`);
+  const shouldLock = activeView === 'maps';
+  if (shouldLock) await acquireEditLock('map', id);
+  const previous = shouldLock && mapLockId && mapLockId !== id ? mapLockId : '';
+  let map;
+  try {
+    ({ map } = await api(`/maps/${encodeURIComponent(id)}`));
+  } catch (err) {
+    if (shouldLock && mapLockId !== id) releaseEditLockQuiet('map', id);
+    throw err;
+  }
   editor.map = map;
   editor.cityPage = 0;
   editor.cityFlash = null;
@@ -7191,11 +8020,16 @@ async function loadMap(id) {
   renderCities();
   renderCityLevels();
   fitCanvas();
+  if (shouldLock) {
+    mapLockId = id;
+    mapEditBlocked = false;
+    if (previous) releaseEditLockQuiet('map', previous);
+  }
   clearMapStatus();
 }
 
 async function saveMap() {
-  if (!editor.map) return;
+  if (!editor.map || mapEditDenied()) return;
   // 保存前校验：每座城都必须有核心点
   const list = editor.map.cities || [];
   const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
@@ -7246,7 +8080,7 @@ async function saveMap() {
 
 /** 把当前编辑器里的地图（含未保存修改）写成一张新地图，不写回正在编辑的原地图。 */
 async function saveMapAs() {
-  if (!editor.map) return;
+  if (!editor.map || mapEditDenied()) return;
   const originalName = editor.map.name;
   const list = editor.map.cities || [];
   const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
@@ -7307,9 +8141,11 @@ async function createMap() {
 }
 
 async function deleteMap() {
-  if (!editor.map) return;
+  if (!editor.map || mapEditDenied()) return;
   if (!window.confirm(`删除地图「${editor.map.name}」？`)) return;
-  const data = await api(`/maps/${encodeURIComponent(editor.map.id)}`, { method: 'DELETE' });
+  const deletedId = editor.map.id;
+  const data = await api(`/maps/${encodeURIComponent(deletedId)}`, { method: 'DELETE' });
+  if (mapLockId === deletedId) mapLockId = '';
   editor.map = null;
   applySnapshot(data);
   if (data.maps[0]) {
@@ -7969,6 +8805,7 @@ function applySnapshot(state) {
     }
   }
   if (editor.map) renderMapMeta();
+  keepEditLocks();
 }
 
 async function refresh(force = false) {
@@ -7978,23 +8815,6 @@ async function refresh(force = false) {
     const state = await api(`/state${query}`);
     applySnapshot(state);
     setLive(true, `已连接 · ${PHASE_LABEL[state.room.phase] || state.room.phase}`);
-    if (force && editor.map) {
-      const { map } = await api(`/maps/${encodeURIComponent(editor.map.id)}`);
-      editor.map = map;
-      if (!Array.isArray(editor.map.cities)) editor.map.cities = [];
-      editor.map.terrain = normalizeTerrainGrid(editor.map.terrain, editor.map.width, editor.map.height);
-      editor.map.wildTerrain = normalizeWildTerrain(editor.map.wildTerrain);
-      editor.map.decor = normalizeDecorGrid(editor.map.decor, editor.map.width, editor.map.height);
-      editor.map.levelMarkers = ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities);
-      renderTerrainPalette();
-      if (!editor.map.cities.some((c) => c.id === editor.cityId) && editor.map.cities[0]) {
-        editor.cityId = editor.map.cities[0].id;
-      }
-      renderMapMeta();
-      renderCities();
-      renderCityLevels();
-      fitCanvas();
-    }
   } catch (err) {
     setLive(false, '后台接口不可用');
     if (force) toast(err.message, 'error');
@@ -8220,7 +9040,7 @@ function mallIconSaleRow(parent, icon, codeKey) {
   row.dataset.inherit = saved ? '0' : '1';
   const name = document.createElement('strong');
   name.className = 'shop-admin-name';
-  name.textContent = icon.unitLabel ? `${icon.name} · ${icon.unitLabel}` : icon.name;
+  name.textContent = icon.name;
   const price = document.createElement('label');
   price.className = 'shop-admin-field';
   price.append('价格');
@@ -8361,7 +9181,15 @@ function switchView(view) {
     view = 'rankedQueue';
     setRankedAdminTab('rewards');
   }
+  const previousView = activeView;
   activeView = view;
+  if (previousView === 'maps' && view !== 'maps') {
+    const id = mapLockId;
+    mapLockId = '';
+    mapEditBlocked = false;
+    if (id) releaseEditLockQuiet('map', id);
+  }
+  if (previousView === 'ruleEdit' && view !== 'ruleEdit') releaseRuleLock();
   const railView = view === 'roomDetail' || view === 'roomAnalytics' || view === 'createRoom'
     ? 'rooms'
     : view === 'ruleEdit'
@@ -8387,8 +9215,32 @@ function switchView(view) {
   }
   if (view === 'rules' && snapshot) renderRuleSets(snapshot);
   if (view === 'maps') {
-    if (!editor.map && snapshot && snapshot.maps.length) loadMap(snapshot.maps[0].id);
-    else fitCanvas();
+    if (!editor.map && snapshot && snapshot.maps.length) {
+      loadMap(snapshot.maps[0].id).catch((err) => {
+        showMapStatus(err.message, 'warn', err.code === 'edit-lock');
+        toast(err.message, 'error');
+      });
+    } else {
+      if (editor.map) {
+        const id = editor.map.id;
+        acquireEditLock('map', id).then(() => {
+          if (activeView !== 'maps' || !editor.map || editor.map.id !== id) {
+            releaseEditLockQuiet('map', id);
+            return;
+          }
+          mapLockId = id;
+          mapEditBlocked = false;
+        }).catch((err) => {
+          if (err && err.code === 'edit-lock') {
+            mapLockId = '';
+            mapEditBlocked = true;
+            showMapStatus(err.message, 'warn', true);
+            toast(err.message, 'error');
+          }
+        });
+      }
+      fitCanvas();
+    }
     refreshActiveAssetPalette();
   }
   if (view === 'orders' && snapshot) renderOrders(snapshot);
@@ -8767,9 +9619,6 @@ for (const id of [
   'fMarchSeconds',
   'fMarchInsideMs',
   'fBattleSeconds',
-  'fDefenseRepairMoney',
-  'fDefenseRepairFood',
-  'fDefenseRepairTroops',
   'fFortressBuildMoney',
   'fFortressAbsorb',
   'fFortressRepairMoney',
@@ -8800,11 +9649,26 @@ el('fDefenseLevels').addEventListener('input', markRuleDirty);
 el('fRebelPriceLevels').addEventListener('input', markRuleDirty);
 el('fCabinetRebelPriceLevels').addEventListener('input', markRuleDirty);
 bindLevelPager(el('defensePager'), () => defensePage, showDefensePage);
-renderDefenseLevels([{ absorb: 5, money: 100, food: 0, troops: 0 }], 0);
+renderDefenseLevels([{ absorb: 5, money: 100, food: 0, troops: 0, repairMoney: 50, repairFood: 0, repairTroops: 0 }], 0);
 for (const title of document.querySelectorAll('[data-defense-help]')) {
   if (!title.querySelector('.help-mark')) title.append(helpMark(title.dataset.defenseHelp, true));
 }
 el('defenseAddLevel').addEventListener('click', addDefenseLevel);
+document.getElementById('battleLossTierAdd')?.addEventListener('click', addBattleLossTier);
+document.getElementById('battleLossTiers')?.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-tier-remove]');
+  if (!button) return;
+  removeBattleLossTier(Number(button.dataset.tierRemove));
+});
+document.getElementById('battleLossTiers')?.addEventListener('input', () => {
+  markRuleDirty();
+  showBattleLossTierPage(battleLossTierPage);
+});
+bindLevelPager(
+  document.getElementById('battleLossTierPager'),
+  () => battleLossTierPage,
+  showBattleLossTierPage,
+);
 el('defenseRemoveLevel').addEventListener('click', removeDefenseLevel);
 bindLevelPager(
   el('fRebelPricePager'),
@@ -8858,6 +9722,11 @@ document.querySelectorAll('.map-asset-tab').forEach((btn) => {
       if (!editor.attrBrush) editor.attrBrush = 'march';
       syncAttrBrush();
     }
+    const showWild = name === 'wild';
+    if (editor.showWildLayer !== showWild) {
+      editor.showWildLayer = showWild;
+      if (editor.map) drawMap();
+    }
     if (name === 'terrain') renderTerrainPalette();
     else if (name === 'wild') renderWildTerrainPalette();
     else if (name === 'decor') renderDecorPalette();
@@ -8883,6 +9752,8 @@ document.getElementById('markerGroupSelect')?.addEventListener('change', (event)
   renderLevelMarkerPalette();
 });
 document.getElementById('mapDragBtn')?.addEventListener('click', () => toggleDragMode());
+document.getElementById('toggleTerrainBtn')?.addEventListener('click', () => toggleTerrainLayer());
+document.getElementById('toggleDecorBtn')?.addEventListener('click', () => toggleDecorLayer());
 document.getElementById('toggleAttrMarksBtn')?.addEventListener('click', () => {
   editor.attrMarksHidden = !editor.attrMarksHidden;
   syncAttrMarks();
@@ -9071,6 +9942,7 @@ refs.mapCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.button !== 0) return;
+  if (mapEditBlocked) return;
   if (editor.layoutCopyMode === 'pick') {
     editor.painting = false;
     const cell = eventCell(e);
@@ -9311,6 +10183,11 @@ async function bootAdmin() {
 
 bootAdmin();
 setInterval(() => refresh(false), 2000);
+window.addEventListener('pagehide', () => pauseEditLocks());
+document.addEventListener('visibilitychange', () => {
+  if (editPageHidden()) pauseEditLocks();
+  else resumeEditLocks();
+});
 
 /* ------------------------------------------------------------------ */
 /* NPC 管理                                                            */
@@ -11230,6 +12107,12 @@ let achievementMeta = {
     { id: 'capture', label: '攻下城市' },
     { id: 'cities', label: '拥有城市' },
     { id: 'vassals', label: '附庸势力' },
+    { id: 'recruitNpc', label: '招募一个NPC' },
+    { id: 'appointOfficial', label: '在城池任命一个官员' },
+    { id: 'lordSkill', label: '使用一次主公技能' },
+    { id: 'transport', label: '完成一次物资运输' },
+    { id: 'buildWall', label: '修建城墙' },
+    { id: 'scheme', label: '使用一次计谋' },
   ],
   rewards: [{ id: 'honor', label: '荣誉点' }],
 };

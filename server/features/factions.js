@@ -157,15 +157,31 @@ function detachDirectVassals(uid) {
 function checkHegemonyVictory() {
   if (state.phase !== 'playing' || api.roomMode() !== 'hegemony') return false;
   const { level, cities } = api.highestLevelCities();
-  if (!cities.length) return false;
+  if (!cities.length) {
+    if (state.settleCountdown && typeof api.cancelSettleCountdown === 'function') {
+      api.cancelSettleCountdown('高级城池不再由同一势力全部占领，胜利倒计时结束');
+    }
+    return false;
+  }
   const winnerUid = hegemonyWinnerFromOwners(
     cities.map((city) => state.cityOwners.get(city.id) || ''),
     vassalLordOf,
   );
-  if (!state.roundPlayers.has(winnerUid) || state.roundLeft.has(winnerUid)) return false;
-  const winner = relationProfile(winnerUid);
-  if (!winner) return false;
-  if (state.settleCountdown) return true;
+  const winner = winnerUid && state.roundPlayers.has(winnerUid) && !state.roundLeft.has(winnerUid)
+    ? relationProfile(winnerUid)
+    : null;
+  if (!winner) {
+    if (state.settleCountdown && typeof api.cancelSettleCountdown === 'function') {
+      api.cancelSettleCountdown('高级城池不再由同一势力全部占领，胜利倒计时结束');
+    }
+    return false;
+  }
+  if (state.settleCountdown) {
+    if (String(state.settleCountdown.winnerUid || '') === String(winnerUid)) return true;
+    if (typeof api.cancelSettleCountdown === 'function') {
+      api.cancelSettleCountdown('高级城池改由其他势力全部占领，胜利倒计时结束');
+    }
+  }
   return api.beginSettleCountdown(
     `${winner.name} 占领全部 ${cities.length} 座 ${level} 级最高等级城池，达成争霸胜利`,
     winnerUid,
@@ -295,8 +311,13 @@ function isSuzerainOf(targetUid, uid) {
   return false;
 }
 
+function vassalInfoOf(uid) {
+  if (!state.vassalInfo || uid === undefined || uid === null || uid === '') return null;
+  return state.vassalInfo.get(uid) || state.vassalInfo.get(Number(uid)) || state.vassalInfo.get(String(uid)) || null;
+}
+
 function isCabinetMember(vassalUid) {
-  return state.vassalInfo.get(vassalUid)?.cabinet === true;
+  return vassalInfoOf(vassalUid)?.cabinet === true;
 }
 
 function clearCabinetForVassal(vassalUid) {
@@ -663,33 +684,46 @@ function vassalSecondaryText(names) {
 
 function attachVassal(lordUid, vassalUid, rates, options = {}) {
   if (!lordUid || !vassalUid || lordUid === vassalUid) return [];
+  // 新关系只挂在最上层领主名下。被挂上的人若自己还有附庸，先把他们提到同一层，避免领主再有领主。
+  const root = factionRootUid(lordUid) || lordUid;
+  if (!root || root === vassalUid) return [];
+  const seen = options.seen instanceof Set ? options.seen : new Set();
+  if (seen.has(vassalUid)) return [];
+  seen.add(vassalUid);
+  for (const child of directVassalUids(vassalUid)) {
+    if (child === root || child === vassalUid) continue;
+    attachVassal(root, child, rates, { seen });
+  }
   detachVassal(vassalUid);
   const kept = state.vassalRecordKeep && state.vassalRecordKeep.get(vassalUid);
-  const record = kept && Number(kept.lordUid) === Number(lordUid)
-    ? normalizeVassalRecord(kept.record, lordUid)
-    : emptyVassalRecord(lordUid);
+  const record = kept && Number(kept.lordUid) === Number(root)
+    ? normalizeVassalRecord(kept.record, root)
+    : emptyVassalRecord(root);
   if (state.vassalRecordKeep) state.vassalRecordKeep.delete(vassalUid);
   const src = rates && typeof rates === 'object' ? rates : { money: rates, food: rates };
   state.vassalInfo.set(vassalUid, {
-    lordUid,
+    lordUid: root,
     taxMoneyRate: api.clampVassalTax(src.money, 'money'),
     taxFoodRate: api.clampVassalTax(src.food, 'food'),
     record,
   });
-  let set = state.vassals.get(lordUid);
+  let set = state.vassals.get(root);
   if (!set) {
     set = new Set();
-    state.vassals.set(lordUid, set);
+    state.vassals.set(root, set);
   }
   set.add(vassalUid);
-  if (typeof api.evaluateAchievements === 'function') api.evaluateAchievements(lordUid);
-  if (typeof api.reconcileAllegianceMarches === 'function') api.reconcileAllegianceMarches(lordUid, vassalUid);
+  if (typeof api.evaluateAchievements === 'function') api.evaluateAchievements(root);
+  if (typeof api.reconcileAllegianceMarches === 'function') api.reconcileAllegianceMarches(root, vassalUid);
   return [];
 }
 
 function enfeoffLandlessPlayer(p, playerId, cityId, assets = {}) {
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return send(p.ws, { t: 'toast', text: '不在本局对局中，不能分封领地' });
+  }
+  if (playerHasLord(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '你已有领主，不能再分封附庸' });
   }
   const target = roundPlayerByPublicId(playerId);
   if (!target) return send(p.ws, { t: 'toast', text: '找不到该玩家' });
@@ -877,7 +911,7 @@ function rememberVassalRequestCooldown(fromUid, targetUid, kind) {
 }
 
 function playerHasLord(uid) {
-  return !!state.vassalInfo.get(uid);
+  return !!vassalInfoOf(uid);
 }
 
 function playerIsLord(uid) {
@@ -915,9 +949,36 @@ function flushVassalRequestCooldowns(uid) {
   if (cooldowns.length) send(online.ws, { t: 'vassal-request-cooldowns', cooldowns });
 }
 
+function cabinetSeatReason(lordUid) {
+  const cabinetMax = cabinetMaxOf();
+  if (cabinetMax <= 0) return '当前规则不允许组成内阁';
+  if (cabinetCountOf(lordUid) >= cabinetMax) return `内阁人数已满，上限 ${cabinetMax} 人`;
+  return '';
+}
+
+/** 玩家操作面板的邀请、申请直接结成内阁。领主是邀请方，或申请时的被申请者。 */
+function appointJoinedCabinet(lordUid, vassalUid, noticeText) {
+  const info = state.vassalInfo.get(vassalUid);
+  if (!info || Number(info.lordUid) !== Number(lordUid)) return false;
+  const lord = relationProfile(lordUid) || state.players.get(lordUid);
+  state.vassalInfo.set(vassalUid, {
+    ...info,
+    cabinet: true,
+    cabinetNotice: true,
+    cabinetNoticeLordName: (lord && lord.name) || '',
+    cabinetNoticeText: noticeText,
+  });
+  if (typeof api.reconcileAllegianceMarches === 'function') {
+    api.reconcileAllegianceMarches(lordUid, vassalUid, { attacks: false });
+  }
+  refreshCabinetMarchPace(vassalUid, lordUid);
+  if (typeof api.pushLordAmbushes === 'function') api.pushLordAmbushes(lordUid);
+  return true;
+}
+
 function requestVassal(p, playerId, kind) {
   const mode = vassalRequestKind(kind);
-  const verb = mode === 'apply' ? '申请附庸' : '邀请附庸';
+  const verb = mode === 'apply' ? '申请内阁' : '邀请内阁';
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return send(p.ws, { t: 'toast', text: `不在本局对局中，不能${verb}` });
   }
@@ -925,22 +986,28 @@ function requestVassal(p, playerId, kind) {
   if (!target) return send(p.ws, { t: 'toast', text: '找不到该玩家' });
   if (target.uid === p.uid) return send(p.ws, { t: 'toast', text: `不能向自己${verb}` });
   if (mode === 'apply') {
-    if (playerHasLord(p.uid)) return send(p.ws, { t: 'toast', text: '你已有领主，不能申请附庸' });
-    if (playerHasLord(target.uid) && !playerIsLord(target.uid)) {
-      return send(p.ws, { t: 'toast', text: '对方已有领主，且还不是领主，不能接受申请附庸' });
+    if (playerHasLord(p.uid)) return send(p.ws, { t: 'toast', text: '你已有领主，不能申请内阁' });
+    if (playerIsLord(p.uid)) return send(p.ws, { t: 'toast', text: '你已是领主，不能申请内阁' });
+    if (playerHasLord(target.uid)) {
+      return send(p.ws, { t: 'toast', text: '对方已有领主，不能接受申请内阁' });
     }
     if (isSuzerainOf(p.uid, target.uid)) {
-      return send(p.ws, { t: 'toast', text: '对方是你的附庸，不能申请附庸' });
+      return send(p.ws, { t: 'toast', text: '对方是你的附庸，不能申请内阁' });
     }
   } else {
-    if (playerHasLord(p.uid) && !playerIsLord(p.uid)) {
-      return send(p.ws, { t: 'toast', text: '你已有领主，且还不是领主，不能邀请附庸' });
+    if (playerHasLord(p.uid)) {
+      return send(p.ws, { t: 'toast', text: '你已有领主，不能邀请内阁' });
     }
-    if (playerHasLord(target.uid)) return send(p.ws, { t: 'toast', text: '对方已有领主，不能接受邀请附庸' });
+    if (isCabinetMember(target.uid)) return send(p.ws, { t: 'toast', text: '对方已是内阁，不能接受邀请内阁' });
+    if (playerHasLord(target.uid)) return send(p.ws, { t: 'toast', text: '对方已有领主，不能接受邀请内阁' });
+    if (playerIsLord(target.uid)) return send(p.ws, { t: 'toast', text: '对方已是领主，不能接受邀请内阁' });
     if (isSuzerainOf(target.uid, p.uid)) {
-      return send(p.ws, { t: 'toast', text: '对方是你的领主，不能邀请附庸' });
+      return send(p.ws, { t: 'toast', text: '对方是你的领主，不能邀请内阁' });
     }
   }
+  const prospectLordUid = mode === 'apply' ? target.uid : p.uid;
+  const seatReason = cabinetSeatReason(prospectLordUid);
+  if (seatReason) return send(p.ws, { t: 'toast', text: seatReason });
   const targetOnline = state.players.get(target.uid);
   if (!targetOnline || !targetOnline.ws) {
     return send(p.ws, { t: 'toast', text: `对方当前不在线，无法接收${verb}` });
@@ -983,7 +1050,7 @@ function requestVassal(p, playerId, kind) {
   });
   send(p.ws, { t: 'toast', text: `已向 ${target.name} ${verb}，等待对方同意或拒绝` });
   api.saveRoundSnapshotNow();
-  console.log(`[附庸] ${p.name} 向 ${target.name} ${verb}`);
+  console.log(`[内阁] ${p.name} 向 ${target.name} ${verb}`);
   return true;
 }
 
@@ -991,14 +1058,14 @@ function resolveVassalRequest(p, msg) {
   const requestId = String(msg.requestId || '');
   const request = state.vassalRequests.get(requestId);
   if (!request || request.targetUid !== p.uid) {
-    return send(p.ws, { t: 'toast', text: '附庸请求已失效' });
+    return send(p.ws, { t: 'toast', text: '内阁请求已失效' });
   }
   state.vassalRequests.delete(requestId);
   const requester = state.players.get(request.fromUid);
   if (!requester) return send(p.ws, { t: 'toast', text: '发起方已不在本局' });
   const requesterName = requester.name || '对方';
   const mode = vassalRequestKind(request.kind);
-  const verb = mode === 'apply' ? '申请附庸' : '邀请附庸';
+  const verb = mode === 'apply' ? '申请内阁' : '邀请内阁';
   if (Date.now() > Number(request.expiresAt)) {
     send(p.ws, { t: 'toast', text: `${verb}已过期` });
     send(requester.ws, { t: 'toast', text: `${p.name} 未在时限内回应你的${verb}，请求已过期` });
@@ -1018,23 +1085,8 @@ function resolveVassalRequest(p, msg) {
       send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
       return true;
     }
-    if (playerHasLord(p.uid) && !playerIsLord(p.uid)) {
-      const reason = '你已有领主，且还不是领主';
-      send(p.ws, { t: 'toast', text: `${verb}未能建立：${reason}` });
-      send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
-      return true;
-    }
-    if (isSuzerainOf(request.fromUid, p.uid)) {
-      const reason = '对方是你的上级，不能反向结成附庸';
-      send(p.ws, { t: 'toast', text: reason });
-      send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
-      return true;
-    }
-    lordUid = p.uid;
-    vassalUid = request.fromUid;
-  } else {
-    if (playerHasLord(request.fromUid) && !playerIsLord(request.fromUid)) {
-      const reason = '发起方已有领主，且还不是领主';
+    if (playerIsLord(request.fromUid)) {
+      const reason = '发起方已是领主';
       send(p.ws, { t: 'toast', text: `${verb}未能建立：${reason}` });
       send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
       return true;
@@ -1045,30 +1097,59 @@ function resolveVassalRequest(p, msg) {
       send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
       return true;
     }
+    if (isSuzerainOf(request.fromUid, p.uid)) {
+      const reason = '对方是你的上级，不能反向结成内阁';
+      send(p.ws, { t: 'toast', text: reason });
+      send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
+      return true;
+    }
+    lordUid = p.uid;
+    vassalUid = request.fromUid;
+  } else {
+    if (playerHasLord(request.fromUid)) {
+      const reason = '发起方已有领主';
+      send(p.ws, { t: 'toast', text: `${verb}未能建立：${reason}` });
+      send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
+      return true;
+    }
+    if (playerHasLord(p.uid) || playerIsLord(p.uid)) {
+      const reason = playerIsLord(p.uid) && !playerHasLord(p.uid) ? '你已是领主' : '你已有领主';
+      send(p.ws, { t: 'toast', text: `${verb}未能建立：${reason}` });
+      send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
+      return true;
+    }
     if (isSuzerainOf(p.uid, request.fromUid)) {
-      const reason = '对方在你麾下，不能反向结成附庸';
+      const reason = '对方在你麾下，不能反向结成内阁';
       send(p.ws, { t: 'toast', text: reason });
       send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${reason}` });
       return true;
     }
   }
+  const seatReason = cabinetSeatReason(lordUid);
+  if (seatReason) {
+    send(p.ws, { t: 'toast', text: `${verb}未能建立：${seatReason}` });
+    send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的${verb}，但关系未能建立：${seatReason}` });
+    return true;
+  }
   const movedCities = attachVassal(lordUid, vassalUid, { money: 0, food: 0 });
-  const defaultRates = api.vassalTaxOf(state.vassalInfo.get(vassalUid));
   const movedText = vassalSecondaryText(movedCities);
   const lordName = mode === 'apply' ? (p.name || '领主') : requesterName;
-  const vassalName = mode === 'apply' ? requesterName : (p.name || '附庸');
+  const vassalName = mode === 'apply' ? requesterName : (p.name || '内阁');
+  const noticeText = `${lordName} 与你结成内阁。你已成为其内阁。税收为 0。领主获胜时你一并视为胜利。`;
+  appointJoinedCabinet(lordUid, vassalUid, noticeText);
   broadcastRelations();
   api.broadcastResources();
   api.saveRoundSnapshotNow();
   if (mode === 'apply') {
-    send(p.ws, { t: 'toast', text: `${requesterName} 已成为你的附庸，默认税率 ${api.vassalTaxText(defaultRates)}${movedText}` });
-    send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的申请附庸，你已成为其附庸，默认税率 ${api.vassalTaxText(defaultRates)}${movedText}` });
+    send(p.ws, { t: 'toast', text: `${requesterName} 已成为你的内阁，你成为其领主，税收为 0${movedText}` });
+    send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的申请内阁，你已成为其内阁，税收为 0${movedText}` });
   } else {
-    send(p.ws, { t: 'toast', text: `你已成为 ${requesterName} 的附庸，默认税率 ${api.vassalTaxText(defaultRates)}${movedText}` });
-    send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的邀请附庸，已成为你的附庸${movedText}` });
+    send(p.ws, { t: 'toast', text: `你已成为 ${requesterName} 的内阁，税收为 0${movedText}` });
+    send(requester.ws, { t: 'toast', text: `${p.name} 同意了你的邀请内阁，已成为你的内阁${movedText}` });
   }
-  api.sendTo(api.roundPlayerList(), { t: 'sys', text: `${vassalName} 成为 ${lordName} 的附庸${movedText}` });
-  console.log(`[附庸] ${p.name} 接受 ${requesterName} 的${verb}`);
+  flushCabinetNotice(vassalUid);
+  api.sendTo(api.roundPlayerList(), { t: 'sys', text: `${vassalName} 成为 ${lordName} 的内阁${movedText}` });
+  console.log(`[内阁] ${p.name} 接受 ${requesterName} 的${verb}`);
   checkHegemonyVictory();
   return true;
 }
@@ -1153,6 +1234,8 @@ function requestCabinetApply(p) {
   const info = state.vassalInfo.get(p.uid);
   if (!info) return send(p.ws, { t: 'toast', text: '你还不是附庸，不能申请内阁' });
   if (info.cabinet === true) return send(p.ws, { t: 'toast', text: '你已经是内阁' });
+  if (playerIsLord(p.uid)) return send(p.ws, { t: 'toast', text: '你已是领主，不能申请内阁' });
+  if (playerHasLord(info.lordUid)) return send(p.ws, { t: 'toast', text: '领主之上还有领主，不能申请内阁' });
   const lord = relationProfile(info.lordUid) || state.players.get(info.lordUid);
   if (!lord) return send(p.ws, { t: 'toast', text: '找不到领主' });
   const cabinetMax = cabinetMaxOf();
@@ -1229,6 +1312,16 @@ function resolveCabinetApply(p, msg) {
   if (info.cabinet === true) {
     send(p.ws, { t: 'toast', text: `${applicantName} 已经是内阁` });
     tellApplicant('你已经是内阁');
+    return true;
+  }
+  if (playerIsLord(request.fromUid)) {
+    send(p.ws, { t: 'toast', text: `${applicantName} 已是领主，不能成为内阁` });
+    tellApplicant('你已是领主，不能申请内阁');
+    return true;
+  }
+  if (playerHasLord(p.uid)) {
+    send(p.ws, { t: 'toast', text: '你之上还有领主，不能再收内阁' });
+    tellApplicant('领主之上还有领主，不能申请内阁');
     return true;
   }
   const cabinetMax = cabinetMaxOf();
@@ -1733,6 +1826,7 @@ function transferSingleCity(fromUid, toUid, cityId) {
   if (onlineFrom) onlineFrom.dailyOutput = api.dailyProductionOf(onlineFrom);
   const onlineTo = state.players.get(toUid);
   if (onlineTo) onlineTo.dailyOutput = api.dailyProductionOf(onlineTo);
+  if (typeof api.releaseFallenCityRecruits === 'function') api.releaseFallenCityRecruits(cityId);
   return true;
 }
 
@@ -1771,7 +1865,7 @@ function applyVassalOffer(p, offer, rates, auto) {
   if (cityStays && captivesPostedIn(offer.cityId, offer.defenderUid).length && !api.mainCityIdOf(p.uid)) {
     return fail('没有主城，不能接收这座城的俘虏');
   }
-  const suzerainUid = vassalLordOf(p.uid) || p.uid;
+  const suzerainUid = factionRootUid(p.uid) || p.uid;
   const suzerain = relationProfile(suzerainUid) || p;
   const movedCities = transferVassalTree(suzerainUid, offer.defenderUid, rates, { keepSecondary: true });
   const ownerNow = api.cityOwnerOf(offer.cityId);
@@ -1779,8 +1873,7 @@ function applyVassalOffer(p, offer, rates, auto) {
     settleNpcPostsOnCityTaken(offer.cityId, p.uid, offer.defenderUid, { relocate: true });
   }
   dropVassalOffer(offer.id);
-  const shieldUntil = api.armOccupationShield(offer.cityId);
-  const shieldText = shieldUntil ? `，占领保护 ${api.occupationShieldDays()} 天` : '';
+  const shieldText = shieldTextForResolve(offer);
   const lordName = suzerain.name || p.name;
   const autoText = auto ? '超时未选择，' : '';
   const text = suzerainUid === p.uid
@@ -1834,6 +1927,9 @@ function dropVassalOffer(offerId) {
   clearGarrisonTimer(offer);
   api.releaseSeizeHold(offer);
   notifyDefenderOfferClosed(offer);
+  if (offer.cityId && typeof api.releaseFallenCityRecruits === 'function') {
+    api.releaseFallenCityRecruits(offer.cityId);
+  }
   state.vassalOffers.delete(offerId);
 }
 
@@ -1891,17 +1987,22 @@ function performSeize(p, offer, msg, reason) {
       if (p.ws) replySeizeFailure(p, '可留守的部队已经变化，请重新设置');
       return false;
     }
-    const captured = api.captureNeutralCity(offer.cityId, p.uid, { garrison: stayed });
+    const captured = api.captureNeutralCity(offer.cityId, p.uid, {
+      garrison: stayed,
+      garrisonStacks: offer.garrisonStacks,
+    });
     if (!captured) {
-      if (stayed > 0) api.addTroopsToPlayer(p.uid, stayed);
+      const stacks = Array.isArray(offer.garrisonStacks) ? offer.garrisonStacks : [];
+      if (stacks.length) {
+        for (const stack of stacks) api.addTroopsToPlayer(p.uid, stack.troops, stack.unitType);
+      } else if (stayed > 0) api.addTroopsToPlayer(p.uid, stayed);
       if (p.ws) replySeizeFailure(p, '这座城已经不在');
       offer.resolved = false;
       return false;
     }
     api.parkSeizeRemainderAtOrigin(offer);
     dropVassalOffer(offer.id);
-    const shieldUntil = api.armOccupationShield(offer.cityId);
-    const shieldText = shieldUntil ? `，占领保护 ${api.occupationShieldDays()} 天` : '';
+    const shieldText = shieldTextForResolve(offer);
     const stayText = stayed > 0 ? `，留守 ${stayed} 兵转入该城` : (timeout ? '，超时未设置，默认不驻军' : '');
     const text = `${p.name} 占领无主城「${offer.cityName || '目标城池'}」${stayText}${shieldText}`;
     if (p.ws) send(p.ws, { t: 'vassal-result', ok: true, action: 'seize', text, garrison: stayed });
@@ -1938,8 +2039,7 @@ function performSeize(p, offer, msg, reason) {
   }
   api.parkSeizeRemainderAtOrigin(offer);
   dropVassalOffer(offer.id);
-  const shieldUntil = api.armOccupationShield(offer.cityId);
-  const shieldText = shieldUntil ? `，占领保护 ${api.occupationShieldDays()} 天` : '';
+  const shieldText = shieldTextForResolve(offer);
   const cityName = offer.cityName || '目标城池';
   const stayText = stayed > 0
     ? `，留守 ${stayed} 兵转入该城`
@@ -2045,6 +2145,13 @@ function defenderBreakPayload(offer) {
     daggerSeize: offer.daggerSeize === true,
     expiresAt: offer.expiresAt,
   };
+}
+
+/** 城破提示弹出时已经开始的保护，结算时不再重开。旧存档没有这标记时，仍在结算时补上。 */
+function shieldTextForResolve(offer) {
+  if (offer && offer.shieldFromBreak) return '';
+  const shieldUntil = api.armOccupationShield(offer.cityId);
+  return shieldUntil ? `，占领保护 ${api.occupationShieldDays()} 天` : '';
 }
 
 function notifyDefenderOffer(offer) {
@@ -2207,7 +2314,14 @@ function openVassalOffer(battle, attackerUid) {
     }
   }
   state.vassalOffers.set(offerId, offer);
-  api.armOccupationShield(offer.cityId);
+  offer.shieldFromBreak = true;
+  const shieldUntil = api.armOccupationShield(offer.cityId);
+  if (shieldUntil) {
+    api.sendTo(api.roundPlayerList(), {
+      t: 'sys',
+      text: `「${offer.cityName || '城池'}」城破提示已弹出，占领保护 ${api.occupationShieldDays()} 天`,
+    });
+  }
   armVassalOfferDeadline(offer);
   if (offer.canVassal !== false) {
     recallNonGarrisonInbound(offer.cityId, offer.cityName, attackerUid, Date.now());
@@ -2265,6 +2379,12 @@ function setVassalCabinet(p, msg) {
   if (found.error) return send(p.ws, { t: 'vassal-action-result', ok: false, action: 'cabinet', text: found.error });
   if (found.info.cabinet === true) {
     return send(p.ws, { t: 'vassal-action-result', ok: false, action: 'cabinet', text: `${found.vassal.name} 已经是内阁` });
+  }
+  if (playerHasLord(p.uid)) {
+    return send(p.ws, { t: 'vassal-action-result', ok: false, action: 'cabinet', text: '你已有领主，不能再设内阁' });
+  }
+  if (playerIsLord(found.vassal.uid)) {
+    return send(p.ws, { t: 'vassal-action-result', ok: false, action: 'cabinet', text: `${found.vassal.name} 已是领主，不能成为内阁` });
   }
   const cabinetMax = cabinetMaxOf();
   if (cabinetCountOf(p.uid) >= cabinetMax) {
@@ -2766,6 +2886,7 @@ function removeDeprivedTroopsFromBattle(battle, uid, ownedIds, now) {
   battle.defenderTroops = defender;
   battle.startedAt = now;
   battle.lossIntervalMs = api.battleLossIntervalMs();
+  battle.lossTiers = api.battleLossTiersOf();
   if (removeAttackerOwn) {
     const replacement = battle.attackerSupportMarchIds.map((id) => state.marches.get(id)).find(Boolean);
     battle.attackerMarchId = replacement ? replacement.id : '';
@@ -2901,6 +3022,8 @@ function rebelAgainstLord(p) {
   noteVassalRebel(p.uid);
   // 叛乱的附庸自己名下的附庸保持不变；只切断与宗主这一层关系
   detachVassal(p.uid);
+  if (typeof api.turnDefectedReliefIntoAttack === 'function') api.turnDefectedReliefIntoAttack(p.uid);
+  if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
   const text = `${p.name} ${api.payPhrase(cost)}发动${kind}，脱离宗主 ${lord.name}`;
   api.sendTo(api.roundPlayerList(), { t: 'sys', text });
   const lordOnline = state.players.get(info.lordUid);
@@ -3359,14 +3482,6 @@ function requestVassalSupport(p, msg) {
       ok: false,
       action: 'mobilize',
       text: `「${targetCity.name}」与你的势力都不接壤，不能征调`,
-    });
-  }
-  if (owner && api.attackerFightingDefender(p.uid, owner.uid) && !api.cityBattleOf(targetCity.id)) {
-    return send(p.ws, {
-      t: 'vassal-action-result',
-      ok: false,
-      action: 'mobilize',
-      text: '交战期间不能继续向该守方派兵',
     });
   }
   const troops = Math.max(0, Math.round(api.conscriptableTroopsOf(found.vassal.uid)));

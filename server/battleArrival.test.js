@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveExchange } from './unitTypes.js';
 import {
+  lossIntervalForHeadcount,
   isCommittedAttackerMarch,
   isDefenderReliefMarch,
   joinsOngoingAttack,
@@ -89,6 +91,45 @@ test('城池被攻击时领主和附庸都不自动驰援', () => {
   assert.deepEqual(autoReinforceUids({ vassalUids: ['v1', 'v2'], lordUids: ['lord'] }), []);
   assert.deepEqual(autoReinforceUids({ vassalUids: ['v1'], lordUids: [] }), []);
   assert.deepEqual(autoReinforceUids({ vassalUids: [], lordUids: ['lord'] }), []);
+});
+
+test('折损加速按当前人数选用最高一档，20% 是在基础速度上加快', () => {
+  const tiers = [
+    { troops: 10, percent: 20 },
+    { troops: 20, percent: 50 },
+  ];
+  assert.equal(lossIntervalForHeadcount(1000, tiers, 10), 1000);
+  assert.equal(lossIntervalForHeadcount(1000, tiers, 11), 833);
+  assert.equal(lossIntervalForHeadcount(1000, tiers, 20), 833);
+  assert.equal(lossIntervalForHeadcount(1000, tiers, 21), 667);
+  assert.equal(lossIntervalForHeadcount(1000, [], 9999), 1000);
+});
+
+test('兵力掉回门槛以下后，下一拍恢复较慢的折损间隔', () => {
+  const tiers = [{ troops: 4, percent: 20 }];
+  const intervalOf = (rows) => lossIntervalForHeadcount(1000, tiers, rows.reduce((sum, row) => sum + row.troops, 0));
+  const fast = resolveExchange({
+    armies: [
+      { id: 'a', side: 'attacker', unitType: 'infantry', troops: 3 },
+      { id: 'd', side: 'defender', unitType: 'infantry', troops: 3 },
+    ],
+    wall: 0,
+    elapsedMs: 1000,
+    intervalOf,
+  });
+  assert.equal(fast.armies.find((row) => row.id === 'a').troops, 2);
+  assert.equal(fast.remainderMs, 167);
+  const slowed = resolveExchange({
+    armies: [
+      { id: 'a', side: 'attacker', unitType: 'infantry', troops: 2 },
+      { id: 'd', side: 'defender', unitType: 'infantry', troops: 2 },
+    ],
+    wall: 0,
+    elapsedMs: 999,
+    intervalOf,
+  });
+  assert.equal(slowed.armies.find((row) => row.id === 'a').troops, 2);
+  assert.equal(slowed.remainderMs, 999);
 });
 
 test('折损速度 0.5 秒时双方各减 1，较少的一方归零后不再多扣', () => {

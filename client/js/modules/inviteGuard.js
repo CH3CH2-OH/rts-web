@@ -21,7 +21,7 @@ function covered(id) {
 export function incomingInviteBlock() {
   if (document.getElementById('reconnectMask')) return '对方正在处理断线重连';
   if (isMatchLoading()) return '对方正在加载';
-  if (covered('roundResult') || covered('settleCountdown') || (inGameView() && lobby.phase === 'result')) {
+  if (covered('roundResult') || (inGameView() && lobby.phase === 'result')) {
     return '对方正在结算';
   }
   if (inGameView()) return '对方正在游戏中';

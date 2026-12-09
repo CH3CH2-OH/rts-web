@@ -178,24 +178,57 @@ test('攻方只剩骑兵时，守方其他兵种不会在同一拍一起开火',
   assert.deepEqual(trace[0].countered.map((row) => row.unitType), ['archer']);
 });
 
-test('城防按攻方入场顺序吸收，溢出打到当前扣血的守军', () => {
+test('城防按攻方入场顺序吸收普通伤害，克制不会多扣城防', () => {
+  const trace = [];
   const result = resolveExchange({
     ticks: 1,
     wall: 2,
     defenderLossOrder: ['infantry', 'archer'],
+    trace,
     armies: [
-      { id: 'first', side: 'attacker', unitType: 'archer', troops: 10, joinedAt: 0 },
+      { id: 'first', side: 'attacker', unitType: 'archer', name: '弓', troops: 10, joinedAt: 0 },
       { id: 'second', side: 'attacker', unitType: 'cavalry', troops: 10, joinedAt: 1 },
-      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 10, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', name: '步', troops: 10, joinedAt: 0 },
       { id: 'arch', side: 'defender', unitType: 'archer', troops: 10, joinedAt: 1 },
     ],
   });
-  assert.equal(result.wall, 0);
+  assert.equal(result.wall, 1);
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
   assert.equal(byId.foot, 10);
   assert.equal(byId.arch, 10);
   assert.equal(byId.first, 9);
   assert.equal(byId.second, 10);
+  assert.deepEqual(trace[0].countered, []);
+  assert.equal(trace[0].wallFrom, 2);
+  assert.equal(trace[0].wallTo, 1);
+});
+
+test('城防还在时这一击不把克制漏给守军，城防没了才按克制结算', () => {
+  const blocked = resolveExchange({
+    ticks: 1,
+    wall: 1,
+    damageOf: (army) => (army.side === 'attacker' ? 3 : 1),
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 10, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 10, joinedAt: 0 },
+    ],
+  });
+  const blockedById = Object.fromEntries(blocked.armies.map((row) => [row.id, row.troops]));
+  assert.equal(blocked.wall, 0);
+  assert.equal(blockedById.foot, 8);
+  assert.equal(blockedById.arch, 9);
+
+  const open = resolveExchange({
+    ticks: 1,
+    wall: 0,
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 10, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 10, joinedAt: 0 },
+    ],
+  });
+  const openById = Object.fromEntries(open.armies.map((row) => [row.id, row.troops]));
+  assert.equal(openById.foot, 8);
+  assert.equal(openById.arch, 9);
 });
 
 test('粮耗高的兵种先裁，粮耗相同人数多的先裁', () => {

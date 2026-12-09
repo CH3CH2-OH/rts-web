@@ -3,7 +3,7 @@
   "roomId": "room-59",
   "roomName": "123的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-01T06:28:56.564Z",
+  "generatedAt": "2026-12-09T04:14:31.956Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -35,42 +35,45 @@
       "key": "fire",
       "name": "放火",
       "cost": {
-        "money": 400,
+        "money": 50,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 60000,
-      "successRate": 100
+      "cooldownMs": 30000,
+      "durationMs": 0,
+      "successRate": 60
     },
     {
       "key": "incite",
       "name": "策反",
       "cost": {
-        "money": 1000,
+        "money": 40,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 120000,
-      "successRate": 100,
-      "amount": 8
+      "cooldownMs": 30000,
+      "durationMs": 0,
+      "successRate": 50,
+      "amount": 5
     },
     {
       "key": "steal",
       "name": "盗窃",
       "cost": {
-        "money": 1000,
+        "money": 30,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 120000,
-      "successRate": 100,
-      "percent": 50,
+      "cooldownMs": 20000,
+      "durationMs": 0,
+      "successRate": 65,
+      "percent": 20,
       "kinds": [
         "money",
         "food"
@@ -80,24 +83,27 @@
       "key": "intel",
       "name": "情报",
       "cost": {
-        "money": 100,
+        "money": 10,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 0
+      "cooldownMs": 20000,
+      "durationMs": 0
     },
     {
       "key": "block",
       "name": "阻断",
       "cost": {
-        "money": 300,
+        "money": 20,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
-      }
+      },
+      "cooldownMs": 10000,
+      "durationMs": 30000
     },
     {
       "key": "publicity",
@@ -109,7 +115,7 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 120000,
+      "cooldownMs": 20000,
       "honor": 5
     }
   ]

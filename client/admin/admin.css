@@ -596,6 +596,10 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   letter-spacing: 0.04em;
 }
 
+#rulesForm .field > label.decay-from-label {
+  margin-top: 4px;
+}
+
 #rulesForm .field > input,
 #rulesForm .field > select {
   grid-column: 1;
@@ -614,13 +618,88 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .field > .defense-part-title,
 #rulesForm .field > .level-actions,
 #rulesForm .field > .rebel-price-levels,
-#rulesForm .field > #fDefenseLevels {
+#rulesForm .field > #fDefenseLevels,
+#rulesForm .field > #battleLossTiers {
   grid-column: 1 / -1;
 }
+#rulesForm .battle-loss-tiers { display: flex; flex-direction: column; gap: 8px; }
+#rulesForm .battle-loss-tier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+#rulesForm .battle-loss-tier .res { flex: 1 1 140px; }
+#rulesForm .battle-loss-empty {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+}
 
-.defense-cost-row { flex-wrap: nowrap; gap: 8px; }
-.defense-cost-row .res { gap: 4px; }
-.defense-cost-row .res input { width: 48px; }
+/* 规则编辑里「标题 + 输入」收成小卡片：标题在上，输入框在下，不显示增减按钮 */
+#rulesForm .res-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+#rulesForm .defense-cost-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#rulesForm .cost-grid {
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+}
+#rulesForm .res,
+#rulesForm .cost-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px 8px;
+  background: rgba(5, 12, 13, 0.72);
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+}
+#rulesForm .res > em,
+#rulesForm .cost-cell > em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+#rulesForm .res > input,
+#rulesForm .res > select,
+#rulesForm .cost-cell > input {
+  grid-column: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+}
+#rulesForm .res > .cooldown-unit {
+  grid-column: 2;
+  grid-row: 2;
+}
+#rulesForm .res > .ms-day-hint {
+  grid-column: 1 / -1;
+  margin-left: 0;
+}
+#rulesForm .res input[type="number"],
+#rulesForm .cost-cell input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+#rulesForm .res input[type="number"]::-webkit-outer-spin-button,
+#rulesForm .res input[type="number"]::-webkit-inner-spin-button,
+#rulesForm .cost-cell input[type="number"]::-webkit-outer-spin-button,
+#rulesForm .cost-cell input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
 
 #rulesForm .defense-field {
   gap: 4px;
@@ -676,14 +755,22 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .level-pager[hidden] { display: none; }
 
+.level-pager > .btn { flex: 0 0 auto; }
+
 .level-pager-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--dim);
   font-size: 12px;
   white-space: nowrap;
+  text-align: center;
+  text-overflow: ellipsis;
 }
 
 .is-off-page { display: none !important; }
@@ -903,7 +990,10 @@ input[type="number"] { font-family: var(--mono); }
   border-color: rgba(63, 224, 200, 0.6);
   color: var(--text);
 }
-#view-maps .map-head-actions #mapDragBtn[aria-pressed="true"] {
+#view-maps .map-head-actions #mapDragBtn[aria-pressed="true"],
+#view-maps .map-head-actions #toggleTerrainBtn[aria-pressed="true"],
+#view-maps .map-head-actions #toggleDecorBtn[aria-pressed="true"],
+#view-maps .map-head-actions #toggleAttrMarksBtn[aria-pressed="true"] {
   color: var(--accent);
   border-color: rgba(63, 224, 200, 0.55);
   background: rgba(63, 224, 200, 0.08);
@@ -988,7 +1078,9 @@ input[type="number"] { font-family: var(--mono); }
 .map-item {
   display: flex;
   align-items: stretch;
+  flex: 0 0 auto;
   width: 100%;
+  min-height: 44px;
   padding: 0;
   background: rgba(6, 14, 14, 0.7);
   border: 1px solid var(--border-dim);
@@ -998,10 +1090,17 @@ input[type="number"] { font-family: var(--mono); }
 }
 
 .map-item-open {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
   text-align: left;
-  padding: 8px 8px;
+  padding: 6px 8px;
+  line-height: 1.35;
   background: transparent;
   border: 0;
   color: inherit;
@@ -1009,8 +1108,16 @@ input[type="number"] { font-family: var(--mono); }
   cursor: pointer;
 }
 
+.map-item-open span {
+  display: block;
+  max-width: 100%;
+  line-height: 1.35;
+}
+
 .map-item-export {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   padding: 0 8px;
   border: 0;
   border-left: 1px solid var(--border-dim);
@@ -1018,10 +1125,11 @@ input[type="number"] { font-family: var(--mono); }
   color: var(--accent);
   font: inherit;
   font-size: 12px;
+  line-height: 1.35;
   cursor: pointer;
 }
 
-.map-item small { display: block; color: var(--dim); font-family: var(--mono); font-size: 11px; }
+.map-item small { display: block; color: var(--dim); font-family: var(--mono); font-size: 11px; line-height: 1.3; }
 .map-item.active { border-color: rgba(63, 224, 200, 0.55); background: rgba(63, 224, 200, 0.08); }
 
 .asset-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 10px; }
@@ -1102,6 +1210,20 @@ input[type="number"] { font-family: var(--mono); }
   background: #fff;
   border: none;
 }
+.map-drag-hint {
+  margin: 0 0 4px;
+  padding: 8px 12px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: #3a2508;
+  background: #f3c56b;
+  border: 1px solid #c4892a;
+  border-radius: 4px;
+}
+.map-drag-hint[hidden] { display: none !important; }
 .map-editor .canvas-wrap { border: none; border-radius: 0; }
 
 /* 城池面板（右侧独立栏）：颜色取色器 + 名称 + 领地/核心笔 */

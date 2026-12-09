@@ -321,6 +321,7 @@ function tickCounterMarks(tick) {
   for (const hit of changes) {
     for (const other of changes) {
       if (other === hit || other.side === hit.side) continue;
+      if (hit.unitType === 'ambush' || other.unitType === 'ambush') continue;
       if (TICK_COUNTER[other.unitType] !== hit.unitType) continue;
       const key = `${hit.side}:${hit.unitType}:${hit.name || ''}`;
       if (seen.has(key)) continue;

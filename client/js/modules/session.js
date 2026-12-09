@@ -727,13 +727,7 @@ function applyMyResources(players, patch = false) {
     }
     if (p.avatar) row.avatar = p.avatar;
     if ('cityIcon' in p) row.cityIcon = p.cityIcon || '';
-    if ('troopIcons' in p && p.troopIcons && typeof p.troopIcons === 'object') {
-      row.troopIcons = {
-        infantry: String(p.troopIcons.infantry || ''),
-        archer: String(p.troopIcons.archer || ''),
-        cavalry: String(p.troopIcons.cavalry || ''),
-      };
-    }
+    if ('troopIcon' in p) row.troopIcon = typeof p.troopIcon === 'string' ? p.troopIcon : '';
     if ('avatarFrame' in p) row.avatarFrame = p.avatarFrame || '';
     if (p.name) row.name = p.name;
     if (p.color) row.color = p.color;
@@ -1007,6 +1001,20 @@ function syncMatchRoom() {
   revealGameRoom();
 }
 
+/** 操作区延迟：沿用 net 已有的 ping/pong，不另发探测。绿 <100ms，黄 <200ms，红为更高或断开。 */
+function paintLatency(ms) {
+  const el = refs.latencyText;
+  if (!el) return;
+  const chip = el.closest('.latency-chip');
+  if (ms == null || !Number.isFinite(ms)) {
+    el.textContent = '--';
+    if (chip) delete chip.dataset.tone;
+    return;
+  }
+  el.textContent = `${ms} ms`;
+  if (chip) chip.dataset.tone = ms < 100 ? 'ok' : ms < 200 ? 'mid' : 'bad';
+}
+
 /** 接线网络事件与账号按钮 */
 export function initSession() {
   bindResKindTips();
@@ -1016,11 +1024,10 @@ export function initSession() {
   net.on('close', () => {
     setStatus('连接断开，重连中…', 'down');
     if (refs.playerCount) refs.playerCount.textContent = '0 人在线';
+    paintLatency(null);
   });
   net.on('error', () => setStatus('连接异常', 'down'));
-  net.on('latency', (ms) => {
-    if (refs.latencyText) refs.latencyText.textContent = `${ms} ms`;
-  });
+  net.on('latency', paintLatency);
 
   // 被顶号：旧凭证已被服务端作废，清掉本机这张后回登录页，重新登录即可把对方顶下线
   net.on('replaced', () => {

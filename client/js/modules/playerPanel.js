@@ -11,7 +11,7 @@
 import { net } from '../net.js';
 import { cityTroopLines, marchKindLabel } from '../unitKinds.js';
 import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
-import { closeBuildModal } from './buildPanel.js';
+import { closeBuildModal, currentBuildSubTab, onBuildSubTabChange } from './buildPanel.js';
 import { setAttackMode } from './march.js';
 import {
   hasEnteredGame,
@@ -41,7 +41,7 @@ import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
 import { avatarOf } from './avatar.js';
 import { showGameToast } from './modals.js';
 import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
-import { markSceneDirty, pulseCity, setGiftCityFlash } from './view.js';
+import { highlightFortress, markSceneDirty, pulseCity, setGiftCityFlash } from './view.js';
 
 let selectedCityId = '';
 let cityDetailOpen = false;
@@ -707,7 +707,9 @@ function fillCityOutputTip(selected) {
     '副城衰减',
     numberOrZero(detail.decayPercent) > 0
       ? `衰减 ${numberOrZero(detail.decayPercent)}%，打在每日最低和建筑产出之和上`
-      : '主城不衰减',
+      : selected && selected.isMain
+        ? '主城不衰减'
+        : '未到衰减起点，不衰减',
   );
   const after = detail.afterDecay || {};
   add('衰减后', `钱 ${numberOrZero(after.money)} · 粮 ${numberOrZero(after.food)} · 兵 ${numberOrZero(after.troops)} · 计谋 ${numberOrZero(after.stratagem)}`);
@@ -837,7 +839,11 @@ function syncCityView(selected) {
   if (refs.ppViewNpc) refs.ppViewNpc.classList.toggle('hidden', !hasCity || activeView !== 'npc');
   if (activeView !== 'npc') closeOfficeModal();
   if (activeView !== 'detail') closeManageModals();
-  if (activeView !== 'build') closeBuildModal();
+  if (activeView !== 'build') {
+    closeBuildModal();
+    document.getElementById('cityDefenseMask')?.remove();
+    document.getElementById('cityFortressMask')?.remove();
+  }
 
   const render = cityViewRenderers.get(activeView);
   if (hasCity && render) render();
@@ -847,16 +853,15 @@ function syncCityView(selected) {
 let manageModalCityId = '';
 let manageModalKind = '';
 let retainManageKind = false;
-const MANAGE_MODAL_IDS = ['abandonCityMask', 'moveCapitalMask', 'cityDefenseMask', 'recruitModalMask'];
+const MANAGE_MODAL_IDS = ['abandonCityMask', 'moveCapitalMask', 'recruitModalMask'];
 const MANAGE_TAB_IDS = {
   recruit: 'ppOpenRecruitBtn',
-  defense: 'ppOpenDefenseBtn',
   capital: 'ppMoveCapitalBtn',
   abandon: 'ppAbandonCityBtn',
 };
 
 /**
- * 管理页弹窗栈。招兵、城防、迁都、弃城都从这里打开。运输在管理后面的独立标签页。
+ * 管理页弹窗栈。招兵、迁都、弃城都从这里打开。城防和堡垒在建筑标签页。运输在管理后面的独立标签页。
  * 只有栈顶显示；新弹窗压上来时，下面的先藏起来。关掉栈顶后，再露出下一层。
  */
 const manageModalStack = [];
@@ -924,6 +929,30 @@ function closeManageModals() {
   syncManageTab();
 }
 
+/** 城防、堡垒放进建筑页对应的子页，不进管理页弹窗栈。 */
+function presentBuildSubPane(mask, paneId) {
+  const pane = document.getElementById(paneId);
+  if (!mask || !pane) return;
+  mask.classList.add('pp-manage-embedded');
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) event.stopPropagation();
+  }, true);
+  stripEmbeddedDismiss(mask);
+  pane.replaceChildren(mask);
+}
+
+function ensureBuildSubModal(city) {
+  if (activeView !== 'build' || !city || city.isVassal === true) return;
+  const tab = currentBuildSubTab();
+  if (tab === 'defense') {
+    const mask = document.getElementById('cityDefenseMask');
+    if (!mask || mask.dataset.cityId !== city.id) openDefenseModal(city);
+  } else if (tab === 'fortress') {
+    const mask = document.getElementById('cityFortressMask');
+    if (!mask || mask.dataset.cityId !== city.id) openFortressModal(city);
+  }
+}
+
 /** 管理页内容放进左侧标签对应的区域，不再盖在地图上。 */
 export function presentManageModal(mask, kind) {
   const pane = document.getElementById('ppManagePane');
@@ -962,7 +991,6 @@ function retargetManageModal(kind) {
   manageModalKind = kind;
   const city = cityList().find((item) => item && item.id === selectedCityId) || null;
   if (kind === 'recruit') openRecruitModal();
-  else if (kind === 'defense') openDefenseModal(city);
   else if (kind === 'capital') openMoveCapitalPane();
   else if (kind === 'abandon') confirmAbandonCity();
   if (!manageModalStack.length) manageModalKind = '';
@@ -1273,6 +1301,7 @@ function abandonShieldText(city) {
 function renderManageActions(selected) {
   const locked = !selected || selected.isVassal === true || me.deprived === true;
   if (refs.ppOpenDefenseBtn) refs.ppOpenDefenseBtn.disabled = locked;
+  if (refs.ppOpenFortressBtn) refs.ppOpenFortressBtn.disabled = locked;
   if (refs.ppOpenRecruitBtn) refs.ppOpenRecruitBtn.disabled = !selected || selected.isVassal === true;
   const mainCity = !!(selected && selected.isMain === true && selected.isVassal !== true);
   const shieldText = abandonShieldText(selected);
@@ -1398,11 +1427,20 @@ function stopTransportDestPick() {
   document.removeEventListener('keydown', onTransportDestKey);
 }
 
+function setTransportDestMode(button, mode) {
+  if (!button) return;
+  const label = mode === 'cancel' ? '取消' : mode === 'create' ? '创建运输' : '选择目的地';
+  button.dataset.mode = mode === 'cancel' || mode === 'create' ? mode : 'pick';
+  button.textContent = label;
+  button.setAttribute('aria-label', label);
+  button.classList.toggle('is-picking', mode === 'cancel');
+  button.classList.toggle('is-create', mode === 'create');
+}
+
 function onTransportDestKey(event) {
   if (event.key !== 'Escape') return;
   stopTransportDestPick();
-  const button = document.querySelector('#transportTaskMask .transport-dest-btn');
-  if (button) button.classList.remove('is-picking');
+  setTransportDestMode(document.querySelector('#transportTaskMask .transport-dest-btn'), 'pick');
   showGameToast('已取消选择目的地');
 }
 
@@ -1455,12 +1493,8 @@ function onTransportMapCity(event) {
   stopTransportDestPick();
   if (!button) return;
   button.dataset.cityId = city.id;
-  button.classList.remove('is-picking');
-  if (name) {
-    name.hidden = false;
-    name.classList.remove('is-empty');
-    name.textContent = city.mine ? city.name : `${city.ownerName} · ${city.name}`;
-  }
+  setTransportDestMode(button, 'create');
+  setTransportDestName(name, city.mine ? city.name : `${city.ownerName} · ${city.name}`);
 }
 
 function transportOutListElement() {
@@ -1497,19 +1531,36 @@ function openTransportTaskModal() {
   const destName = document.createElement('span');
   destName.className = 'transport-dest-name';
   destName.hidden = true;
+  const destLabel = document.createElement('span');
+  destLabel.className = 'transport-dest-label';
+  const destRemove = document.createElement('button');
+  destRemove.type = 'button';
+  destRemove.className = 'transport-dest-remove';
+  destRemove.textContent = '×';
+  destRemove.setAttribute('aria-label', '删除目的地');
+  destRemove.title = '取消创建';
+  destRemove.addEventListener('click', (event) => {
+    event.stopPropagation();
+    stopTransportDestPick();
+    clearTransportDestination(mask);
+  });
+  destName.append(destLabel, destRemove);
   const targetBtn = document.createElement('button');
   targetBtn.type = 'button';
   targetBtn.className = 'transport-dest-btn transport-add-btn';
-  targetBtn.textContent = '+';
-  targetBtn.setAttribute('aria-label', '选择目的地');
+  setTransportDestMode(targetBtn, 'pick');
   targetBtn.addEventListener('click', () => {
+    if (targetBtn.dataset.mode === 'create') {
+      submitTransportTask();
+      return;
+    }
     if (transportDestPick && transportDestPick.sourceId === current.id) {
       stopTransportDestPick();
-      targetBtn.classList.remove('is-picking');
+      setTransportDestMode(targetBtn, 'pick');
       return;
     }
     if (!startTransportDestPick(current, targetBtn.dataset.cityId || '')) return;
-    targetBtn.classList.add('is-picking');
+    setTransportDestMode(targetBtn, 'cancel');
   });
   tools.append(manageModalNote(), destName, targetBtn);
   head.append(titleBox, tools);
@@ -1528,97 +1579,90 @@ function openTransportTaskModal() {
   side.className = 'transport-task-side';
 
   const amounts = [];
-  for (const kind of ['money', 'food', 'troops']) {
+  const addAmount = (kind, label, extra = {}) => {
+    const cap = Math.max(0, Math.floor(Number(extra.max) || 0));
     const field = document.createElement('label');
     field.className = 'transport-task-resource';
     const name = document.createElement('span');
-    name.textContent = TRANSPORT_KIND_LABELS[kind];
+    name.className = 'transport-amount-name';
+    name.textContent = label;
+    const have = document.createElement('em');
+    have.className = 'transport-amount-have';
+    have.textContent = String(cap);
+    have.title = `可运出 ${cap}`;
+    name.append(have);
     const amount = document.createElement('input');
     amount.type = 'number';
     amount.min = '0';
-    amount.max = '999999';
+    amount.max = String(cap);
     amount.step = '1';
     amount.value = '0';
     amount.dataset.kind = kind;
-    amount.setAttribute('aria-label', `${TRANSPORT_KIND_LABELS[kind]}数量`);
+    if (extra.unitType) amount.dataset.unit = extra.unitType;
+    amount.title = `这座城可运出的${label} ${cap}`;
+    amount.setAttribute('aria-label', `${label}数量`);
+    amount.addEventListener('input', () => clampTransportAmount(amount));
     field.append(name, amount);
-    if (kind === 'troops') {
-      const kindPick = document.createElement('select');
-      kindPick.dataset.role = 'unit-type';
-      for (const [value, label] of [['infantry', '步兵'], ['archer', '弓兵'], ['cavalry', '骑兵']]) {
-        const option = document.createElement('option');
-        option.value = value;
-        option.textContent = label;
-        kindPick.append(option);
-      }
-      field.append(kindPick);
-    }
     amounts.push(amount);
-    side.append(field);
+    return field;
+  };
+  const resources = current.resources || {};
+  const stockGrid = document.createElement('div');
+  stockGrid.className = 'transport-stock-grid';
+  stockGrid.append(
+    addAmount('money', '钱', { max: resources.money }),
+    addAmount('food', '粮', { max: resources.food }),
+  );
+  const troopBlock = document.createElement('div');
+  troopBlock.className = 'transport-troop-block';
+  const troopTitle = document.createElement('div');
+  troopTitle.className = 'transport-troop-title';
+  troopTitle.textContent = '兵种';
+  const troopGrid = document.createElement('div');
+  troopGrid.className = 'transport-troop-grid';
+  const inside = cityCardTroopCounts(current).inside;
+  for (const [unitType, label] of [['infantry', '步兵'], ['archer', '弓兵'], ['cavalry', '骑兵']]) {
+    const have = Math.max(0, Math.floor(Number(inside[unitType]) || 0));
+    troopGrid.append(addAmount('troops', label, { unitType, max: have }));
   }
+  troopBlock.append(troopTitle, troopGrid);
+  const foot = document.createElement('div');
+  foot.className = 'transport-task-foot';
   const decoyHave = cityDecoyStock(current);
   if (decoyHave > 0) {
-    const field = document.createElement('label');
-    field.className = 'transport-task-resource';
-    const name = document.createElement('span');
-    name.textContent = '疑军';
-    const amount = document.createElement('input');
-    amount.type = 'number';
-    amount.min = '0';
-    amount.max = String(decoyHave);
-    amount.step = '1';
-    amount.value = '0';
-    amount.dataset.kind = 'decoys';
-    amount.title = `这座城可运出的疑军 ${decoyHave}`;
-    amount.setAttribute('aria-label', '疑军数量');
-    field.append(name, amount);
-    amounts.push(amount);
-    side.append(field);
+    foot.append(addAmount('decoys', '疑军', { max: decoyHave }));
   }
-  side.append(repeatCard);
+  foot.append(repeatCard);
+  side.append(stockGrid, troopBlock, foot);
 
   const error = document.createElement('p');
   error.className = 'transport-task-error';
 
   form.append(side, error);
 
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.textContent = '关闭';
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.textContent = '确定';
-  actions.append(cancel, ok);
-  card.append(head, form, actions);
+  card.append(head, form);
   mask.append(card);
   mask.__transportOutList = list;
-  const close = () => mask.remove();
-  cancel.addEventListener('click', close);
-  mask.addEventListener('click', (event) => {
-    if (event.target === mask) close();
-  });
-  ok.addEventListener('click', () => {
+  const submitTransportTask = () => {
     clearTransportSuccessNote(mask);
     const loads = [];
     for (const amountEl of amounts) {
       const amount = Math.floor(Number(amountEl.value));
-      const label = TRANSPORT_KIND_LABELS[amountEl.dataset.kind] || '资源';
+      const label = amountEl.dataset.kind === 'troops'
+        ? marchKindLabel(amountEl.dataset.unit)
+        : (TRANSPORT_KIND_LABELS[amountEl.dataset.kind] || '资源');
       if (!Number.isFinite(amount) || amount < 0) {
         setManageModalNote(mask, `${label}的数量不能小于 0。`, false);
         return;
       }
-      if (amount > 999999) {
-        setManageModalNote(mask, `${label}的数量不能超过 999999。`, false);
+      const cap = Math.max(0, Math.floor(Number(amountEl.max) || 0));
+      if (amount > cap) {
+        setManageModalNote(mask, `${label}不能超过当前的 ${cap}。`, false);
         return;
       }
       if (amount === 0) continue;
       const load = { kind: amountEl.dataset.kind, amount };
-      if (load.kind === 'troops') {
-        const pick = amountEl.parentElement && amountEl.parentElement.querySelector('select[data-role="unit-type"]');
-        load.unitType = pick ? pick.value : 'infantry';
-      }
+      if (load.kind === 'troops') load.unitType = amountEl.dataset.unit || 'infantry';
       loads.push(load);
     }
     if (!loads.length) {
@@ -1632,10 +1676,11 @@ function openTransportTaskModal() {
         false,
         true,
       );
+      setTransportDestMode(targetBtn, 'pick');
       return;
     }
     error.textContent = '';
-    ok.disabled = true;
+    targetBtn.disabled = true;
     net.send({
       t: 'transport-task-create',
       sourceCityId: current.id,
@@ -1643,7 +1688,7 @@ function openTransportTaskModal() {
       loads,
       periodic: repeatCheck.checked,
     });
-  });
+  };
   presentTransportForm(mask);
 }
 
@@ -1674,7 +1719,7 @@ function clearTransportSuccessNote(mask) {
   setManageModalNote(mask, '', true);
 }
 
-/** 提示靠右显示，并先藏起加号。keepCity 为 false 时同时藏起城池名。停 1.5 秒后淡出，淡出完再显示回来。 */
+/** 提示靠右显示，并先藏起目的地按钮。keepCity 为 false 时同时藏起城池名。停 1.5 秒后淡出，淡出完再显示回来。 */
 function showTransportTimedNote(mask, text, ok, keepCity) {
   setManageModalNote(mask, text, ok);
   setTransportSuccessTools(mask, true, keepCity);
@@ -1694,11 +1739,39 @@ function showTransportTimedNote(mask, text, ok, keepCity) {
       note.hidden = true;
       note.textContent = '';
       setTransportSuccessTools(mask, false);
+      const button = mask && mask.querySelector('.transport-dest-btn');
+      if (button && !button.dataset.cityId) setTransportDestMode(button, 'pick');
     }, 400);
   }, 1500);
 }
 
+function setTransportDestName(name, text) {
+  if (!name) return;
+  const label = name.querySelector('.transport-dest-label');
+  if (!text) {
+    name.hidden = true;
+    name.classList.add('is-empty');
+    if (label) label.textContent = '';
+    return;
+  }
+  name.hidden = false;
+  name.classList.remove('is-empty');
+  if (label) label.textContent = text;
+}
+
+function clearTransportDestination(mask) {
+  const button = mask && mask.querySelector('.transport-dest-btn');
+  const name = mask && mask.querySelector('.transport-dest-name');
+  if (button) {
+    delete button.dataset.cityId;
+    button.disabled = false;
+    setTransportDestMode(button, 'pick');
+  }
+  setTransportDestName(name, '');
+}
+
 function showTransportSuccessNote(mask) {
+  clearTransportDestination(mask);
   showTransportTimedNote(mask, '已成功创建运输任务', true, false);
 }
 
@@ -1967,7 +2040,10 @@ function renderTransportView() {
   }
   renderOutgoingList(city);
   const pane = document.getElementById('ppTransportOutPane');
-  if (pane && String(transportFormCityId) === String(city.id) && pane.querySelector('#transportTaskMask')) return;
+  if (pane && String(transportFormCityId) === String(city.id) && pane.querySelector('#transportTaskMask')) {
+    refreshTransportAmountCaps(city);
+    return;
+  }
   openTransportTaskModal();
   renderOutgoingList(city);
 }
@@ -2165,9 +2241,48 @@ function transportTaskRatio(task) {
   return Math.min(1, Math.max(0, (serverNowMs() - start) / span));
 }
 
+function clampTransportAmount(input) {
+  const cap = Math.max(0, Math.floor(Number(input.max) || 0));
+  if (input.value === '') return;
+  let amount = Math.floor(Number(input.value));
+  if (!Number.isFinite(amount) || amount < 0) amount = 0;
+  if (amount > cap) amount = cap;
+  const next = String(amount);
+  if (input.value !== next) input.value = next;
+}
+
+function refreshTransportAmountCaps(city) {
+  const mask = document.getElementById('transportTaskMask');
+  if (!mask || !city) return;
+  const resources = city.resources || {};
+  const inside = cityCardTroopCounts(city).inside;
+  for (const input of mask.querySelectorAll('input[data-kind]')) {
+    const kind = input.dataset.kind;
+    let cap = 0;
+    if (kind === 'money' || kind === 'food') cap = Math.floor(Number(resources[kind]) || 0);
+    else if (kind === 'troops') cap = Math.floor(Number(inside[input.dataset.unit]) || 0);
+    else if (kind === 'decoys') cap = cityDecoyStock(city);
+    cap = Math.max(0, cap);
+    input.max = String(cap);
+    const label = (input.getAttribute('aria-label') || '').replace(/数量$/, '');
+    input.title = `这座城可运出的${label} ${cap}`;
+    const have = input.parentElement && input.parentElement.querySelector('.transport-amount-have');
+    if (have) {
+      have.textContent = String(cap);
+      have.title = `可运出 ${cap}`;
+    }
+    clampTransportAmount(input);
+  }
+}
+
 function transportTaskLoadsText(task) {
   return (Array.isArray(task.loads) ? task.loads : [])
-    .map((load) => `${TRANSPORT_KIND_LABELS[load.kind] || load.kind} ${load.amount}`)
+    .map((load) => {
+      const label = load.kind === 'troops' && load.unitType
+        ? marchKindLabel(load.unitType)
+        : (TRANSPORT_KIND_LABELS[load.kind] || load.kind);
+      return `${label} ${load.amount}`;
+    })
     .join('、');
 }
 
@@ -3042,6 +3157,8 @@ export function renderPlayerPanel() {
   }
   renderManageActions(selected);
   refreshDefenseModal(selected);
+  refreshFortressModal(selected);
+  ensureBuildSubModal(selected);
   renderTransportTasks();
   renderRecruit(selected);
   renderCityContext(selected, cities);
@@ -3148,8 +3265,8 @@ export function closePlayerPanel() {
 function tickPanelCooldowns() {
   const cityOpen = refs.playerPanel && !refs.playerPanel.classList.contains('hidden');
   const taskOpen = refs.taskPanel && !refs.taskPanel.classList.contains('hidden');
-  const defenseOpen = !!document.getElementById('cityDefenseMask');
-  if (!cityOpen && !taskOpen && !defenseOpen) return;
+  const fortressOpen = !!document.getElementById('cityFortressMask');
+  if (!cityOpen && !taskOpen && !fortressOpen) return;
   if (cityOpen) {
     const city = cityList().find((item) => item.id === selectedCityId) || null;
     renderManageActions(city);
@@ -3157,7 +3274,7 @@ function tickPanelCooldowns() {
     if (activeView === 'transport' && transportSubTab === 'in') renderIncomingList(city);
     if (activeView === 'transport' && transportSubTab !== 'in') renderOutgoingList(city);
   }
-  if (defenseOpen) tickFortressRepairButtons();
+  if (fortressOpen) tickFortressRepairButtons();
   if (taskOpen) renderTransportTasks();
 }
 
@@ -3693,14 +3810,15 @@ function defenseCostText(cost) {
   return parts.length ? parts.join(' · ') : '不消耗';
 }
 
-function defenseAffordable(cost) {
+function defenseAffordable(cost, city) {
   const need = cost && typeof cost === 'object' ? cost : {};
+  const stock = (city && city.resources) || {};
   const have = {
-    money: Number(myResources.money) || 0,
-    food: Number(myResources.food) || 0,
-    troops: Number(myResources.troops) || 0,
-    honor: Number(myResources.honor) || 0,
-    premium: Number(myPremium) || 0,
+    money: Math.max(0, Number(stock.money) || 0),
+    food: Math.max(0, Number(stock.food) || 0),
+    troops: Math.max(0, Number(stock.troops) || 0),
+    honor: Math.max(0, Number(myResources.honor) || 0),
+    premium: Math.max(0, Number(myPremium) || 0),
   };
   return ['money', 'food', 'troops', 'honor', 'premium'].every((key) => {
     const amount = Math.round(Number(need[key]) || 0);
@@ -3750,6 +3868,19 @@ function fortressCardKey(item) {
   return `fortress:${item.x},${item.y}:${item.absorbLeft}:${item.inBattle ? 1 : 0}:${item.repairUntil || 0}:${item.name || ''}`;
 }
 
+let selectedFortressKey = '';
+
+function fortressSelectKey(item) {
+  return `${item.cityId || ''}:${item.x},${item.y}`;
+}
+
+function syncFortressCardSelection(list) {
+  if (!list) return;
+  for (const card of list.querySelectorAll('.defense-fort-card')) {
+    card.classList.toggle('is-selected', card.dataset.fortressKey === selectedFortressKey);
+  }
+}
+
 function fortressRepairRatio(until, total, now) {
   if (!until || !total) return 0;
   const left = Math.max(0, until - now);
@@ -3757,7 +3888,7 @@ function fortressRepairRatio(until, total, now) {
 }
 
 function tickFortressRepairButtons() {
-  const list = document.getElementById('cityDefenseFortresses');
+  const list = document.getElementById('cityFortresses');
   if (!list) return;
   const now = Date.now();
   for (const track of list.querySelectorAll('[data-repair-track]')) {
@@ -3793,16 +3924,25 @@ function tickFortressRepairButtons() {
 }
 
 function paintFortressCard(li, item) {
-  const broken = Math.round(Number(item.absorbLeft) || 0) <= 0;
+  const absorbLeft = Math.max(0, Math.round(Number(item.absorbLeft) || 0));
+  const absorbMax = Math.max(0, Math.round(Number(item.absorbMax) || 0));
+  const broken = absorbLeft <= 0;
   const cooling = item.repairing === true || (item.repairUntil || 0) > Date.now();
-  li.className = broken ? 'defense-fort-row is-broken' : 'defense-fort-row';
+  li.className = broken ? 'defense-fort-card is-broken' : 'defense-fort-card';
   if (cooling) li.classList.add('is-cooling');
+  if (fortressSelectKey(item) === selectedFortressKey) li.classList.add('is-selected');
   li.dataset.buildId = fortressCardKey(item);
+  li.dataset.fortressKey = fortressSelectKey(item);
+  li.addEventListener('click', () => {
+    selectedFortressKey = fortressSelectKey(item);
+    syncFortressCardSelection(li.parentElement);
+    highlightFortress(item.x, item.y);
+  });
   const name = document.createElement('strong');
   name.textContent = item.name || '堡垒';
   const stat = document.createElement('span');
   stat.className = 'defense-fort-stat';
-  stat.textContent = `${item.absorbLeft || 0}/${item.absorbMax || 0}`;
+  stat.textContent = `${absorbLeft}/${absorbMax}`;
   const repair = document.createElement('button');
   repair.type = 'button';
   repair.className = 'ghost';
@@ -3810,7 +3950,7 @@ function paintFortressCard(li, item) {
   const repairTitle = `修复 ${item.repairMoney || 0} 钱`;
   repair.dataset.repairTitle = repairTitle;
   repair.dataset.repairUntil = String(item.repairUntil || 0);
-  const full = (item.absorbLeft || 0) >= (item.absorbMax || 0);
+  const full = absorbMax > 0 && absorbLeft >= absorbMax;
   if (item.inBattle) {
     repair.disabled = true;
     repair.dataset.repairBlocked = '1';
@@ -3841,9 +3981,17 @@ function paintFortressCard(li, item) {
       net.send({ t: 'fortress-demolish', cityId: item.cityId, x: item.x, y: item.y });
     });
   }
-  const main = document.createElement('div');
-  main.className = 'defense-fort-main';
-  main.append(name, stat, repair, remove);
+  const top = document.createElement('div');
+  top.className = 'defense-fort-top';
+  top.append(name, stat);
+  const meter = document.createElement('div');
+  meter.className = 'defense-fort-meter';
+  const meterFill = document.createElement('span');
+  meterFill.style.width = `${absorbMax > 0 ? Math.round((Math.min(absorbLeft, absorbMax) / absorbMax) * 100) : 0}%`;
+  meter.append(meterFill);
+  const actions = document.createElement('div');
+  actions.className = 'defense-fort-actions';
+  actions.append(repair, remove);
   const cd = document.createElement('div');
   cd.className = 'defense-fort-cd-row';
   cd.hidden = !cooling;
@@ -3865,20 +4013,26 @@ function paintFortressCard(li, item) {
   }
   track.append(fill, label);
   cd.append(track);
-  li.append(main, cd);
+  li.append(top, meter, cd, actions);
 }
 
 function paintDefenseFortresses(city) {
-  const list = document.getElementById('cityDefenseFortresses');
-  const count = document.getElementById('cityDefenseFortressCount');
+  const list = document.getElementById('cityFortresses');
+  const count = document.getElementById('cityFortressCount');
   if (!list) return;
   const items = cityFortressItems(city);
   if (count) count.textContent = String(items.length);
-  const cards = [...list.querySelectorAll('.defense-fort-row')];
+  if (selectedFortressKey && !items.some((item) => fortressSelectKey(item) === selectedFortressKey)) {
+    selectedFortressKey = '';
+  }
+  const cards = [...list.querySelectorAll('.defense-fort-card')];
   const same = items.length > 0
     && cards.length === items.length
     && cards.every((card, index) => card.dataset.buildId === fortressCardKey(items[index]));
-  if (same) return;
+  if (same) {
+    syncFortressCardSelection(list);
+    return;
+  }
   renderList(list, items, '本城还没有堡垒', paintFortressCard);
 }
 
@@ -3964,42 +4118,9 @@ function openDefenseModal(city) {
   infoActions.className = 'defense-info-actions';
   infoActions.append(repairBtn, upgradeBtn);
   info.append(infoHead, meter, extraLine, tiles, repairNote, infoActions);
-
-  const fortress = document.createElement('section');
-  fortress.className = 'defense-fortress';
-  const fortHead = document.createElement('div');
-  fortHead.className = 'defense-fortress-head';
-  const fortTitle = document.createElement('strong');
-  fortTitle.textContent = '堡垒';
-  const fortCount = document.createElement('span');
-  fortCount.id = 'cityDefenseFortressCount';
-  fortCount.className = 'defense-count';
-  fortCount.textContent = '0';
-  const buildBtn = document.createElement('button');
-  buildBtn.type = 'button';
-  buildBtn.id = 'cityDefenseFortressBtn';
-  buildBtn.className = 'small';
-  buildBtn.textContent = '建造';
-  const cancelPickBtn = document.createElement('button');
-  cancelPickBtn.type = 'button';
-  cancelPickBtn.id = 'cityDefenseFortressCancel';
-  cancelPickBtn.className = 'ghost small';
-  cancelPickBtn.textContent = '取消选格';
-  fortHead.append(fortTitle, fortCount, buildBtn, cancelPickBtn);
-  const fortList = document.createElement('ul');
-  fortList.id = 'cityDefenseFortresses';
-  fortList.className = 'defense-fort-list';
-  fortress.append(
-    fortHead,
-    Object.assign(document.createElement('p'), { className: 'defense-fortress-hint', id: 'cityDefenseFortress' }),
-    fortList,
-  );
-  body.append(info, fortress);
+  body.append(info);
   card.append(head, body);
-  const close = () => {
-    stopFortressPick();
-    mask.remove();
-  };
+  const close = () => mask.remove();
   mask.addEventListener('click', (event) => {
     if (event.target === mask) close();
   });
@@ -4011,14 +4132,79 @@ function openDefenseModal(city) {
     upgradeBtn.disabled = true;
     net.send({ t: 'city-defense-upgrade', cityId: city.id });
   });
+  mask.append(card);
+  presentBuildSubPane(mask, 'ppBuildDefensePane');
+  refreshDefenseModal(city);
+}
+
+function openFortressModal(city) {
+  const existing = document.getElementById('cityFortressMask');
+  if (existing && city && existing.dataset.cityId === city.id) {
+    refreshFortressModal(city);
+    return;
+  }
+  existing?.remove();
+  if (!city || city.isVassal === true) return;
+  const mask = document.createElement('div');
+  mask.id = 'cityFortressMask';
+  mask.className = 'modal-mask';
+  mask.dataset.cityId = city.id || '';
+  const card = document.createElement('div');
+  card.className = 'modal-card manage-action-modal';
+  const head = document.createElement('div');
+  head.className = 'manage-modal-head';
+  const title = document.createElement('h3');
+  title.textContent = '堡垒';
+  head.append(title, manageModalNote());
+  const body = document.createElement('div');
+  body.className = 'manage-modal-body defense-body';
+  const fortress = document.createElement('section');
+  fortress.className = 'defense-fortress';
+  const fortHead = document.createElement('div');
+  fortHead.className = 'defense-fortress-head';
+  const fortTitle = document.createElement('strong');
+  fortTitle.textContent = '堡垒';
+  const fortCount = document.createElement('span');
+  fortCount.id = 'cityFortressCount';
+  fortCount.className = 'defense-count';
+  fortCount.textContent = '0';
+  const buildBtn = document.createElement('button');
+  buildBtn.type = 'button';
+  buildBtn.id = 'cityFortressBtn';
+  buildBtn.className = 'small';
+  buildBtn.textContent = '建造';
+  const cancelPickBtn = document.createElement('button');
+  cancelPickBtn.type = 'button';
+  cancelPickBtn.id = 'cityFortressCancel';
+  cancelPickBtn.className = 'ghost small';
+  cancelPickBtn.textContent = '取消选格';
+  fortHead.append(fortTitle, fortCount, buildBtn, cancelPickBtn);
+  const fortList = document.createElement('ul');
+  fortList.id = 'cityFortresses';
+  fortList.className = 'defense-fort-list';
+  fortress.append(
+    fortHead,
+    Object.assign(document.createElement('p'), { className: 'defense-fortress-hint', id: 'cityFortressHint' }),
+    fortList,
+  );
+  body.append(fortress);
+  card.append(head, body);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) mask.remove();
+  });
   buildBtn.addEventListener('click', () => startFortressPick(city.id));
   cancelPickBtn.addEventListener('click', () => {
     stopFortressPick();
-    refreshDefenseModal(city);
+    refreshFortressModal(city);
   });
   mask.append(card);
-  presentManageModal(mask, 'defense');
-  refreshDefenseModal(city);
+  presentBuildSubPane(mask, 'ppBuildFortressPane');
+  const dismiss = mask.remove.bind(mask);
+  mask.remove = () => {
+    stopFortressPick();
+    dismiss();
+  };
+  refreshFortressModal(city);
 }
 
 function refreshDefenseModal(city) {
@@ -4074,17 +4260,26 @@ function refreshDefenseModal(city) {
       : '';
   }
   if (upgradeBtn) {
-    const blocked = !next || defense.inBattle === true || !defenseAffordable(next && next.cost);
+    const blocked = !next || defense.inBattle === true || !defenseAffordable(next && next.cost, current);
     upgradeBtn.disabled = blocked;
     upgradeBtn.textContent = defense.inBattle ? '交战中' : '升级';
   }
   if (repairBtn) {
-    repairBtn.disabled = !damaged || defense.inBattle === true || !defenseAffordable(defense.repairCost);
+    repairBtn.disabled = !damaged || defense.inBattle === true || !defenseAffordable(defense.repairCost, current);
   }
+}
+
+function refreshFortressModal(city) {
+  const mask = document.getElementById('cityFortressMask');
+  if (!mask) return;
+  const current = city && city.id === mask.dataset.cityId
+    ? city
+    : (selectedCity() && selectedCity().id === mask.dataset.cityId ? selectedCity() : null);
+  if (!current) return;
   const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 };
-  const fortressLine = document.getElementById('cityDefenseFortress');
-  const buildBtn = document.getElementById('cityDefenseFortressBtn');
-  const cancelPickBtn = document.getElementById('cityDefenseFortressCancel');
+  const fortressLine = document.getElementById('cityFortressHint');
+  const buildBtn = document.getElementById('cityFortressBtn');
+  const cancelPickBtn = document.getElementById('cityFortressCancel');
   if (fortressLine) {
     const cooldown = Math.max(0, Math.round(Number(rules.repairCooldownMs) || 0));
     const cooldownText = cooldown > 0
@@ -4103,7 +4298,7 @@ export function initPlayerPanel() {
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !fortressPick.active) return;
     stopFortressPick();
-    refreshDefenseModal(selectedCity());
+    refreshFortressModal(selectedCity());
   });
   registerCityView('transport', renderTransportView);
   if (!transportDestPickBound) {
@@ -4136,7 +4331,7 @@ export function initPlayerPanel() {
     if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
     const selected = panelCities().find((city) => city && city.id === selectedCityId) || null;
     paintCityStats(selected);
-    if (activeView === 'build' || document.getElementById('cityDefenseMask')) renderPlayerPanel();
+    if (activeView === 'build' || activeView === 'scheme' || document.getElementById('cityDefenseMask') || document.getElementById('cityFortressMask')) renderPlayerPanel();
   });
   registerCityView('npc', renderNpcView);
   onNpcState(() => {
@@ -4199,10 +4394,13 @@ export function initPlayerPanel() {
     refs.ppOpenRecruitBtn.dataset.bound = '1';
     refs.ppOpenRecruitBtn.addEventListener('click', () => openRecruitModal());
   }
-  if (refs.ppOpenDefenseBtn && refs.ppOpenDefenseBtn.dataset.bound !== '1') {
-    refs.ppOpenDefenseBtn.dataset.bound = '1';
-    refs.ppOpenDefenseBtn.addEventListener('click', () => openDefenseModal(selectedCity()));
-  }
+  onBuildSubTabChange((tab) => {
+    if (tab !== 'defense') document.getElementById('cityDefenseMask')?.remove();
+    if (tab !== 'fortress') document.getElementById('cityFortressMask')?.remove();
+    const city = selectedCity();
+    if (tab === 'defense') openDefenseModal(city);
+    if (tab === 'fortress') openFortressModal(city);
+  });
   if (refs.ppAbandonCityBtn && refs.ppAbandonCityBtn.dataset.bound !== '1') {
     refs.ppAbandonCityBtn.dataset.bound = '1';
     refs.ppAbandonCityBtn.addEventListener('click', confirmAbandonCity);
@@ -4256,7 +4454,7 @@ export function initPlayerPanel() {
     refreshDefenseModal(selectedCity());
   });
   net.on('fortress-result', (msg) => {
-    const mask = document.getElementById('cityDefenseMask');
+    const mask = document.getElementById('cityFortressMask');
     const ok = !!(msg && msg.ok);
     const text = String((msg && msg.text) || (ok ? '堡垒已更新' : '堡垒没有变更'));
     if (mask) setManageModalNote(mask, text, ok);
@@ -4278,16 +4476,15 @@ export function initPlayerPanel() {
   net.on('transport-task-result', (msg) => {
     const mask = document.getElementById('transportTaskMask');
     const error = mask && mask.querySelector('.transport-task-error');
-    const ok = mask && mask.querySelector('.modal-actions button:last-child');
+    const targetBtn = mask && mask.querySelector('.transport-dest-btn');
     if (msg && msg.ok === false) {
       if (error) error.textContent = '';
       clearTransportNoteTimers();
       setTransportSuccessTools(mask, false);
       setManageModalNote(mask, String(msg.text || '运输任务没有创建'), false);
-      if (ok) ok.disabled = false;
+      if (targetBtn) targetBtn.disabled = false;
       return;
     }
-    if (ok) ok.disabled = false;
     showTransportSuccessNote(mask);
     const city = cityList().find((item) => item && item.id === selectedCityId) || null;
     renderOutgoingList(city);

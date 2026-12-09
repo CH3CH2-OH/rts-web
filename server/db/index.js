@@ -16,7 +16,6 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeRankSettingSchemes } from '../rankTable.js';
-import { troopMarkerUnitType } from '../../client/js/troopMarkers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -262,25 +261,29 @@ db.exec(`
 
 {
   const columns = db.prepare('PRAGMA table_info(player_troop_icons)').all().map((c) => c.name);
-  if (columns.length && !columns.includes('unit_type')) {
-    const rows = db.prepare('SELECT uid, code FROM player_troop_icons').all();
-    db.exec(`
-      CREATE TABLE player_troop_icons_next (
-        uid       INTEGER NOT NULL,
-        unit_type TEXT NOT NULL,
-        code      TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (uid, unit_type)
-      )
-    `);
-    const insert = db.prepare('INSERT INTO player_troop_icons_next (uid, unit_type, code) VALUES (?, ?, ?)');
+  if (columns.includes('unit_type')) {
+    const rows = db.prepare('SELECT uid, unit_type, code FROM player_troop_icons').all();
+    const rank = { infantry: 0, archer: 1, cavalry: 2 };
+    const chosen = new Map();
     for (const row of rows) {
       const code = String(row.code || '');
       if (!code) continue;
-      insert.run(Number(row.uid), troopMarkerUnitType(code), code);
+      const uid = Number(row.uid);
+      const score = rank[row.unit_type] ?? 9;
+      const prev = chosen.get(uid);
+      if (!prev || score < prev.score) chosen.set(uid, { code, score });
     }
+    db.exec(`
+      CREATE TABLE player_troop_icons_next (
+        uid  INTEGER PRIMARY KEY,
+        code TEXT NOT NULL DEFAULT ''
+      )
+    `);
+    const insert = db.prepare('INSERT INTO player_troop_icons_next (uid, code) VALUES (?, ?)');
+    for (const [uid, row] of chosen) insert.run(uid, row.code);
     db.exec('DROP TABLE player_troop_icons');
     db.exec('ALTER TABLE player_troop_icons_next RENAME TO player_troop_icons');
-    console.log('[存储] player_troop_icons 已按兵种分开');
+    console.log('[存储] player_troop_icons 已改成全兵种共用一件皮肤');
   }
 }
 
@@ -1839,32 +1842,23 @@ export function setEquippedAvatarFrame(uid, code) {
   return next;
 }
 
-const TROOP_ICON_TYPES = ['infantry', 'archer', 'cavalry'];
-
-export function equippedTroopIcons(uid) {
-  const out = { infantry: '', archer: '', cavalry: '' };
-  const id = Number(uid);
-  if (!id) return out;
-  const rows = db.prepare('SELECT unit_type, code FROM player_troop_icons WHERE uid = ?').all(id);
-  for (const row of rows) {
-    if (TROOP_ICON_TYPES.includes(row.unit_type)) out[row.unit_type] = String(row.code || '');
-  }
-  return out;
+export function equippedTroopIcon(uid) {
+  const row = db.prepare('SELECT code FROM player_troop_icons WHERE uid = ?').get(Number(uid));
+  return row && row.code ? String(row.code) : '';
 }
 
-export function setEquippedTroopIcon(uid, unitType, code) {
+export function setEquippedTroopIcon(uid, code) {
   const id = Number(uid);
-  const type = TROOP_ICON_TYPES.includes(unitType) ? unitType : '';
   const next = String(code || '');
-  if (!id || !type) return '';
+  if (!id) return '';
   if (!next) {
-    db.prepare('DELETE FROM player_troop_icons WHERE uid = ? AND unit_type = ?').run(id, type);
+    db.prepare('DELETE FROM player_troop_icons WHERE uid = ?').run(id);
     return '';
   }
   db.prepare(`
-    INSERT INTO player_troop_icons (uid, unit_type, code) VALUES (?, ?, ?)
-    ON CONFLICT(uid, unit_type) DO UPDATE SET code = excluded.code
-  `).run(id, type, next);
+    INSERT INTO player_troop_icons (uid, code) VALUES (?, ?)
+    ON CONFLICT(uid) DO UPDATE SET code = excluded.code
+  `).run(id, next);
   return next;
 }
 

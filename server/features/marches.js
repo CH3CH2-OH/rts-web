@@ -68,6 +68,7 @@ import {
   canRelieveCity,
   settleBattleTroops,
   battleLossCounts,
+  lossIntervalForHeadcount,
   roundRobinRemain,
   cityTakerIndex,
   multiSideLossCounts,
@@ -91,6 +92,7 @@ import {
   clampInt,
   normalizeBuilding as normalizeBuildingParams,
   normalizeConfig,
+  normalizeBattleLossTiers,
   normalizeSchemeConfig,
   normalizeShop,
   DEFENSE_LEVEL_CAP,
@@ -289,11 +291,15 @@ function syncBattleMarchTroops(battle, counts) {
     if (march) march.troops = troops;
   });
   if (garrison.length && battle.cityId) {
-    api.setCityTroops(battle.cityId, 0);
-    for (const stack of garrison) {
-      if (stack.troops > 0) api.addCityTroopKind(battle.cityId, stack.unitType, stack.troops);
-    }
+    replaceCityGarrison(battle.cityId, garrison);
     releaseConscriptIfDefenseShort(battle.cityId);
+  }
+}
+
+function replaceCityGarrison(cityId, stacks) {
+  api.setCityTroops(cityId, 0);
+  for (const stack of stacks || []) {
+    if (stack.troops > 0) api.addCityTroopKind(cityId, stack.unitType, stack.troops);
   }
 }
 
@@ -320,11 +326,9 @@ function reinforceDefenderGarrison(battle, count, now, options = {}) {
       battle.pendingReturnTroops = Math.max(0, Math.round(Number(battle.pendingReturnTroops) || 0)) + add;
       return 'banked';
     }
-  } else if (counts.defender <= 0 || counts.done) return false;
+  } else if (counts.done || (counts.defender <= 0 && !counts.defenseHolds)) return false;
   // 招兵比折损间隔更密时，若把计时拨回现在，未满一拍的损耗会被反复清掉，攻方兵数就不再下降。
-  const interval = Math.max(1, battleLossIntervalMs(battle));
-  const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
-  const pendingMs = elapsed % interval;
+  const pendingMs = Math.max(0, Math.round(Number(counts.remainderMs) || 0));
   freezeBattleCounts(battle, counts, now);
   const parts = defenderAliveSplit(battle, counts.defender);
   const plan = reinforceCityGarrison(parts.own, parts.support, add);
@@ -335,8 +339,12 @@ function reinforceDefenderGarrison(battle, count, now, options = {}) {
   battle.initialDefender = plan.defender;
   battle.attackerTroops = counts.attacker;
   battle.defenderTroops = plan.defender;
-  battle.lossIntervalMs = battleLossIntervalMs();
-  const nextInterval = Math.max(1, battleLossIntervalMs(battle));
+  applyBattleLossRule(battle);
+  const nextInterval = lossIntervalForHeadcount(
+    battle.lossIntervalMs,
+    battle.lossTiers,
+    counts.attacker + plan.defender,
+  );
   battle.startedAt = now - (pendingMs % nextInterval);
   syncBattleMarchTroops(battle, { attacker: counts.attacker, defender: plan.defender });
   broadcastMarchState();
@@ -429,13 +437,23 @@ function applySeizeGarrisonSplits(offer, splits, options = {}) {
     ready.push({ march, have, take });
   }
   let taken = 0;
+  const stacks = [];
   for (const item of ready) {
     item.march.troops = item.have - item.take;
     if (typeof api.refundVassalAssist === 'function') api.refundVassalAssist(item.march.id, item.take);
     if (item.march.troops <= 0) state.marches.delete(item.march.id);
+    if (item.take > 0) {
+      stacks.push({
+        unitType: unitTypeOf(item.march.unitType) || 'infantry',
+        troops: item.take,
+      });
+    }
     taken += item.take;
   }
-  if (deposit && taken > 0) api.addCityStock(offer.cityId, 'troops', taken);
+  if (offer) offer.garrisonStacks = stacks;
+  if (deposit) {
+    for (const stack of stacks) api.addCityTroopKind(offer.cityId, stack.unitType, stack.troops);
+  }
   return taken;
 }
 
@@ -555,12 +573,11 @@ function applyFoodLossToMarch(march, nextTroops, now = Date.now()) {
   const partyTroops = (Array.isArray(battle.parties) ? battle.parties : []).map((party) => (
     Math.max(0, Math.round(Number(party.troops ?? party.initial) || 0))
   ));
-  const countsAfter = { attacker, defender, parties: partyTroops };
+  const defenseHolds = cityWallHolds(battle, attacker, defender);
+  const countsAfter = { attacker, defender, parties: partyTroops, defenseHolds };
   if (partyTroops.length && battleSideCount(countsAfter) <= 1) concludeMultiBattle(battle, countsAfter, now);
-  else if (attacker <= 0 || defender <= 0) finishBattle(battle, attacker, defender, now);
+  else if (!defenseHolds && (attacker <= 0 || defender <= 0)) finishBattle(battle, attacker, defender, now);
 }
-
-const CHASE_SPEED_FACTOR = 0.25;
 
 const CHASE_CONTACT_DISTANCE = 1;
 
@@ -1165,6 +1182,11 @@ function cellExists(map, x, y) {
   return api.tileIndexOfCode(code) >= 0;
 }
 
+/** 行军只能踩城池格子。非城池的空地可以有地形，但不能进入路线。 */
+function marchableCell(map, x, y) {
+  return cellExists(map, x, y) && cityIndexAt(map, x, y) >= 0;
+}
+
 /** 核心点不能穿行。起点和终点自己可以是核心点（出城、攻城、返程）。 */
 function coreBlock(map) {
   const blocked = new Uint8Array(map.width * map.height);
@@ -1301,7 +1323,7 @@ function lineDeviation(oq, orow, gq, gr, x, y) {
 function shortestPath(map, start, goal, pace) {
   if (!map || !start || !goal) return null;
   const { width, height } = map;
-  if (!cellExists(map, start.x, start.y) || !cellExists(map, goal.x, goal.y)) return null;
+  if (!marchableCell(map, start.x, start.y) || !marchableCell(map, goal.x, goal.y)) return null;
 
   const total = width * height;
   const sIdx = start.y * width + start.x;
@@ -1373,7 +1395,7 @@ function shortestPath(map, start, goal, pace) {
       for (let i = 0; i < 6; i += 1) {
         const nx = cx + dxs[i];
         const ny = cy + dys[i];
-        if (!cellExists(map, nx, ny)) continue;
+        if (!marchableCell(map, nx, ny)) continue;
         const nIdx = ny * width + nx;
         if (nIdx !== gIdx && blocked[nIdx]) continue;
         const nextDev = soFar + lineDeviation(oq, orow, gq, gr, nx, ny);
@@ -1422,12 +1444,12 @@ function pathSuffix(path, cell) {
   return null;
 }
 
-/** 路线穿过不存在的格子、核心点，或两格不相邻时，按当前最短路径重算。 */
+/** 路线穿过不存在的格子、非城池格子、核心点，或两格不相邻时，按当前最短路径重算。 */
 function marchRouteBlocked(map, path) {
   if (!path || path.length < 2) return false;
   for (let i = 0; i < path.length; i += 1) {
     const cell = path[i];
-    if (!cell || !cellExists(map, cell.x, cell.y)) return true;
+    if (!cell || !marchableCell(map, cell.x, cell.y)) return true;
     if (i > 0 && hexDistance(path[i - 1], cell) !== 1) return true;
     if (i > 0 && i < path.length - 1 && isCityCoreCell(map, cell)) return true;
     if (i > 0 && i < path.length - 1 && blocksMarch(cellAttrAt(map.cellAttrs, cell.x, cell.y))) return true;
@@ -1454,10 +1476,10 @@ function repairMarchesOntoCities(now) {
         }
       }
     }
-    let start = here && cellExists(map, here.x, here.y) ? { x: here.x, y: here.y } : null;
+    let start = here && marchableCell(map, here.x, here.y) ? { x: here.x, y: here.y } : null;
     if (!start) {
       for (let i = hereIndex; i >= 0; i -= 1) {
-        if (path[i] && cellExists(map, path[i].x, path[i].y)) {
+        if (path[i] && marchableCell(map, path[i].x, path[i].y)) {
           start = { x: path[i].x, y: path[i].y };
           break;
         }
@@ -1465,14 +1487,14 @@ function repairMarchesOntoCities(now) {
     }
     if (!start) {
       for (let i = Math.max(0, hereIndex + 1); i < path.length; i += 1) {
-        if (path[i] && cellExists(map, path[i].x, path[i].y)) {
+        if (path[i] && marchableCell(map, path[i].x, path[i].y)) {
           start = { x: path[i].x, y: path[i].y };
           break;
         }
       }
     }
     const endCell = path[path.length - 1];
-    const goal = endCell && cellExists(map, endCell.x, endCell.y) ? { x: endCell.x, y: endCell.y } : null;
+    const goal = endCell && marchableCell(map, endCell.x, endCell.y) ? { x: endCell.x, y: endCell.y } : null;
     if (!start) continue;
     if (!blocked && (march.status === 'garrison' || !goal || (start.x === goal.x && start.y === goal.y))) continue;
     if (blocked && goal && start.x === goal.x && start.y === goal.y && march.status !== 'garrison') {
@@ -2025,6 +2047,8 @@ function marchFromOwnCity(march, uid) {
   const city = map && map.cities && map.cities.find((item) => item && String(item.id) === String(origin));
   const core = city && cityCore(map, city);
   const start = (Array.isArray(march.path) && march.path[0]) || march.from;
+  // 城破后部队被改放到城脚，起点不再是核心，仍算从自己的城出发。
+  if (march.seizeHold) return true;
   if (core && start && !sameCell(core, start)) return false;
   return true;
 }
@@ -2334,6 +2358,57 @@ function battleLossIntervalMs(battle) {
   return battleLossMsOf(api.cfg());
 }
 
+function battleLossTiersOf(source) {
+  const row = source && typeof source === 'object' ? source : (api.cfg() || {});
+  return normalizeBattleLossTiers(row.battleLossTiers);
+}
+
+function applyBattleLossRule(battle) {
+  if (!battle) return;
+  const source = api.cfg() || {};
+  battle.lossIntervalMs = battleLossMsOf(source);
+  battle.lossTiers = battleLossTiersOf(source);
+}
+
+function battleSideHeadcount(rows) {
+  let total = 0;
+  for (const row of rows || []) {
+    if (row.side !== 'attacker') continue;
+    total += Math.max(0, Math.floor(Number(row.troops) || 0));
+  }
+  return total;
+}
+
+function battleLossIntervalOf(battle) {
+  const base = battleLossIntervalMs(battle);
+  const tiers = Array.isArray(battle && battle.lossTiers) ? battle.lossTiers : [];
+  return (rows) => lossIntervalForHeadcount(base, tiers, battleSideHeadcount(rows));
+}
+
+function fortressLossProgress(elapsed, base, tiers, attacker0, shield) {
+  let attacker = Math.max(0, Math.round(Number(attacker0) || 0));
+  let left = Math.max(0, Math.round(Number(shield) || 0));
+  let time = 0;
+  const marks = [];
+  while (attacker > 0 && left > 0) {
+    const interval = lossIntervalForHeadcount(base, tiers, attacker);
+    if (time + interval > elapsed) {
+      return { attacker, defenseLeft: left, done: false, remainderMs: elapsed - time, marks };
+    }
+    marks.push({ attackerFrom: attacker, attackerTo: attacker - 1, wallFrom: left, wallTo: left - 1 });
+    time += interval;
+    attacker -= 1;
+    left -= 1;
+  }
+  return {
+    attacker,
+    defenseLeft: left,
+    done: attacker <= 0 || left <= 0,
+    remainderMs: 0,
+    marks,
+  };
+}
+
 const EMPTY_NUMBERS = Object.freeze([]);
 
 function battleHits(battle) {
@@ -2410,26 +2485,28 @@ function defenderLossOrder(battle, defenderArmies) {
 
 function battleCountsAt(battle, now) {
   const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
-  const interval = battleLossIntervalMs(battle);
+  const tiers = Array.isArray(battle.lossTiers) ? battle.lossTiers : [];
+  const baseInterval = battleLossIntervalMs(battle);
   if (battle.fortress) {
+    // 堡垒和城防一样，不跟任何兵种形成克制。每拍攻方和堡垒各扣 1。人数只算攻方兵力。
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
     const shield = defensePools(battle).total;
-    const ticks = Math.min(Math.floor(elapsed / interval), attacker0, shield);
+    const progress = fortressLossProgress(elapsed, baseInterval, tiers, attacker0, shield);
     return finishDefense(battle, {
-      attacker: Math.max(0, attacker0 - ticks),
+      attacker: progress.attacker,
       defender: 0,
       parties: EMPTY_NUMBERS,
-      done: ticks >= attacker0 || ticks >= shield,
+      done: progress.done,
       eliminatedAttacker: false,
       eliminatedDefender: false,
       eliminatedParties: EMPTY_NUMBERS,
-      defenseLeft: Math.max(0, shield - ticks),
+      defenseLeft: progress.defenseLeft,
+      remainderMs: progress.remainderMs,
     });
   }
   ensureGroupArmies(battle);
   for (const army of battle.attackerArmies || []) army.current = false;
   for (const army of battle.defenderArmies || []) army.current = false;
-  const ticks = Math.floor(elapsed / Math.max(1, interval));
   const parties = Array.isArray(battle.parties) ? battle.parties : [];
   const rows = [];
   (battle.attackerArmies || []).forEach((army, index) => {
@@ -2466,7 +2543,8 @@ function battleCountsAt(battle, now) {
   const exchange = resolveExchange({
     armies: rows,
     wall: defensePools(battle).total,
-    ticks,
+    elapsedMs: elapsed,
+    intervalOf: battleLossIntervalOf(battle),
     damageOf: (army) => (army.side === 'attacker' ? hits.attacker : 1),
     defenderLossOrder: defenderLossOrder(battle, battle.defenderArmies),
   });
@@ -2486,15 +2564,20 @@ function battleCountsAt(battle, now) {
     }
   }
   const aliveSides = (attacker > 0 ? 1 : 0) + (defender > 0 ? 1 : 0) + partyTroops.filter((n) => n > 0).length;
+  const wallLeft = exchange.wall;
+  // 守军已经没了，城防还在时攻方仍要一拍一拍打城防，不能直接把城丢掉。
+  const defenseHolds = attacker > 0 && defender <= 0 && wallLeft > 0;
   return finishDefense(battle, {
     attacker,
     defender,
     parties: partyTroops,
-    done: aliveSides < 2,
+    defenseHolds,
+    done: aliveSides < 2 && !defenseHolds,
     eliminatedAttacker: rows.some((row) => row.side === 'attacker' && row.troops > 0) && attacker <= 0,
     eliminatedDefender: rows.some((row) => row.side === 'defender' && row.troops > 0) && defender <= 0,
     eliminatedParties: parties.map((party, index) => (Number(party.initial) || 0) > 0 && partyTroops[index] <= 0),
     defenseLeft: exchange.wall,
+    remainderMs: exchange.remainderMs || 0,
   });
 }
 
@@ -2515,31 +2598,27 @@ function battleInvolves(battle, uid) {
 
 function battleTickLines(battle, now) {
   const elapsed = Math.max(0, now - (Number(battle.startedAt) || now));
-  const interval = Math.max(1, battleLossIntervalMs(battle));
+  const tiers = Array.isArray(battle.lossTiers) ? battle.lossTiers : [];
+  const baseInterval = battleLossIntervalMs(battle);
   if (battle.fortress) {
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
     const shield = defensePools(battle).total;
-    const count = Math.min(Math.floor(elapsed / interval), attacker0, shield);
+    const progress = fortressLossProgress(elapsed, baseInterval, tiers, attacker0, shield);
     const name = (battle.attacker && battle.attacker.name) || '攻方';
-    const records = [];
-    for (let i = 1; i <= count; i += 1) {
-      records.push({
-        n: i,
-        changes: [{
-          side: 'attacker',
-          name,
-          unitType: 'infantry',
-          from: attacker0 - i + 1,
-          to: attacker0 - i,
-        }],
-        wallFrom: shield - i + 1,
-        wallTo: shield - i,
-      });
-    }
-    return records;
+    return progress.marks.map((mark, index) => ({
+      n: index + 1,
+      changes: [{
+        side: 'attacker',
+        name,
+        unitType: 'infantry',
+        from: mark.attackerFrom,
+        to: mark.attackerTo,
+      }],
+      wallFrom: mark.wallFrom,
+      wallTo: mark.wallTo,
+    }));
   }
   ensureGroupArmies(battle);
-  const ticks = Math.floor(elapsed / interval);
   const parties = Array.isArray(battle.parties) ? battle.parties : [];
   const rows = [];
   (battle.attackerArmies || []).forEach((army, index) => {
@@ -2579,7 +2658,8 @@ function battleTickLines(battle, now) {
   resolveExchange({
     armies: rows,
     wall: defensePools(battle).total,
-    ticks,
+    elapsedMs: elapsed,
+    intervalOf: battleLossIntervalOf(battle),
     damageOf: (army) => (army.side === 'attacker' ? hits.attacker : 1),
     defenderLossOrder: defenderLossOrder(battle, battle.defenderArmies),
     trace,
@@ -3145,19 +3225,21 @@ function ambushPlaceLabel(cell) {
   return `${named}野外`;
 }
 
-function sendAmbushBattleNotice(march, trapUid, cell) {
+function sendAmbushBattleNotice(march, trapUid, cell, loss) {
   if (!march) return;
   const troops = Math.max(0, Math.round(Number(march.troops) || 0));
   const type = UNIT_LABELS[unitTypeOf(march.unitType) || 'infantry'];
+  const taken = Math.max(0, Math.round(Number(loss) || 0));
   const line = `${type} ${troops}`;
+  const hit = taken > 0 ? `，固定扣除 ${taken} 兵` : '';
   const title = `${ambushPlaceLabel(cell)}-遭遇`;
   const cityName = cityNameAtCell(cell) || '';
   const tell = (uid, subtitle) => {
     if (uid === null || uid === undefined || uid === '') return;
     sendFactionNotice(uid, 'attack', subtitle, { title, subtitle, cityName });
   };
-  tell(march.uid, `己方${line}，对方伏兵`);
-  tell(trapUid, `己方伏兵，对方${line}`);
+  tell(march.uid, `己方${line}，对方伏兵${hit}`);
+  tell(trapUid, `己方伏兵，对方${line}${hit}`);
 }
 
 function commitGroupArmies(battle, counts, now) {
@@ -3403,8 +3485,9 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
       return;
     }
     if (holdForChoice) {
+      const fromOwn = marchFromOwnCity(march, claimUid);
       holdAttackerForSeize(march, count, battle.target);
-      if (takerMarch && march.id === takerMarch.id) garrisonMarchIds.push(march.id);
+      if (fromOwn) garrisonMarchIds.push(march.id);
       else {
         if (!Array.isArray(battle.waitingReturnMarchIds)) battle.waitingReturnMarchIds = [];
         battle.waitingReturnMarchIds.push(march.id);
@@ -3414,10 +3497,19 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
     beginReturn(march, count, now, attackerWon ? 'capture' : 'battle');
   }
 
-  const garrisonArmyIndex = (battle.defenderArmies || []).findIndex((army) => army && army.garrison);
+  const garrisonStacksLeft = [];
+  let garrisonLeft = 0;
+  if (!defenderMarch) {
+    (battle.defenderArmies || []).forEach((army, index) => {
+      if (!army || !army.garrison) return;
+      const troops = Math.max(0, Math.round(Number(preview.defender.troops[index]) || 0));
+      garrisonLeft += troops;
+      if (troops > 0) garrisonStacksLeft.push({ unitType: army.unitType || 'infantry', troops });
+    });
+  }
   const defenderShare = defenderMarch
     ? groupTroops('defender', defenderMarch.id)
-    : (garrisonArmyIndex >= 0 ? Math.max(0, preview.defender.troops[garrisonArmyIndex] || 0) : 0);
+    : garrisonLeft;
 
   let defenderContinues = false;
   let defenderStayed = false;
@@ -3473,12 +3565,23 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
     }
   } else if (defender.uid && battle.cityId) {
     const returned = Math.max(0, Math.round(Number(battle.pendingReturnTroops) || 0));
-    api.setCityTroops(battle.cityId, attackerWon ? defenderShare : defenderShare + returned);
+    replaceCityGarrison(battle.cityId, garrisonStacksLeft);
+    if (!attackerWon && returned > 0) api.addCityTroopKind(battle.cityId, 'infantry', returned);
     if (attackerWon && returned > 0) api.addTroopsToPlayer(defender.uid, returned);
   } else if (battle.neutral) {
     // 无主城的守军是城池自带的兵：战败后要把剩余守军写回城里，不能永远保持满兵
     const neutral = state.neutralCities.get(battle.cityId);
     if (neutral) neutral.troops = Math.max(0, defenderShare);
+  }
+  if (
+    attackerWon
+    && !battle.field
+    && battle.cityId
+    && claimUid
+    && !(options && options.skipCapture)
+    && typeof api.claimFallenCityRecruits === 'function'
+  ) {
+    api.claimFallenCityRecruits(battle.cityId, claimUid, now);
   }
   if (!battle.field && battle.cityId && battle.defenseStart !== undefined) {
     const fresh = battleCountsAt(battle, now);
@@ -3657,22 +3760,11 @@ function arriveAfterBattleDecided(march, battle, counts, now) {
 function settleInboundRelief(battle, attackerWon, now) {
   const rows = inboundCityRelief(battle);
   if (!rows.length) return;
-  if (!attackerWon) {
-    for (const march of rows) beginReturn(march, march.troops, now);
-    api.sendTo(api.roundPlayerList(), {
-      t: 'sys',
-      text: `「${battle.cityName}」守军已守住城池，尚未抵达的驰援部队回撤`,
-    });
-    return;
-  }
-  for (const march of rows) {
-    march.reliefCounterattack = true;
-    march.reliefAttackerUid = (battle.attacker && battle.attacker.uid) || '';
-    march.reliefAttackerMarchId = battle.attackerMarchId || '';
-  }
+  for (const march of rows) beginReturn(march, march.troops, now);
+  const held = attackerWon ? '交战结束' : '守军已守住城池';
   api.sendTo(api.roundPlayerList(), {
     t: 'sys',
-    text: `「${battle.cityName}」已被攻方占领，尚未抵达的驰援部队继续前进，到达核心格后与原攻方交战`,
+    text: `「${battle.cityName}」${held}，尚未抵达的援军回撤`,
   });
 }
 
@@ -3879,7 +3971,7 @@ function addSupportToBattle(march, battle, now) {
   const defenderBefore = counts.defender;
   battle.supportBase = defenderBefore;
   battle.supportTotal = (Number(battle.supportTotal) || 0) + march.troops;
-  battle.lossIntervalMs = battleLossIntervalMs();
+  applyBattleLossRule(battle);
   battle.supportMarchIds.push(march.id);
   appendGroupArmy(battle, 'defender', march);
   battle.attackerTroops = battle.initialAttacker;
@@ -3914,7 +4006,7 @@ function addAttackerSupportToBattle(march, battle, now) {
   const attackerBefore = counts.attacker;
   if (!Number(battle.attackerSplitBase)) battle.attackerSplitBase = attackerBefore;
   battle.attackerSupportTotal = (Number(battle.attackerSupportTotal) || 0) + march.troops;
-  battle.lossIntervalMs = battleLossIntervalMs();
+  applyBattleLossRule(battle);
   if (!Array.isArray(battle.attackerSupportMarchIds)) battle.attackerSupportMarchIds = [];
   battle.attackerSupportMarchIds.push(march.id);
   appendGroupArmy(battle, 'attacker', march);
@@ -3945,6 +4037,7 @@ function joinBattleWithAttackerSupport(march, now) {
     beginReturn(march, march.troops, now);
     return;
   }
+  if (!absorbCityAmbush(march)) return;
   addAttackerSupportToBattle(march, battle, now);
 }
 
@@ -3968,6 +4061,7 @@ function joinBattleWithSupport(march, now) {
     march.supportSide = '';
     bumpMarchStruct(march);
     march.reliefCounterattack = false;
+    if (!absorbCityAmbush(march)) return;
     addAttackerSupportToBattle(march, battle, now);
     return;
   }
@@ -3976,6 +4070,7 @@ function joinBattleWithSupport(march, now) {
 
 function battleSideCount(counts) {
   let total = (Number(counts && counts.attacker) > 0 ? 1 : 0) + (Number(counts && counts.defender) > 0 ? 1 : 0);
+  if (counts && counts.defenseHolds) total += 1;
   for (const troops of (counts && counts.parties) || []) {
     if (Number(troops) > 0) total += 1;
   }
@@ -4269,6 +4364,15 @@ function garrisonStacks(cityId, defender, total) {
     : [];
 }
 
+function absorbCityAmbush(march) {
+  if (!march || typeof api.triggerCityAttackAmbush !== 'function') return true;
+  api.triggerCityAttackAmbush(march);
+  if ((Number(march.troops) || 0) > 0) return true;
+  state.marches.delete(march.id);
+  broadcastMarchState();
+  return false;
+}
+
 function startBattle(march, now) {
   const map = api.roomMap();
   if (!map) {
@@ -4305,13 +4409,19 @@ function startBattle(march, now) {
     (b) => b.cityId === march.targetCityId && b.target && march.target,
   );
   if (existingBattle) {
-    const side = battleFactionOf(existingBattle, march);
+    // 直接攻打已经开打的城：并进攻方。追击不走这里，按被追的部队决定攻守。
+    let side = battleFactionOf(existingBattle, march);
+    if (!side) side = 'attacker';
     const sameSide = side === 'attacker' || joinsOngoingAttack(
       march,
       existingBattle.attacker && existingBattle.attacker.uid,
       side === 'attacker',
     );
     const allied = sameSide ? 'attacker' : side === 'defender' ? 'defender' : side === 'party' ? 'party' : '';
+    if (sameSide && !absorbCityAmbush(march)) {
+      api.cancelCapitalMoveOnCityAttack(march.targetCityId);
+      return;
+    }
     if (placeBoatsArrival(march, existingBattle, now, allied)) {
       api.cancelCapitalMoveOnCityAttack(march.targetCityId);
       return;
@@ -4348,12 +4458,7 @@ function startBattle(march, now) {
   if (march.reliefCounterattack) parkReturningAttackerAsGarrison(march);
   api.cancelCapitalMoveOnCityAttack(march.targetCityId);
   if (typeof api.discardMainCityDecoys === 'function') api.discardMainCityDecoys(march.targetCityId);
-  if (typeof api.triggerCityAttackAmbush === 'function') api.triggerCityAttackAmbush(march);
-  if ((Number(march.troops) || 0) <= 0) {
-    state.marches.delete(march.id);
-    broadcastMarchState();
-    return;
-  }
+  if (!absorbCityAmbush(march)) return;
   // 守军只算被打这座城自己的兵，不把玩家其他城的兵力算进来
   const defenderTroops = defender ? api.troopsOfCity(march.targetCityId) : api.neutralCityTroops(march.targetCityId);
   const wall = api.cityDefenseState(march.targetCityId);
@@ -4433,6 +4538,7 @@ function startBattle(march, now) {
     defenderCursor: 0,
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
+    lossTiers: battleLossTiersOf(),
     supportMarchIds: [],
     supportBase: 0,
     supportTotal: 0,
@@ -4479,7 +4585,8 @@ function retargetChase(chase, cell, now, changedFlag) {
   chase.from = own;
   chase.path = path;
   chase.target = { x: cell.x, y: cell.y };
-  stampMarchTiming(chase, path, now, Math.max(200, carriedMarchSpeed(chase)));
+  const base = Number(chase.baseSpeedMs) > 0 ? carriedMarchSpeed(chase) : marchTileMs();
+  stampMarchTiming(chase, path, now, base);
   if (changedFlag) changedFlag.value = true;
   return true;
 }
@@ -4509,7 +4616,7 @@ function tickChases(now, changed) {
       continue;
     }
 
-    // 目标正在交战：赶到的追击部队加入守方（规则 4）；没到就继续赶路
+    // 目标正在交战：追击攻方则加入守方，追击守方或守方驰援则加入攻方。
     if (target.status === 'fighting') {
       const battle = target.battleId ? state.battles.get(target.battleId) : null;
       if (!battle) {
@@ -4520,14 +4627,27 @@ function tickChases(now, changed) {
       }
       if (ownCell && hexDistance(ownCell, battle.target) <= CHASE_CONTACT_DISTANCE) {
         if (boatsActive(chase.uid)) rejectBoatsMarch(chase, now);
-        else if (
-          battle.defender
-          && boatsActive(battle.defender.uid)
-          && !sameBattleFaction(chase.uid, battle.defender.uid)
-        ) {
-          chase.reliefCounterattack = false;
-          addAttackerSupportToBattle(chase, battle, now);
-        } else addSupportToBattle(chase, battle, now);
+        else {
+          ensureGroupArmies(battle);
+          let group = hostileGroup(battle, chase);
+          const attackerBoats = !!(
+            battle.attacker
+            && boatsActive(battle.attacker.uid)
+            && !sameBattleFaction(chase.uid, battle.attacker.uid)
+          );
+          const defenderBoats = !!(
+            battle.defender
+            && boatsActive(battle.defender.uid)
+            && !sameBattleFaction(chase.uid, battle.defender.uid)
+          );
+          if (group === 'defender' && defenderBoats) group = 'attacker';
+          else if (group === 'attacker' && attackerBoats) group = 'defender';
+          if (group === 'defender') addSupportToBattle(chase, battle, now);
+          else {
+            chase.reliefCounterattack = false;
+            addAttackerSupportToBattle(chase, battle, now);
+          }
+        }
         changed.value = true;
         continue;
       }
@@ -4747,6 +4867,7 @@ function openFortressBattle(march, row, cell, now) {
     defenseWallLeft: absorb,
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
+    lossTiers: battleLossTiersOf(),
   };
   state.battles.set(id, battle);
   notifyBattleOpened(battle, 'encounter');
@@ -5011,16 +5132,19 @@ function chaseOrder(p, msg) {
         originCityId: garrison.originCityId || marchOriginCityId(garrison),
         sourceName: decoyHome ? (garrison.name || '疑军') : `驻军 (${from.x + 1}, ${from.y + 1})`,
         want,
+        unitType: unitTypeOf(garrison.unitType) || unitTypeOf(src && src.unitType) || 'infantry',
         decoyArmy: decoyHome,
         path,
       });
       continue;
     }
     const cityId = String((src && src.cityId) || '');
-    if (!cityId || seenCity.has(cityId)) {
-      return send(p.ws, { t: 'toast', text: '同一座城池只能选择一次' });
+    const kind = unitTypeOf(src && src.unitType) || 'infantry';
+    const cityKind = `${cityId}:${kind}`;
+    if (!cityId || seenCity.has(cityKind)) {
+      return send(p.ws, { t: 'toast', text: '同一座城池的同一兵种只能选择一次' });
     }
-    seenCity.add(cityId);
+    seenCity.add(cityKind);
     const owned = api.ownedCityIdsOf(p.uid).map(String);
     if (!owned.includes(cityId)) {
       return send(p.ws, { t: 'toast', text: '只能从自己的主城、副城或驻军出兵' });
@@ -5034,8 +5158,8 @@ function chaseOrder(p, msg) {
     if (!from) return send(p.ws, { t: 'toast', text: `「${ownCity.name || '城池'}」没有设置核心点` });
     const want = Math.round(Number(src && src.troops));
     const withDecoys = src && src.decoys === true && !(Number(src.decoyCount) > 0);
-    const stock = api.troopsOfCity(cityId);
-    const reserved = api.conscriptReservedTroops(p.uid, cityId);
+    const stock = (api.troopCountsOfCity(cityId) || {})[kind] || 0;
+    const reserved = kind === 'infantry' ? api.conscriptReservedTroops(p.uid, cityId) : 0;
     const available = Math.max(0, stock - reserved);
     if (!Number.isFinite(want) || want < 0 || (want < 1 && !withDecoys && !(Number(src.decoyCount) > 0))) return send(p.ws, { t: 'toast', text: '追击兵力至少为 1' });
     if (want > available) {
@@ -5054,6 +5178,7 @@ function chaseOrder(p, msg) {
       originCityId: ownCity.id,
       sourceName: ownCity.name || '本方城池',
       want: Math.max(0, want),
+      unitType: kind,
       decoys: withDecoys,
       path,
     };
@@ -5064,13 +5189,10 @@ function chaseOrder(p, msg) {
   if (!plans.length) return send(p.ws, { t: 'toast', text: '请先选择出兵来源' });
   const chasePlans = foldHomeDecoyPlans(plans);
 
-  const baseSpeed = marchTileMs();
-  const speedMs = Math.max(200, Math.round(baseSpeed * CHASE_SPEED_FACTOR));
   const names = [];
   let total = 0;
   for (const plan of chasePlans) {
-    const timing = marchTiming(plan.path, p.uid, speedMs, plan.originCityId);
-    const duration = timing.duration;
+    const kind = unitTypeOf(plan.unitType) || 'infantry';
     const id = `M-${String(state.nextMarchId++).padStart(3, '0')}`;
     const chase = {
       id,
@@ -5091,15 +5213,12 @@ function chaseOrder(p, msg) {
       originCityId: plan.originCityId,
       from: plan.from,
       path: plan.path,
-      speedMs: timing.speedMs,
-      stepMs: timing.stepMs,
-      startAt: now,
-      arriveAt: now + duration,
-      travelMs: duration,
       troops: plan.want,
       initialTroops: plan.want,
+      unitType: kind,
       battleId: '',
     };
+    stampMarchTiming(chase, plan.path, now, marchTileMs(), { unitType: kind });
     if (plan.garrisonId) {
       const garrison = state.marches.get(plan.garrisonId);
       const have = Math.max(0, Math.round(Number(garrison && garrison.troops) || 0));
@@ -5120,7 +5239,7 @@ function chaseOrder(p, msg) {
       const decoyError = takeHomeDecoys(plan, chase);
       if (decoyError) return send(p.ws, { t: 'toast', text: decoyError });
       if ((Number(chase.troops) || 0) < 1) return send(p.ws, { t: 'toast', text: '没有可加入的疑兵' });
-      api.addCityStock(plan.cityId, 'troops', -plan.want);
+      if (plan.want > 0) api.addCityTroopKind(plan.cityId, kind, -plan.want);
     }
     if (!String(chase.name || '').trim()) stampCityArmyName(chase, { id: plan.originCityId, name: plan.homeCityName });
     target.chasedBy = Array.isArray(target.chasedBy) ? target.chasedBy : [];
@@ -5402,6 +5521,7 @@ function startFieldBattle(chase, target, cell, now, encounter = false) {
     defenderCursor: 0,
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
+    lossTiers: battleLossTiersOf(),
     supportMarchIds: [],
     supportBase: 0,
     supportTotal: 0,
@@ -6181,20 +6301,6 @@ function cityBattleOf(cityId) {
   return [...state.battles.values()].find((battle) => battle && !battle.field && String(battle.cityId || '') === id) || null;
 }
 
-function attackerFightingDefender(attackerUid, defenderUid) {
-  if (!attackerUid || !defenderUid) return false;
-  const attacker = String(attackerUid);
-  const defender = String(defenderUid);
-  return [...state.battles.values()].some((battle) =>
-    battle
-    && battle.attacker
-    && battle.defender
-    && String(battle.attacker.uid) === attacker
-    && battle.defender.uid
-    && String(battle.defender.uid) === defender
-  );
-}
-
 function attackOrder(p, msg) {
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return send(p.ws, { t: 'toast', text: '当前不在对局中' });
@@ -6237,9 +6343,6 @@ function attackOrder(p, msg) {
   if (!defenderRelief) {
     const shieldBlock = api.occupationShieldBlock(city.id);
     if (shieldBlock) return send(p.ws, { t: 'toast', text: shieldBlock });
-  }
-  if (defender && attackerFightingDefender(p.uid, defender.uid) && !cityBattleOf(city.id)) {
-    return send(p.ws, { t: 'toast', text: '交战期间不能继续向该守方派兵' });
   }
   // 实际扣兵城池只能是发起玩家自己的城池，不能扣领主或附庸的兵力。
   const myLordUid = state.vassalInfo.get(p.uid)?.lordUid;
@@ -6696,6 +6799,9 @@ function marchToTileOrder(p, msg) {
   if (core && core.x === tx && core.y === ty) {
     return send(p.ws, { t: 'toast', text: '城池核心格请使用「攻打」' });
   }
+  if (blocksMarch(cellAttrAt(map.cellAttrs, tx, ty))) {
+    return send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
+  }
   const defender = cityOwnerOf(city.id);
   if (!fieldActionAllowed({
     action: 'garrison',
@@ -6856,6 +6962,15 @@ function arriveMarchAtTile(march, now) {
   march.battleId = '';
   clearParkedTrail(march);
   bumpMarchStruct(march);
+  if (map && blocksMarch(cellAttrAt(map.cellAttrs, cell.x, cell.y))) {
+    beginReturn(march, march.troops, now);
+    const ws = sessions.get(String(march.uid))?.ws;
+    if (ws && ws.readyState === 1) {
+      send(ws, { t: 'toast', text: '禁行军的格子不能驻军，部队返程' });
+    }
+    api.saveRoundSnapshotNow();
+    return;
+  }
   // 非核心格上已有敌对部队：不再驻扎，直接就地遭遇战
   const opponent = findEnemyMarchOnCell(march, cell, now);
   if (startNonCoreEncounter(march, opponent, cell, now)) {
@@ -6902,6 +7017,10 @@ function stationMarch(p, id) {
   }
   if (map && cityIndexAt(map, cell.x, cell.y) < 0) {
     send(p.ws, { t: 'toast', text: '非城池格子不能驻军' });
+    return;
+  }
+  if (map && blocksMarch(cellAttrAt(map.cellAttrs, cell.x, cell.y))) {
+    send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
     return;
   }
   march.status = 'garrison';
@@ -6976,10 +7095,6 @@ function changeMarchTarget(p, msg) {
   if (!city) return send(p.ws, { t: 'toast', text: '目标城池不存在' });
   const shieldBlock = api.occupationShieldBlock(city.id);
   if (shieldBlock) return send(p.ws, { t: 'toast', text: shieldBlock });
-  const targetOwner = cityOwnerOf(city.id);
-  if (targetOwner && attackerFightingDefender(p.uid, targetOwner.uid) && !cityBattleOf(city.id)) {
-    return send(p.ws, { t: 'toast', text: '交战期间不能继续向该守方派兵' });
-  }
   const ownCity = api.playerCity(p);
   if (ownCity && ownCity.id === city.id) {
     return send(p.ws, { t: 'toast', text: '不能把己方城池设为新目标' });
@@ -7066,6 +7181,9 @@ function changeMarchCellTarget(p, msg) {
   const core = cityCore(map, city);
   if (core && core.x === tx && core.y === ty) {
     return send(p.ws, { t: 'toast', text: '城池核心格不能驻军' });
+  }
+  if (blocksMarch(cellAttrAt(map.cellAttrs, tx, ty))) {
+    return send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
   }
   const cellOwner = city ? cityOwnerOf(city.id) : null;
   if (!fieldActionAllowed({
@@ -7252,15 +7370,6 @@ function recallFightingMarch(p, march, asLord = false) {
   if (isAttackerSupport) battle.attackerSupportMarchIds = attackerSupportIds.filter((id) => id !== march.id);
   if (isDefenderPrimary) battle.defenderMarchId = '';
   if (isDefenderSupport) battle.supportMarchIds = defenderSupportIds.filter((id) => id !== march.id);
-  if (partyIndex >= 0) {
-    const party = parties[partyIndex];
-    party.marchIds = (party.marchIds || []).filter((id) => id !== march.id);
-    const left = Math.max(0, (counts.parties[partyIndex] || 0) - alive);
-    party.initial = left;
-    party.troops = left;
-    if (left <= 0 || !party.marchIds.length) parties.splice(partyIndex, 1);
-    battle.parties = parties;
-  }
   march.battleId = '';
 
   const nextAttacker = battle.initialAttacker;
@@ -7282,7 +7391,8 @@ function recallFightingMarch(p, march, asLord = false) {
   api.beginReturn(march, alive, now, 'recall');
   march.recallUsed = true;
   march.recalledAt = now;
-  const nextCounts = { attacker: nextAttacker, defender: nextDefender, parties: nextParties };
+  const defenseHolds = cityWallHolds(battle, nextAttacker, nextDefender);
+  const nextCounts = { attacker: nextAttacker, defender: nextDefender, parties: nextParties, defenseHolds };
   const partiesRemain = nextParties.some((troops) => troops > 0);
   if (partiesRemain) {
     (battle.parties || []).forEach((party, index) => {
@@ -7302,7 +7412,7 @@ function recallFightingMarch(p, march, asLord = false) {
         text: `${march.playerName} 从交战中召回 ${alive} 兵，其余各方按剩余兵力继续`,
       });
     }
-  } else if (nextAttacker <= 0 || nextDefender <= 0) api.finishBattle(battle, nextAttacker, nextDefender, now);
+  } else if (!defenseHolds && (nextAttacker <= 0 || nextDefender <= 0)) api.finishBattle(battle, nextAttacker, nextDefender, now);
   else {
     battle.attackerTroops = nextAttacker;
     battle.defenderTroops = nextDefender;
@@ -7509,12 +7619,19 @@ function chasedMarchOf(chase, vassalUid) {
   return null;
 }
 
+function cityWallHolds(battle, attacker, defender) {
+  if (!battle || battle.fortress || battle.field) return false;
+  if ((Number(attacker) || 0) <= 0 || (Number(defender) || 0) > 0) return false;
+  return defensePools(battle).total > 0;
+}
+
 function battleSideCountNow(battle) {
   if (!battle) return 0;
   const parties = (battle.parties || []).filter((party) => Math.round(Number(party.initial) || 0) > 0).length;
-  return (Math.round(Number(battle.initialAttacker) || 0) > 0 ? 1 : 0)
-    + (Math.round(Number(battle.initialDefender) || 0) > 0 ? 1 : 0)
-    + parties;
+  const attacker = Math.round(Number(battle.initialAttacker) || 0);
+  const defender = Math.round(Number(battle.initialDefender) || 0);
+  const wall = cityWallHolds(battle, attacker, defender);
+  return (attacker > 0 ? 1 : 0) + (defender > 0 || wall ? 1 : 0) + parties;
 }
 
 /**
@@ -7703,6 +7820,32 @@ function redirectLordAttacks(lordUid, vassalUid, now) {
   return changed;
 }
 
+/** 玩家叛出原势力后，还在赶往原势力交战城池的援军继续前进，抵达后加入攻方。 */
+function turnDefectedReliefIntoAttack(uid) {
+  if (!uid) return 0;
+  let changed = 0;
+  for (const march of [...state.marches.values()]) {
+    if (!march || Number(march.uid) !== Number(uid)) continue;
+    if (march.status !== 'marching' || march.battleId) continue;
+    if (!isDefenderReliefMarch(march)) continue;
+    const ownerUid = state.cityOwners.get(march.targetCityId);
+    if (ownerUid && sameBattleFaction(uid, ownerUid)) continue;
+    march.role = 'support';
+    march.supportSide = 'attacker';
+    march.reliefCounterattack = false;
+    bumpMarchStruct(march);
+    changed += 1;
+  }
+  if (!changed) return 0;
+  const who = state.players.get(uid);
+  api.sendTo(api.roundPlayerList(), {
+    t: 'sys',
+    text: `${who ? who.name : '该玩家'} 已脱离原势力，正在驰援的部队改为攻方，继续前往目标城池`,
+  });
+  broadcastMarchState();
+  return changed;
+}
+
 /** 玩家成为领主的附庸或内阁后，处理还在追击、交战和攻城路上的部队。 */
 function reconcileAllegianceMarches(lordUid, vassalUid, options = {}) {
   if (!lordUid || !vassalUid || Number(lordUid) === Number(vassalUid)) return { recalled: 0, shifted: 0 };
@@ -7827,6 +7970,7 @@ Object.assign(api, {
   marchOriginCityId,
   stampCityArmyName,
   claimTroopsForLord,
+  turnDefectedReliefIntoAttack,
   reconcileAllegianceMarches,
   portionAmongMarches,
   attackerAliveSplit,
@@ -7907,6 +8051,7 @@ Object.assign(api, {
   stampMarchTiming,
   battleLossMsOf,
   battleLossIntervalMs,
+  battleLossTiersOf,
   sendAmbushBattleNotice,
   battleCountsAt,
   readBattleExtraDefense,
@@ -7964,7 +8109,6 @@ Object.assign(api, {
   liftConscriptCityStock,
   releaseConscriptHold,
   cityBattleOf,
-  attackerFightingDefender,
   attackOrder,
   marchToTileFromSources,
   marchToTileOrder,

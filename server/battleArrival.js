@@ -1,6 +1,6 @@
 /**
  * 攻城战里「还没进交战的部队」怎么处理。
- * 守方驰援：城守住了就回撤，城丢了就继续打。
+ * 守方驰援：交战在抵达前结束就回撤，不论城池是否被打下。
  * 攻方自己还在路上的部队：攻方兵力归零后不消失，继续前往目标城攻打。
  * 征召部队同样继续前往目标城攻打。
  */
@@ -115,6 +115,24 @@ export function cityTakerIndex(troops, lastHitIndex, canTake) {
     if (list[index] > 0 && allowed(index)) return index;
   }
   return -1;
+}
+
+/** 攻方当前兵力超过梯度人数时，用人数最高的那一档。percent 是加速比例，20 表示在基础速度上加快 20%。 */
+export function lossIntervalForHeadcount(baseMs, tiers, headcount) {
+  const base = Math.max(1, Math.min(60000, Math.round(Number(baseMs) || 1000)));
+  const count = Math.max(0, Math.round(Number(headcount) || 0));
+  let bestTroops = -1;
+  let bonus = 0;
+  for (const tier of Array.isArray(tiers) ? tiers : []) {
+    const troops = Math.round(Number(tier && tier.troops) || 0);
+    const extra = Math.round(Number(tier && tier.percent) || 0);
+    if (count > troops && troops >= bestTroops) {
+      bestTroops = troops;
+      bonus = extra;
+    }
+  }
+  const ratio = 100 + Math.max(0, Math.min(900, bonus));
+  return Math.max(1, Math.min(60000, Math.round(base * 100 / ratio)));
 }
 
 export function battleLossCounts(elapsedMs, intervalMs, attackerTroops, defenderTroops) {

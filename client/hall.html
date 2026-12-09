@@ -142,6 +142,10 @@
             <i class="daily-output-sep">，</i>
             <span class="daily-output-item"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b><span id="resDailyFood">--</span><i>/天</i></b></span>
           </span>
+          <span class="res-chip latency-chip" title="到服务器的往返延迟。沿用已有心跳，大约每 2 秒刷新一次">
+            <em>延迟</em>
+            <b id="latencyText">--</b>
+          </span>
         </div>
         </div>
         <div class="ops-actions" role="group" aria-label="游戏操作">
@@ -248,7 +252,6 @@
             <div class="pp-manage-layout">
               <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
                 <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
-                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
                 <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
                 <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">弃城</button>
               </div>
@@ -275,14 +278,18 @@
             </div>
           </section>
 
-          <!-- 建筑：建造是开工列表，已建造是这座城已经落成和正在施工的建筑 -->
+          <!-- 建筑：建造是开工列表，已建造是这座城已经落成和正在施工的建筑，城防和堡垒也在这里 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
             <div class="pp-manage-layout">
               <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
                 <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造</button>
                 <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
+                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
+                <button id="ppOpenFortressBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">堡垒</button>
               </div>
               <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
+              <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
+              <div id="ppBuildFortressPane" class="pp-manage-pane hidden"></div>
               <div id="ppBuildBuiltPane" class="pp-build-built hidden">
                 <section class="pp-section">
                   <div class="build-section-head">
@@ -555,7 +562,7 @@
                     <b>助战</b>
                     <span>己方势力正在攻打一座非己方城池时，点选这座城的核心格，确认按钮变为「助战」。目标仍须和本势力接壤。派出的部队抵达后加入攻方。守军不多于攻方时也可以助战。</span>
                     <b>驻扎</b>
-                    <span>点城池领地里的非核心格，确认按钮变为「驻军」。抵达后驻扎，不攻城。非城池格子不能驻军，城池核心格也不能驻军。</span>
+                    <span>点城池领地里的非核心格，确认按钮变为「驻军」。抵达后驻扎，不攻城。非城池格子不能驻军，城池核心格也不能驻军，禁行军的格子也不能驻军。</span>
                     <b>路线</b>
                     <span>行军路线只保留城池格子。中间的海和空地会跳过，路线在城池格子之间直接跳转。</span>
                   </span>

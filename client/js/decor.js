@@ -1754,6 +1754,7 @@ export function decorOf(code) {
 }
 
 export function decorCodeAt(row, x) {
+  if (!Number.isInteger(x) || x < 0) return DECOR_EMPTY;
   const code = String(row || '').slice(x * 2, x * 2 + 2);
   return byCode.has(code) ? code : DECOR_EMPTY;
 }

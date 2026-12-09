@@ -1367,6 +1367,7 @@ function runSchemeAction(p, kind, msg) {
       result.ok ? '成功' : '失败'
     }（${cost ? api.costTextOf(cost) : '主公技能'}）`,
   );
+  if (!lordFree && typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'scheme');
   return true;
 }
 
@@ -1457,6 +1458,7 @@ function runDaggerScheme(p, msg) {
       failed ? (blocked ? '失败，被阻断，放出城池视为被攻破' : `失败，未命中（成功率 ${rate}%），放出城池视为被攻破`) : '成功'
     }`,
   );
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'scheme');
   return true;
 }
 
@@ -1578,6 +1580,7 @@ function runPublicity(p, msg) {
   });
   api.broadcastResources();
   sendSchemeState(p);
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'scheme');
   send(p.ws, { t: 'toast', text: honor > 0 ? `宣传完成，获得荣誉 ${honor}` : '宣传完成' });
 }
 

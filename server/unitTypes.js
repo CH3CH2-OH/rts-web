@@ -66,7 +66,12 @@ export function pickTarget(attacker, enemies) {
   return tied[0];
 }
 
-/** 城防先吸收攻方伤害，再记下打到兵身上的伤害。克制伤害单独记一笔。 */
+function planScale(plan) {
+  const scale = Math.round(Number(plan && plan.scale) || 0);
+  return scale > 0 ? scale : 1;
+}
+
+/** 城防先吸收攻方的普通伤害。城防不吃兵种克制，打在城防上的这一击也不会把克制漏给守军。 */
 function landPlans(plans, shieldStart) {
   let shield = shieldStart;
   const incoming = new Map();
@@ -75,21 +80,27 @@ function landPlans(plans, shieldStart) {
   const attackers = plans.filter((plan) => plan.army.side === 'attacker').sort((a, b) => byArrival(a.army, b.army));
   for (const plan of attackers) {
     let damage = plan.damage;
+    let countered = COUNTER[plan.army.unitType] === plan.target.unitType;
     if (shield > 0) {
-      const absorbed = Math.min(shield, damage);
+      const absorbed = Math.min(shield, planScale(plan));
       shield -= absorbed;
-      damage -= absorbed;
+      damage = planScale(plan) - absorbed;
+      countered = false;
     }
-    landed.push({ plan, damage });
+    landed.push({ plan, damage, countered });
   }
   for (const plan of plans) {
     if (plan.army.side === 'attacker') continue;
-    landed.push({ plan, damage: plan.damage });
+    landed.push({
+      plan,
+      damage: plan.damage,
+      countered: COUNTER[plan.army.unitType] === plan.target.unitType,
+    });
   }
   for (const hit of landed) {
-    if (hit.damage <= 0) continue;
+    if (hit.damage <= 0 || hit.plan.target.unitType === 'wall') continue;
     incoming.set(hit.plan.target.id, (incoming.get(hit.plan.target.id) || 0) + hit.damage);
-    if (COUNTER[hit.plan.army.unitType] === hit.plan.target.unitType) {
+    if (hit.countered) {
       counterHit.set(hit.plan.target.id, (counterHit.get(hit.plan.target.id) || 0) + hit.damage);
     }
   }
@@ -110,10 +121,12 @@ function armyScale(scaleOf, army) {
 
 function pushPlan(plans, army, target, scaleOf) {
   if (!army || !target || army.troops <= 0 || target.troops <= 0) return;
+  const scale = armyScale(scaleOf, army);
   plans.push({
     army,
     target,
-    damage: hitDamage(army.unitType, target.unitType) * armyScale(scaleOf, army),
+    scale,
+    damage: hitDamage(army.unitType, target.unitType) * scale,
   });
 }
 
@@ -211,28 +224,52 @@ function settlePlans(plans, rows, shield, focusType) {
   } else {
     for (const army of rows) army.troops = Math.max(0, army.troops - (landed.incoming.get(army.id) || 0));
   }
-  return landed.shield;
+  return { shield: landed.shield, counterHit: landed.counterHit };
 }
 
-export function resolveExchange({ armies, wall, ticks, damageOf, defenderLossOrder, trace }) {
+export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, damageOf, defenderLossOrder, trace }) {
   const rows = (armies || []).map((row) => ({ ...row, troops: Math.max(0, Math.floor(Number(row.troops) || 0)) }));
   let shield = Math.max(0, Math.floor(Number(wall) || 0));
+  const timed = typeof intervalOf === 'function' && elapsedMs !== undefined && elapsedMs !== null;
+  let timeLeft = Math.max(0, Number(elapsedMs) || 0);
+  let remainderMs = 0;
   const steps = Math.max(0, Math.floor(Number(ticks) || 0));
+  const cap = timed ? 1000000 : steps;
   const scaleOf = typeof damageOf === 'function' ? damageOf : () => 1;
   const attackerOrder = rows.filter((row) => row.side === 'attacker').sort(byArrival);
   const log = Array.isArray(trace) ? trace : null;
   let attackerCursor = 0;
-  for (let tick = 0; tick < steps; tick += 1) {
+  let tick = 0;
+  for (; tick < cap; tick += 1) {
+    if (timed) {
+      const interval = Math.max(1, Math.round(Number(intervalOf(rows)) || 1));
+      if (timeLeft < interval) {
+        remainderMs = timeLeft;
+        break;
+      }
+      timeLeft -= interval;
+    }
     const beforeTroops = log ? new Map(rows.map((row) => [row.id, row.troops])) : null;
     const beforeWall = shield;
     const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
     attackerCursor = built.nextCursor;
-    if (!built.plans.length) break;
-    const counteredIds = new Set();
-    for (const plan of built.plans) {
-      if (COUNTER[plan.army.unitType] === (plan.target.unitType || 'infantry')) counteredIds.add(plan.target.id);
+    // 没有守军时，攻方这一拍的伤害只打在城防上，不看兵种克制。
+    if (!built.plans.length && built.focus && shield > 0) {
+      const scale = Math.max(1, Math.round(Number(scaleOf(built.focus)) || 1));
+      built.plans.push({
+        army: built.focus,
+        target: { id: '__wall__', side: 'wall', unitType: 'wall', troops: shield },
+        scale,
+        damage: scale,
+      });
     }
-    shield = settlePlans(built.plans, rows, shield, built.focusType);
+    if (!built.plans.length) {
+      remainderMs = timeLeft;
+      break;
+    }
+    const settled = settlePlans(built.plans, rows, shield, built.focusType);
+    shield = settled.shield;
+    const counteredIds = new Set(settled.counterHit.keys());
     if (!log) continue;
     log.push({
       tick: tick + 1,
@@ -264,6 +301,7 @@ export function resolveExchange({ armies, wall, ticks, damageOf, defenderLossOrd
     wall: shield,
     attackerFocusId: focus.attackerFocusId,
     defenderFocusId: focus.defenderFocusId,
+    remainderMs,
   };
 }
 

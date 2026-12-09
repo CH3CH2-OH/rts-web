@@ -7,8 +7,7 @@
 import { net } from '../net.js';
 import { uidFromPlayerId } from '../accountUrl.js';
 import { avatarElement } from './avatar.js';
-import { inGameView, lobby, me, myResources, refs, relations, roundRoster } from './state.js';
-import { openTradePanel } from './trade.js';
+import { inGameView, lobby, me, myResources, refs, relations, roundRoster, vassalCosts } from './state.js';
 import { openKinshipPropose } from './kinship.js';
 import { showNotice } from './march.js';
 import { showGameToast } from './modals.js';
@@ -1054,7 +1053,7 @@ function toggleRoomMembers() {
 }
 
 
-/** 玩家操作面板：邀请附庸 / 申请附庸 / 交易 / 分封领地 */
+/** 玩家操作面板：邀请内阁 / 申请内阁 / 联姻 / 分封领地 */
 const vassalRequestCooldowns = new Map();
 let playerOpsTimer = null;
 
@@ -1063,7 +1062,22 @@ function vassalRequestKind(kind) {
 }
 
 function vassalRequestLabel(kind) {
-  return vassalRequestKind(kind) === 'apply' ? '申请附庸' : '邀请附庸';
+  return vassalRequestKind(kind) === 'apply' ? '申请内阁' : '邀请内阁';
+}
+
+function cabinetCountOf(playerId) {
+  let count = 0;
+  for (const row of relations.list || []) {
+    if (row && row.cabinet === true && samePlayerId(row.lordId, playerId)) count += 1;
+  }
+  return count;
+}
+
+function cabinetSeatBlock(lordId) {
+  const max = Math.max(0, Math.round(Number(vassalCosts.cabinetMax) || 0));
+  if (max <= 0) return '当前规则不允许组成内阁';
+  if (cabinetCountOf(lordId) >= max) return `内阁人数已满，上限 ${max} 人`;
+  return '';
 }
 
 function vassalCooldownKey(kind, playerId) {
@@ -1116,15 +1130,19 @@ function playerIsAbove(ancestorId, playerId) {
 
 function vassalRequestBlock(kind, playerId) {
   if (vassalRequestKind(kind) === 'apply') {
-    if (playerHasLord(me.id)) return '你已有领主，不能申请附庸';
-    if (playerIsAbove(me.id, playerId)) return '对方是你的附庸，不能申请附庸';
-    if (playerHasLord(playerId) && !playerIsLord(playerId)) return '对方已有领主，且还不是领主';
-    return '';
+    if (playerHasLord(me.id)) return '你已有领主，不能申请内阁';
+    if (playerIsLord(me.id)) return '你已是领主，不能申请内阁';
+    if (playerIsAbove(me.id, playerId)) return '对方是你的附庸，不能申请内阁';
+    if (playerHasLord(playerId)) return '对方已有领主，不能接受申请内阁';
+    return cabinetSeatBlock(playerId);
   }
-  if (playerHasLord(me.id) && !playerIsLord(me.id)) return '你已有领主，且还不是领主，不能邀请附庸';
-  if (playerHasLord(playerId)) return '对方已有领主';
-  if (playerIsAbove(playerId, me.id)) return '对方是你的领主，不能邀请附庸';
-  return '';
+  if (playerHasLord(me.id)) return '你已有领主，不能邀请内阁';
+  const targetRel = relationByVassal(playerId);
+  if (targetRel && targetRel.cabinet === true) return '对方已是内阁，不能邀请内阁';
+  if (playerHasLord(playerId)) return '对方已有领主，不能邀请内阁';
+  if (playerIsLord(playerId)) return '对方已是领主，不能邀请内阁';
+  if (playerIsAbove(playerId, me.id)) return '对方是你的领主，不能邀请内阁';
+  return cabinetSeatBlock(me.id);
 }
 
 function paintVassalRequestButton(btn, playerId, kind) {
@@ -1147,7 +1165,9 @@ function paintVassalRequestButton(btn, playerId, kind) {
   }
   btn.disabled = false;
   btn.textContent = label;
-  btn.title = mode === 'apply' ? '申请成为对方的附庸' : '邀请对方成为你的附庸';
+  btn.title = mode === 'apply'
+    ? '申请成为对方的内阁。对方成为领主，税收为 0'
+    : '邀请对方直接成为你的内阁，税收为 0';
 }
 
 function isFriend(id) {
@@ -1318,9 +1338,6 @@ function openPlayerActions(playerId) {
 
   const grid = document.createElement('div');
   grid.className = 'chat-ops-grid';
-  const note = document.createElement('p');
-  note.className = 'chat-ops-note';
-  note.dataset.playerActionNote = '1';
   const targetHasCity = Boolean(
     player.city || (Array.isArray(player.cities) && player.cities.length),
   );
@@ -1333,14 +1350,17 @@ function openPlayerActions(playerId) {
   const myMainCityId = ownRow?.city?.id || myOwnCities[0]?.id || '';
   // 主城不可分封：只允许把副城封给无城玩家
   const myEnfeoffCities = myOwnCities.filter((city) => city && city.id !== myMainCityId);
-  const cityChoices = document.createElement('div');
-  cityChoices.className = 'chat-ops-grid';
-  cityChoices.hidden = true;
-  for (const label of ['邀请附庸', '申请附庸', '交易', '联姻', '分封领地']) {
+  const inviteLabel = vassalRequestLabel('invite');
+  const applyLabel = vassalRequestLabel('apply');
+  for (const label of [inviteLabel, applyLabel, '联姻', '分封领地']) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ghost ops-btn';
     btn.textContent = label;
+    if (label === '分封领地' && playerHasLord(me.id)) {
+      btn.disabled = true;
+      btn.title = '你已有领主，不能再分封附庸';
+    }
     if (label === '分封领地' && targetHasCity) {
       btn.disabled = true;
       btn.title = '对方已有城池，只有无城池玩家才能接受分封';
@@ -1349,84 +1369,67 @@ function openPlayerActions(playerId) {
       btn.disabled = true;
       btn.title = '主城不能分封；你当前没有可分配的副城';
     }
-    if (label === '交易' && me.deprived) {
-      btn.disabled = true;
-      btn.title = '你已被剥夺附庸身份，本局无法交易';
-    }
-    if (label === '邀请附庸' || label === '申请附庸') {
-      const kind = label === '申请附庸' ? 'apply' : 'invite';
+    if (label === inviteLabel || label === applyLabel) {
+      const kind = label === applyLabel ? 'apply' : 'invite';
       btn.dataset.vassalRequest = '1';
       btn.dataset.vassalKind = kind;
       btn.dataset.targetId = String(player.id);
       paintVassalRequestButton(btn, player.id, kind);
     }
     btn.addEventListener('click', () => {
-      if (label === '邀请附庸' || label === '申请附庸') {
-        if (btn.disabled) return;
+      if (btn.disabled) return;
+      if (label === inviteLabel || label === applyLabel) {
         net.send({
           t: 'vassal-request',
           to: player.id,
-          kind: label === '申请附庸' ? 'apply' : 'invite',
+          kind: label === applyLabel ? 'apply' : 'invite',
         });
-        return;
-      }
-      if (label === '交易') {
-        mask.remove();
-        openTradePanel(player);
+        closePlayerActions();
         return;
       }
       if (label === '联姻') {
-        mask.remove();
+        closePlayerActions();
         openKinshipPropose(player);
         return;
       }
       if (label === '分封领地') {
+        if (playerHasLord(me.id)) {
+          showNotice('你已有领主，不能再分封附庸。');
+          closePlayerActions();
+          return;
+        }
         if (myOwnCities.length < 2) {
-          note.textContent = '至少持有 2 座城（n+1）才能分封领地。';
+          showNotice('至少持有 2 座城（n+1）才能分封领地。');
+          closePlayerActions();
           return;
         }
         if (!myEnfeoffCities.length) {
-          note.textContent = '主城不能分封；你当前没有可分配的副城。';
+          showNotice('主城不能分封；你当前没有可分配的副城。');
+          closePlayerActions();
           return;
         }
-        cityChoices.replaceChildren();
-        cityChoices.hidden = false;
-        for (const city of myEnfeoffCities) {
-          const cityBtn = document.createElement('button');
-          cityBtn.type = 'button';
-          cityBtn.className = 'ghost ops-btn';
-          cityBtn.textContent = `分封「${city.name || city.id}」`;
-          cityBtn.addEventListener('click', () => {
-            showEnfeoffAssets(player, city);
-            note.textContent = `设置留给「${city.name || city.id}」的钱粮兵：`;
-            for (const item of cityChoices.querySelectorAll('button')) item.disabled = true;
-          });
-          cityChoices.append(cityBtn);
-        }
-        note.textContent = '选择要分封的副城：';
-        return;
+        closePlayerActions();
+        if (myEnfeoffCities.length === 1) showEnfeoffAssets(player, myEnfeoffCities[0]);
+        else showEnfeoffCityChoices(player, myEnfeoffCities);
       }
-      note.textContent = `「${label}」操作入口已就绪，等功能协议接入后即可使用。`;
     });
     grid.append(btn);
   }
 
+  const closePlayerActions = () => {
+    stopPlayerOpsTimer();
+    mask.remove();
+  };
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'ghost';
   close.textContent = '关闭';
-  close.addEventListener('click', () => {
-    stopPlayerOpsTimer();
-    mask.remove();
-  });
+  close.addEventListener('click', closePlayerActions);
 
-  card.append(title, desc, grid, cityChoices, note, close);
+  card.append(title, desc, grid, close);
   mask.append(card);
   mask.addEventListener('click', (e) => {
-    if (e.target === mask) {
-      stopPlayerOpsTimer();
-      mask.remove();
-    }
+    if (e.target === mask) closePlayerActions();
   });
   document.body.append(mask);
   playerOpsTimer = setInterval(() => {
@@ -1451,6 +1454,44 @@ function ownCityStockTotal(key) {
     total += Math.max(0, Math.floor(Number(raw) || 0));
   }
   return total;
+}
+
+/** 多座副城时，先选一座再填写留下的钱粮兵。玩家操作面板此时已经关掉。 */
+function showEnfeoffCityChoices(player, cities) {
+  if (document.getElementById('enfeoffCityMask')) document.getElementById('enfeoffCityMask').remove();
+  const mask = document.createElement('div');
+  mask.id = 'enfeoffCityMask';
+  mask.className = 'modal-mask';
+  const card = document.createElement('div');
+  card.className = 'modal-card chat-modal-card';
+  const title = document.createElement('h2');
+  title.textContent = '分封领地';
+  const desc = document.createElement('p');
+  desc.textContent = `选择要分封给 ${player.name || player.id} 的副城：`;
+  const grid = document.createElement('div');
+  grid.className = 'chat-ops-grid';
+  for (const city of cities) {
+    const cityBtn = document.createElement('button');
+    cityBtn.type = 'button';
+    cityBtn.className = 'ghost ops-btn';
+    cityBtn.textContent = `分封「${city.name || city.id}」`;
+    cityBtn.addEventListener('click', () => {
+      mask.remove();
+      showEnfeoffAssets(player, city);
+    });
+    grid.append(cityBtn);
+  }
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'ghost';
+  cancel.textContent = '取消';
+  cancel.addEventListener('click', () => mask.remove());
+  card.append(title, desc, grid, cancel);
+  mask.append(card);
+  mask.addEventListener('click', (event) => {
+    if (event.target === mask) mask.remove();
+  });
+  document.body.append(mask);
 }
 
 /** 分封副城：先让宗主填写要留在城里的钱 / 粮 / 兵（0..城中库存） */
@@ -1551,7 +1592,7 @@ function showEnfeoffAssets(player, city) {
   document.body.append(mask);
 }
 
-/** 被发起方：附庸请求弹窗（发起人 / 同意 / 拒绝） */
+/** 被发起方：内阁请求弹窗（发起人 / 同意 / 拒绝） */
 function showVassalRequest(msg) {
   if (!msg || !msg.requestId) return;
   const mask = document.createElement('div');
@@ -1560,7 +1601,7 @@ function showVassalRequest(msg) {
   card.className = 'modal-card chat-modal-card';
   const apply = vassalRequestKind(msg.kind) === 'apply';
   const title = document.createElement('h2');
-  title.textContent = apply ? '申请附庸' : '邀请附庸';
+  title.textContent = apply ? '申请内阁' : '邀请内阁';
 
   const fromName = (msg.from && msg.from.name) || '玩家';
   const fromLine = document.createElement('p');
@@ -1569,8 +1610,8 @@ function showVassalRequest(msg) {
   const desc = document.createElement('p');
   desc.className = 'chat-ops-note';
   desc.textContent = apply
-    ? `同意后 ${fromName} 将成为你的附庸。对方的主城和副城仍归对方。对钱 / 对粮税率默认都是 0%，你可在「附属」面板调整。拒绝则不建立任何关系。`
-    : `同意后你将归入 ${fromName} 麾下，成为其附庸。你的主城和副城仍归你。对钱 / 对粮税率默认都是 0%，宗主可在「附属」面板调整。拒绝则不建立任何关系。`;
+    ? `同意后 ${fromName} 将成为你的内阁，你成为其领主。税收为 0，领主获胜时内阁一并视为胜利。对方的主城和副城仍归对方。拒绝则不建立任何关系。`
+    : `同意后你将直接成为 ${fromName} 的内阁。税收为 0，领主获胜时你一并视为胜利。你的主城和副城仍归你。拒绝则不建立任何关系。`;
 
   const actions = document.createElement('div');
   actions.className = 'modal-actions';
@@ -1736,8 +1777,8 @@ export function initChat() {
       pushChat('system', '', { sys: true, text });
       return;
     }
-    if (text.includes('附庸')) {
-      // 附庸请求的结果（同意 / 拒绝）既要飘 toast，也留在系统频道里可回看
+    if (text.includes('附庸') || text.includes('的内阁')) {
+      // 附庸请求、结成内阁的结果既要飘 toast，也留在系统频道里可回看
       showGameToast(text);
       pushChat('system', '', { sys: true, text });
     } else {

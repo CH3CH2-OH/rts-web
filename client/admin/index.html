@@ -326,8 +326,11 @@
           <label for="fCityDecay">副城收益衰减</label>
           <input id="fCityDecay" type="number" min="0" max="100" step="1" />
           <span class="unit">％ / 座</span>
-          <p class="field-tip">从打下第 1 座副城起就衰减；之后每多 1 座副城，所有副城的衰减都再加这个百分比。填 10：持有 1 座副城时衰减 10%，持有 2 座副城时所有副城都衰减 20%，持有 3 座副城时都衰减 30%；副城减少后衰减自动回落。主城收益不受副城收益衰减，始终 100%；0 表示不衰减。</p>
-          <span class="rule-decay-preview" id="ruleIncomeDecayStatus">起始城 100%，副城统一按当前衰减计算。</span>
+          <label for="fCityDecayFrom" class="decay-from-label">从第几座城开始衰减</label>
+          <input id="fCityDecayFrom" type="number" min="2" max="99" step="1" value="4" />
+          <span class="unit">座</span>
+          <p class="field-tip">主城算第 1 座，其后的副城按获得顺序排列。默认从第 4 座开始：主城和前 2 座副城不衰减，第 4 座及之后的城统一衰减。每多 1 座城，这些城的衰减再加上面的百分比。填 10、从第 4 座开始：持有 3 座时全部 100%；持有 4 座时第 4 座衰减 10%；持有 5 座时第 4、5 座都衰减 20%。城池减少后自动回落。主城始终 100%；衰减填 0 表示不衰减。</p>
+          <span class="rule-decay-preview" id="ruleIncomeDecayStatus">从第 4 座城开始衰减，主城和前 2 座副城按 100% 计算。</span>
         </div>
         <div class="field field-wide">
           <label>初始资源</label>
@@ -475,7 +478,17 @@
           <label for="fBattleSeconds">折损速度</label>
           <input id="fBattleSeconds" type="number" min="1" max="60000" step="1" />
           <span class="unit">毫秒/人</span>
-          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。</p>
+          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过下面的梯度时，就用这个速度。</p>
+        </div>
+
+        <div class="field field-wide">
+          <label>折损加速梯度</label>
+          <div class="level-actions">
+            <div class="level-pager" id="battleLossTierPager" hidden></div>
+            <button type="button" class="btn ghost tiny" id="battleLossTierAdd">增加梯度</button>
+          </div>
+          <div id="battleLossTiers"></div>
+          <p class="field-tip">每一档是折损速度的一个加速区间，填的是在基础速度上加快的比例。例如超过 10 人填 20，表示攻方当前兵力超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。只看攻方当前兵力，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
         </div>
 
         <div class="field field-wide defense-field">
@@ -486,13 +499,7 @@
             <button type="button" class="btn ghost tiny" id="defenseRemoveLevel">删除等级</button>
           </div>
           <div id="fDefenseLevels"></div>
-          <p class="defense-part-title" data-defense-help="这里填的是把当前等级城防从 0 补满要支付的资源。实际修复按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。每一页都能改。攻方在破城前撤退、并且城里已经没有交战时才能修复。交战中不能修复。">修复消耗</p>
-          <div class="res-row defense-cost-row">
-            <span class="res"><em>钱</em><input id="fDefenseRepairMoney" type="number" min="0" max="99999" step="1" /></span>
-            <span class="res"><em>粮</em><input id="fDefenseRepairFood" type="number" min="0" max="99999" step="1" /></span>
-            <span class="res"><em>兵</em><input id="fDefenseRepairTroops" type="number" min="0" max="99999" step="1" /></span>
-          </div>
-          <p class="field-tip">默认 1 级，点「增加等级」往后加，最多 10 级，一页只显示一级。对局里从 0 级开始，0 级没有城防。交战中不能升级。</p>
+          <p class="field-tip">默认 1 级，点「增加等级」往后加，最多 10 级，一页只显示一级。每一级各自填写升级消耗和修复消耗。修复消耗是把这一级城防从 0 补满要支付的资源，实际按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。对局里从 0 级开始，0 级没有城防。交战中不能升级，也不能修复。</p>
         </div>
 
         <div class="field field-wide">
@@ -582,10 +589,10 @@
         </div>
 
         <div class="field">
-          <label for="fVassalRequestCooldownSeconds">发起附庸冷却</label>
+          <label for="fVassalRequestCooldownSeconds">邀请内阁冷却</label>
           <input id="fVassalRequestCooldownSeconds" type="number" min="0" max="600" step="1" />
           <span class="unit">秒</span>
-          <p class="field-tip">邀请附庸或申请附庸后，发起者再次向这名玩家做同一种请求前要等待的秒数。两种请求分开计时，其他玩家不受影响。0 表示不冷却。0–600 秒，默认 30。正在进行的对局若快照里还没有这项，按 30 秒。</p>
+          <p class="field-tip">邀请内阁或申请内阁后，发起者再次向这名玩家做同一种请求前要等待的秒数。两种请求分开计时，其他玩家不受影响。0 表示不冷却。0–600 秒，默认 30。正在进行的对局若快照里还没有这项，按 30 秒。</p>
         </div>
 
         <div class="field">
@@ -842,12 +849,16 @@
             <button type="button" class="btn ghost small zoom-btn" id="zoomInBtn" title="放大（滚轮向上也可以）">＋</button>
           </div>
           <button type="button" class="btn ghost small" id="mapDragBtn" aria-pressed="false" title="开启后地图只能拖拽，再点一次恢复涂抹">拖拽</button>
+          <button type="button" class="btn ghost small" id="toggleTerrainBtn" aria-pressed="false">隐藏地形</button>
+          <button type="button" class="btn ghost small" id="toggleDecorBtn" aria-pressed="false">隐藏装饰</button>
+          <button type="button" class="btn ghost small" id="toggleAttrMarksBtn" aria-pressed="false">隐藏属性</button>
         </div>
       </div>
 
       <div class="map-layout">
         <div class="map-main">
           <div class="panel map-editor">
+            <p class="map-drag-hint" id="mapDragHint" hidden>拖拽模式：按住左键拖动视野。再点「拖拽」或按右键即可退出。</p>
             <div class="canvas-wrap">
               <canvas id="mapCanvas" width="720" height="480"></canvas>
             </div>
@@ -880,13 +891,12 @@
                     <button type="button" class="btn ghost small" id="attrBuildBtn" data-asset-tool="attr" hidden>禁建筑</button>
                     <button type="button" class="btn ghost small" id="attrSlowBtn" data-asset-tool="attr" hidden>减速</button>
                     <button type="button" class="btn ghost small" id="attrClearBtn" data-asset-tool="attr" hidden>清除属性</button>
-                    <button type="button" class="btn ghost small" id="toggleAttrMarksBtn" data-asset-tool="attr" hidden>隐藏属性</button>
                     <button type="button" class="btn ghost small" id="deleteAssetBtn">删除素材</button>
                   </div>
                 </div>
                 <div class="map-asset-stage">
                   <div class="map-asset-pane" data-asset-pane="attr" role="tabpanel" hidden>
-                    <p class="attr-legend">禁行军画禁行箭头，部队会绕开。禁建筑画房屋禁令，核心点在这一格的城不能建造。减速画沙漏，离开这一格的行军耗时加倍。在地图上涂抹即可。</p>
+                    <p class="attr-legend">禁行军画禁行箭头，部队会绕开，也不能在这一格驻军。禁建筑画房屋禁令，核心点在这一格的城不能建造。减速画沙漏，离开这一格的行军耗时加倍。在地图上涂抹即可。</p>
                   </div>
                   <div class="map-asset-pane" data-asset-pane="terrain" role="tabpanel">
                     <div class="terrain-palette" id="terrainPalette"></div>

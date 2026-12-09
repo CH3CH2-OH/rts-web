@@ -18,6 +18,7 @@ import {
   openingContributions,
   rebindLordSkillIds,
   remapLordSkillIds,
+  skillCastCostLine,
   skillDisplayText,
 } from './lords.js';
 
@@ -298,6 +299,11 @@ test('client skill text is the configured description', () => {
   assert.match(invest.description, /触发条件 指定一名其他玩家/);
   assert.equal(skillDisplayText(invest), invest.description);
   assert.equal(skillDisplayText({ description: '  手写描述  ' }), '手写描述');
+  assert.equal(skillCastCostLine(invest), '消耗 金币 1000');
+  assert.equal(skillCastCostLine(skills.find((row) => row.name === '且耕且守')), '消耗 兵 3');
+  assert.equal(skillCastCostLine(skills.find((row) => row.name === '知己知彼')), '消耗：无');
+  assert.equal(skillCastCostLine({ cost: { resource: '钱', amount: 0 } }), '消耗：无');
+  assert.equal(skillCastCostLine({ cost: null, costText: '免费' }), '消耗：无');
   const blank = skills.find((row) => row.name === '');
   assert.equal(blank.description, '');
   const emptied = skills.map((row) => ({ ...row, description: '' }));

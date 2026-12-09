@@ -154,11 +154,11 @@ const SKILL_TARGET = {
   愿者上钩: 'hex',
 };
 
+/** 和主公界面一样，技能冷却按一天 10 秒折成天，不跟本局规则里的一天长度走。 */
+const SKILL_CATALOG_DAY_MS = 10 * 1000;
+
 function skillDayMs() {
-  const clock = Number(roundClock.daySeconds);
-  const configured = Number(lobby.config && lobby.config.daySeconds);
-  const seconds = clock > 0 ? clock : configured;
-  return Math.max(1000, (Number.isFinite(seconds) && seconds > 0 ? seconds : 10) * 1000);
+  return SKILL_CATALOG_DAY_MS;
 }
 
 function skillNow() {
@@ -319,6 +319,7 @@ function skillListSignature(lord, skills) {
     skill && skill.type,
     skill && skill.effect,
     skill && skill.condition,
+    skill && skill.costLine,
     skill && skill.iconUrl,
     skill && skill.cooldownMs,
     skill && skill.skillCooldownDays,
@@ -410,18 +411,32 @@ function syncSkillButton() {
   paintLordSkills();
 }
 
-/** 技能描述：效果保持原色，触发条件用黄色富文本放在同一框里 */
+function skillCostLine(skill) {
+  const line = String(skill && skill.costLine || '').trim();
+  if (line) return line;
+  if (skill && (skill.name || skill.effect || skill.id)) return '消耗：无';
+  return '';
+}
+
+/** 技能描述：消耗在效果上方、黄色；效果保持原色；触发条件另起一行 */
 function paintSkillDesc(desc, skill) {
   if (!desc) return;
   const effect = skill && skill.effect ? String(skill.effect) : '';
   const condition = skill && skill.condition ? String(skill.condition) : '';
-  const signature = `${effect}\n${condition}`;
-  desc.hidden = !effect && !condition;
+  const cost = skillCostLine(skill);
+  const signature = `${effect}\n${condition}\n${cost}`;
+  desc.hidden = !effect && !condition && !cost;
   desc.style.fontSize = '';
   if (desc.dataset.skillText === signature) return;
   desc.dataset.skillText = signature;
   desc.replaceChildren();
   desc.scrollTop = 0;
+  if (cost) {
+    const pay = document.createElement('span');
+    pay.className = 'mine-skill-cost';
+    pay.textContent = cost;
+    desc.append(pay);
+  }
   if (effect) {
     const body = document.createElement('span');
     body.className = 'mine-skill-effect';
@@ -576,7 +591,7 @@ function onLordHexKey(event) {
 function startLordHexPick() {
   lordHexPick.active = true;
   if (refs.canvas) refs.canvas.style.cursor = 'crosshair';
-  if (refs.opsHint) refs.opsHint.textContent = '愿者上钩：点击地图格子设伏。每个格子只能有一支伏兵，城池核心点也可以（Esc 取消）';
+  if (refs.opsHint) refs.opsHint.textContent = '愿者上钩：点击地图格子设伏。每个格子只能有一支。设在己方城池的格子上时，非己方攻打这座城会先触发（Esc 取消）';
   document.addEventListener('keydown', onLordHexKey);
   showGameToast('请点击地图格子设下伏兵，每个格子只能放一支');
 }
@@ -629,9 +644,16 @@ function openLordSkillModal(skill) {
   badge.textContent = kind.key === 'passive' ? '被动技能' : kind.key === 'toggle' ? '切换技能' : '主动技能';
   const effect = document.createElement('p');
   effect.className = 'attack-desc';
-  effect.textContent = skill.effect || '';
+  const costLine = skillCostLine(skill);
+  if (costLine) {
+    const pay = document.createElement('span');
+    pay.className = 'mine-skill-cost';
+    pay.textContent = costLine;
+    effect.append(pay);
+  }
+  if (skill.effect) effect.append(document.createTextNode(skill.effect));
   const detail = [];
-  if (skill.costText) detail.push(`消耗 ${skill.costText}`);
+  if (!costLine && skill.costText) detail.push(`消耗 ${skill.costText}`);
   if (skill.condition) detail.push(skill.condition);
   const duration = skillDurationText(skill);
   if (duration) detail.push(duration);

@@ -9,10 +9,10 @@ import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
-import { defenseBarBlocks } from '../defenseBar.js';
 import { fortressCellAllowed } from '../fortressPick.js';
+import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
-import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopMarkerSprite, troopMarkerUnitType } from '../troopMarkers.js';
+import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
 import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -63,6 +63,8 @@ const cityPulse = { index: -1, active: false, pending: false, startedAt: 0 };
 const MARCH_HIGHLIGHT_MS = 1600;
 const marchHighlight = { id: '', startedAt: 0 };
 const cityHighlight = { id: '', startedAt: 0, duration: MARCH_HIGHLIGHT_MS };
+const cityGroupHighlight = { ids: new Set(), startedAt: 0, duration: 2000 };
+const fortressHighlight = { key: '', startedAt: 0, duration: 1500 };
 const giftFlash = { active: false, ids: new Set(), selectedId: '' };
 
 /** 火烧赤壁波及的城：核心点上的火焰，到点就消失 */
@@ -90,6 +92,55 @@ export function highlightCity(id, durationMs) {
   const duration = Math.round(Number(durationMs));
   cityHighlight.duration = Number.isFinite(duration) && duration > 0 ? duration : MARCH_HIGHLIGHT_MS;
   sceneDirty = true;
+}
+
+/** 点堡垒卡片后，地图上这座堡垒高亮闪烁 1.5 秒。 */
+export function highlightFortress(x, y) {
+  const col = Math.round(Number(x));
+  const row = Math.round(Number(y));
+  if (!Number.isInteger(col) || !Number.isInteger(row)) return;
+  fortressHighlight.key = `${col},${row}`;
+  fortressHighlight.startedAt = performance.now();
+  fortressHighlight.duration = 1500;
+  sceneDirty = true;
+}
+
+/** 同时闪烁多座城，并把镜头移到这些城的中心。缩放保持当前档。 */
+export function showFactionCities(cities, durationMs) {
+  const gameMap = getGameMap();
+  const points = [];
+  const ids = [];
+  for (const city of Array.isArray(cities) ? cities : []) {
+    const found = resolveFocusCity(city, gameMap);
+    if (!found) continue;
+    points.push(found);
+    const id = String(found.id || city.id || '');
+    if (id) ids.push(id);
+  }
+  cityGroupHighlight.ids = new Set(ids);
+  cityGroupHighlight.startedAt = performance.now();
+  const duration = Math.round(Number(durationMs));
+  cityGroupHighlight.duration = Number.isFinite(duration) && duration > 0 ? duration : 2000;
+  sceneDirty = true;
+  if (!points.length) return;
+  const canvas = refs.canvas;
+  if (!canvas || !gameMap) return;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (w < 2 || h < 2) return;
+  const layout = mapLayout(w, h, gameMap);
+  const scale = camera.scale || 1;
+  let sx = 0;
+  let sy = 0;
+  for (const city of points) {
+    sx += layout.ox + layout.hex.centerX(city.x, city.y);
+    sy += layout.oy + layout.hex.centerY(city.y);
+  }
+  const raw = clampCamera(w / 2 - (sx / points.length) * scale, h / 2 - (sy / points.length) * scale, scale, w, h, layout);
+  camera.targetScale = scale;
+  camera.targetPanX = raw.panX;
+  camera.targetPanY = raw.panY;
+  startCameraTicker();
 }
 
 /** 保持当前缩放，把镜头移到这座城，方便看见随后的高亮。 */
@@ -199,16 +250,17 @@ function addMarkerHit(march, sx, sy, r = 16, stackKey = '') {
   markerHitUsed += 1;
 }
 
-function addBattleIconHit(battle, sx, sy, r) {
+function addBattleIconHit(battle, sx, sy, halfW, halfH) {
   let hit = battleIconHits[battleIconHitUsed];
   if (!hit) {
-    hit = { battle: null, sx: 0, sy: 0, r: 0 };
+    hit = { battle: null, sx: 0, sy: 0, halfW: 0, halfH: 0 };
     battleIconHits.push(hit);
   }
   hit.battle = battle;
   hit.sx = sx;
   hit.sy = sy;
-  hit.r = r;
+  hit.halfW = halfW;
+  hit.halfH = halfH;
   battleIconHitUsed += 1;
 }
 const marchGeomCache = new WeakMap();
@@ -220,7 +272,21 @@ const marchSample = { point: marchPoint, traveled: null, index: 0, dist: 0 };
 /** 窗口和地图尺寸没变时复用同一份布局，避免每帧新建六边形度量。 */
 let layoutCache = null;
 
-/** 有城池、涂过的地形或装饰才算进视野。纯空格子不占画面。 */
+function hasWildTerrain(gameMap) {
+  return !!terrainOf(gameMap && gameMap.wildTerrain);
+}
+
+/** 保存下来的地图格子。编辑器四周的空白不写进尺寸，开局也不要把那圈空白算进适配。 */
+function mapCellBounds(gameMap) {
+  return {
+    minX: 0,
+    minY: 0,
+    maxX: Math.max(0, gameMap.width - 1),
+    maxY: Math.max(0, gameMap.height - 1),
+  };
+}
+
+/** 有城池、涂过的地形、装饰，或非城池区地形才算进视野。没设非城池区地形时，纯空格子不占画面。 */
 function visualMapBounds(gameMap) {
   let minX = gameMap.width;
   let minY = gameMap.height;
@@ -247,26 +313,7 @@ function visualMapBounds(gameMap) {
   return { minX, minY, maxX, maxY };
 }
 
-/** 地图在画布里的基础布局（缩放前）：按有内容的格子适配窗口，空格子不进入画面。 */
-function mapLayout(w, h, gameMap) {
-  const mapW = gameMap.width;
-  const mapH = gameMap.height;
-  const bounds = visualMapBounds(gameMap);
-  if (
-    layoutCache
-    && layoutCache.w === w
-    && layoutCache.h === h
-    && layoutCache.mapW === mapW
-    && layoutCache.mapH === mapH
-    && layoutCache.minX === bounds.minX
-    && layoutCache.minY === bounds.minY
-    && layoutCache.maxX === bounds.maxX
-    && layoutCache.maxY === bounds.maxY
-  ) return layoutCache.layout;
-  const spanW = bounds.maxX - bounds.minX + 1;
-  const spanH = bounds.maxY - bounds.minY + 1;
-  const radius = fitRadius(spanW, spanH, w, h, 3, 40);
-  const hex = hexMetrics(mapW, mapH, radius);
+function contentPixelBox(hex, radius, bounds) {
   let minPx = Infinity;
   let maxPx = -Infinity;
   for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
@@ -277,58 +324,148 @@ function mapLayout(w, h, gameMap) {
   const rightPx = maxPx + hex.colStep * 0.55;
   const topPx = hex.centerY(bounds.minY) - radius;
   const bottomPx = hex.centerY(bounds.maxY) + radius;
-  const contentW = Math.max(1, rightPx - leftPx);
-  const contentH = Math.max(1, bottomPx - topPx);
-  const ox = Math.round((w - contentW) / 2 - leftPx);
-  const oy = Math.round((h - contentH) / 2 - topPx);
+  return {
+    leftPx,
+    rightPx,
+    topPx,
+    bottomPx,
+    contentW: Math.max(1, rightPx - leftPx),
+    contentH: Math.max(1, bottomPx - topPx),
+  };
+}
+
+/** 当前画面盖住的格子。非城池区地形只铺在地图外面看得见的边上。 */
+function viewportPaintBounds(hex, ox, oy, viewW, viewH) {
+  const minWorldX = -ox;
+  const maxWorldX = viewW - ox;
+  const minWorldY = -oy;
+  const maxWorldY = viewH - oy;
+  const minY = Math.floor((minWorldY - hex.radius) / hex.rowStep) - 1;
+  const maxY = Math.ceil((maxWorldY - hex.radius) / hex.rowStep) + 1;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const y of [minY, minY + 1, maxY - 1, maxY]) {
+    const shift = Math.abs(y) % 2 === 1 ? hex.colStep / 2 : 0;
+    minX = Math.min(minX, Math.floor((minWorldX - shift) / hex.colStep) - 2);
+    maxX = Math.max(maxX, Math.ceil((maxWorldX - shift) / hex.colStep) + 2);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 地图在画布里的基础布局（缩放前）。按地图本身适配窗口，四周留一点边。非城池区地形补在露出来的空白上，不把地图缩小。 */
+function mapLayout(w, h, gameMap) {
+  const mapW = gameMap.width;
+  const mapH = gameMap.height;
+  const viewW = Math.max(1, w);
+  const wild = hasWildTerrain(gameMap);
+  const base = wild ? mapCellBounds(gameMap) : visualMapBounds(gameMap);
+  if (
+    layoutCache
+    && layoutCache.w === w
+    && layoutCache.h === h
+    && layoutCache.mapW === mapW
+    && layoutCache.mapH === mapH
+    && layoutCache.baseMinX === base.minX
+    && layoutCache.baseMinY === base.minY
+    && layoutCache.baseMaxX === base.maxX
+    && layoutCache.baseMaxY === base.maxY
+    && layoutCache.wild === !!wild
+  ) return layoutCache.layout;
+  const spanW = base.maxX - base.minX + 1;
+  const spanH = base.maxY - base.minY + 1;
+  const pad = Math.max(18, Math.round(Math.min(viewW, h) * 0.04));
+  const radius = fitRadius(spanW, spanH, Math.max(1, viewW - pad * 2), Math.max(1, h - pad * 2), 3, 96);
+  const hex = hexMetrics(mapW, mapH, radius);
+  const box = contentPixelBox(hex, radius, base);
+  const ox = Math.round((viewW - box.contentW) / 2 - box.leftPx);
+  const oy = Math.round((h - box.contentH) / 2 - box.topPx);
   const layout = {
     hex,
     radius,
     ox,
     oy,
-    boxX: ox + leftPx,
-    boxY: oy + topPx,
-    boxW: contentW,
-    boxH: contentH,
+    boxX: ox + box.leftPx,
+    boxY: oy + box.topPx,
+    boxW: box.contentW,
+    boxH: box.contentH,
+    viewLeft: 0,
+    viewRight: 0,
+    paintBounds: wild ? viewportPaintBounds(hex, ox, oy, viewW, h) : null,
+    lockPan: wild,
   };
-  layoutCache = { w, h, mapW, mapH, ...bounds, layout };
+  layoutCache = {
+    w,
+    h,
+    mapW,
+    mapH,
+    baseMinX: base.minX,
+    baseMinY: base.minY,
+    baseMaxX: base.maxX,
+    baseMaxY: base.maxY,
+    wild: !!wild,
+    layout,
+  };
   return layout;
 }
 
-/** 把相机偏移限制在地图范围内；地图小于窗口时居中 */
+function viewFrame(w, h, layout) {
+  const left = layout.viewLeft || 0;
+  const right = w - (layout.viewRight || 0);
+  const top = 0;
+  const bottom = h;
+  return {
+    left,
+    right,
+    top,
+    bottom,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  };
+}
+
+/** 把相机偏移限制在看得见的地图范围内；地图比这块窄或矮时，在这块里居中 */
 function clampCamera(panX, panY, scale, w, h, layout) {
+  const frame = viewFrame(w, h, layout);
   const boxX = layout.boxX ?? layout.ox;
   const boxY = layout.boxY ?? layout.oy;
   const boxW = layout.boxW ?? layout.hex.totalW;
   const boxH = layout.boxH ?? layout.hex.totalH;
   const contentW = boxW * scale;
   const contentH = boxH * scale;
+  if (layout.lockPan && scale <= 1.001) {
+    return {
+      panX: frame.left + (frame.width - contentW) / 2 - boxX * scale,
+      panY: frame.top + (frame.height - contentH) / 2 - boxY * scale,
+    };
+  }
 
   let nextX;
-  if (contentW <= w) {
-    nextX = (w - contentW) / 2 - boxX * scale;
+  if (contentW <= frame.width) {
+    nextX = frame.left + (frame.width - contentW) / 2 - boxX * scale;
   } else {
-    const minX = w - (boxX + boxW) * scale;
-    const maxX = -boxX * scale;
+    const minX = frame.right - (boxX + boxW) * scale;
+    const maxX = frame.left - boxX * scale;
     nextX = Math.min(maxX, Math.max(minX, panX));
   }
 
   let nextY;
-  if (contentH <= h) {
-    nextY = (h - contentH) / 2 - boxY * scale;
+  if (contentH <= frame.height) {
+    nextY = frame.top + (frame.height - contentH) / 2 - boxY * scale;
   } else {
-    const minY = h - (boxY + boxH) * scale;
-    const maxY = -boxY * scale;
+    const minY = frame.bottom - (boxY + boxH) * scale;
+    const maxY = frame.top - boxY * scale;
     nextY = Math.min(maxY, Math.max(minY, panY));
   }
   return { panX: nextX, panY: nextY };
 }
 
-/** 当前位置地图是否已经超出窗口、可以拖拽 */
+/** 当前位置地图是否已经超出看得见的范围、可以拖拽 */
 function canPan(w, h, layout, scale = camera.scale) {
+  if (layout.lockPan && scale <= 1.001) return false;
+  const frame = viewFrame(w, h, layout);
   const boxW = layout.boxW ?? layout.hex.totalW;
   const boxH = layout.boxH ?? layout.hex.totalH;
-  return boxW * scale > w + 1 || boxH * scale > h + 1;
+  return boxW * scale > frame.width + 1 || boxH * scale > frame.height + 1;
 }
 
 function resetCamera() {
@@ -1204,19 +1341,6 @@ function pointAlongMarch(points, stepMs, t) {
   return pointOnPath(points, lengths, total, geo / total);
 }
 
-function battleInvolvesMyFaction(battle) {
-  const ids = [];
-  const push = (row) => {
-    if (row && row.id && row.id !== 'NEUTRAL') ids.push(String(row.id));
-  };
-  push(battle && battle.attacker);
-  push(battle && battle.defender);
-  for (const row of (battle && battle.attackerPlayers) || []) push(row);
-  for (const row of (battle && battle.defenderPlayers) || []) push(row);
-  for (const row of (battle && battle.parties) || []) push(row);
-  return ids.some((id) => ownerInMyFaction({ id }));
-}
-
 function cityBattleOf(city) {
   if (!city || !city.id) return null;
   const id = String(city.id);
@@ -1303,13 +1427,13 @@ function pruneBattleLossFlash() {
   }
 }
 
-function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0, unitType = '') {
+function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0, unitType = '', labelText = '', labelColor = '') {
   const text = String(Math.max(0, Math.round(Number(troops) || 0)));
   const fontSize = Math.max(8 / camera.scale, Math.min(size * 0.34, size * 0.72 / Math.max(1, text.length * 0.45)));
   const y = cy + size * 0.24;
   cx += shiftX;
   const blink = flashing ? 0.5 + 0.5 * Math.sin(performance.now() / 70) : 1;
-  const label = unitType ? marchKindLabel(unitType) : '';
+  const label = labelText || (unitType ? marchKindLabel(unitType) : '');
   g.save();
   g.textAlign = 'center';
   g.textBaseline = 'middle';
@@ -1317,11 +1441,11 @@ function drawBattleTroopCount(cx, cy, size, troops, color, flashing, shiftX = 0,
   g.lineWidth = 3 / camera.scale;
   g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
   if (label) {
-    const labelSize = Math.max(7 / camera.scale, fontSize * 0.62);
+    const labelSize = Math.max(12 / camera.scale, Math.min(size * 0.36, fontSize * 1.2));
     g.font = `700 ${labelSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
-    const labelY = y - fontSize * 0.95;
+    const labelY = y - (fontSize + labelSize) * 0.52;
     g.strokeText(label, cx, labelY);
-    g.fillStyle = '#fff6d8';
+    g.fillStyle = labelColor || '#fff6d8';
     g.fillText(label, cx, labelY);
   }
   g.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
@@ -1346,59 +1470,21 @@ function battleArmyLines(row) {
   return battleKindLines(row).map((item) => ({ ...item, current: false }));
 }
 
-function drawBattleUnitCounts(cx, cy, size, row, color, flashing, shiftX = 0) {
+function drawBattleUnitCounts(cx, cy, size, row, color, flashing, shiftX = 0, labelColor = '') {
   const lines = battleArmyLines(row);
-  const friendly = ownerInMyFaction({ id: row && row.id });
-  if (!friendly) {
-    const total = lines.reduce((sum, item) => sum + Math.max(0, Math.round(Number(item && item.troops) || 0)), 0);
-    drawBattleTroopCount(cx, cy, size, total || (row && row.troops), color, flashing, shiftX, '');
-    return;
-  }
-  const one = lines[0];
-  drawBattleTroopCount(cx, cy, size, one ? one.troops : (row && row.troops), color, flashing, shiftX, one && one.unitType);
+  const one = lines.length === 1 ? lines[0] : null;
+  if (!one) return;
+  drawBattleTroopCount(cx, cy, size, one.troops, color, flashing, shiftX, one.unitType || '', '', labelColor);
 }
 
-const DEFENSE_BAR_COLOR = '#8fd4ff';
-const EXTRA_DEFENSE_BAR_COLOR = '#c084fc';
-
-function defenseInk(tone) {
-  if (tone === 'extra') return EXTRA_DEFENSE_BAR_COLOR;
-  return DEFENSE_BAR_COLOR;
+/** 城防画在城主头像上。无主城没有城主时，落在这一方的第一个头像上。 */
+function cityDefenseOwner(battle, row) {
+  if (!battle || battle.field === true || !battle.cityId || !row) return false;
+  const ownerId = battle.defender && battle.defender.id != null ? String(battle.defender.id) : '';
+  return ownerId !== '' && ownerId !== 'NEUTRAL' && String(row.id || '') === ownerId;
 }
 
-function drawBattleKindIcon(kind, cx, cy, size, tone = '') {
-  const s = Math.max(6.5 / camera.scale, size * 0.2);
-  const x = cx - size * 0.2;
-  const y = cy + size * 0.24;
-  g.save();
-  g.translate(x, y);
-  g.lineWidth = Math.max(1, 1.1 / camera.scale);
-  g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
-  g.fillStyle = kind === 'defense' ? defenseInk(tone) : '#f0c26a';
-  if (kind === 'defense') {
-    g.beginPath();
-    g.moveTo(0, -s * 0.58);
-    g.lineTo(s * 0.5, -s * 0.24);
-    g.lineTo(s * 0.5, s * 0.14);
-    g.quadraticCurveTo(0, s * 0.72, -s * 0.5, s * 0.14);
-    g.lineTo(-s * 0.5, -s * 0.24);
-    g.closePath();
-  } else {
-    g.beginPath();
-    g.arc(0, -s * 0.2, s * 0.22, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-    g.beginPath();
-    g.moveTo(-s * 0.42, s * 0.52);
-    g.quadraticCurveTo(0, -s * 0.02, s * 0.42, s * 0.52);
-    g.closePath();
-  }
-  g.fill();
-  g.stroke();
-  g.restore();
-}
-
-function defenderStat(battle, row) {
+function defenseStatOf(battle) {
   if (!battle || battle.field === true || !battle.cityId) return null;
   const usesExtra = battle.defenseExtraLeft !== undefined && battle.defenseExtraLeft !== null
     && battle.defenseWallLeft !== undefined && battle.defenseWallLeft !== null;
@@ -1406,75 +1492,23 @@ function defenderStat(battle, row) {
     const extra = Math.max(0, Math.round(Number(battle.defenseExtraLeft) || 0));
     const wall = Math.max(0, Math.round(Number(battle.defenseWallLeft) || 0));
     if (extra + wall > 0) return { kind: 'defense', value: extra + wall, extra, wall, extraMode: true };
-  } else {
-    const defense = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
-    if (defense > 0) return { kind: 'defense', value: defense, extra: 0, wall: defense, extraMode: false };
+    return null;
   }
-  return { kind: 'garrison', value: Math.max(0, Math.round(Number(row && row.troops) || 0)) };
+  const defense = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
+  if (defense > 0) return { kind: 'defense', value: defense, extra: 0, wall: defense, extraMode: false };
+  return null;
 }
 
-function defenseTone(stat) {
-  if (!stat || stat.kind !== 'defense') return '';
-  if (stat.extraMode && stat.extra > 0) return 'extra';
-  return 'plain';
-}
-
-/** 一条城防剩余条。总长度固定，块数等于剩余点数。 */
-function drawDefensePointBar(cx, top, totalWidth, height, points, color) {
-  const blocks = defenseBarBlocks(points, totalWidth, totalWidth * 0.06);
-  if (!blocks.length) return;
-  const left = cx - totalWidth / 2;
-  g.save();
-  g.fillStyle = 'rgba(6, 13, 14, 0.88)';
-  g.fillRect(left, top, totalWidth, height);
-  g.fillStyle = color;
-  for (const block of blocks) g.fillRect(left + block.x, top, block.w, height);
-  g.restore();
-}
-
-/** 守方头像底边的城防条。普通城防在下，额外城防用同样的条叠在上面，只是紫色。 */
-function drawCityDefenseBars(cx, bottom, totalWidth, height, gap, stat) {
-  const extra = stat && stat.extraMode ? Math.max(0, Math.round(Number(stat.extra) || 0)) : 0;
-  const wall = stat && stat.kind === 'defense'
-    ? Math.max(0, Math.round(Number(stat.extraMode ? stat.wall : stat.value) || 0))
-    : 0;
-  const rows = [];
-  if (extra > 0) rows.push({ points: extra, color: EXTRA_DEFENSE_BAR_COLOR });
-  if (wall > 0) rows.push({ points: wall, color: DEFENSE_BAR_COLOR });
-  if (!rows.length) return;
-  let top = bottom - rows.length * height - (rows.length - 1) * gap;
-  for (const row of rows) {
-    drawDefensePointBar(cx, top, totalWidth, height, row.points, row.color);
-    top += height + gap;
-  }
-}
-
-function drawSplitDefenseCount(cx, cy, size, extra, wall, flashing) {
-  const leftText = String(Math.max(0, Math.round(Number(extra) || 0)));
-  const rightText = String(Math.max(0, Math.round(Number(wall) || 0)));
-  const fontSize = Math.max(8 / camera.scale, Math.min(size * 0.28, size * 0.62 / Math.max(leftText.length, rightText.length, 1)));
-  const y = cy + size * 0.24;
-  const blink = flashing ? 0.5 + 0.5 * Math.sin(performance.now() / 70) : 1;
-  g.save();
-  g.font = `700 ${fontSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
-  g.textAlign = 'left';
-  g.textBaseline = 'middle';
-  g.globalAlpha = flashing ? 0.35 + 0.65 * blink : 1;
-  g.lineWidth = 3 / camera.scale;
-  const gap = fontSize * 0.28;
-  const leftW = g.measureText(leftText).width;
-  const rightW = g.measureText(rightText).width;
-  let x = cx + size * 0.04 - (leftW + gap + rightW) / 2;
-  const paint = (text, color) => {
-    g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
-    g.strokeText(text, x, y);
-    g.fillStyle = flashing && blink > 0.65 ? '#fff4b0' : color;
-    g.fillText(text, x, y);
-    x += g.measureText(text).width + gap;
-  };
-  paint(leftText, EXTRA_DEFENSE_BAR_COLOR);
-  paint(rightText, DEFENSE_BAR_COLOR);
-  g.restore();
+function defenseIconRow(battle, rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  return list.find((row) => cityDefenseOwner(battle, row))
+    || list[0]
+    || (battle && battle.defender ? {
+      id: battle.defender.id,
+      name: battle.defender.name || '守方',
+      troops: 0,
+      berserkUntil: battle.defender.berserkUntil || 0,
+    } : null);
 }
 
 function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashing = false, stat = null) {
@@ -1487,126 +1521,76 @@ function drawBattlePlayerAvatar(row, cx, cy, size, role, tailTipY = null, flashi
   const color = battleCountColor(row);
   const showTail = Number.isFinite(tailTipY);
   const centerY = showTail ? tailTipY - size * 0.17 - size / 2 : cy;
-  const extraPoints = stat && stat.extraMode ? Math.max(0, Math.round(Number(stat.extra) || 0)) : 0;
-  const wallPoints = stat && stat.kind === 'defense'
-    ? Math.max(0, Math.round(Number(stat.extraMode ? stat.wall : stat.value) || 0))
-    : 0;
-  const defenseBars = (extraPoints > 0 ? 1 : 0) + (wallPoints > 0 ? 1 : 0);
-  const showDefenseBar = defenseBars > 0;
-  const tone = defenseTone(stat);
-  drawAvatarFrame(person, cx, centerY, size, showTail ? tailTipY : null, color, showTail);
-  drawBattleRoleBadge(cx, centerY, size, role);
-  const contentY = showDefenseBar ? centerY - size * (defenseBars > 1 ? 0.16 : 0.08) : centerY;
-  if (stat) drawBattleKindIcon(stat.kind, cx, contentY, size, tone);
-  if (stat && stat.kind === 'defense' && stat.extraMode && stat.extra > 0 && stat.wall > 0) {
-    drawSplitDefenseCount(cx, contentY, size, stat.extra, stat.wall, flashing);
-  } else if (stat && stat.kind === 'defense') {
-    drawBattleTroopCount(cx, contentY, size, stat.value, defenseInk(tone), flashing, size * 0.12);
+  const kindColor = role === '攻' ? '#ff4b4b' : role === '守' ? '#4aa3ff' : '#fff6d8';
+  drawAvatarFrame(coreFaceOf(person), cx, centerY, size, showTail ? tailTipY : null, color, showTail);
+  if (role === '守') drawBattleRoleBadge(cx, centerY, size, role);
+  if (stat && stat.kind === 'defense') {
+    drawBattleTroopCount(cx, centerY, size, stat.value, color, flashing, 0, '', '城防', kindColor);
   } else {
-    drawBattleUnitCounts(cx, contentY, size, row, color, flashing, stat ? size * 0.12 : 0);
+    drawBattleUnitCounts(cx, centerY, size, row, color, flashing, 0, kindColor);
   }
-  if (!showDefenseBar) {
-    if (berserkActive(row.berserkUntil)) drawBerserkBadge(cx + size * 0.36, centerY - size * 0.36, size * 0.42, true);
-    return;
-  }
-  const scale = camera.scale || 1;
-  const insetX = 4 / scale;
-  const insetBottom = 3 / scale;
-  const barH = Math.max(4 / scale, size * (defenseBars > 1 ? 0.11 : 0.16));
-  const barGap = 2 / scale;
-  const barBottom = centerY + size / 2 - insetBottom;
-  drawCityDefenseBars(cx, barBottom, size - insetX * 2, barH, barGap, stat);
   if (berserkActive(row.berserkUntil)) drawBerserkBadge(cx + size * 0.36, centerY - size * 0.36, size * 0.42, true);
 }
 
-function drawSwordGlyph(len) {
-  g.beginPath();
-  g.moveTo(0, -len);
-  g.lineTo(0, len * 0.42);
-  g.stroke();
-  g.beginPath();
-  g.moveTo(-len * 0.28, len * 0.16);
-  g.lineTo(len * 0.28, len * 0.16);
-  g.stroke();
-  g.beginPath();
-  g.arc(0, len * 0.52, len * 0.08, 0, Math.PI * 2);
-  g.fill();
+function armyEntry(row, army, index) {
+  return {
+    row: {
+      ...row,
+      troops: army.troops,
+      unitType: army.unitType,
+      armies: [army],
+    },
+    stat: null,
+    flashId: `${row.id}:${army.unitType}:${index}`,
+  };
 }
 
-/** 非己方势力的城池交战：核心格上闪烁的红色交叉剑。 */
-function drawBattleSwords(cx, cy, radius, now) {
-  const blink = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(now / 170));
-  const len = radius * 0.5;
-  g.save();
-  g.translate(cx, cy);
-  g.globalAlpha = blink;
-  g.strokeStyle = '#ff3b30';
-  g.fillStyle = '#ff3b30';
-  g.lineWidth = Math.max(2.2 / camera.scale, radius * 0.075);
-  g.lineCap = 'round';
-  g.save();
-  g.rotate(-Math.PI / 5);
-  drawSwordGlyph(len);
-  g.restore();
-  g.save();
-  g.rotate(Math.PI / 5);
-  drawSwordGlyph(len);
-  g.restore();
-  g.restore();
-}
-
-/** 收起时每方只留正在挨打的那一个头像。悬停展开后，每一支部队各画一个头像。 */
-function battleAvatarEntries(battle, rows, role, expanded) {
-  const entries = [];
-  for (const row of rows) {
-    const lines = battleArmyLines(row);
-    const current = lines.filter((item) => item.current);
-    const focus = (current.length ? current : lines).slice(0, 1);
-    const stat = role === '守' ? defenderStat(battle, row) : null;
-    const wall = !!(stat && stat.kind === 'defense');
-    const friendly = ownerInMyFaction({ id: row && row.id });
-    const total = lines.reduce((sum, item) => sum + Math.max(0, Math.round(Number(item && item.troops) || 0)), 0);
-    const totalLine = total > 0 ? [{
-      troops: total,
-      unitType: '',
-      current: lines.some((item) => item.current),
-    }] : [];
-    const troopLines = !friendly ? (wall ? [] : totalLine) : (expanded ? lines : (wall ? [] : focus));
-    if (wall || !troopLines.length) entries.push({ row, stat, flashId: row.id });
-    troopLines.forEach((army, index) => {
-      entries.push({
-        row: {
-          ...row,
-          troops: army.troops,
-          unitType: army.unitType,
-          armies: [army],
-        },
-        stat: null,
-        flashId: `${row.id}:${army.unitType}:${index}`,
-      });
-    });
+function collapsedSideEntries(battle, rows, role) {
+  const defense = role === '守' ? defenseStatOf(battle) : null;
+  const focus = collapsedSideFocus(rows.map((row) => ({
+    id: row.id,
+    armies: battleArmyLines(row),
+  })), { defense: defense ? defense.value : 0 });
+  if (!focus) return [];
+  if (focus.kind === 'defense') {
+    const owner = defenseIconRow(battle, rows);
+    if (!owner) return [];
+    return [{ row: owner, stat: defense, flashId: `${owner.id}:defense` }];
   }
+  const row = rows.find((item) => String(item && item.id) === String(focus.id));
+  if (!row) return [];
+  const lines = battleArmyLines(row);
+  const sameArmy = (item) => (item.unitType || 'infantry') === focus.unitType
+    && Math.max(0, Math.round(Number(item.troops) || 0)) === focus.troops;
+  const army = lines.find((item) => item.current && sameArmy(item))
+    || lines.find(sameArmy)
+    || lines[0];
+  if (!army) return [];
+  return [armyEntry(row, army, 'current')];
+}
+
+/** 未悬停时攻方、守方各只留一个。悬停后每一支部队各画一个；城防还在时城主头像仍写城防。 */
+function battleAvatarEntries(battle, rows, role, expanded) {
+  if (!expanded && role !== '战') return collapsedSideEntries(battle, rows, role);
+  const entries = [];
+  const defense = role === '守' ? defenseStatOf(battle) : null;
+  if (defense) {
+    const owner = defenseIconRow(battle, rows);
+    if (owner) entries.push({ row: owner, stat: defense, flashId: `${owner.id}:defense` });
+  }
+  rows.forEach((row) => {
+    battleArmyLines(row).forEach((army, index) => {
+      entries.push(armyEntry(row, army, index));
+    });
+  });
   return entries;
 }
 
-/** 己方势力参与的交战用头像。第三方加入后也算参与，不再画非己方交叉剑。城池交战指向城主标记，空地交战指向这一格。 */
+/** 交战用头像。悬停展开后，任何玩家都能看到双方每一支部队的兵种和人数。城池交战指向城主标记，空地交战指向这一格。 */
 function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   if (!battle) return false;
   const field = battle.field === true;
   if (!field && !battle.cityId) return false;
-  if (!battleInvolvesMyFaction(battle)) {
-    drawBattleSwords(cx, cy, radius, now);
-    if (berserkActive(battleBerserkUntil(battle))) {
-      drawBerserkBadge(cx + radius * 0.42, cy - radius * 0.42, radius * 0.7, true);
-    }
-    addBattleIconHit(
-      battle,
-      cx * camera.scale + camera.panX,
-      cy * camera.scale + camera.panY,
-      radius * 0.62 * camera.scale,
-    );
-    return true;
-  }
   const attackers = battleSideRows(battle, 'attacker');
   const defenders = battleSideRows(battle, 'defender');
   const parties = battlePartyRows(battle);
@@ -1615,10 +1599,15 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   const attackEntries = battleAvatarEntries(battle, attackers, '攻', expanded);
   const partyEntries = battleAvatarEntries(battle, parties, '战', expanded);
   const defenseEntries = battleAvatarEntries(battle, defenders, '守', expanded);
+  defenseEntries.sort((a, b) => {
+    const aWall = a.stat && a.stat.kind === 'defense' ? 0 : 1;
+    const bWall = b.stat && b.stat.kind === 'defense' ? 0 : 1;
+    return aWall - bWall;
+  });
   const entries = attackEntries.concat(partyEntries, defenseEntries);
   const count = entries.length;
   if (!count) return true;
-  const base = avatarLayoutSize();
+  const base = avatarLayoutSize() * 1.18;
   const size = count > 2 ? base * 0.7 : count > 1 ? base * 0.78 : base;
   let tailTipY = cy;
   if (!field) {
@@ -1645,11 +1634,13 @@ function drawBattleAvatars(battle, cx, cy, radius, gameMap, now) {
   paint(partyEntries, '战', 'party');
   paint(defenseEntries, '守', 'defender');
   const avatarY = tailTipY - size * 0.17 - size / 2;
+  const pad = 8;
   addBattleIconHit(
     battle,
     cx * camera.scale + camera.panX,
     avatarY * camera.scale + camera.panY,
-    Math.max(radius, total / 2) * camera.scale,
+    (total / 2) * camera.scale + pad,
+    (size / 2) * camera.scale + pad,
   );
   return true;
 }
@@ -1818,19 +1809,17 @@ function drawArrowRun(points, color, alpha) {
   g.restore();
 }
 
-/** 该玩家正在使用的、与这支部队兵种相符的皮肤。空字符串表示画默认圆点。 */
+/** 该玩家正在使用的部队皮肤。空字符串表示画默认圆点。步兵、弓兵、骑兵用同一张。 */
 function troopIconOf(march) {
   const player = playerById(march && march.playerId);
-  const icons = player && player.troopIcons;
-  if (!icons || typeof icons !== 'object') return '';
-  const kind = march && ['infantry', 'archer', 'cavalry'].includes(march.unitType) ? march.unitType : 'infantry';
-  const code = String(icons[kind] || '');
-  return isTroopMarker(code) && troopMarkerUnitType(code) === kind ? code : '';
+  const code = player && player.troopIcon ? String(player.troopIcon) : '';
+  return isTroopMarker(code) ? code : '';
 }
 
 function drawTroopMarker(item, layout, dotRadius) {
   const divisor = item.crowd > 1 ? item.crowd : 1;
-  const iconSize = Math.max(22, layout.radius * 1.35) / divisor;
+  // 立绘边长约为格子宽度的一半，避免铺满整格
+  const iconSize = Math.max(14, layout.radius * 0.9) / divisor;
   const markerRadius = dotRadius / divisor;
   const pixelSize = iconSize * (camera.scale || 1) * (dpr || 1);
   const sprite = item.iconCode ? troopMarkerSprite(item.iconCode, pixelSize, divisor > 1 ? 4 : 24) : null;
@@ -1856,7 +1845,12 @@ function drawTroopMarker(item, layout, dotRadius) {
     g.shadowColor = 'transparent';
     g.shadowBlur = 0;
     g.imageSmoothingEnabled = false;
-    g.drawImage(sprite, rect.x, rect.y);
+    if (item.faceRight) {
+      g.setTransform(-1, 0, 0, 1, rect.x + sprite.width, rect.y);
+      g.drawImage(sprite, 0, 0);
+    } else {
+      g.drawImage(sprite, rect.x, rect.y);
+    }
     g.restore();
   } else {
     g.beginPath();
@@ -2186,6 +2180,7 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         blink,
         color,
         iconCode: troopIconOf(march),
+        faceRight: !parked && troopFacesRight(points, along && along.index),
         crowd: crowdOf ? crowdOf.get(String(march.id)) || 1 : 1,
         rush: marchRushActive(march),
         berserk: marchBerserkActive(march),
@@ -2303,7 +2298,7 @@ function drawCoverImage(img, x, y, w, h) {
 }
 
 /** 方形头像。戴上头像框时，外框保持这个尺寸，头像画在框中间的透明窗里。 */
-function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e6e9df', showTail = true) {
+function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e6e9df', showTail = true, paintPortrait = null) {
   if (!person) return;
   const frameArt = isAvatarFrame(person.avatarFrame) ? avatarFrameImage(person.avatarFrame) : null;
   const portrait = avatarImage(avatarOf(person));
@@ -2321,7 +2316,11 @@ function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e
     g.beginPath();
     g.rect(ox, oy, ow, oh);
     g.clip();
-    if (portrait) drawCoverImage(portrait, ox, oy, ow, oh);
+    if (paintPortrait) {
+      g.fillStyle = '#1c302c';
+      g.fillRect(ox, oy, ow, oh);
+      paintPortrait(ox, oy, ow, oh);
+    } else if (portrait) drawCoverImage(portrait, ox, oy, ow, oh);
     else {
       g.fillStyle = '#1c302c';
       g.fillRect(ox, oy, ow, oh);
@@ -2362,14 +2361,17 @@ function drawAvatarFrame(person, cx, cy, size, tailTipY = null, frameColor = '#e
   g.restore();
 
   g.save();
-  if (img) {
-    roundedRectPath(g, x + 1, y + 1, size - 2, size - 2, size * 0.13);
-    g.clip();
+  roundedRectPath(g, x + 1, y + 1, size - 2, size - 2, size * 0.13);
+  g.clip();
+  if (paintPortrait) {
+    g.fillStyle = '#1c302c';
+    g.fillRect(x + 1, y + 1, size - 2, size - 2);
+    paintPortrait(x + 1, y + 1, size - 2, size - 2);
+  } else if (img) {
     drawCoverImage(img, x + 1, y + 1, size - 2, size - 2);
   } else {
-    roundedRectPath(g, x + 1, y + 1, size - 2, size - 2, size * 0.13);
     g.fillStyle = '#1c302c';
-    g.fill();
+    g.fillRect(x + 1, y + 1, size - 2, size - 2);
   }
   g.restore();
 
@@ -2444,24 +2446,25 @@ function ownerInMyFaction(owner) {
   return rootOf(owner.id) === rootOf(me.id);
 }
 
-function drawCrown(cx, cy, width) {
-  const w = width;
-  const h = w * 0.48;
-  const left = cx - w / 2;
-  const top = cy - h / 2;
+/** 领主主城在地图上的颜色，也就是这名领主的势力颜色。优先用地图上这座主城正在使用的颜色。 */
+function lordMainCityColor(lord) {
+  const main = mainCityOf(lord);
+  const gameMap = getGameMap();
+  const cities = gameMap && Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  const onMap = main && cities.find((item) => item && main.id && item.id === main.id);
+  return (onMap && onMap.color) || (main && main.color) || (lord && lord.color) || playerColorOf(lord && lord.id);
+}
+
+/** 领主头像正上方的圆形势力标记。直径是头像的一部分，底边贴在头像顶上留一条缝。 */
+function drawLordFactionMark(cx, avatarTop, diameter, color) {
+  const r = diameter / 2;
+  const gap = 2 / (camera.scale || 1);
   g.beginPath();
-  g.moveTo(left, top + h * 0.9);
-  g.lineTo(left + w * 0.06, top + h * 0.22);
-  g.lineTo(left + w * 0.3, top + h * 0.54);
-  g.lineTo(left + w * 0.5, top + h * 0.05);
-  g.lineTo(left + w * 0.7, top + h * 0.54);
-  g.lineTo(left + w * 0.94, top + h * 0.22);
-  g.lineTo(left + w, top + h * 0.9);
-  g.closePath();
-  g.fillStyle = '#f3c85f';
+  g.arc(cx, avatarTop - gap - r, r, 0, Math.PI * 2);
+  g.fillStyle = color || '#3fe0c8';
   g.fill();
-  g.lineWidth = 1.2 / camera.scale;
-  g.strokeStyle = '#5b3d0a';
+  g.lineWidth = 1.4 / (camera.scale || 1);
+  g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
   g.stroke();
 }
 
@@ -2544,7 +2547,7 @@ function drawAvatarTail(cx, fromY, tipY, frameColor) {
   g.fill();
 }
 
-/** 城池核心点：城主所选主公的头像，下方写「【玩家昵称】主公名」。有宗主时并排显示宗主的主公头像（带皇冠）。「主」标只出现在己方势力的主城上。 */
+/** 城池核心点：城主所选主公的头像，下方写「【玩家昵称】主公名」。有宗主时并排显示宗主的主公头像，上方是该领主主城颜色的圆。「主」标只出现在己方势力的主城上。 */
 function drawCityCoreAvatar(city, layout, cx, cy, marker) {
   if (cityBattleOf(city)) return false;
   const owner = ownerOfCity(city);
@@ -2567,8 +2570,7 @@ function drawCityCoreAvatar(city, layout, cx, cy, marker) {
   if (hasSuzerain) {
     const lordX = cx - size * 0.52;
     const ownerX = cx + size * 0.52;
-    const crownW = size * 0.52;
-    drawCrown(lordX, avatarCenterY - size / 2 - crownW * 0.55, crownW);
+    drawLordFactionMark(lordX, avatarCenterY - size / 2, size * 0.42, lordMainCityColor(suzerain));
     drawAvatarFrame(coreFaceOf(suzerain), lordX, avatarCenterY, size, null, frame, false);
     drawAvatarFrame(ownerFace, ownerX, avatarCenterY, size, null, frame, false);
     if (showMainBadge) drawMainCityBadge(ownerX, avatarCenterY, size);
@@ -2583,26 +2585,19 @@ function drawCityCoreAvatar(city, layout, cx, cy, marker) {
 
 function drawCityNameLabel(name, cx, topY) {
   const text = String(name || '城池');
-  const fontSize = Math.max(10, 12 / camera.scale);
+  const scale = camera.scale || 1;
+  const fontSize = 12 / scale;
+  const padY = 3 / scale;
   g.save();
   g.font = `600 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  const textWidth = g.measureText(text).width;
-  const padX = 6 / camera.scale;
-  const padY = 3 / camera.scale;
-  const boxW = textWidth + padX * 2;
-  const boxH = fontSize + padY * 2;
-  const boxX = cx - boxW / 2;
-  const boxY = topY;
-  roundedRectPath(g, boxX, boxY, boxW, boxH, 3 / camera.scale);
-  g.fillStyle = 'rgba(5, 12, 13, 0.82)';
-  g.fill();
-  g.lineWidth = 1 / camera.scale;
-  g.strokeStyle = 'rgba(232, 180, 90, 0.28)';
-  g.stroke();
+  const y = topY + fontSize / 2 + padY;
+  g.lineWidth = 3 / scale;
+  g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
+  g.strokeText(text, cx, y);
   g.fillStyle = '#f4d58b';
-  g.fillText(text, cx, boxY + boxH / 2);
+  g.fillText(text, cx, y);
   g.restore();
 }
 
@@ -2709,7 +2704,7 @@ function drawAmbushHoverOverlay() {
     return;
   }
   const name = myAmbushes.name || '愿者上钩';
-  const effect = myAmbushes.effect || '敌人走到该格子时失去 4 兵';
+  const effect = myAmbushes.effect || '敌人走到该格子时固定失去 4 兵，不与兵种克制';
   g.save();
   g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
   g.textAlign = 'left';
@@ -2873,6 +2868,30 @@ function drawFortressMarkers(layout, gameMap) {
       city,
     });
   }
+}
+
+function drawFortressHighlight(layout, gameMap, now) {
+  if (!fortressHighlight.key || !layout || !gameMap) return;
+  const age = now - fortressHighlight.startedAt;
+  const duration = fortressHighlight.duration || 1500;
+  if (age < 0 || age >= duration) return;
+  const [xs, ys] = fortressHighlight.key.split(',');
+  const x = Number(xs);
+  const y = Number(ys);
+  if (!Number.isInteger(x) || !Number.isInteger(y)) return;
+  if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) return;
+  const blink = 0.5 - 0.5 * Math.cos((age / duration) * Math.PI * 6);
+  const fillAlpha = 0.16 + 0.5 * blink;
+  const strokeAlpha = 0.35 + 0.65 * blink;
+  const cx = layout.ox + layout.hex.centerX(x, y);
+  const cy = layout.oy + layout.hex.centerY(y);
+  hexPath(g, cx, cy, layout.radius, 1.04);
+  g.fillStyle = `rgba(255, 214, 90, ${fillAlpha})`;
+  g.fill();
+  hexPath(g, cx, cy, layout.radius, 1.05);
+  g.strokeStyle = `rgba(255, 244, 190, ${strokeAlpha})`;
+  g.lineWidth = (2.2 + 1.6 * blink) / camera.scale;
+  g.stroke();
 }
 
 function drawFortressPickHighlight(layout, gameMap) {
@@ -3166,85 +3185,22 @@ function battleIconAtPointer(clientX, clientY) {
   let bestDist = Infinity;
   for (let i = 0; i < battleIconHitUsed; i += 1) {
     const hit = battleIconHits[i];
-    const dist = Math.hypot(px - hit.sx, py - hit.sy);
-    if (dist <= hit.r && dist < bestDist) {
-      bestDist = dist;
+    const dx = Math.abs(px - hit.sx);
+    const dy = Math.abs(py - hit.sy);
+    if (dx <= hit.halfW && dy <= hit.halfH && dx + dy < bestDist) {
+      bestDist = dx + dy;
       best = hit.battle;
     }
   }
   return best;
 }
 
-function battleHoverLines(battle) {
-  const lines = [battle.field ? '野外交战部队' : `「${battle.cityName || '城池'}」交战部队`];
-  const write = (role, rows) => {
-    if (!rows.length) {
-      lines.push(`${role}：兵力已尽`);
-      return;
-    }
-    for (const row of rows) {
-      const person = playerById(row.id);
-      const name = (person && person.name) || row.name || role;
-      const armies = Array.isArray(row.armies) && row.armies.length
-        ? row.armies
-        : [{ unitType: row.unitType || 'infantry', troops: row.troops }];
-      const friendly = ownerInMyFaction({ id: row.id });
-      if (!friendly) {
-        const total = armies.reduce((sum, army) => sum + Math.max(0, Math.round(Number(army && army.troops) || 0)), 0);
-        if (total > 0) lines.push(`${role} ${name} ${total}`);
-      } else {
-        for (const army of armies) {
-          const troops = Math.max(0, Math.round(Number(army.troops) || 0));
-          if (troops <= 0) continue;
-          lines.push(`${role} ${name} ${marchKindLabel(army.unitType)} ${troops}`);
-        }
-      }
-    }
-  };
-  write('攻', battleSideRows(battle, 'attacker'));
-  write('守', battleSideRows(battle, 'defender'));
-  return lines;
-}
-
-function drawBattleHoverOverlay() {
-  if (!battleHoverId || !inGameView()) return;
-  const battle = (Array.isArray(marchView.battles) ? marchView.battles : []).find((item) => item && item.id === battleHoverId);
-  if (!battle) {
-    battleHoverId = '';
-    return;
-  }
-  let hit = null;
-  for (let i = 0; i < battleIconHitUsed; i += 1) {
-    if (battleIconHits[i].battle && battleIconHits[i].battle.id === battle.id) hit = battleIconHits[i];
-  }
-  if (!hit) return;
-  const lines = battleHoverLines(battle);
-  g.save();
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.font = '600 12px "Microsoft YaHei", "Segoe UI", sans-serif';
-  g.textBaseline = 'middle';
-  let tw = 0;
-  for (const line of lines) tw = Math.max(tw, g.measureText(line).width);
-  const bw = tw + 20;
-  const bh = 12 + lines.length * 18;
-  const bx = Math.max(4, Math.min(refs.canvas.clientWidth - bw - 4, hit.sx - bw / 2));
-  const by = Math.max(4, hit.sy - bh - 14);
-  roundedRectPath(g, bx, by, bw, bh, 4);
-  g.fillStyle = 'rgba(5, 12, 13, 0.95)';
-  g.fill();
-  g.lineWidth = 1;
-  g.strokeStyle = 'rgba(255, 90, 74, 0.85)';
-  g.stroke();
-  g.textAlign = 'left';
-  lines.forEach((line, index) => {
-    g.fillStyle = index === 0 || line.startsWith('攻') ? '#ffb36b' : '#8ee0c8';
-    g.fillText(line, bx + 10, by + 16 + index * 18);
-  });
-  g.restore();
-}
-
 /** 格子实际要画的地形：单格涂色优先；城池外没涂过的格子用地图的非城池区地形。 */
 function terrainCodeForCell(gameMap, x, y) {
+  if (!gameMap || x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) {
+    const outside = terrainOf(gameMap && gameMap.wildTerrain);
+    return outside ? outside.code : '.';
+  }
   const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
   const painted = terrainCodeAt(terrainRows[y] || '', x);
   if (painted !== '.') return painted;
@@ -3491,7 +3447,8 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
 
   // 地面层：同材质格子合并后连续平铺，不再逐格贴六边形底图
-  drawGroundBase(g, gameMap, layout, (x, y) => terrainCodeForCell(gameMap, x, y));
+  const wildBounds = layout.paintBounds;
+  drawGroundBase(g, gameMap, layout, (x, y) => terrainCodeForCell(gameMap, x, y), wildBounds);
 
   // 没涂地形的城池格子才铺城池颜色。涂了地形的格子只显示贴图。
   const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
@@ -3536,13 +3493,15 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   }
 
   const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
-  for (let y = 0; y < gameMap.height; y++) {
-    const decorRow = decorRows[y] || '';
-    for (let x = 0; x < gameMap.width; x++) {
+  const feature = wildBounds || { minX: 0, minY: 0, maxX: gameMap.width - 1, maxY: gameMap.height - 1 };
+  for (let y = feature.minY; y <= feature.maxY; y++) {
+    const decorRow = y >= 0 && y < gameMap.height ? (decorRows[y] || '') : '';
+    for (let x = feature.minX; x <= feature.maxX; x++) {
       const cx = ox + hex.centerX(x, y);
       const cy = oy + hex.centerY(y);
       if (!cellVisible(cx, cy, radius, clip)) continue;
       drawNaturalFeature(g, terrainCodeForCell(gameMap, x, y), cx, cy, radius, x, y);
+      if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) continue;
       const decorCode = decorCodeAt(decorRow, x);
       const img = decorImage(decorCode);
       if (!img) continue;
@@ -3589,6 +3548,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawAttackHover(gameMap, radius, ox, oy, hex);
   drawAttackCellFlash(gameMap, radius, ox, oy, hex, now);
   drawCityHighlight(gameMap, radius, ox, oy, hex, now);
+  drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now);
   drawGiftCityFlash(gameMap, radius, ox, oy, hex, now);
 
   // 选中的格子：只有城池格可选中；半透明琥珀填充 + 亮边，压在地形之上、不遮住城池星标
@@ -3619,6 +3579,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   }
 
   drawFortressMarkers(layout, gameMap);
+  drawFortressHighlight(layout, gameMap, now);
   drawAmbushMarkers(layout, gameMap);
   marchDrawMode.routesOnly = false;
   marchDrawMode.skipRoutes = true;
@@ -3746,6 +3707,32 @@ function flashFireWallCities(cityIds, ms) {
 net.on('fire-wall-flash', (msg) => {
   flashFireWallCities(msg && msg.cityIds, msg && msg.ms);
 });
+
+function drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now) {
+  if (!cityGroupHighlight.ids.size) return;
+  const age = now - cityGroupHighlight.startedAt;
+  const duration = cityGroupHighlight.duration || 2000;
+  if (age < 0 || age >= duration) return;
+  const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  const blink = 0.5 - 0.5 * Math.cos((age / duration) * Math.PI * 6);
+  const fillAlpha = 0.16 + 0.5 * blink;
+  const strokeAlpha = 0.35 + 0.65 * blink;
+  for (const city of cities) {
+    if (!city || !cityGroupHighlight.ids.has(String(city.id))) continue;
+    const core = city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y) ? city.core : city;
+    if (!core || !Number.isFinite(core.x) || !Number.isFinite(core.y)) continue;
+    if (core.x < 0 || core.y < 0 || core.x >= gameMap.width || core.y >= gameMap.height) continue;
+    const cx = ox + hex.centerX(core.x, core.y);
+    const cy = oy + hex.centerY(core.y);
+    hexPath(g, cx, cy, radius, 1.04);
+    g.fillStyle = `rgba(255, 214, 90, ${fillAlpha})`;
+    g.fill();
+    hexPath(g, cx, cy, radius, 1.05);
+    g.strokeStyle = `rgba(255, 244, 190, ${strokeAlpha})`;
+    g.lineWidth = (2.2 + 1.6 * blink) / camera.scale;
+    g.stroke();
+  }
+}
 
 function drawCityHighlight(gameMap, radius, ox, oy, hex, now) {
   if (!cityHighlight.id) return;
@@ -3880,7 +3867,6 @@ export function drawScene(now) {
       drawMarchHoverOverlay(now);
       drawAmbushHoverOverlay();
       drawFortressHoverOverlay();
-      drawBattleHoverOverlay();
       updateOps();
       const zoomText = camera.scale.toFixed(2);
       const panText = `${Math.round(camera.panX)},${Math.round(camera.panY)}`;
@@ -3997,6 +3983,8 @@ function sceneMoving(now) {
   if (cityPulse.active || cityPulse.pending) return true;
   if (marchHighlight.id && now - marchHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
   if (cityHighlight.id && now - cityHighlight.startedAt < (cityHighlight.duration || MARCH_HIGHLIGHT_MS)) return true;
+  if (cityGroupHighlight.ids.size && now - cityGroupHighlight.startedAt < (cityGroupHighlight.duration || 2000)) return true;
+  if (fortressHighlight.key && now - fortressHighlight.startedAt < (fortressHighlight.duration || 1500)) return true;
   if (fireWallFlashLive(now)) return true;
   if (giftFlash.active && giftFlash.selectedId) return true;
   if (attackFlashCells().length) return true;
@@ -4328,9 +4316,10 @@ export function initView() {
   refs.canvas.addEventListener('pointerup', endDrag);
   refs.canvas.addEventListener('pointercancel', endDrag);
   refs.canvas.addEventListener('pointerleave', () => {
-    const hadHover = !!marchHoverId || !!attackHover;
+    const hadHover = !!marchHoverId || !!attackHover || !!battleHoverId;
     marchHoverId = '';
     marchHoverExpired = false;
+    battleHoverId = '';
     attackHover = null;
     if (hadHover) {
       previewAttackTarget(null, null);

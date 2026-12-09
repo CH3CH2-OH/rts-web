@@ -233,6 +233,7 @@ test('守军连续招兵时，攻方仍按折损间隔减兵', () => {
   withRoom((state) => {
     api.cfg = () => ({ battleLossMs: 4000, marchMsPerTile: 1000 });
     api.setCityTroops = () => {};
+    api.addCityTroopKind = () => {};
     api.troopsOfCity = () => 10;
     const start = 1_000_000;
     const battle = {
@@ -279,5 +280,58 @@ test('守军连续招兵时，攻方仍按折损间隔减兵', () => {
     const next = api.battleCountsAt(battle, start + 8000);
     assert.equal(next.attacker, 8);
     assert.equal(next.defender, 14);
+  });
+});
+
+test('交战在援军抵达前结束时，不论胜负都回撤', () => {
+  withRoom((state) => {
+    const relief = march('aid', {
+      uid: 2,
+      role: 'support',
+      supportSide: 'defender',
+      targetCityId: 'c1',
+      status: 'marching',
+    });
+    state.marches.set(relief.id, relief);
+    const battle = {
+      id: 'B-end',
+      cityId: 'c1',
+      cityName: '黑龙江',
+      field: false,
+      attackerMarchId: 'atk',
+    };
+    api.settleInboundRelief(battle, true, Date.now());
+    assert.equal(relief.status, 'returning');
+    assert.notEqual(relief.reliefCounterattack, true);
+    assert.equal(state.marches.has('aid'), true);
+  });
+});
+
+test('叛出原势力后，赶往原势力交战城的援军改为攻方并继续行军', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 2);
+    state.cityOwners.set('home', 1);
+    const relief = march('aid', {
+      uid: 1,
+      role: 'support',
+      supportSide: 'defender',
+      targetCityId: 'c1',
+      status: 'marching',
+    });
+    const own = march('own', {
+      uid: 1,
+      role: 'support',
+      supportSide: 'defender',
+      targetCityId: 'home',
+      status: 'marching',
+    });
+    state.marches.set(relief.id, relief);
+    state.marches.set(own.id, own);
+    api.turnDefectedReliefIntoAttack(1);
+    assert.equal(relief.role, 'support');
+    assert.equal(relief.supportSide, 'attacker');
+    assert.equal(relief.status, 'marching');
+    assert.equal(own.supportSide, 'defender');
+    assert.equal(own.status, 'marching');
   });
 });

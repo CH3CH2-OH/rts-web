@@ -26,18 +26,20 @@ function key(cell) {
   return `${cell.x},${cell.y}`;
 }
 
-test('最短路径穿过存在的空地，并且每一步都相邻', () => {
+test('最短路径只走城池格子，不穿过非城池空地', () => {
   const map = mapOf([
-    row(['..', '..', '..', '..', '..']),
+    row(['00', '00', '00', '00', '00']),
     row(['00', '..', '..', '..', '01']),
-    row(['..', '..', '..', '..', '..']),
+    row(['00', '00', '00', '00', '00']),
   ], [
     { id: 'a', x: 0, y: 1 },
     { id: 'b', x: 4, y: 1 },
   ]);
   const path = shortestPath(map, { x: 0, y: 1 }, { x: 4, y: 1 });
   assert.ok(path);
-  assert.deepEqual(path.map(key), ['0,1', '1,1', '2,1', '3,1', '4,1']);
+  assert.equal(path.some((cell) => cell.y === 1 && cell.x > 0 && cell.x < 4), false);
+  assert.equal(path[0].x, 0);
+  assert.equal(path[path.length - 1].x, 4);
   for (let i = 1; i < path.length; i += 1) {
     const dx = Math.abs(path[i].x - path[i - 1].x);
     const dy = Math.abs(path[i].y - path[i - 1].y);
@@ -47,9 +49,9 @@ test('最短路径穿过存在的空地，并且每一步都相邻', () => {
 
 test('最短路径绕开核心点和不存在的格子', () => {
   const map = mapOf([
-    row(['..', '..', '!!', '..', '..']),
-    row(['00', '..', '02', '..', '01']),
-    row(['..', '..', '..', '..', '..']),
+    row(['00', '00', '!!', '00', '00']),
+    row(['00', '00', '02', '00', '01']),
+    row(['00', '00', '00', '00', '00']),
   ], [
     { id: 'a', x: 0, y: 1 },
     { id: 'b', x: 4, y: 1 },
@@ -76,9 +78,9 @@ function travelMs(path, fast, inside, outside, width) {
 
 test('城内更快时走城内更久的路，城内更慢时尽快离开', () => {
   const grid = [
-    row(['00', '00', '00', '00', '00', '..', '..']),
-    row(['00', '..', '..', '..', '00', '..', '01']),
-    row(['..', '..', '..', '..', '..', '..', '..']),
+    row(['00', '00', '00', '00', '00', '01', '01']),
+    row(['00', '01', '01', '01', '00', '01', '01']),
+    row(['01', '01', '01', '01', '01', '01', '01']),
   ];
   const map = mapOf(grid, [
     { id: 'a', x: 0, y: 1 },
@@ -120,7 +122,7 @@ test('城内更快时走城内更久的路，城内更慢时尽快离开', () =>
 
 test('耗时相同时贴着起终点连线，不顺着先展开的东侧绕出去', () => {
   const grid = [];
-  for (let y = 0; y < 4; y += 1) grid.push(row(['..', '..', '..', '..']));
+  for (let y = 0; y < 4; y += 1) grid.push(row(['00', '00', '00', '00']));
   const map = mapOf(grid, []);
   const path = shortestPath(map, { x: 0, y: 0 }, { x: 3, y: 3 });
   assert.ok(path);
@@ -142,7 +144,7 @@ test('起终点本身可以是核心点，地图外或不存在的终点没有�
 
 test('禁行军格子不能穿过，减速格子把离开耗时加倍', () => {
   const grid = [];
-  for (let y = 0; y < 3; y += 1) grid.push(row(['..', '..', '..', '..', '..']));
+  for (let y = 0; y < 3; y += 1) grid.push(row(['00', '00', '00', '00', '00']));
   const blockedMap = mapOf(grid, []);
   blockedMap.cellAttrs = ['00000', '00100', '00000'];
   const path = shortestPath(blockedMap, { x: 0, y: 1 }, { x: 4, y: 1 });

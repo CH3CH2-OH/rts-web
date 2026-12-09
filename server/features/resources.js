@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, isLevelMarkerDecor, normalizeDecorGrid } from '../../client/js/decor.js';
-import { isTroopMarker, troopMarkerUnitType } from '../../client/js/troopMarkers.js';
+import { isTroopMarker } from '../../client/js/troopMarkers.js';
 import { isAvatarFrame } from '../../client/js/avatarFrames.js';
 import {
   DATA_DIR,
@@ -54,7 +54,7 @@ import {
   adminFromSession,
   revokeAdminSession,
   equippedCityIcon,
-  equippedTroopIcons,
+  equippedTroopIcon,
   equippedAvatarFrame,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
@@ -257,7 +257,7 @@ function conscriptReservedTroops(uid, cityId) {
 }
 
 function freeTroopsOfCity(uid, cityId) {
-  return Math.max(0, troopsOfCity(cityId) - conscriptReservedTroops(uid, cityId));
+  return Math.max(0, troopsOfCity(cityId) - conscriptReservedTroops(uid, cityId) - fallenRecruitReserved(cityId));
 }
 
 function setCityTroops(cityId, amount) {
@@ -329,6 +329,32 @@ function addCityStock(cityId, key, delta) {
   return after - before;
 }
 
+function fallenRecruitTroopAdjust(uid) {
+  const book = state.fallenCityRecruits;
+  if (!book || !book.size) return 0;
+  let extra = 0;
+  for (const [cityId, row] of book) {
+    const troops = Math.max(0, Math.floor(Number(row && row.troops) || 0));
+    if (!troops) continue;
+    const owner = state.cityOwners.get(String(cityId));
+    if (Number(row.attackerUid) === Number(uid)) {
+      if (Number(owner) !== Number(uid)) extra += troops;
+    } else if (Number(owner) === Number(uid)) {
+      extra -= troops;
+    }
+  }
+  return extra;
+}
+
+function fallenRecruitReserved(cityId) {
+  const book = state.fallenCityRecruits;
+  const row = book && book.get(String(cityId || ''));
+  if (!row) return 0;
+  const owner = state.cityOwners.get(String(cityId || ''));
+  if (Number(owner) === Number(row.attackerUid)) return 0;
+  return Math.max(0, Math.floor(Number(row.troops) || 0));
+}
+
 function playerCityStockTotal(uid, key) {
   let total = 0;
   for (const cityId of api.ownedCityIdsOf(uid)) {
@@ -337,7 +363,9 @@ function playerCityStockTotal(uid, key) {
     const value = Number(stock[key]) || 0;
     total += key === 'food' ? value : Math.max(0, value);
   }
-  return Math.floor(total);
+  total = Math.floor(total);
+  if (key !== 'troops') return total;
+  return Math.max(0, total + fallenRecruitTroopAdjust(uid));
 }
 
 function playerCityStockOrder(uid) {
@@ -461,14 +489,9 @@ function playerCities(p) {
     .filter(Boolean);
 }
 
-function troopIconsOf(uid) {
-  const equipped = equippedTroopIcons(uid);
-  const icons = { infantry: '', archer: '', cavalry: '' };
-  for (const type of Object.keys(icons)) {
-    const code = equipped[type];
-    icons[type] = isTroopMarker(code) && troopMarkerUnitType(code) === type ? code : '';
-  }
-  return icons;
+function troopIconOf(uid) {
+  const code = equippedTroopIcon(uid);
+  return isTroopMarker(code) ? code : '';
 }
 
 function playerInfoRow(p) {
@@ -487,7 +510,7 @@ function playerInfoRow(p) {
       const code = equippedCityIcon(p.uid);
       return isLevelMarkerDecor(code) ? code : '';
     })(),
-    troopIcons: troopIconsOf(p.uid),
+    troopIcon: troopIconOf(p.uid),
     avatarFrame: (() => {
       const code = equippedAvatarFrame(p.uid);
       return isAvatarFrame(code) ? code : '';
@@ -633,23 +656,40 @@ function cityDecayPercent() {
   return Number.isFinite(legacy) ? Math.max(0, Math.min(100, legacy)) : 0;
 }
 
-function cityIncomeMultiplierForCount(count) {
-  const subCount = Math.max(0, Math.floor(Number(count) || 0) - 1);
-  if (subCount <= 0) return 1;
+// 从第几座城开始衰减。主城是第 1 座且始终不衰减，所以最小为 2。缺省 4：主城和前两座副城不衰减。
+function cityDecayFrom() {
+  const conf = api.cfg() || {};
+  const value = Number(conf.cityDecayFrom);
+  const start = Number.isFinite(value) ? Math.floor(value) : 4;
+  return Math.max(2, Math.min(99, start));
+}
+
+// 持有 total 座城时，衰减区共用的档数。第 start 座是第 1 档，之后每多一座再加 1 档。
+function cityDecaySteps(total) {
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  return Math.max(0, count - cityDecayFrom() + 1);
+}
+
+function multiplierForDecaySteps(steps) {
+  if (steps <= 0) return 1;
   const percent = cityDecayPercent();
   if (percent <= 0) return 1;
-  return Math.max(0, 1 - (subCount * percent) / 100);
+  return Math.max(0, 1 - (steps * percent) / 100);
+}
+
+function cityIncomeMultiplierForCount(count) {
+  return multiplierForDecaySteps(cityDecaySteps(count));
 }
 
 function cityMultiplierFor(p, city) {
-  const mainId = api.designatedMainCityId(p);
   const cities = playerCities(p);
+  const mainId = api.designatedMainCityId(p);
   if (mainId && city && city.id === mainId) return 1;
-  const subCount = cities.filter((item) => !mainId || item.id !== mainId).length;
-  if (subCount <= 0) return 1;
-  const percent = cityDecayPercent();
-  if (percent <= 0) return 1;
-  return Math.max(0, 1 - (subCount * percent) / 100);
+  const index = cities.findIndex((item) => item && city && item.id === city.id);
+  const position = index >= 0 ? index + 1 : 0;
+  // 主城排在第 1 座，其后按获得顺序。起点之前的城不衰减；起点及之后的城共用同一档。
+  if (position <= 0 || position < cityDecayFrom()) return 1;
+  return multiplierForDecaySteps(cityDecaySteps(cities.length));
 }
 
 function cityDailyOutputOf(p, city) {
@@ -871,6 +911,7 @@ function resetRoundResources() {
   state.recruitCooldowns.clear(); // 招兵冷却按局清零
   state.recruitJobs.clear();
   state.recruitAccrual.clear();
+  if (state.fallenCityRecruits) state.fallenCityRecruits.clear();
   state.transportCooldowns.clear(); // 运输冷却按局清零
   state.transportTasks.clear();
   state.nextTransportTaskId = 1;
@@ -1021,7 +1062,7 @@ function resourcePublicView(raw, prev, partial) {
     color: raw.color || '',
     avatar: raw.avatar || '',
     avatarFrame: isAvatarFrame(raw.avatarFrame) ? raw.avatarFrame : '',
-    troopIcons: raw.troopIcons && typeof raw.troopIcons === 'object' ? raw.troopIcons : { infantry: '', archer: '', cavalry: '' },
+    troopIcon: isTroopMarker(raw.troopIcon) ? raw.troopIcon : '',
     badge: raw.badge,
     badgeColor: raw.badgeColor,
     badgeKey: raw.badgeKey,
@@ -1629,6 +1670,7 @@ function stopGameClock() {
   state.recruitCooldowns.clear();
   state.recruitJobs.clear();
   state.recruitAccrual.clear();
+  if (state.fallenCityRecruits) state.fallenCityRecruits.clear();
   api.stopRecruitTicker();
   state.transportCooldowns.clear();
   state.transportTasks.clear();
@@ -1726,7 +1768,7 @@ function resourcePlayerSnapshot(p, cityFilter) {
           const code = equippedAvatarFrame(p.uid);
           return isAvatarFrame(code) ? code : '';
         })(),
-        troopIcons: troopIconsOf(p.uid),
+        troopIcon: troopIconOf(p.uid),
         badge: factionBadge.glyph,
         badgeColor: factionBadge.color,
         badgeKey: factionBadge.key,
@@ -1900,6 +1942,7 @@ Object.assign(api, {
   roundParticipantList,
   activeRoundParticipants,
   cityDecayPercent,
+  cityDecayFrom,
   cityIncomeMultiplierForCount,
   cityMultiplierFor,
   cityDailyOutputOf,

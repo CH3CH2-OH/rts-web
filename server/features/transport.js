@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { unitTypeOf } from '../unitTypes.js';
+import { UNIT_LABELS, unitTypeOf } from '../unitTypes.js';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import {
   DATA_DIR,
@@ -117,6 +117,11 @@ const TRANSPORT_KINDS = {
   troops: '兵',
   decoys: '疑军',
 };
+
+function transportLoadName(load) {
+  if (load && load.kind === 'troops') return UNIT_LABELS[unitTypeOf(load.unitType)] || '兵';
+  return TRANSPORT_KINDS[load && load.kind] || '';
+}
 publishBinding('TRANSPORT_KINDS', () => TRANSPORT_KINDS, () => { throw new Error('TRANSPORT_KINDS is not reassigned'); });
 
 function sendResourceNotice(fromName, targetUid, sourceName, targetName, loads) {
@@ -124,7 +129,7 @@ function sendResourceNotice(fromName, targetUid, sourceName, targetName, loads) 
   if (!target || !target.ws || targetUid === undefined) return;
   const moved = (Array.isArray(loads) ? loads : [])
     .filter((load) => load && TRANSPORT_KINDS[load.kind] && Number(load.amount) > 0)
-    .map((load) => `${TRANSPORT_KINDS[load.kind]} ${Math.floor(Number(load.amount))}`)
+    .map((load) => `${transportLoadName(load)} ${Math.floor(Number(load.amount))}`)
     .join('、');
   if (!moved) return;
   const text = `「${targetName || '城池'}」接收 ${fromName || '玩家'}的${moved}`;
@@ -222,6 +227,7 @@ function transportResourceOrder(p, msg) {
   api.syncPlayerResources(targetOwner.uid);
   api.broadcastResources();
   const text = `已从「${sourceCity.name || '源城'}」运输${TRANSPORT_KINDS[kind]} ${amount} 到「${targetCity.name || '目的地'}」`;
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'transport');
   send(p.ws, {
     t: 'transport-result',
     ok: true,
@@ -340,8 +346,11 @@ function parseTransportLoads(raw) {
     const dedupe = `${kind}:${unitType}`;
     if (seen.has(dedupe)) continue;
     const amount = Math.floor(Number(item && item.amount));
-    if (!Number.isFinite(amount) || amount < 1 || amount > 999999) {
+    if (!Number.isFinite(amount) || amount < 1) {
       return { error: `${TRANSPORT_KINDS[kind]}的数量至少为 1` };
+    }
+    if (!Number.isSafeInteger(amount)) {
+      return { error: `${TRANSPORT_KINDS[kind]}的数量过大` };
     }
     seen.add(dedupe);
     loads.push(kind === 'troops' ? { kind, unitType, amount } : { kind, amount });
@@ -372,8 +381,7 @@ function takeTransportLoad(route, load) {
       : { error: '现在不能运输疑军' };
     return peeled && !peeled.error;
   }
-  api.addCityStock(route.sourceCity.id, load.kind, -load.amount);
-  return true;
+  return api.addCityStock(route.sourceCity.id, load.kind, -load.amount) === -load.amount;
 }
 
 function giveTransportLoad(cityId, ownerUid, load) {
@@ -388,28 +396,27 @@ function reserveTransportLoads(task) {
   const ready = transportAvailability(task);
   if (!ready.ok) return ready;
   ready.route.ownerUid = task.uid;
+  const taken = [];
   for (const load of task.loads) {
-    if (!takeTransportLoad(ready.route, load)) return { ok: false, text: '运输货物不足' };
+    if (!takeTransportLoad(ready.route, load)) {
+      for (const item of taken) giveTransportLoad(ready.route.sourceCity.id, task.uid, item);
+      if (taken.length) {
+        api.syncPlayerResources(task.uid);
+        api.queueResourceFlush();
+      }
+      return { ok: false, text: '运输货物不足' };
+    }
+    taken.push({ ...load });
   }
-  task.held = task.loads.map((load) => ({ ...load }));
+  task.held = taken;
   api.syncPlayerResources(task.uid);
   api.queueResourceFlush();
   return { ok: true };
 }
 
-function refundCityFor(task) {
-  const owner = api.participantObject(task.uid);
-  const ownsSource = owner && api.playerCities(owner).some((city) => city && city.id === task.sourceCityId);
-  if (ownsSource) return task.sourceCityId;
-  const main = typeof api.designatedMainCityId === 'function' ? api.designatedMainCityId(owner) : '';
-  if (main) return main;
-  const ids = typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(task.uid) : [];
-  return ids[0] || '';
-}
-
 function refundTransportHeld(task) {
   if (!task || !task.held) return;
-  const cityId = refundCityFor(task);
+  const cityId = task.sourceCityId;
   if (cityId) {
     for (const load of task.held) giveTransportLoad(cityId, task.uid, load);
     api.syncPlayerResources(task.uid);
@@ -435,8 +442,9 @@ function deliverTransportHeld(task) {
     sendResourceNotice(from && from.name, route.targetOwner.uid, route.sourceCity.name, route.targetCity.name, task.held || []);
   }
   api.queueResourceFlush();
-  const moved = (task.held || []).map((load) => `${TRANSPORT_KINDS[load.kind]} ${load.amount}`).join('、');
+  const moved = (task.held || []).map((load) => `${transportLoadName(load)} ${load.amount}`).join('、');
   task.held = null;
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(task.uid, 'transport');
   return { ok: true, text: `已运到 ${moved}` };
 }
 
@@ -451,6 +459,9 @@ function transportAvailability(task) {
   if (!owner) return { ok: false, stop: true, text: '任务所有者已不在本局' };
   const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
   if (route.error) return { ok: false, stop: true, text: route.error };
+  // 这一轮已经扣下的货物记在任务上。正常倒计时不再用扣完后的库存重判，
+  // 否则刚创建成功的任务会被当成资源不足。
+  if (task.held) return { ok: true, route };
   for (const load of task.loads) {
     const available = load.kind === 'decoys'
       ? (typeof api.cityDecoyCount === 'function' ? api.cityDecoyCount(task.uid, route.sourceCity.id) : 0)
@@ -460,7 +471,7 @@ function transportAvailability(task) {
     if (available < load.amount) {
       return {
         ok: false,
-        text: `${route.sourceCity.name || '出发地'}的${TRANSPORT_KINDS[load.kind]}不足，倒计时未开始`,
+        text: `${route.sourceCity.name || '出发地'}的${transportLoadName(load)}不足，倒计时未开始`,
       };
     }
   }
@@ -495,15 +506,9 @@ function resumeTransportCountdown(task, now) {
 
 function finishTransportTaskCycle(task, now) {
   if (!task.held) {
-    const reserved = reserveTransportLoads(task);
-    if (!reserved.ok) {
-      if (reserved.stop) {
-        task.note = reserved.text;
-        if (task.periodic) task.status = 'done';
-        else state.transportTasks.delete(task.id);
-      } else holdTransportCountdown(task, now, reserved.text);
-      return;
-    }
+    if (task.periodic) beginTransportTaskCycle(task, now);
+    else state.transportTasks.delete(task.id);
+    return;
   }
   const shipped = deliverTransportHeld(task);
   if (!shipped.ok) {
@@ -527,6 +532,7 @@ function settleTransportTasks() {
     const ready = transportAvailability(task);
     if (!ready.ok) {
       if (ready.stop) {
+        refundTransportHeld(task);
         task.note = ready.text;
         if (task.periodic) task.status = 'done';
         else state.transportTasks.delete(task.id);
@@ -578,15 +584,17 @@ function createTransportTask(p, msg) {
     note: '',
   };
   const ready = transportAvailability(task);
-  if (!ready.ok && ready.stop) {
+  if (!ready.ok) {
     return send(p.ws, { t: 'transport-task-result', ok: false, text: ready.text });
   }
   state.transportTasks.set(task.id, task);
-  if (!ready.ok) holdTransportCountdown(task, now, ready.text);
-  else {
-    beginTransportTaskCycle(task, now);
-    if (task.cycleMs <= 0) finishTransportTaskCycle(task, now);
+  const started = beginTransportTaskCycle(task, now);
+  if (!started.ok || task.status === 'waiting') {
+    refundTransportHeld(task);
+    state.transportTasks.delete(task.id);
+    return send(p.ws, { t: 'transport-task-result', ok: false, text: started.text || task.note || '运输货物不足' });
   }
+  if (task.cycleMs <= 0) finishTransportTaskCycle(task, now);
   sendTransportTaskWatchers(task);
   send(p.ws, { t: 'transport-task-result', ok: true, text: '已创建运输任务' });
 }
@@ -608,6 +616,7 @@ function resumeTransportTask(p, msg) {
   const ready = transportAvailability(task);
   if (!ready.ok) {
     if (ready.stop) {
+      refundTransportHeld(task);
       task.note = ready.text;
       if (task.periodic) task.status = 'done';
       else state.transportTasks.delete(task.id);

@@ -173,7 +173,7 @@ export function createRoomState() {
     // 刚打赢城池战后待攻方选择的「附庸 / 劫掠」机会：offerId -> {...}
     vassalOffers: new Map(),
     nextVassalOfferId: 1,
-    // 玩家主动发起的附庸请求：requestId -> {id, fromUid, targetUid, createdAt, expiresAt}
+    // 玩家操作面板的邀请内阁 / 申请内阁：requestId -> {id, kind, fromUid, targetUid, createdAt, expiresAt}
     vassalRequests: new Map(),
     nextVassalRequestId: 1,
     // `${fromUid}:${targetUid}` -> 该发起者再次向这名玩家发起附庸的冷却结束时间戳

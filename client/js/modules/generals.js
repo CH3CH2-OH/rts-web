@@ -303,11 +303,10 @@ function bagIntro(token) {
     return `${token.name}。地图核心点标志，可作为主城图标。${using}`;
   }
   if (token.kind === 'troop-icon') {
-    const label = token.unitLabel || '步兵皮肤';
     const using = token.equipped
-      ? `当前正在使用。取消使用后，这个兵种恢复默认圆点，其他兵种的皮肤不变。`
-      : `尚未使用。使用后，只替换对局里你的${label.replace(/皮肤$/, '')}，其他兵种仍用各自的皮肤。`;
-    return `${token.name}。${label}。${using}`;
+      ? '当前正在使用。取消使用后，步兵、弓兵和骑兵都恢复默认标记。'
+      : '尚未使用。使用后，对局里你的步兵、弓兵和骑兵都换成这个皮肤。';
+    return `${token.name}。部队皮肤。${using}`;
   }
   if (token.kind === 'avatar-frame') {
     const using = token.equipped
@@ -338,8 +337,7 @@ function paintBagDetail(token) {
     return;
   }
   if (name) {
-    const label = token.kind === 'troop-icon' ? token.unitLabel : '';
-    name.textContent = label ? `${token.name} · ${label}` : (isMapCosmetic(token) ? token.name : (token.tokenName || `${token.name}信物`));
+    name.textContent = isMapCosmetic(token) ? token.name : (token.tokenName || `${token.name}信物`);
   }
   if (text) text.textContent = bagIntro(token);
   if (sell) sell.disabled = isMapCosmetic(token);
@@ -378,9 +376,7 @@ function renderBag(data) {
     card.setAttribute('aria-pressed', selected ? 'true' : 'false');
     if (token.portraitUrl) card.style.backgroundImage = `url("${String(token.portraitUrl).replace(/"/g, '')}")`;
     const name = document.createElement('strong');
-    name.textContent = token.kind === 'troop-icon'
-      ? `${token.name || '部队'}·${String(token.unitLabel || '步兵皮肤').replace(/皮肤$/, '')}`
-      : (token.name || token.tokenName || '信物');
+    name.textContent = token.name || token.tokenName || '信物';
     const count = document.createElement('span');
     count.className = 'bag-count';
     count.textContent = isMapCosmetic(token) ? (token.equipped ? '使用中' : '') : `×${token.count}`;
@@ -848,8 +844,6 @@ function appendTroopIconCards(board, data) {
     img.src = `/img/troops/${item.file}`;
     const name = document.createElement('strong');
     name.textContent = item.name;
-    const unit = document.createElement('span');
-    unit.textContent = item.unitLabel || '步兵皮肤';
     const kind = document.createElement('span');
     const onSale = item.listed !== false && mallOnSale(item);
     kind.textContent = item.owned ? '已拥有' : (onSale ? mallPriceLabel(item.price) : '已下架');
@@ -859,7 +853,7 @@ function appendTroopIconCards(board, data) {
     buy.dataset.troopBuy = item.code;
     buy.textContent = item.owned ? '已拥有' : (onSale ? '购买' : '已下架');
     buy.disabled = !!item.owned || !onSale;
-    card.append(img, name, unit, kind, buy);
+    card.append(img, name, kind, buy);
     const limit = onSale ? mallLimitLabel(item) : '';
     if (limit) {
       const left = document.createElement('em');
@@ -1025,12 +1019,13 @@ function hallLordCard(lord, activeId) {
   return card;
 }
 
+/** 技能库冷却是真实毫秒。主公界面和创建房间选主公都按默认一天 10 秒折成天，不跟当前房间规则里的一天长度走。 */
+const SKILL_CATALOG_DAY_MS = 10 * 1000;
+
 function skillCooldownLabel(skill) {
-  const daySeconds = Number(lobby.config && lobby.config.daySeconds) || 10;
-  const dayMs = Math.max(1000, daySeconds * 1000);
   const cooldownMs = Number(skill && skill.cooldownMs) || 0;
   if (cooldownMs <= 0) return '';
-  const days = cooldownMs / dayMs;
+  const days = cooldownMs / SKILL_CATALOG_DAY_MS;
   const rounded = Math.round(days * 10) / 10;
   const shown = rounded > 0 ? rounded : 0.1;
   return `${Number.isInteger(shown) ? shown : shown.toFixed(1)}天`;
@@ -1039,6 +1034,14 @@ function skillCooldownLabel(skill) {
 function lordSkillList(lord) {
   const skills = lord && Array.isArray(lord.skills) ? lord.skills : [];
   return skills.length ? skills : [{ name: '', effect: '', iconUrl: '', cooldownMs: 0, cooldownText: '' }];
+}
+
+/** 有消耗时用服务端文案。没有消耗时仍占同一行，写成「消耗：无」。 */
+function shownSkillCost(skill) {
+  const line = String(skill && skill.costLine || '').trim();
+  if (line) return line;
+  const named = String(skill && (skill.name || skill.effect) || '').trim();
+  return named ? '消耗：无' : '';
 }
 
 function paintHallLordDetail(box, lord, data) {
@@ -1117,15 +1120,22 @@ function paintHallLordDetail(box, lord, data) {
   cd.className = 'lord-sheet-cd';
   const skills = lordSkillList(lord);
   const cooldown = skillCooldownLabel(skills[0]);
-  cd.textContent = cooldown ? `CD ${cooldown}` : 'CD';
+  cd.textContent = cooldown ? `CD ${cooldown}` : 'CD 无';
   top.append(main, idCol, cd);
   const effects = document.createElement('div');
   for (const skill of skills) {
+    const text = String(skill.effect || '').trim();
+    const costLine = shownSkillCost(skill);
+    if (!text && !costLine) continue;
     const effect = document.createElement('p');
     effect.className = 'lord-sheet-effect';
-    const cool = skillCooldownLabel(skill);
-    const head = skill.name || '技能';
-    effect.textContent = `${head}${cool ? ` CD ${cool}` : ''} ${skill.effect || ''}`.trim();
+    if (costLine) {
+      const cost = document.createElement('span');
+      cost.className = 'lord-sheet-cost';
+      cost.textContent = costLine;
+      effect.append(cost);
+    }
+    if (text) effect.append(document.createTextNode(text));
     effects.append(effect);
   }
   wrap.append(top, effects);
@@ -1205,7 +1215,14 @@ function paintLordDetail(data) {
     const skillName = document.createElement('strong');
     skillName.textContent = row.name || '技能';
     const skillText = document.createElement('p');
-    skillText.textContent = row.effect || '';
+    const costLine = shownSkillCost(row);
+    if (costLine) {
+      const cost = document.createElement('span');
+      cost.className = 'lord-sheet-cost';
+      cost.textContent = costLine;
+      skillText.append(cost);
+    }
+    if (row.effect) skillText.append(document.createTextNode(row.effect));
     skill.append(skillName, skillText);
     skills.append(skill);
   }
@@ -1656,8 +1673,7 @@ function cityIconBagRows(data) {
 
 function troopIconIsEquipped(equipped, item) {
   if (!item || !item.code) return false;
-  if (equipped && typeof equipped === 'object') return equipped[item.unitType] === item.code;
-  return equipped === item.code;
+  return String(equipped || '') === item.code;
 }
 
 function troopIconBagRows(data) {
@@ -1669,8 +1685,6 @@ function troopIconBagRows(data) {
       code: item.code,
       name: item.name,
       file: item.file,
-      unitType: item.unitType || 'infantry',
-      unitLabel: item.unitLabel || '步兵皮肤',
       equipped: troopIconIsEquipped(data.equipped, item) || item.equipped === true,
     }));
 }
@@ -2092,7 +2106,6 @@ export function initGenerals() {
         body: JSON.stringify({
           token: net.token,
           code: wasEquipped ? '' : token.code,
-          unitType: token.unitType || '',
         }),
       });
       const data = await res.json().catch(() => null);
@@ -2101,7 +2114,7 @@ export function initGenerals() {
       renderBag({ tokens: await loadBagTokens() });
       if (hint) {
         if (token.kind === 'avatar-frame') hint.textContent = wasEquipped ? '已恢复原来的头像' : '已使用这个头像框';
-        else if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? `已恢复默认${(token.unitLabel || '步兵皮肤').replace(/皮肤$/, '')}标记` : `已使用这个${token.unitLabel || '皮肤'}`;
+        else if (token.kind === 'troop-icon') hint.textContent = wasEquipped ? '已恢复默认部队标记' : '已使用这个部队皮肤';
         else hint.textContent = wasEquipped ? '已恢复默认主城图标' : '已使用这个主城图标';
       }
     } catch (err) {

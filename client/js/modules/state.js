@@ -91,6 +91,7 @@ export const refs = {
   ppViewTransport: document.getElementById('ppViewTransport'),
   ppOpenRecruitBtn: document.getElementById('ppOpenRecruitBtn'),
   ppOpenDefenseBtn: document.getElementById('ppOpenDefenseBtn'),
+  ppOpenFortressBtn: document.getElementById('ppOpenFortressBtn'),
   ppAbandonCityBtn: document.getElementById('ppAbandonCityBtn'),
   ppMoveCapitalBtn: document.getElementById('ppMoveCapitalBtn'),
   ppTaskList: document.getElementById('ppTaskList'),
@@ -630,7 +631,8 @@ export function tileIndexOfCode(code) {
   return Number.isInteger(n) && n >= 0 && n < MAX_CITIES ? n : -1;
 }
 
-/** 取某行第 x 格的编码串（双字符定长） */
+/** 取某行第 x 格的编码串（双字符定长）。负坐标不能用 slice，否则会读到行尾。 */
 export function tileCodeAt(row, x) {
+  if (!Number.isInteger(x) || x < 0) return '';
   return String(row || '').slice(x * 2, x * 2 + 2);
 }

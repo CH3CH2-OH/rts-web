@@ -19,7 +19,7 @@ import {
   speedTimeScale,
 } from '../lord-skill-behaviors.js';
 import { extortCollects, nextExtortStage } from '../lord-skills.js';
-import { defaultLordCatalog, defaultLordSkillCatalog, fillSkillDescriptions, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, mergeSkillIdSeq, migrateEmbeddedLordSkills, migrateSkillIdFormat, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, readSkillIdSeq, rebindLordSkillIds, remapLordSkillIds, skillDisplayText, skillIdSeqFromSkills } from '../lords.js';
+import { defaultLordCatalog, defaultLordSkillCatalog, fillSkillDescriptions, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, mergeSkillIdSeq, migrateEmbeddedLordSkills, migrateSkillIdFormat, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, readSkillIdSeq, rebindLordSkillIds, remapLordSkillIds, skillCastCostLine, skillDisplayText, skillIdSeqFromSkills } from '../lords.js';
 import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
 
 function withStoredPortraits(raw, list) {
@@ -59,13 +59,35 @@ function skillIdSet() {
   return new Set(lordSkillCatalog.map((row) => Number(row.id)));
 }
 
+const AMBUSH_COST_OLD = '花费2兵，在指定格子设下一支伏兵';
+const AMBUSH_COST_NEW = '花费2兵，不区分兵种，优先从主城人数最多的兵种消耗。在指定格子设下一支伏兵';
+
 function migrateStoredSkills(raw) {
   const source = Array.isArray(raw) ? raw : [];
   let changed = false;
   const list = source.map((row) => {
     const migrated = migrateLegacySkill(row);
     if (migrated.changed) changed = true;
-    return migrated.skill;
+    const skill = migrated.skill;
+    if (skill && skill.name === '愿者上钩' && String(skill.description || '').includes(AMBUSH_COST_OLD)) {
+      skill.description = String(skill.description).replace(AMBUSH_COST_OLD, AMBUSH_COST_NEW);
+      changed = true;
+    }
+    if (skill && skill.name === '愿者上钩' && String(skill.description || '').includes('触发时失去4兵')) {
+      skill.description = String(skill.description).replace(
+        '触发时失去4兵',
+        '触发时固定失去4兵，不与步兵、弓兵、骑兵产生克制',
+      );
+      changed = true;
+    }
+    if (skill && skill.name === '愿者上钩' && String(skill.description || '').includes('设在己方城池核心时')) {
+      skill.description = String(skill.description).replace(
+        '设在己方城池核心时，非己方攻打该城会先触发伏兵，再按交战规则计算。',
+        '设在己方城池任意格子时，非己方攻打该城会先触发伏兵，再按交战规则计算。已经开打后再到的攻城部队也会触发。',
+      );
+      changed = true;
+    }
+    return skill;
   });
   return { list, changed };
 }
@@ -189,6 +211,7 @@ function publicSkill(skill) {
     condition: '',
     cooldownMs: lordCooldownMsOf(row.cooldown, 10),
     costText: skillCostText(row),
+    costLine: skillCastCostLine(row),
     iconUrl: lordSkillIconUrl(row.icon),
   };
 }
@@ -442,14 +465,25 @@ function ambushOnCell(x, y) {
 }
 
 function takeAmbushAt(x, y, accept) {
+  return takeAmbushWhere((item) => item.x === x && item.y === y && (!accept || accept(item)));
+}
+
+function takeAmbushWhere(accept) {
   for (const uid of state.roundPlayers) {
     const pack = runtimeOf(uid);
-    const index = pack.ambushes.findIndex((item) => item && item.x === x && item.y === y && (!accept || accept(item)));
+    const index = pack.ambushes.findIndex((item) => item && accept(item));
     if (index < 0) continue;
     const [trap] = pack.ambushes.splice(index, 1);
     return { ...trap, uid: Number(uid) };
   }
   return null;
+}
+
+function ambushOnOwnedCity(map, cityId, trap) {
+  if (!trap || !map || typeof api.cityIndexAt !== 'function') return false;
+  const index = api.cityIndexAt(map, trap.x, trap.y);
+  const here = index >= 0 && Array.isArray(map.cities) ? map.cities[index] : null;
+  return !!(here && String(here.id) === String(cityId));
 }
 
 function ambushLoss(trap) {
@@ -459,7 +493,11 @@ function ambushLoss(trap) {
 }
 
 function damageMarchByAmbush(march, trap, casterText, targetText) {
-  march.troops = Math.max(0, Math.round(Number(march.troops) || 0) - ambushLoss(trap));
+  // 伏兵不看兵种，也不吃克制。触发一次就固定扣技能上的损失兵数。
+  const have = Math.max(0, Math.round(Number(march.troops) || 0));
+  const loss = Math.min(have, Math.max(0, Math.round(Number(ambushLoss(trap)) || 0)));
+  march.troops = have - loss;
+  march.initialTroops = Math.max(0, Math.round(Number(march.initialTroops) || have) - loss);
   const caster = playerOf(trap.uid);
   const target = playerOf(march.uid);
   if (caster && target) noteLordSkillHit(trap.uid, target.uid, casterText, targetText);
@@ -491,14 +529,15 @@ function applyOutboundCoreAmbushes() {
     const trap = takeAmbushAt(core.x, core.y, (item) => !owner || !sameFaction(item.uid, owner));
     if (!trap) continue;
     const cityName = city.name || '这座城';
+    const loss = ambushLoss(trap);
     if (typeof api.sendAmbushBattleNotice === 'function') {
-      api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y });
+      api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y }, loss);
     }
     damageMarchByAmbush(
       march,
       trap,
-      `你的「愿者上钩」在「${cityName}」触发，派出的部队失去 ${ambushLoss(trap)} 兵`,
-      `「${cityName}」核心的伏兵触发，你派出的部队失去 ${ambushLoss(trap)} 兵`,
+      `你的「愿者上钩」在「${cityName}」触发，派出的部队固定失去 ${loss} 兵`,
+      `「${cityName}」核心的伏兵触发，你派出的部队固定失去 ${loss} 兵`,
     );
     changed = true;
     spent.add(trap.uid);
@@ -507,7 +546,45 @@ function applyOutboundCoreAmbushes() {
   return changed;
 }
 
-/** 己方城池核心上的伏兵：非己方开始攻打时先结算，再进入交战 */
+function lordAmbushSnapshot() {
+  const prefix = `${currentRoomId() || ''}:`;
+  const rows = [];
+  for (const [key, row] of skillRuntime) {
+    if (!String(key).startsWith(prefix)) continue;
+    const uid = Number(String(key).slice(prefix.length));
+    if (!uid || !row) continue;
+    const ambushes = (row.ambushes || []).map((trap) => ({
+      x: Math.round(Number(trap && trap.x)),
+      y: Math.round(Number(trap && trap.y)),
+      skillId: Math.round(Number(trap && trap.skillId) || 0),
+      viewers: Array.isArray(trap && trap.viewers) ? trap.viewers.map(Number).filter((id) => id) : [],
+    })).filter((trap) => Number.isInteger(trap.x) && Number.isInteger(trap.y));
+    if (ambushes.length) rows.push([uid, ambushes]);
+  }
+  return rows;
+}
+
+function restoreLordAmbushes(rows) {
+  const prefix = `${currentRoomId() || ''}:`;
+  for (const [key, row] of skillRuntime) {
+    if (String(key).startsWith(prefix) && row) row.ambushes = [];
+  }
+  if (!Array.isArray(rows)) return;
+  for (const pair of rows) {
+    const uid = Number(pair && pair[0]);
+    const list = Array.isArray(pair && pair[1]) ? pair[1] : [];
+    if (!uid) continue;
+    runtimeOf(uid).ambushes = list.map((trap) => ({
+      x: Math.round(Number(trap && trap.x)),
+      y: Math.round(Number(trap && trap.y)),
+      uid,
+      skillId: Math.round(Number(trap && trap.skillId) || 0),
+      viewers: Array.isArray(trap && trap.viewers) ? trap.viewers.map(Number).filter((id) => id) : [uid],
+    })).filter((trap) => Number.isInteger(trap.x) && Number.isInteger(trap.y));
+  }
+}
+
+/** 己方城池上的伏兵：非己方攻打时先结算，再进入交战。核心和城池其他格子都算。 */
 function triggerCityAttackAmbush(march) {
   const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
   if (!march || !map || typeof api.cityCore !== 'function' || !Array.isArray(map.cities)) return false;
@@ -517,17 +594,21 @@ function triggerCityAttackAmbush(march) {
   if (!core) return false;
   const owner = cityOwnerUid(city.id);
   if (!owner || sameFaction(march.uid, owner)) return false;
-  const trap = takeAmbushAt(core.x, core.y, (item) => sameFaction(item.uid, owner));
+  const friendly = (item) => sameFaction(item.uid, owner);
+  const trap = takeAmbushAt(core.x, core.y, friendly)
+    || takeAmbushWhere((item) => friendly(item) && ambushOnOwnedCity(map, city.id, item));
   if (!trap) return false;
   const cityName = (city && city.name) || march.targetCityName || '这座城';
+  const loss = ambushLoss(trap);
   if (typeof api.sendAmbushBattleNotice === 'function') {
-    api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y });
+    api.sendAmbushBattleNotice(march, trap.uid, { x: core.x, y: core.y }, loss);
   }
+  const spot = trap.x === core.x && trap.y === core.y ? '核心' : '城池';
   damageMarchByAmbush(
     march,
     trap,
-    `你的「愿者上钩」在「${cityName}」先触发，攻方失去 ${ambushLoss(trap)} 兵，然后交战`,
-    `「${cityName}」核心的伏兵先触发，你的攻城部队失去 ${ambushLoss(trap)} 兵`,
+    `你的「愿者上钩」在「${cityName}」先触发，攻方固定失去 ${loss} 兵，然后交战`,
+    `「${cityName}」${spot}的伏兵先触发，你的攻城部队固定失去 ${loss} 兵`,
   );
   pushLordAmbushes(trap.uid);
   return true;
@@ -678,6 +759,27 @@ function payStock(cityId, key, amount) {
   return true;
 }
 
+/** 不区分兵种。人数多的先扣，人数相同则步兵、弓兵、骑兵。 */
+function payAnyTroops(cityId, amount) {
+  const qty = Math.max(0, Math.round(Number(amount) || 0));
+  if (!qty) return true;
+  const counts = typeof api.troopCountsOfCity === 'function' ? api.troopCountsOfCity(cityId) : null;
+  if (!counts) return false;
+  const order = ['infantry', 'archer', 'cavalry'];
+  const haveOf = (type) => Math.max(0, Math.floor(Number(counts[type]) || 0));
+  if (order.reduce((sum, type) => sum + haveOf(type), 0) < qty) return false;
+  let need = qty;
+  const types = [...order].sort((a, b) => haveOf(b) - haveOf(a) || order.indexOf(a) - order.indexOf(b));
+  for (const type of types) {
+    if (need <= 0) break;
+    const take = Math.min(haveOf(type), need);
+    if (take <= 0) continue;
+    api.addCityTroopKind(cityId, type, -take);
+    need -= take;
+  }
+  return need <= 0;
+}
+
 function firstOfficeKey(p) {
   const list = typeof api.buildingsOf === 'function' ? api.buildingsOf(p) : [];
   const hit = list.find((entry) => api.buildingIdOf(entry) === 'shogunate');
@@ -768,9 +870,9 @@ function restoreLordWallShields(rows) {
   }
 }
 
+/** 主公技能冷却和主公界面同一口径：一天固定 10 秒，不跟房间规则里的一天长度走。 */
 function daySecondsNow() {
-  const cfg = typeof api.cfg === 'function' ? api.cfg() : null;
-  return Math.max(1, Number(cfg && cfg.daySeconds) || 10);
+  return 10;
 }
 
 function dayLengthMs() {
@@ -937,6 +1039,7 @@ function markReady(p, skill, extra = {}) {
 
 function finishSkill(p, skill, text, extra) {
   markReady(p, skill, extra);
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'lordSkill');
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
   if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
   return replySkill(p, skill && skill.id, { ok: true, text });
@@ -1268,13 +1371,18 @@ function castDecoys(p, skill) {
   return { ok: true, text: `已使用「${skill.name}」：主城部队「${march.name}」+${gain}，现有 ${next} 个疑兵。疑兵可以累积，不并入守军，不耗粮，接战后消失` };
 }
 
-/** 领主、内阁，以及技能持有者本人。普通附庸和其他势力不在里面。 */
+/**
+ * 隐身部队当前谁能看见。按现在的从属关系算，不看施放时的名单。
+ * 领主和内阁：领主本人加上全体内阁。普通附庸：只有本人和直属领主。
+ * 叛乱脱离后，原来的领主和内阁不再在这名单里。
+ */
 function hideAudience(uid) {
+  const self = Number(uid);
   const info = vassalInfoOf(uid);
-  const lordUid = info && Number(info.lordUid) ? Number(info.lordUid) : Number(uid);
-  const ids = new Set(withCabinet(lordUid).map(Number));
-  ids.add(Number(uid));
-  return [...ids];
+  const lordUid = info && Number(info.lordUid) ? Number(info.lordUid) : 0;
+  if (lordUid && info.cabinet !== true) return [self, lordUid];
+  if (lordUid && info.cabinet === true) return withCabinet(lordUid).map(Number);
+  return withCabinet(self).map(Number);
 }
 
 function marchStand(march) {
@@ -1312,10 +1420,14 @@ function castHide(p, skill, msg) {
   march.hidden = true;
   march.hiddenViewers = viewers;
   if (typeof api.bumpMarchStruct === 'function') api.bumpMarchStruct(march);
-  const benefit = '这支外派部队只对你、领主和内阁可见，接战后显形';
+  const info = vassalInfoOf(p.uid);
+  const vassalOnly = !!(info && info.cabinet !== true && Number(info.lordUid));
+  const benefit = vassalOnly
+    ? '这支外派部队只对你和领主可见，接战后显形'
+    : '这支外派部队只对你、领主和内阁可见，附庸看不见，接战后显形';
   noteSharedSkill(p, viewers, skill.name, benefit, 'battle');
   const name = String(march.name || '').trim() || '这支军队';
-  return { ok: true, text: `已使用「${skill.name}」：「${name}」只对你、领主和内阁可见，接战后显形` };
+  return { ok: true, text: `已使用「${skill.name}」：「${name}」${benefit}` };
 }
 
 function castBridge(p, skill, msg) {
@@ -1387,7 +1499,9 @@ function castAmbush(p, skill, msg) {
   if (ambushOnCell(x, y)) return { ok: false, text: '这个格子已经有伏兵，不能再放一支' };
   const mainId = mainCityId(p.uid);
   if (!mainId) return { ok: false, text: '还没有主城，技能无法结算' };
-  if (!payStock(mainId, 'troops', 2)) return { ok: false, text: '主城兵不够，不能使用「愿者上钩」' };
+  if (!payAnyTroops(mainId, paidAmount(skill, new Set(['兵']), 2))) {
+    return { ok: false, text: '主城兵不够，不能使用「愿者上钩」' };
+  }
   runtimeOf(p.uid).ambushes.push({ x, y, uid: p.uid, skillId: Number(skill.id) || 0, viewers: castAudience(p.uid) });
   pushLordAmbushes(p.uid);
   noteSharedSkill(p, cabinetCircle(p.uid), skill.name, `在 (${x}, ${y}) 设下伏兵，你和内阁都能看到`, 'battle');
@@ -2100,11 +2214,8 @@ function discardMainCityDecoys(cityId) {
 
 function lordMarchVisible(march, viewerUid) {
   if (!march || march.hidden !== true) return true;
-  if (viewerUid === null || viewerUid === undefined) return false;
-  if (Array.isArray(march.hiddenViewers) && march.hiddenViewers.length) {
-    return march.hiddenViewers.map(Number).includes(Number(viewerUid));
-  }
-  return coveredBy(march.uid, viewerUid);
+  if (viewerUid === null || viewerUid === undefined || viewerUid === '') return false;
+  return hideAudience(march.uid).includes(Number(viewerUid));
 }
 
 function applyLordAmbushes(now) {
@@ -2129,12 +2240,13 @@ function applyLordAmbushes(now) {
         removed = true;
         const target = playerOf(march.uid);
         const caster = playerOf(uid);
-        if (typeof api.sendAmbushBattleNotice === 'function') api.sendAmbushBattleNotice(march, uid, cell);
+        const loss = ambushLoss(trap);
+        if (typeof api.sendAmbushBattleNotice === 'function') api.sendAmbushBattleNotice(march, uid, cell, loss);
         damageMarchByAmbush(
           march,
           { ...trap, uid: Number(uid) },
-          `你的「愿者上钩」命中了 ${target ? target.name : '对方'}，对方失去 ${ambushLoss(trap)} 兵`,
-          `${caster ? caster.name : '对方'} 的「愿者上钩」命中了你，军队失去 ${ambushLoss(trap)} 兵`,
+          `你的「愿者上钩」命中了 ${target ? target.name : '对方'}，对方固定失去 ${loss} 兵`,
+          `${caster ? caster.name : '对方'} 的「愿者上钩」命中了你，军队固定失去 ${loss} 兵`,
         );
         changed = true;
       }
@@ -2347,6 +2459,8 @@ Object.assign(api, {
   clearLordWallShield,
   lordWallShieldSnapshot,
   restoreLordWallShields,
+  lordAmbushSnapshot,
+  restoreLordAmbushes,
   settleLordWallShield,
   attachLordDecoys,
   lordDecoyCount,

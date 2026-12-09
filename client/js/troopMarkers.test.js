@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crispSpriteRect, garrisonIconDivisors, troopMarkerCatalog, troopMarkerUnitType, troopSkinLabel } from './troopMarkers.js';
+import { crispSpriteRect, garrisonIconDivisors, troopFacesRight, unitIconFile } from './troopMarkers.js';
 
 test('行军标记贴图按整数像素原样贴上，移动时不缩放', () => {
   const parked = crispSpriteRect(100, 80, 48, 48);
@@ -45,18 +45,26 @@ test('空格子上同一势力或同一玩家的多支驻军按支数缩小', ()
   assert.equal(divisors.get('empty'), 1);
 });
 
-test('部队皮肤按兵种归类，其余暂归步兵', () => {
-  const byName = new Map(troopMarkerCatalog().map((item) => [item.name, item]));
-  assert.equal(troopMarkerUnitType('bow'), 'archer');
-  assert.equal(troopMarkerUnitType('crossbow'), 'archer');
-  assert.equal(troopMarkerUnitType('light'), 'cavalry');
-  assert.equal(troopMarkerUnitType('heavy'), 'cavalry');
-  assert.equal(troopMarkerUnitType('spear'), 'infantry');
-  assert.equal(troopMarkerUnitType('sword'), 'infantry');
-  assert.equal(troopMarkerUnitType('chariot'), 'infantry');
-  assert.equal(troopMarkerUnitType('missing'), 'infantry');
-  assert.equal(byName.get('弩兵').unitLabel, '弓兵皮肤');
-  assert.equal(byName.get('轻骑').unitLabel, '骑兵皮肤');
-  assert.equal(byName.get('枪兵').unitLabel, '步兵皮肤');
-  assert.equal(byName.get('战车').unitLabel, troopSkinLabel('infantry'));
+test('行军往右时皮肤镜像，往左保持原画朝向', () => {
+  const points = [
+    { x: 0, y: 0 },
+    { x: 40, y: 8 },
+    { x: 40, y: 48 },
+    { x: 0, y: 56 },
+  ];
+  assert.equal(troopFacesRight(points, 0), true);
+  assert.equal(troopFacesRight(points, 1), true);
+  assert.equal(troopFacesRight(points, 2), false);
+  assert.equal(troopFacesRight([{ x: 10, y: 0 }, { x: 0, y: 4 }], 0), false);
+  assert.equal(troopFacesRight([{ x: 0, y: 0 }], 0), false);
+});
+
+test('部队皮肤全兵种共用玩家选择的那一张', () => {
+  assert.equal(unitIconFile('infantry', 'bow'), 'bow.png');
+  assert.equal(unitIconFile('archer', 'bow'), 'bow.png');
+  assert.equal(unitIconFile('cavalry', 'bow'), 'bow.png');
+  assert.equal(unitIconFile('infantry', ''), 'spear.png');
+  assert.equal(unitIconFile('archer', ''), 'bow.png');
+  assert.equal(unitIconFile('cavalry', ''), 'light.png');
+  assert.equal(unitIconFile('cavalry', 'missing'), 'light.png');
 });

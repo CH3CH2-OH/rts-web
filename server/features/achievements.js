@@ -11,11 +11,19 @@ const CONDITIONS = {
   capture: '攻下城市',
   cities: '拥有城市',
   vassals: '附庸势力',
+  recruitNpc: '招募一个NPC',
+  appointOfficial: '在城池任命一个官员',
+  lordSkill: '使用一次主公技能',
+  transport: '完成一次物资运输',
+  buildWall: '修建城墙',
+  scheme: '使用一次计谋',
 };
 
 const REWARDS = {
   honor: '荣誉点',
 };
+
+const COUNT_KEYS = ['recruitNpc', 'appointOfficial', 'lordSkill', 'transport', 'buildWall', 'scheme'];
 
 const DEFAULTS = [
   { id: 'troops-10', name: '小试锋芒', condition: 'troops', count: 10, rewardType: 'honor', rewardAmount: 2 },
@@ -24,15 +32,49 @@ const DEFAULTS = [
   { id: 'vassals-1', name: '收服一方', condition: 'vassals', count: 1, rewardType: 'honor', rewardAmount: 3 },
 ];
 
+const ACTION_GOALS = [
+  { id: 'recruit-npc-1', name: '招募一个NPC', condition: 'recruitNpc', count: 1, rewardType: 'honor', rewardAmount: 5 },
+  { id: 'appoint-official-1', name: '在城池任命一个官员', condition: 'appointOfficial', count: 1, rewardType: 'honor', rewardAmount: 5 },
+  { id: 'lord-skill-1', name: '使用一次主公技能', condition: 'lordSkill', count: 1, rewardType: 'honor', rewardAmount: 5 },
+  { id: 'transport-1', name: '完成一次物资运输', condition: 'transport', count: 1, rewardType: 'honor', rewardAmount: 5 },
+  { id: 'build-wall-1', name: '修建城墙', condition: 'buildWall', count: 1, rewardType: 'honor', rewardAmount: 5 },
+  { id: 'scheme-1', name: '使用一次计谋', condition: 'scheme', count: 1, rewardType: 'honor', rewardAmount: 5 },
+];
+
 let catalog = null;
 const evaluating = new Set();
 
-function ensureLoaded() {
-  if (!catalog) {
-    const stored = loadAchievements();
-    catalog = stored ? stored.map(normalizeAchievement).filter(Boolean) : DEFAULTS.map((row) => ({ ...row }));
-    if (!stored) saveAchievements(catalog);
+function emptyCounts() {
+  const counts = {};
+  for (const key of COUNT_KEYS) counts[key] = 0;
+  return counts;
+}
+
+function normalizeCounts(raw) {
+  const counts = emptyCounts();
+  const src = raw && typeof raw === 'object' ? raw : {};
+  for (const key of COUNT_KEYS) counts[key] = Math.max(0, Math.round(Number(src[key]) || 0));
+  return counts;
+}
+
+function seedActionGoals(rows) {
+  if (rows.some((row) => COUNT_KEYS.includes(row.condition))) return rows;
+  const next = rows.slice();
+  for (const row of ACTION_GOALS) {
+    if (next.length >= 40) break;
+    if (next.some((item) => item.id === row.id)) continue;
+    next.push({ ...row });
   }
+  return next;
+}
+
+function ensureLoaded() {
+  if (catalog) return;
+  const stored = loadAchievements();
+  const base = stored ? stored.map(normalizeAchievement).filter(Boolean) : DEFAULTS.map((row) => ({ ...row }));
+  const next = seedActionGoals(base);
+  catalog = next;
+  if (!stored || next.length !== base.length) saveAchievements(catalog);
 }
 
 function goalBoard() {
@@ -45,12 +87,22 @@ function progressOf(uid) {
   const key = Number(uid);
   let row = board.get(key);
   if (!row) {
-    row = { capture: 0, done: [] };
+    row = { capture: 0, done: [], counts: emptyCounts() };
     board.set(key, row);
   }
   if (!Array.isArray(row.done)) row.done = [];
   row.capture = Math.max(0, Math.round(Number(row.capture) || 0));
+  row.counts = normalizeCounts(row.counts);
   return row;
+}
+
+function normalizeGoalRow(raw) {
+  const row = raw && typeof raw === 'object' ? raw : {};
+  return {
+    capture: Math.max(0, Math.round(Number(row.capture) || 0)),
+    done: Array.isArray(row.done) ? row.done.map((id) => String(id)) : [],
+    counts: normalizeCounts(row.counts),
+  };
 }
 
 function playingRoomOf(uid) {
@@ -76,14 +128,24 @@ function normalizeAchievement(raw, index) {
 }
 
 function conditionText(row) {
-  if (row.condition === 'troops') return `拥有 ${row.count} 个兵`;
-  if (row.condition === 'capture') return `攻下 ${row.count} 座城市`;
-  if (row.condition === 'cities') return `拥有 ${row.count} 个城市`;
-  return `附庸 ${row.count} 个势力`;
+  const n = row.count;
+  if (row.condition === 'troops') return `拥有 ${n} 个兵`;
+  if (row.condition === 'capture') return `攻下 ${n} 座城市`;
+  if (row.condition === 'cities') return `拥有 ${n} 个城市`;
+  if (row.condition === 'vassals') return `附庸 ${n} 个势力`;
+  if (row.condition === 'recruitNpc') return `招募 ${n} 个 NPC`;
+  if (row.condition === 'appointOfficial') return `在城池任命 ${n} 个官员`;
+  if (row.condition === 'lordSkill') return `使用 ${n} 次主公技能`;
+  if (row.condition === 'transport') return `完成 ${n} 次物资运输`;
+  if (row.condition === 'buildWall') return `修建 ${n} 次城墙`;
+  return `使用 ${n} 次计谋`;
 }
 
 function currentOf(row, progress, live) {
   if (row.condition === 'capture') return Math.max(0, Math.round(Number(progress && progress.capture) || 0));
+  if (COUNT_KEYS.includes(row.condition)) {
+    return Math.max(0, Math.round(Number(progress && progress.counts && progress.counts[row.condition]) || 0));
+  }
   return Math.max(0, Math.round(Number(live && live[row.condition]) || 0));
 }
 
@@ -140,7 +202,7 @@ function playerView(uid) {
   ensureLoaded();
   const room = playingRoomOf(uid);
   if (!room) {
-    return catalog.map((row) => publicRow(row, { capture: 0, done: [] }, { troops: 0, cities: 0, vassals: 0 }));
+    return catalog.map((row) => publicRow(row, { capture: 0, done: [], counts: emptyCounts() }, { troops: 0, cities: 0, vassals: 0 }));
   }
   return inRoom(room, () => {
     const progress = progressOf(uid);
@@ -155,6 +217,22 @@ function noteCityCaptured(uid) {
   const row = progressOf(uid);
   row.capture += 1;
   evaluateAchievements(uid);
+}
+
+function noteGoalEvent(uid, key) {
+  if (!COUNT_KEYS.includes(key)) return;
+  if (uid === undefined || uid === null || uid === '') return;
+  if (state.phase !== 'playing' || state.achievementChecks === false) return;
+  const row = progressOf(uid);
+  row.counts[key] += 1;
+  evaluateAchievements(uid);
+}
+
+function achievementFormMeta() {
+  return {
+    conditions: Object.entries(CONDITIONS).map(([id, label]) => ({ id, label })),
+    rewards: Object.entries(REWARDS).map(([id, label]) => ({ id, label })),
+  };
 }
 
 function evaluateAchievements(uid) {
@@ -208,6 +286,9 @@ Object.assign(api, {
   replaceAchievements,
   playerAchievements: playerView,
   noteCityCaptured,
+  noteGoalEvent,
+  normalizeGoalRow,
+  achievementFormMeta,
   evaluateAchievements,
   pushPlayerGoals,
 });

@@ -1791,6 +1791,7 @@ function onNpcAcquire(p, msg) {
       state.npcOwned.set(Number(p.uid), [...owned, id]);
       broadcastNpcState();
       api.saveRoundSnapshotNow();
+      if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'recruitNpc');
       const npc = npcById(id);
       console.log(`[NPC] ${p.name} 获取 ${npc ? npc.name : id}`);
       return;
@@ -2124,6 +2125,7 @@ function onNpcOfficeSet(p, msg) {
   }
   state.npcOffices.set(id, { cityId, office });
   refreshNpcEconomy([p.uid, previousHolder && previousHolder.uid]);
+  if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'appointOfficial');
   send(p.ws, { t: 'toast', text: `已任命 ${found.card.name || 'NPC'} 为${spec.name}` });
   console.log(`[官员] ${p.name} 任命 ${found.card.name || id} 为 ${city.name} ${spec.name}`);
 }
@@ -2276,6 +2278,13 @@ function onNpcRansomReply(p, msg) {
         broadcastNpcState();
         api.saveRoundSnapshotNow();
         return send(p.ws, { t: 'toast', text: '赎回条件已经变化，这笔请求作废' });
+      }
+      if (offer.vassalUids.length && api.vassalLordOf(p.uid)) {
+        state.npcRansoms.delete(offer.id);
+        broadcastNpcState();
+        api.saveRoundSnapshotNow();
+        api.notifyUid(offer.fromUid, { t: 'toast', text: `${p.name} 已有领主，不能接收附庸，赎回作废` });
+        return send(p.ws, { t: 'toast', text: '你已有领主，不能接收附庸，这笔赎回作废' });
       }
       for (const cityId of offer.cityIds) api.transferSingleCity(offer.fromUid, p.uid, cityId);
       for (const key of ['money', 'food', 'troops']) {

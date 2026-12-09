@@ -152,10 +152,17 @@ export const DEFAULT_CONFIG = Object.freeze({
   marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在自己的主城、副城、内阁成员的主城、副城，以及内阁成员所在领主的主城、副城内；交战后返程、召回整段也用，每格毫秒（1-60000）
   ownCityMarchBonusPercent: 0, // 旧的己方城池移速加成。新规则改用城内移动速度；缺城内速度时仍按这个百分比折算，避免旧房间突然变慢
   battleLossMs: 1000, // 交战折损速度：双方每隔这么多毫秒各减 1 兵，直到一方归零（1-60000，默认 1000）
-  // 城防默认 1 级，后台可加到 10 级。升级消耗和该级可抵消的攻方兵力由规则配置。0 级没有城防。
+  battleLossTiers: Object.freeze([]), // 折损加速梯度：{ troops, percent }。攻方当前兵力超过 troops 时，折损速度在基础速度上加快 percent%
+  // 城防默认 1 级，后台可加到 10 级。每一级各自有升级消耗、修复消耗和可抵消兵力。0 级没有城防。
+  // repairCost 是旧规则的共用修复消耗；等级上没有 repairCost 时仍用它。
   cityDefense: Object.freeze({
     levels: Object.freeze([
-      Object.freeze({ level: 1, absorb: 5, cost: Object.freeze({ ...emptyVassalCost(), money: 100 }) }),
+      Object.freeze({
+        level: 1,
+        absorb: 5,
+        cost: Object.freeze({ ...emptyVassalCost(), money: 100 }),
+        repairCost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
+      }),
     ]),
     repairCost: Object.freeze({ ...emptyVassalCost(), money: 50 }),
   }),
@@ -178,7 +185,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   transportCooldownMs: 10000, // 运输冷却：同一座源城两次运输之间的最小间隔（真实毫秒，0 = 不冷却）。默认 10000，相当于旧规则「1 天」且一天 10 秒
   capitalMoveCooldownMs: 10000, // 迁都耗时（真实毫秒，0 = 马上完成）。进行中不能再次迁都
   tradeDeliveryMs: 10000, // 玩家交易达成后，服务器保管双方提供物、再交给对方的真实毫秒。0 = 达成后立即交付。协商本身不限时
-  cityDecayPercent: 0, // 副城收益衰减：每多一座副城，所有副城的衰减再加这个百分比（0-100，0 = 不衰减）
+  cityDecayPercent: 0, // 副城收益衰减：每多一座城，衰减区内的城再加这个百分比（0-100，0 = 不衰减）
+  cityDecayFrom: 4, // 从第几座城开始衰减（2-99）。默认 4：主城和前 2 座副城不衰减
   // 附庸税率范围：按「对钱 / 对粮」两个税种各自配置区间（0-100）
   vassalTaxMoneyMin: 0, // 对钱税率下限
   vassalTaxMoneyMax: 100, // 对钱税率上限
@@ -193,7 +201,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   reliefDispatchSeconds: 30, // 同意驰援后，驰援面板倒计时；到时强制派出全部可出守军和驻扎部队（1-600）
   aidRejectSeconds: 30, // 领主或内阁拒绝求援后，求援方再次向此人发起前要等的秒数（1-600）
   aidDispatchSeconds: 30, // 同意求援后，驰援面板倒计时；到时强制派出全部可出守军和驻扎部队（1-600）
-  vassalRequestCooldownSeconds: 30, // 向同一玩家发起附庸后，再次发起前要等的秒数（0-600，0 表示不冷却）。其他玩家不受影响
+  vassalRequestCooldownSeconds: 30, // 向同一玩家邀请内阁或申请内阁后，再次发起同一种请求前要等的秒数（0-600，0 表示不冷却）。其他玩家不受影响
   // 旧版单一税率范围：仅用于读取旧规则时拆成钱 / 粮两组
   vassalTaxMin: 0,
   vassalTaxMax: 100,
@@ -216,7 +224,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   raidHonorCost: 10, // 劫掠消耗攻方荣誉（0-9999，默认 10）。0 表示不消耗荣誉
   seizeGarrisonSeconds: 30, // 城破提示弹出后的处置倒计时（1-600 秒，默认 30）。到时未选择则占领且不驻军，并关闭城破提示和留守兵数窗口
   occupationShieldDays: 1, // 占领空城、占领玩家副城，或打下玩家主城并收为附庸后的保护，按游戏日计算（0-30，默认 1）。0 表示不保护
-  settleCountdownMs: 30000, // 占领全部最高等级城池后、进入结算前的倒计时（0-600000 毫秒，默认 30000）。客户端按秒显示。0 表示立刻结算
+  settleCountdownMs: 30000, // 占领全部最高等级城池后、进入结算前的倒计时（0-600000 毫秒，默认 30000）。客户端按秒显示。倒计时期间玩家仍可操作。0 表示立刻结算
   enfeoffReward: Object.freeze(emptyVassalCost()), // 发起分封的领主获得的奖励；五项全 0 = 没有奖励
   // NPC 结婚、离婚、繁衍：全员共用，不按单个 NPC 配置
   npcMarryCost: Object.freeze(emptyVassalCost()),
@@ -421,6 +429,25 @@ function marchInsideMsPerTileOf(src, outsideMs, base) {
   const fromBase = read(base);
   if (fromBase !== null) return fromBase;
   return outside;
+}
+
+const BATTLE_LOSS_TIER_CAP = 8;
+
+/** 折损加速梯度。percent 是在基础折损速度上加快的比例，20 表示加快 20%。人数相同的只留后一档。 */
+export function normalizeBattleLossTiers(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const troops = clampInt(row.troops, 0, 999999, 0);
+    const percent = clampInt(row.percent, 0, 900, 0);
+    const same = out.findIndex((item) => item.troops === troops);
+    const next = { troops, percent };
+    if (same >= 0) out[same] = next;
+    else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
+  }
+  out.sort((a, b) => a.troops - b.troops);
+  return out;
 }
 
 /** 折损间隔毫秒。已保存的毫秒优先；旧的「秒/人」乘 1000。 */
@@ -676,39 +703,46 @@ function normalizeNeutralCity(input, fallback) {
   };
 }
 
-function normalizeDefenseLevel(src, level, fallback) {
+function normalizeDefenseLevel(src, level, fallback, sharedRepair) {
   const row = src && typeof src === 'object' ? src : {};
   const fb = fallback && typeof fallback === 'object' ? fallback : {};
   const fbCost = fb.cost || emptyVassalCost();
+  const shared = sharedRepair && typeof sharedRepair === 'object' ? sharedRepair : null;
+  const fbRepair = (fb.repairCost && typeof fb.repairCost === 'object')
+    ? fb.repairCost
+    : (shared || emptyVassalCost());
+  const ownRepair = row.repairCost && typeof row.repairCost === 'object' ? row.repairCost : null;
   return {
     level,
     absorb: clampInt(row.absorb ?? fb.absorb, 0, 9999, fb.absorb ?? 0),
     cost: normalizeVassalCost(row.cost, row.money, fbCost, fbCost),
+    repairCost: normalizeVassalCost(ownRepair || shared, null, fbRepair, fbRepair),
   };
 }
 
-/** 城防等级表。至少 1 级，最多 10 级。没单独写等级时沿用上一份配置。 */
+/** 城防等级表。至少 1 级，最多 10 级。每一级各自保留升级消耗和修复消耗。旧规则只有一份修复消耗时，各级都沿用它。 */
 function normalizeCityDefense(src, fallback) {
   const raw = src && typeof src === 'object' ? src : {};
   const fb = fallback && typeof fallback === 'object' ? fallback : DEFAULT_CONFIG.cityDefense;
   const fbRows = Array.isArray(fb.levels) && fb.levels.length ? fb.levels : DEFAULT_CONFIG.cityDefense.levels;
   const rows = Array.isArray(raw.levels) ? raw.levels : fbRows;
   const count = Math.max(1, Math.min(DEFENSE_LEVEL_CAP, rows.length || 1));
+  const sharedRepair = normalizeVassalCost(
+    raw.repairCost,
+    raw.repairMoney,
+    fb.repairCost || DEFAULT_CONFIG.cityDefense.repairCost,
+    DEFAULT_CONFIG.cityDefense.repairCost,
+  );
   const levels = [];
   for (let index = 0; index < count; index += 1) {
     const level = index + 1;
     const found = rows.find((item) => item && Number(item.level) === level) || rows[index] || {};
     const fbRow = fbRows.find((item) => item && Number(item.level) === level) || {};
-    levels.push(normalizeDefenseLevel(found, level, fbRow));
+    levels.push(normalizeDefenseLevel(found, level, fbRow, sharedRepair));
   }
   return {
     levels,
-    repairCost: normalizeVassalCost(
-      raw.repairCost,
-      raw.repairMoney,
-      fb.repairCost || DEFAULT_CONFIG.cityDefense.repairCost,
-      DEFAULT_CONFIG.cityDefense.repairCost,
-    ),
+    repairCost: levels[0] && levels[0].repairCost ? { ...levels[0].repairCost } : sharedRepair,
   };
 }
 
@@ -830,6 +864,8 @@ export function normalizeConfig(input, base) {
   const legacyDecay = Array.isArray(src.cityIncomeDecay) ? src.cityIncomeDecay[0] : undefined;
   const decayFallback = fallback.cityDecayPercent ?? fallback.cityIncomeDecay?.[0] ?? 0;
   const cityDecayPercent = clampInt(src.cityDecayPercent ?? legacyDecay ?? decayFallback, 0, 100, 0);
+  // 从第几座城开始衰减。缺省为 4：主城和前两座副城不衰减。主城始终不衰减，所以最小是 2
+  const cityDecayFrom = clampInt(src.cityDecayFrom ?? fallback.cityDecayFrom, 2, 99, DEFAULT_CONFIG.cityDecayFrom);
   // 附庸税率范围：钱 / 粮 两个税种各自独立（下限不会高于上限）；旧规则只有一个区间时两边沿用该区间
   const legacyTaxMin = src.vassalTaxMin ?? fallback.vassalTaxMin;
   const legacyTaxMax = src.vassalTaxMax ?? fallback.vassalTaxMax;
@@ -863,6 +899,9 @@ export function normalizeConfig(input, base) {
     ),
     // 折损间隔毫秒。旧规则的秒数乘 1000，避免把「1 秒」收成 1 毫秒
     battleLossMs: battleLossMsOf(src, baseConfig),
+    battleLossTiers: normalizeBattleLossTiers(
+      src.battleLossTiers !== undefined ? src.battleLossTiers : fallback.battleLossTiers,
+    ),
     cityDefense: normalizeCityDefense(src.cityDefense, fallback.cityDefense || DEFAULT_CONFIG.cityDefense),
     fortress: normalizeFortress(src.fortress, fallback.fortress || DEFAULT_CONFIG.fortress),
     minDailyMoney: clampInt(src.minDailyMoney ?? fallback.minDailyMoney, 0, 9999, fallback.minDailyMoney),
@@ -917,6 +956,7 @@ export function normalizeConfig(input, base) {
     cabinetRebelCostMoney: cabinetRebelCost.money,
     scheme,
     cityDecayPercent,
+    cityDecayFrom,
     vassalTaxMoneyMin,
     vassalTaxMoneyMax,
     vassalTaxFoodMin,

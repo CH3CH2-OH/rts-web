@@ -1,6 +1,7 @@
 /**
  * 建筑子视图（城池面板内）
  * 「建造」是开工列表，「已建造」是这座城已落成和正在施工的建筑。
+ * 「城防」「堡垒」的内容由城池面板填进对应子页。
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
@@ -278,6 +279,37 @@ export function closeBuildModal() {
 }
 
 let buildSubTab = 'construct';
+let buildSubTabListener = null;
+
+const BUILD_SUB_TABS = [
+  ['construct', 'ppBuildTabConstruct', 'ppBuildConstructPane'],
+  ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
+  ['defense', 'ppOpenDefenseBtn', 'ppBuildDefensePane'],
+  ['fortress', 'ppOpenFortressBtn', 'ppBuildFortressPane'],
+];
+
+export function currentBuildSubTab() {
+  return buildSubTab;
+}
+
+export function onBuildSubTabChange(fn) {
+  buildSubTabListener = fn;
+}
+
+export function setBuildSubTab(tab) {
+  if (!BUILD_SUB_TABS.some(([id]) => id === tab)) return;
+  if (buildSubTab === tab) {
+    syncBuildSubTab();
+    return;
+  }
+  buildSubTab = tab;
+  syncBuildSubTab();
+  if (buildSubTabListener) buildSubTabListener(tab);
+  if (!viewVisible()) return;
+  if (tab === 'construct') ensureConstructForm();
+  paintBuildCount(selectedCity());
+  renderWorksites();
+}
 
 function catalogStamp() {
   return (Array.isArray(lobby.buildings) ? lobby.buildings : [])
@@ -287,26 +319,21 @@ function catalogStamp() {
 }
 
 function syncBuildSubTab() {
-  const onConstruct = buildSubTab !== 'built';
-  const construct = document.getElementById('ppBuildTabConstruct');
-  const built = document.getElementById('ppBuildTabBuilt');
-  const constructPane = document.getElementById('ppBuildConstructPane');
-  const builtPane = document.getElementById('ppBuildBuiltPane');
-  if (construct) {
-    construct.classList.toggle('is-active', onConstruct);
-    construct.setAttribute('aria-selected', onConstruct ? 'true' : 'false');
+  for (const [id, buttonId, paneId] of BUILD_SUB_TABS) {
+    const on = buildSubTab === id;
+    const button = document.getElementById(buttonId);
+    const pane = document.getElementById(paneId);
+    if (button) {
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    if (pane) pane.classList.toggle('hidden', !on);
   }
-  if (built) {
-    built.classList.toggle('is-active', !onConstruct);
-    built.setAttribute('aria-selected', !onConstruct ? 'true' : 'false');
-  }
-  if (constructPane) constructPane.classList.toggle('hidden', !onConstruct);
-  if (builtPane) builtPane.classList.toggle('hidden', onConstruct);
 }
 
 /** 幕府页「在本城建造幕府」直接落到建筑页的建造标签。 */
 export function focusBuildConstruct() {
-  buildSubTab = 'construct';
+  setBuildSubTab('construct');
   showCityView('build');
 }
 
@@ -334,7 +361,10 @@ function ensureConstructForm() {
     return;
   }
   const stamp = `${current.id}|${catalogStamp()}`;
-  if (buildModalMask && buildModalMask.isConnected && buildModalMask.dataset.stamp === stamp) return;
+  if (buildModalMask && buildModalMask.isConnected && buildModalMask.dataset.stamp === stamp) {
+    if (typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
+    return;
+  }
   openBuildModal();
 }
 
@@ -405,7 +435,7 @@ export function openBuildModal() {
     list.append(empty);
   }
   const stock = (current.resources) || {};
-  const poolBase = {
+  let poolBase = {
     money: Math.max(0, Math.floor(numberOrZero(stock.money))),
     food: Math.max(0, Math.floor(numberOrZero(stock.food))),
     troops: Math.max(0, Math.floor(numberOrZero(stock.troops))),
@@ -508,6 +538,36 @@ export function openBuildModal() {
   syncQtyControls();
   const blocked = buildBlockedText(current, catalog, slots, poolBase);
   block.textContent = blocked;
+  const constructHint = () => (
+    slots.maxBuilds > 0
+      ? slots.concurrentLeft > 0
+        ? `数量是同时开工的座数。当前还可建造 ${slots.left} 座，最多同时施工 ${slots.maxBuilds} 座。`
+        : `数量是同时开工的座数。已达最多同时施工 ${slots.maxBuilds} 座，不能再增加。`
+      : `数量是同时开工的座数。当前还可建造 ${slots.left} 座。`
+  );
+  mask.refreshConstruct = () => {
+    const city = selectedCity();
+    if (!city || city.id !== current.id) return;
+    const nextStock = city.resources || {};
+    poolBase = {
+      money: Math.max(0, Math.floor(numberOrZero(nextStock.money))),
+      food: Math.max(0, Math.floor(numberOrZero(nextStock.food))),
+      troops: Math.max(0, Math.floor(numberOrZero(nextStock.troops))),
+      honor: Math.max(0, Math.floor(numberOrZero(myResources.honor))),
+    };
+    const next = buildSlots(city);
+    slots.maxBuilds = next.maxBuilds;
+    slots.pending = next.pending;
+    slots.left = next.left;
+    slots.concurrentLeft = next.concurrentLeft;
+    hintLine.textContent = constructHint();
+    count.textContent = cityBuildCountText(city);
+    const nextBlocked = buildBlockedText(city, catalog, slots, poolBase);
+    block.textContent = nextBlocked;
+    syncQtyControls();
+    if (ok.dataset.submitting === '1') return;
+    ok.disabled = !!nextBlocked;
+  };
   const error = document.createElement('p');
   error.className = 'transport-task-error';
   const actions = document.createElement('div');
@@ -538,12 +598,13 @@ export function openBuildModal() {
     }
     error.textContent = '';
     setManageModalNote(mask, '', true);
+    ok.dataset.submitting = '1';
     ok.disabled = true;
     net.send({ t: 'build', cityId: current.id, orders });
     setTimeout(() => {
       if (!buildModalMask) return;
-      const button = buildModalMask.querySelector('[data-build-ok]');
-      if (button) button.disabled = false;
+      delete ok.dataset.submitting;
+      if (typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
     }, 4000);
   });
   actions.append(cancel, ok);
@@ -666,7 +727,7 @@ export function renderBuildPanel() {
   if (refs.builtCityName) refs.builtCityName.textContent = cityName;
   if (refs.queueCityName) refs.queueCityName.textContent = cityName;
   syncBuildSubTab();
-  if (buildSubTab !== 'built') ensureConstructForm();
+  if (buildSubTab === 'construct') ensureConstructForm();
   paintBuildCount(selectedCity());
   renderWorksites();
 }
@@ -689,21 +750,11 @@ function startWorksiteTicker() {
 export function initBuildPanel() {
   startWorksiteTicker();
   registerCityView('build', renderBuildPanel);
-  const constructTab = document.getElementById('ppBuildTabConstruct');
-  const builtTab = document.getElementById('ppBuildTabBuilt');
-  if (constructTab && constructTab.dataset.bound !== '1') {
-    constructTab.dataset.bound = '1';
-    constructTab.addEventListener('click', () => {
-      buildSubTab = 'construct';
-      renderBuildPanel();
-    });
-  }
-  if (builtTab && builtTab.dataset.bound !== '1') {
-    builtTab.dataset.bound = '1';
-    builtTab.addEventListener('click', () => {
-      buildSubTab = 'built';
-      renderBuildPanel();
-    });
+  for (const [id, buttonId] of BUILD_SUB_TABS) {
+    const button = document.getElementById(buttonId);
+    if (!button || button.dataset.bound === '1') continue;
+    button.dataset.bound = '1';
+    button.addEventListener('click', () => setBuildSubTab(id));
   }
   net.on('build-boost', (msg) => {
     myBuildBoost.until = Number(msg && msg.until) || 0;

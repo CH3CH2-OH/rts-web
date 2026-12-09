@@ -254,13 +254,9 @@ function openComposer({ target, title, intro, tradeId, initialGive, initialWant,
   setTimeout(() => giveBlock.input.focus(), 0);
 }
 
-/** 从聊天玩家操作面板发起交易 */
-export function openTradePanel(player) {
-  if (!player || !player.id) return;
-  const target = { id: player.id, name: player.name || player.id };
-  askCaptives(target.id, (captives) => {
-    openComposer({ target, title: '发起交易', theirCaptives: captives });
-  });
+/** 玩家间交易已关闭，操作面板不再提供入口 */
+export function openTradePanel() {
+  showNotice('已不再支持玩家间交易');
 }
 
 function setIncomingButtonsDisabled(disabled) {
@@ -388,16 +384,8 @@ export function initTrade() {
     done(Array.isArray(msg && msg.captives) ? msg.captives : []);
   });
 
-  net.on('trade-offer', (trade) => {
-    if (!trade || !trade.tradeId) return;
-    // 已经在处理同一笔交易（例如连续收到重复推送）时不重复弹窗
-    if (active && active.kind === 'incoming' && active.trade && active.trade.tradeId === trade.tradeId) return;
-    if (queue.some((item) => item.tradeId === trade.tradeId)) return;
-    if (active) {
-      queue.push(trade);
-      return;
-    }
-    openIncoming(trade);
+  net.on('trade-offer', () => {
+    // 玩家间交易已关闭，不再弹出交易请求
   });
 
   net.on('trade-created', (msg) => {

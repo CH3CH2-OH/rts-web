@@ -1309,8 +1309,9 @@ function publicConfig() {
       money: cfg().minDailyMoney,
       food: cfg().minDailyFood,
     },
-    // 副城收益衰减：每多一座副城，所有副城的衰减再加这个百分比（起始城始终 100%）
+    // 副城收益衰减：从第 cityDecayFrom 座城开始，这些城统一衰减；每多一座再加 cityDecayPercent
     cityDecayPercent: api.cityDecayPercent(),
+    cityDecayFrom: api.cityDecayFrom(),
     enfeoffReward: api.enfeoffRewardOf(),
     // 附庸税率范围：钱 / 粮两个税种各自的允许区间
     vassalTax: api.vassalTaxRanges(),
@@ -1863,6 +1864,17 @@ function clearSettleCountdown() {
   state.settleCountdown = null;
 }
 
+/** 最高等级城不再由同一势力全部占领时停掉倒计时。对局继续，之后重新凑齐会再开一轮。 */
+function cancelSettleCountdown(text) {
+  if (!state.settleCountdown || state.phase !== 'playing') return false;
+  clearSettleCountdown();
+  broadcast({ t: 'settle-countdown', until: 0, serverNow: Date.now() });
+  if (text) broadcast({ t: 'sys', text });
+  saveRoundSnapshotNow();
+  console.log(`[对局] 胜利倒计时取消：${text || '条件不再满足'}`);
+  return true;
+}
+
 function finishSettleCountdown() {
   const pending = state.settleCountdown;
   state.settleTimer = null;
@@ -1871,7 +1883,7 @@ function finishSettleCountdown() {
   endRound(pending.reason, pending.winnerUid, pending.mode, pending.label);
 }
 
-/** 占领全部最高等级城池后先倒计时，结束再进入结算。时长来自游戏规则，单位毫秒。 */
+/** 占领全部最高等级城池后先倒计时，结束再进入结算。倒计时期间对局和玩家操作都继续。 */
 function beginSettleCountdown(reason, winnerUid = '', resultMode = '', resultLabel = '') {
   if (state.phase !== 'playing') return false;
   if (state.settleCountdown) return true;
@@ -1880,10 +1892,6 @@ function beginSettleCountdown(reason, winnerUid = '', resultMode = '', resultLab
     endRound(reason, winnerUid, resultMode, resultLabel);
     return true;
   }
-  stopRoundTimer();
-  stopDayTimer();
-  api.stopMarchTimer();
-  api.clearBuildTimers();
   state.settleCountdown = {
     until: Date.now() + durationMs,
     durationMs,
@@ -2215,6 +2223,7 @@ function buildRoundSnapshot() {
     cityDefense: [...state.cityDefense.entries()],
     fortresses: typeof api.fortressSnapshot === 'function' ? api.fortressSnapshot() : [],
     wallShields: typeof api.lordWallShieldSnapshot === 'function' ? api.lordWallShieldSnapshot() : [],
+    ambushes: typeof api.lordAmbushSnapshot === 'function' ? api.lordAmbushSnapshot() : [],
     neutralCities: [...state.neutralCities.entries()],
     resources: [...state.roundResources.entries()],
     cityResources: [...state.cityResources.entries()],
@@ -2222,6 +2231,7 @@ function buildRoundSnapshot() {
     shopPurchases: [...state.shopPurchases.entries()],
     recruitCooldowns: [...state.recruitCooldowns.entries()],
     recruitJobs: [...state.recruitJobs.entries()],
+    fallenCityRecruits: state.fallenCityRecruits ? [...state.fallenCityRecruits.entries()] : [],
     recruitAccrual: [...state.recruitAccrual.entries()],
     transportCooldowns: [...state.transportCooldowns.entries()],
     transportTasks: [...state.transportTasks.values()],
@@ -2339,6 +2349,7 @@ function restoreRoundSnapshotFromDisk() {
     state.cityDefense = new Map(snap.cityDefense || []);
     if (typeof api.restoreFortresses === 'function') api.restoreFortresses(snap.fortresses);
     if (typeof api.restoreLordWallShields === 'function') api.restoreLordWallShields(snap.wallShields);
+    if (Array.isArray(snap.ambushes) && typeof api.restoreLordAmbushes === 'function') api.restoreLordAmbushes(snap.ambushes);
     api.initializeCityLevels();
     if (Array.isArray(snap.neutralCities)) {
       state.neutralCities = new Map(snap.neutralCities);
@@ -2349,7 +2360,7 @@ function restoreRoundSnapshotFromDisk() {
     state.goalProgress = new Map((Array.isArray(snap.goalProgress) ? snap.goalProgress : []).map((pair) => {
       const uid = Number(pair && pair[0]);
       const row = pair && pair[1] && typeof pair[1] === 'object' ? pair[1] : {};
-      return [uid, {
+      return [uid, typeof api.normalizeGoalRow === 'function' ? api.normalizeGoalRow(row) : {
         capture: Math.max(0, Math.round(Number(row.capture) || 0)),
         done: Array.isArray(row.done) ? row.done.map((id) => String(id)) : [],
       }];
@@ -2391,6 +2402,7 @@ function restoreRoundSnapshotFromDisk() {
     // 招兵冷却按游戏内天数恢复；运输冷却按毫秒时间戳恢复，旧的结束天数换算成剩余毫秒
     state.recruitCooldowns = api.restoreDayCooldowns(snap.recruitCooldowns);
     state.recruitJobs = new Map(Array.isArray(snap.recruitJobs) ? snap.recruitJobs : []);
+    state.fallenCityRecruits = new Map(Array.isArray(snap.fallenCityRecruits) ? snap.fallenCityRecruits : []);
     state.recruitAccrual = new Map(Array.isArray(snap.recruitAccrual) ? snap.recruitAccrual : []);
     state.transportCooldowns = api.restoreTransportCooldowns(snap.transportCooldowns);
     state.transportTasks = new Map(
@@ -2504,19 +2516,22 @@ function restoreRoundSnapshotFromDisk() {
         (queue || []).filter((p) => Number(p.finishAt) > Date.now()),
       );
     }
-    // 先把快照里的时间轴对齐到现在：离线期间的天数按每日产出补算
+    // 先把快照里的时间轴对齐到现在：离线期间的天数按每日产出补算。
+    // 胜利倒计时已经到期就直接结算，不再补算。还没到期时对局照常恢复，倒计时接着走。
     const settleWait = state.settleCountdown ? Number(state.settleCountdown.until) - Date.now() : 0;
-    const days = state.phase === 'playing' && state.settleCountdown ? 0 : api.catchUpDays(Date.now());
-    if (state.phase === 'playing' && state.settleCountdown) {
-      if (settleWait > 0) state.settleTimer = setTimeout(() => finishSettleCountdown(), settleWait);
-      else finishSettleCountdown();
-    } else if (state.phase === 'playing') {
+    const settleDue = state.phase === 'playing' && state.settleCountdown && settleWait <= 0;
+    const days = state.phase === 'playing' && !settleDue ? api.catchUpDays(Date.now()) : 0;
+    if (settleDue) finishSettleCountdown();
+    else if (state.phase === 'playing') {
       for (const [uid, queue] of state.roundBuildQueue) {
         for (const pending of queue || []) api.scheduleBuildCompletion(uid, pending);
       }
       api.startMarchTimer();
       api.alignGameClock();
       scheduleRoundTimer();
+      if (state.settleCountdown && settleWait > 0) {
+        state.settleTimer = setTimeout(() => finishSettleCountdown(), settleWait);
+      }
     }
     if (state.phase === 'result') scheduleResultTimer();
     console.log(
@@ -2546,7 +2561,7 @@ function startCountdown() {
   const participants = readyPlayers();
   // 颜色在倒计时开始时由服务器统一分配，并随 lobby 推送刷新玩家列表
   assignPlayerColors();
-  // 进入倒计时时就把地图上的城池随机分好：一人一座，不重复
+  // 进入倒计时时分城：优先互不相邻，凑不齐再随机。一人一座，不重复
   api.assignCities();
   sendTo(participants, { t: 'countdown', seconds: state.countdown });
   sendTo(participants, { t: 'sys', text: `全员已准备，${state.countdown} 秒后开始对局` });
@@ -2833,11 +2848,6 @@ function reseatAll(reason) {
 const MAX_MESSAGE_BYTES = 8 * 1024;
 
 const MAX_MESSAGE_RATE = 80;
-
-const SETTLE_COUNTDOWN_ALLOWED = new Set([
-  'chat', 'room-chat', 'pm',
-  'ping', 'leave-round', 'stop', 'round-return',
-]);
 
 function reconnectInfoOf(uid) {
   if (!uid) return null;
@@ -3314,10 +3324,6 @@ function handleRoomConnection(ws, req) {
     }
     if (!msg || typeof msg.t !== 'string') return;
     inRoom(room, () => {
-      if (state.settleCountdown && !SETTLE_COUNTDOWN_ALLOWED.has(msg.t)) {
-        send(ws, { t: 'toast', text: '结算倒计时中' });
-        return;
-      }
       dispatchMessage(api.wsHandlers, client, msg, {
         state,
         send,
@@ -3800,7 +3806,7 @@ function inviteeBlock(uid) {
           reason = '对方正在处理断线重连';
           return;
         }
-        if (state.phase === 'result' || state.settleCountdown) {
+        if (state.phase === 'result') {
           reason = '对方正在结算';
           return;
         }
@@ -3927,6 +3933,7 @@ Object.assign(api, {
   sendRoundEndToOnline,
   endRound,
   beginSettleCountdown,
+  cancelSettleCountdown,
   checkHonorVictory,
   clearPlayerRoundForces,
   settleHegemonyExit,

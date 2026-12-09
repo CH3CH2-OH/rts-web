@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-64",
-  "roomName": "排位29285",
+  "roomName": "345的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-01T10:07:54.410Z",
+  "generatedAt": "2026-12-08T02:07:32.742Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -42,6 +42,7 @@
         "honor": 0
       },
       "cooldownMs": 60000,
+      "durationMs": 0,
       "successRate": 100
     },
     {
@@ -55,6 +56,7 @@
         "honor": 0
       },
       "cooldownMs": 120000,
+      "durationMs": 0,
       "successRate": 100,
       "amount": 8
     },
@@ -69,6 +71,7 @@
         "honor": 0
       },
       "cooldownMs": 120000,
+      "durationMs": 0,
       "successRate": 100,
       "percent": 50,
       "kinds": [
@@ -86,7 +89,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 0
+      "cooldownMs": 0,
+      "durationMs": 0
     },
     {
       "key": "block",
@@ -97,20 +101,22 @@
         "troops": 0,
         "premium": 0,
         "honor": 0
-      }
+      },
+      "cooldownMs": 0,
+      "durationMs": 0
     },
     {
       "key": "publicity",
       "name": "宣传",
       "cost": {
-        "money": 100,
+        "money": 1000,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 500,
-      "honor": 20
+      "cooldownMs": 120000,
+      "honor": 5
     }
   ]
 }

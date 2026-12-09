@@ -1,7 +1,7 @@
 /** 局内目标面板。条件和对局奖励由管理后台配置，达成后由服务端发放。 */
 
 import { net } from '../net.js';
-import { highlightCity, panToCity } from './view.js';
+import { highlightCity, panToCity, showFactionCities } from './view.js';
 import { getGameMap, inGameView, lobby, me, onExitGame, relations, roundRoster } from './state.js';
 
 const STOCK = { money: 'resMoney', food: 'resFood', troops: 'resTroops', honor: 'resHonor', premium: 'shopPremium' };
@@ -15,6 +15,7 @@ const celebrating = new Set();
 const queue = [];
 let pumping = false;
 let victoryKey = '';
+let openLordId = '';
 
 function el(id) {
   return document.getElementById(id);
@@ -89,17 +90,60 @@ function renderList() {
   }
 }
 
-function factionRootId(playerId) {
+function rosterPlayer(id) {
+  const key = String(id || '');
+  return (roundRoster.players || []).find((player) => player && String(player.id) === key) || null;
+}
+
+function relationRootId(playerId) {
   let cursor = String(playerId || '');
-  const seen = new Set();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
+  const seenIds = new Set();
+  while (cursor && !seenIds.has(cursor)) {
+    seenIds.add(cursor);
     const rel = (relations.list || []).find((row) => row && String(row.vassalId) === cursor);
     const lordId = rel && rel.lordId ? String(rel.lordId) : '';
     if (!lordId) break;
     cursor = lordId;
   }
   return cursor;
+}
+
+/** 占领者所属势力的最上层领主。优先用玩家行里的势力根。 */
+function factionRootOf(playerId) {
+  const row = rosterPlayer(playerId);
+  if (row && row.factionRootId !== undefined && row.factionRootId !== null && String(row.factionRootId) !== '') {
+    return String(row.factionRootId);
+  }
+  return relationRootId(playerId);
+}
+
+function relationOfVassal(playerId) {
+  const id = String(playerId || '');
+  return (relations.list || []).find((row) => row && String(row.vassalId) === id) || null;
+}
+
+/** 势力根是 uid。领主本人用关系里的公开 id，或同根且没有上级的那名玩家。 */
+function lordFromRootUid(rootUid) {
+  const key = String(rootUid || '');
+  if (!key) return null;
+  const linked = (relations.list || []).find((row) => row && String(row.lordUid) === key && row.lordId);
+  const linkedLord = linked ? rosterPlayer(linked.lordId) : null;
+  if (linkedLord) return linkedLord;
+  const same = (roundRoster.players || []).filter((player) => player && String(player.factionRootId) === key);
+  return same.find((player) => !relationOfVassal(player.id)) || null;
+}
+
+function lordOfOwner(owner) {
+  if (!owner) return null;
+  const row = rosterPlayer(owner.id) || owner;
+  const rootUid = row.factionRootId !== undefined && row.factionRootId !== null && String(row.factionRootId) !== ''
+    ? String(row.factionRootId)
+    : '';
+  if (rootUid) {
+    const lord = lordFromRootUid(rootUid);
+    if (lord) return lord;
+  }
+  return rosterPlayer(relationRootId(owner.id)) || owner;
 }
 
 function ownerOfCity(cityId) {
@@ -126,7 +170,31 @@ function victoryCities() {
 
 function victorySide(owner) {
   if (!owner) return 'none';
-  return factionRootId(owner.id) === factionRootId(me.id) ? 'ally' : 'enemy';
+  return factionRootOf(owner.id) === factionRootOf(me.id) ? 'ally' : 'enemy';
+}
+
+function citiesOfLord(rootId) {
+  const root = String(rootId || '');
+  if (!root) return [];
+  const map = getGameMap();
+  const cities = map && Array.isArray(map.cities) ? map.cities : [];
+  return cities
+    .filter((city) => {
+      const owner = ownerOfCity(city && city.id);
+      const lord = lordOfOwner(owner);
+      return lord && String(lord.id) === root;
+    })
+    .slice()
+    .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), 'zh'));
+}
+
+function cityButton(city) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ghost small';
+  button.dataset.cityId = city.id;
+  button.textContent = city.name || '城池';
+  return button;
 }
 
 function renderVictoryTask() {
@@ -135,15 +203,17 @@ function renderVictoryTask() {
   if (!list) return false;
   if (!cities.length) {
     victoryKey = '';
+    openLordId = '';
     for (const node of [...list.querySelectorAll('[data-victory-city]')]) node.remove();
     return false;
   }
   const level = Math.max(...cities.map((city) => Math.round(Number(city.level) || 1)));
-  const mine = factionRootId(me.id);
-  const key = `${level}|${cities.map((city) => {
+  const factionCities = openLordId ? citiesOfLord(openLordId) : [];
+  const key = `${level}|${openLordId}|${factionCities.map((city) => city.id).join(',')}|${cities.map((city) => {
     const owner = ownerOfCity(city.id);
+    const lord = lordOfOwner(owner);
     const side = victorySide(owner);
-    return `${city.id}|${city.name || ''}|${side}|${owner ? owner.name || owner.id : ''}`;
+    return `${city.id}|${city.name || ''}|${side}|${lord ? lord.id : ''}|${lord ? lord.name || lord.id : ''}`;
   }).join(';')}`;
   let li = list.querySelector('[data-victory-city]');
   for (const node of [...list.querySelectorAll('[data-victory-city]')]) {
@@ -161,21 +231,47 @@ function renderVictoryTask() {
   wrap.className = 'goal-victory-cities';
   for (const city of cities) {
     const owner = ownerOfCity(city.id);
+    const lord = lordOfOwner(owner);
     const side = victorySide(owner);
     const item = document.createElement('div');
     item.className = 'goal-victory-item';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'ghost small';
-    button.dataset.cityId = city.id;
-    button.textContent = city.name || '城池';
-    const who = document.createElement('span');
+    const button = cityButton(city);
+    const who = document.createElement(lord ? 'button' : 'span');
     who.className = `goal-victory-owner is-${side}`;
-    who.textContent = owner ? (owner.name || '玩家') : '无';
+    if (lord) {
+      who.type = 'button';
+      who.dataset.lordId = String(lord.id);
+      who.title = '查看该势力全部城池';
+      if (openLordId === String(lord.id)) who.classList.add('is-open');
+      who.textContent = lord.name || '领主';
+    } else {
+      who.textContent = '无';
+    }
     item.append(button, who);
     wrap.append(item);
   }
-  li.replaceChildren(title, wrap);
+  const parts = [title, wrap];
+  if (openLordId) {
+    const faction = document.createElement('div');
+    faction.className = 'goal-victory-faction';
+    const label = document.createElement('span');
+    label.className = 'goal-victory-faction-label';
+    const lord = rosterPlayer(openLordId);
+    label.textContent = `${lord ? (lord.name || '领主') : '该势力'}的城池`;
+    const row = document.createElement('div');
+    row.className = 'goal-victory-cities';
+    if (factionCities.length) {
+      for (const city of factionCities) row.append(cityButton(city));
+    } else {
+      const empty = document.createElement('span');
+      empty.className = 'goal-victory-faction-label';
+      empty.textContent = '暂无城池';
+      row.append(empty);
+    }
+    faction.append(label, row);
+    parts.push(faction);
+  }
+  li.replaceChildren(...parts);
   const anchor = [...list.children].find((node) => node !== li && !node.dataset.victoryCity) || null;
   list.insertBefore(li, anchor);
   return true;
@@ -328,6 +424,7 @@ function resetGoals() {
   celebrating.clear();
   queue.length = 0;
   victoryKey = '';
+  openLordId = '';
   document.querySelectorAll('.goal-reward-fly').forEach((node) => node.remove());
   document.dispatchEvent(new CustomEvent('rts-reward-hold-clear'));
   syncGoalPanel();
@@ -350,6 +447,18 @@ async function refreshGoals() {
 
 export function initAchievements() {
   el('goalPanelList')?.addEventListener('click', (event) => {
+    const lordBtn = event.target.closest('button[data-lord-id]');
+    if (lordBtn && lordBtn.closest('[data-victory-city]')) {
+      const id = String(lordBtn.dataset.lordId || '');
+      if (!id) return;
+      if (openLordId === id) openLordId = '';
+      else {
+        openLordId = id;
+        showFactionCities(citiesOfLord(id), 2000);
+      }
+      syncGoalPanel();
+      return;
+    }
     const button = event.target.closest('button[data-city-id]');
     if (!button || !button.closest('[data-victory-city]')) return;
     highlightCity(button.dataset.cityId, 2000);

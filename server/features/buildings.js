@@ -52,6 +52,7 @@ import {
   revokeAdminSession,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { UNIT_TYPES, countsOf } from '../unitTypes.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -286,6 +287,7 @@ function completeBuild(uid, key) {
     });
   }
   api.broadcastResources();
+  if (p) pushSchemeState(p);
   api.saveRoundSnapshotNow();
   console.log(`[建造] ${p ? p.name : uid} 的 ${pending.name} 建造完成`);
 }
@@ -299,6 +301,54 @@ function scheduleBuildCompletion(uid, pending) {
   }, delay);
   state.buildTimers.add(timer);
   state.buildTimerByKey.set(pending.key, timer);
+}
+
+function writeTroopCounts(stock) {
+  const counts = countsOf(stock);
+  stock.infantry = counts.infantry;
+  stock.archer = counts.archer;
+  stock.cavalry = counts.cavalry;
+  stock.troops = counts.troops;
+}
+
+/** 只扣这座城库存账本里的兵。按账本上的兵数从多到少扣，人数相同则按步兵、弓兵、骑兵。不扣其它城，也不扣已派出的部队。 */
+function takeCityTroops(stock, amount) {
+  let need = Math.max(0, Math.round(Number(amount) || 0));
+  if (!stock || need <= 0) return 0;
+  const counts = countsOf(stock);
+  const types = [...UNIT_TYPES].sort(
+    (a, b) => counts[b] - counts[a] || UNIT_TYPES.indexOf(a) - UNIT_TYPES.indexOf(b),
+  );
+  let taken = 0;
+  for (const type of types) {
+    if (need <= 0) break;
+    const have = counts[type];
+    const take = Math.min(have, need);
+    if (take <= 0) continue;
+    counts[type] = have - take;
+    stock[type] = counts[type];
+    need -= take;
+    taken += take;
+  }
+  writeTroopCounts(stock);
+  return taken;
+}
+
+function giveCityTroops(stock, amount) {
+  const gain = Math.max(0, Math.round(Number(amount) || 0));
+  if (!stock || gain <= 0) return 0;
+  const counts = countsOf(stock);
+  let type = UNIT_TYPES[0];
+  for (const key of UNIT_TYPES) {
+    if (counts[key] > counts[type]) type = key;
+  }
+  stock[type] = counts[type] + gain;
+  writeTroopCounts(stock);
+  return gain;
+}
+
+function pushSchemeState(p) {
+  if (p && typeof api.sendSchemeState === 'function') api.sendSchemeState(p);
 }
 
 function refundSummary(refund) {
@@ -319,6 +369,8 @@ function refundBuildCost(p, cityId, cost, loss) {
     refund[kind.key] = back;
     if (kind.key === 'honor') {
       honor.honor = Math.max(0, Math.floor(Number(honor.honor) || 0)) + back;
+    } else if (stock && kind.key === 'troops') {
+      giveCityTroops(stock, back);
     } else if (stock) {
       stock[kind.key] = Math.max(0, Math.floor(Number(stock[kind.key]) || 0)) + back;
     }
@@ -355,6 +407,7 @@ function cancelBuild(p, key) {
 
   p.dailyOutput = api.dailyProductionOf(p);
   api.broadcastResources();
+  pushSchemeState(p);
   send(p.ws, {
     t: 'build-cancelled',
     key,
@@ -406,6 +459,7 @@ function demolishBuilding(p, buildingId, cityId = '') {
 
   p.dailyOutput = api.dailyProductionOf(p);
   api.broadcastResources();
+  pushSchemeState(p);
   send(p.ws, {
     t: 'building-demolished',
     building: { id: buildingIdOf(removed), name: removed.name || (def && def.name) || '建筑' },
@@ -508,8 +562,13 @@ function startBuild(p, msg) {
 
   stock.money = remain.money;
   stock.food = remain.food + foodDebt;
-  stock.troops = remain.troops;
   honor.honor = remain.honor;
+  let troops = 0;
+  for (const item of planned) {
+    troops += Math.max(0, Math.round(Number(item.cost.troops) || 0));
+  }
+  // 兵只从正在建造的这座城的库存账本扣，按该账本里人数最多的兵种先扣。
+  if (troops > 0) takeCityTroops(stock, troops);
 
   const now = Date.now();
   let queue = state.roundBuildQueue.get(p.uid);
@@ -537,6 +596,7 @@ function startBuild(p, msg) {
   }
   p.dailyOutput = api.dailyProductionOf(p);
   api.broadcastResources();
+  pushSchemeState(p);
   const summary = orders.map((order) => `${order.def.name} ×${order.qty}`).join('、');
   const text = `「${city.name || '本城'}」开始同时建造 ${summary}`;
   send(p.ws, {

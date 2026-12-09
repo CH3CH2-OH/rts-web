@@ -447,7 +447,17 @@ function buildVassalCard(row) {
   depriveBtn.addEventListener('click', () => openActionPanel('deprive', row, li.offsetHeight));
 
   const cabinetBtn = rosterActionButton('内阁');
-  cabinetBtn.addEventListener('click', () => openActionPanel('cabinet', row, li.offsetHeight));
+  const cabinetBlock = selfHasLord()
+    ? '你已有领主，不能再设内阁'
+    : playerIsLordOfOthers(row.vassalId)
+      ? '对方已是领主，不能成为内阁'
+      : '';
+  if (cabinetBlock) {
+    cabinetBtn.disabled = true;
+    cabinetBtn.title = cabinetBlock;
+  } else {
+    cabinetBtn.addEventListener('click', () => openActionPanel('cabinet', row, li.offsetHeight));
+  }
 
   const giftBtn = rosterActionButton('赠送');
   giftBtn.addEventListener('click', () => openGiftPick('roster', row, li.offsetHeight));
@@ -937,8 +947,38 @@ function cabinetApplySecondsLeft(until) {
   return Math.max(1, Math.ceil((end - Date.now()) / 1000));
 }
 
+function selfIsLord() {
+  return (relations.list || []).some((row) => row && String(row.lordId) === String(me.id));
+}
+
+function selfHasLord() {
+  return (relations.list || []).some((row) => row && String(row.vassalId) === String(me.id));
+}
+
+function playerIsLordOfOthers(playerId) {
+  return (relations.list || []).some((row) => row && String(row.lordId) === String(playerId));
+}
+
+function selfLordHasLord() {
+  const mine = (relations.list || []).find((row) => row && String(row.vassalId) === String(me.id));
+  if (!mine || !mine.lordId) return false;
+  return (relations.list || []).some((row) => row && String(row.vassalId) === String(mine.lordId));
+}
+
 function paintCabinetApplyButton(btn) {
   if (!btn) return;
+  if (selfIsLord()) {
+    btn.disabled = true;
+    btn.textContent = '申请内阁';
+    btn.title = '你已是领主，不能申请内阁';
+    return;
+  }
+  if (selfLordHasLord()) {
+    btn.disabled = true;
+    btn.textContent = '申请内阁';
+    btn.title = '领主之上还有领主，不能申请内阁';
+    return;
+  }
   const pending = cabinetApplySecondsLeft(cabinetApplyPendingUntil);
   if (pending > 0) {
     btn.disabled = true;
@@ -1166,7 +1206,14 @@ function openChoice(msg) {
     : '';
   const canVassal = msg.canVassal !== false;
   const neutral = msg.neutral === true;
-  const myLord = (relations.list || []).find((row) => row && row.vassalId === me.id && row.lordName);
+  let myLord = (relations.list || []).find((row) => row && row.vassalId === me.id && row.lordName);
+  const seenLords = new Set();
+  while (myLord && myLord.lordId && !seenLords.has(String(myLord.lordId))) {
+    seenLords.add(String(myLord.lordId));
+    const upper = (relations.list || []).find((row) => row && String(row.vassalId) === String(myLord.lordId) && row.lordName);
+    if (!upper) break;
+    myLord = upper;
+  }
   const vassalLine = myLord
     ? `附庸：对方成为你的领主 ${myLord.lordName} 的附庸，主城和副城都仍归对方，按天向 ${myLord.lordName} 缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归 ${myLord.lordName}。`
     : '附庸：对方成为你的附庸，主城和副城都仍归对方，按天缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归你。';

@@ -3,7 +3,7 @@
   "roomId": "room-75",
   "roomName": "咕咕同的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-01T10:42:53.720Z",
+  "generatedAt": "2026-12-08T09:27:12.117Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -42,6 +42,7 @@
         "honor": 0
       },
       "cooldownMs": 60000,
+      "durationMs": 0,
       "successRate": 100
     },
     {
@@ -55,6 +56,7 @@
         "honor": 0
       },
       "cooldownMs": 120000,
+      "durationMs": 0,
       "successRate": 100,
       "amount": 8
     },
@@ -69,6 +71,7 @@
         "honor": 0
       },
       "cooldownMs": 120000,
+      "durationMs": 0,
       "successRate": 100,
       "percent": 50,
       "kinds": [
@@ -86,7 +89,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 0
+      "cooldownMs": 0,
+      "durationMs": 0
     },
     {
       "key": "block",
@@ -97,13 +101,15 @@
         "troops": 0,
         "premium": 0,
         "honor": 0
-      }
+      },
+      "cooldownMs": 0,
+      "durationMs": 0
     },
     {
       "key": "publicity",
       "name": "宣传",
       "cost": {
-        "money": 100,
+        "money": 1000,
         "food": 0,
         "troops": 0,
         "premium": 0,

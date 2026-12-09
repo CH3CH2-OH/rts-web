@@ -191,6 +191,28 @@ function adminAnalytics() {
   };
 }
 
+function adminMapBrief(map) {
+  if (!map) return null;
+  const grid = Array.isArray(map.grid) ? map.grid : [];
+  const first = grid[0];
+  const cities = Array.isArray(map.cities) ? map.cities : [];
+  return {
+    id: map.id || '',
+    name: map.name || '',
+    width: map.width || 0,
+    height: map.height || 0,
+    gridRows: grid.length,
+    gridCols: first == null ? 0 : (typeof first === 'string' ? first.length : (Array.isArray(first) ? first.length : 0)),
+    cities: cities.map((city) => ({
+      id: city && city.id,
+      name: city && city.name,
+      x: city && city.x,
+      y: city && city.y,
+      color: city && city.color,
+    })),
+  };
+}
+
 function adminState(roomId = '') {
   const room = rooms.get(String(roomId || '')) || rooms.values().next().value || null;
 
@@ -236,7 +258,7 @@ function adminState(roomId = '') {
               id: room.ruleId || 'template',
               name: room.ruleLabel || '当前规则模板',
             },
-            map: room.fixedMap ? api.cloneConfig(room.fixedMap) : null,
+            map: adminMapBrief(room.fixedMap),
             mapId: room.fixedMap ? room.fixedMap.id : '',
             cityLevels: room.cityLevels || [],
             listed: room.listed !== false,
@@ -524,6 +546,52 @@ function starterGeneralPayload() {
   };
 }
 
+const EDIT_LOCK_MS = 45000;
+const editLocks = new Map();
+
+function sweepEditLocks(now = Date.now()) {
+  for (const [key, lock] of editLocks) {
+    if (!lock || now - lock.at > EDIT_LOCK_MS) editLocks.delete(key);
+  }
+}
+
+function editLockText(kind, name, holder) {
+  const title = kind === 'map' ? '地图' : '游戏规则';
+  return `${title}「${name || '未命名'}」正在由 ${holder} 编辑`;
+}
+
+function editLockConflict(kind, id, username, name) {
+  sweepEditLocks();
+  const current = editLocks.get(`${kind}:${id}`);
+  if (current && current.username !== username) {
+    return { ok: false, status: 409, code: 'edit-lock', error: editLockText(kind, name, current.username) };
+  }
+  return { ok: true };
+}
+
+function holdEditLock(kind, id, username, name) {
+  const conflict = editLockConflict(kind, id, username, name);
+  if (!conflict.ok) return conflict;
+  editLocks.set(`${kind}:${id}`, { username, at: Date.now() });
+  return { ok: true };
+}
+
+function releaseEditLock(kind, id, username) {
+  const key = `${kind}:${id}`;
+  const current = editLocks.get(key);
+  if (current && (!username || current.username === username)) editLocks.delete(key);
+}
+
+function releaseEditLocksFor(username) {
+  for (const [key, lock] of editLocks) {
+    if (lock && lock.username === username) editLocks.delete(key);
+  }
+}
+
+function rejectEditLock(res, result) {
+  return sendJson(res, result.status || 409, { error: result.error, code: result.code || 'edit-lock' });
+}
+
 async function handleAdminApi(req, res, url) {
   const p = url.pathname.replace(/^\/api\/admin/, '') || '/';
   const method = req.method || 'GET';
@@ -736,6 +804,7 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (method === 'POST' && p === '/logout') {
+      releaseEditLocksFor(adminUser);
       revokeAdminSession(token);
       return sendJson(res, 200, { ok: true });
     }
@@ -893,10 +962,25 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
     }
 
+    const ruleLock = p.match(/^\/rule-sets\/([^/]+)\/(lock|unlock)$/);
+    if (ruleLock && method === 'POST') {
+      const ruleSet = ruleSets.find((item) => item.id === decodeURIComponent(ruleLock[1]));
+      if (!ruleSet) return sendJson(res, 404, { error: '规则配置不存在' });
+      if (ruleLock[2] === 'unlock') {
+        releaseEditLock('rule', ruleSet.id, adminUser);
+        return sendJson(res, 200, { ok: true });
+      }
+      const held = holdEditLock('rule', ruleSet.id, adminUser, ruleSet.name);
+      if (!held.ok) return rejectEditLock(res, held);
+      return sendJson(res, 200, { ok: true });
+    }
+
     const ruleSetMatch = p.match(/^\/rule-sets\/([^/]+)$/);
     if (ruleSetMatch && method === 'PUT') {
       const ruleSet = ruleSets.find((item) => item.id === decodeURIComponent(ruleSetMatch[1]));
       if (!ruleSet) return sendJson(res, 404, { error: '规则配置不存在' });
+      const held = holdEditLock('rule', ruleSet.id, adminUser, ruleSet.name);
+      if (!held.ok) return rejectEditLock(res, held);
       const body = await readJsonBody(req, 128 * 1024);
       const name = String(body.name ?? '').trim().slice(0, 12);
       if (!name) return sendJson(res, 400, { error: '请填写规则名称' });
@@ -926,7 +1010,13 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (ruleSetMatch && method === 'DELETE') {
-      const removed = api.removeRuleSet(decodeURIComponent(ruleSetMatch[1]));
+      const ruleId = decodeURIComponent(ruleSetMatch[1]);
+      const existing = ruleSets.find((item) => item.id === ruleId);
+      if (!existing) return sendJson(res, 404, { error: '规则配置不存在' });
+      const conflict = editLockConflict('rule', existing.id, adminUser, existing.name);
+      if (!conflict.ok) return rejectEditLock(res, conflict);
+      releaseEditLock('rule', existing.id, adminUser);
+      const removed = api.removeRuleSet(ruleId);
       if (!removed) return sendJson(res, 404, { error: '规则配置不存在' });
       console.log(`[后台] 已删除游戏规则「${removed.name}」（${removed.id}）`);
       return sendJson(res, 200, adminState());
@@ -1307,15 +1397,13 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (method === 'GET' && p === '/achievements') {
+      const meta = typeof api.achievementFormMeta === 'function'
+        ? api.achievementFormMeta()
+        : { conditions: [], rewards: [{ id: 'honor', label: '荣誉点' }] };
       return sendJson(res, 200, {
         achievements: api.achievementCatalog(),
-        conditions: [
-          { id: 'troops', label: '拥有兵' },
-          { id: 'capture', label: '攻下城市' },
-          { id: 'cities', label: '拥有城市' },
-          { id: 'vassals', label: '附庸势力' },
-        ],
-        rewards: [{ id: 'honor', label: '荣誉点' }],
+        conditions: meta.conditions,
+        rewards: meta.rewards,
       });
     }
 
@@ -1429,6 +1517,7 @@ async function handleAdminApi(req, res, url) {
       if (written.error) return sendJson(res, 400, { error: written.error });
       api.maps.push(map);
       dbSaveMaps(api.maps);
+      holdEditLock('map', map.id, adminUser, map.name);
       console.log(`[后台] 导入地图 ${map.name} ${map.width}x${map.height}`);
       return sendJson(res, 200, { map, maps: adminState().maps });
     }
@@ -1441,14 +1530,30 @@ async function handleAdminApi(req, res, url) {
       const map = api.makeMap(id, body.name, width, height);
       api.maps.push(map);
       dbSaveMaps(api.maps);
+      holdEditLock('map', map.id, adminUser, map.name);
       console.log(`[后台] 新建地图 ${map.name} ${map.width}x${map.height}`);
       return sendJson(res, 200, { maps: adminState().maps, map });
+    }
+
+    const mapLock = p.match(/^\/maps\/([^/]+)\/(lock|unlock)$/);
+    if (mapLock && method === 'POST') {
+      const map = findMap(decodeURIComponent(mapLock[1]));
+      if (!map) return sendJson(res, 404, { error: '地图不存在' });
+      if (mapLock[2] === 'unlock') {
+        releaseEditLock('map', map.id, adminUser);
+        return sendJson(res, 200, { ok: true });
+      }
+      const held = holdEditLock('map', map.id, adminUser, map.name);
+      if (!held.ok) return rejectEditLock(res, held);
+      return sendJson(res, 200, { ok: true });
     }
 
     const renameMatch = p.match(/^\/maps\/([^/]+)\/rename$/);
     if (renameMatch && method === 'POST') {
       const map = findMap(decodeURIComponent(renameMatch[1]));
       if (!map) return sendJson(res, 404, { error: '地图不存在' });
+      const held = holdEditLock('map', map.id, adminUser, map.name);
+      if (!held.ok) return rejectEditLock(res, held);
       const body = await readJsonBody(req);
       const name = api.sanitizeMapName(body && body.name, '').slice(0, 6);
       if (!name) return sendJson(res, 400, { error: '请填写地图名称' });
@@ -1469,6 +1574,8 @@ async function handleAdminApi(req, res, url) {
       }
 
       if (method === 'PUT') {
+        const held = holdEditLock('map', map.id, adminUser, map.name);
+        if (!held.ok) return rejectEditLock(res, held);
         const body = await readJsonBody(req, 8 * 1024 * 1024);
         // 保存前校验：每座城都必须有核心点（核心是否在本城领地，归一化时已校验）。
         // 跨海世界地图允许海洋隔断：不再强制每城与他城领地接壤，隔海国家可独立成块。
@@ -1480,7 +1587,10 @@ async function handleAdminApi(req, res, url) {
       }
 
       if (method === 'DELETE') {
+        const conflict = editLockConflict('map', map.id, adminUser, map.name);
+        if (!conflict.ok) return rejectEditLock(res, conflict);
         if (api.maps.length <= 1) return sendJson(res, 400, { error: '至少保留一张地图' });
+        releaseEditLock('map', map.id, adminUser);
         api.maps = api.maps.filter((m) => m.id !== map.id);
         dbSaveMaps(api.maps);
         api.broadcastLobby();
