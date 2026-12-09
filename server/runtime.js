@@ -107,6 +107,8 @@ export function createRoomState() {
     cityDefense: new Map(),
     // 堡垒：`${x},${y}` -> { cityId, x, y, absorbLeft }
     fortresses: new Map(),
+    // 农庄 / 市场：`${x},${y}` -> { kind, cityId, x, y, defenseLeft, buildMoney }
+    estates: new Map(),
     // 2 级以上中立城运行态：cityId -> { cityId, level, troops, buildings:[{id,name}] }
     neutralCities: new Map(),
     // 服务端统一对局时钟：day 从 1 开始，dayStartedAt 是「这一天」的开始时刻（毫秒）

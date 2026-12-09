@@ -168,6 +168,24 @@ export const DEFAULT_CONFIG = Object.freeze({
   }),
   // 堡垒：非核心领地格上的可抵消兵力。建造和修复只扣钱。兵力 0 表示不能建造。修复冷却按每座堡垒单独计算，0 表示不冷却。
   fortress: Object.freeze({ buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 }),
+  // 农庄：非核心空地建造。防御力只在被劫掠时当兵打，不克制、不耗粮。完好时给所属城池粮产量加成。
+  farm: Object.freeze({
+    buildMoney: 100,
+    defense: 10,
+    foodBonusPercent: 10,
+    repairMoney: 50,
+    repairCooldownMs: 0,
+    plunder: Object.freeze({ money: 0, food: 20 }),
+  }),
+  // 市场：规则同农庄，加成打在所属城池的钱产量上。
+  market: Object.freeze({
+    buildMoney: 100,
+    defense: 10,
+    moneyBonusPercent: 10,
+    repairMoney: 50,
+    repairCooldownMs: 0,
+    plunder: Object.freeze({ money: 20, food: 0 }),
+  }),
   minDailyMoney: 0, // 每座有主城每天的钱底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   minDailyFood: 0, // 每座有主城每天的粮底数（没有建筑也发，建筑产出另加；无主和弃城后不发，0 = 不发底数，0-9999）
   troopFoodPerDay: 1, // 每名兵每日消耗的粮（0 = 不消耗，0-99）：粮不足时按剩余粮裁减兵员
@@ -746,6 +764,37 @@ function normalizeCityDefense(src, fallback) {
   };
 }
 
+function normalizeReward(src, fallback) {
+  const raw = src && typeof src === 'object' ? src : {};
+  const fb = fallback && typeof fallback === 'object' ? fallback : {};
+  const num = (key, max, fbValue) => clampInt(raw[key] ?? fb[key], 0, max, fbValue);
+  return {
+    money: num('money', 99999, fb.money ?? 0),
+    food: num('food', 99999, fb.food ?? 0),
+  };
+}
+
+function normalizeEstatePlunder(reward, bonusKey) {
+  const row = reward && typeof reward === 'object' ? { ...reward } : { money: 0, food: 0 };
+  if (bonusKey === 'foodBonusPercent') row.money = 0;
+  if (bonusKey === 'moneyBonusPercent') row.food = 0;
+  return row;
+}
+
+function normalizeEstate(src, fallback, bonusKey) {
+  const raw = src && typeof src === 'object' ? src : {};
+  const fb = fallback && typeof fallback === 'object' ? fallback : {};
+  const bonusFallback = fb[bonusKey] ?? 10;
+  return {
+    buildMoney: clampInt(raw.buildMoney ?? fb.buildMoney, 0, 99999, fb.buildMoney ?? 100),
+    defense: clampInt(raw.defense ?? fb.defense, 0, 9999, fb.defense ?? 10),
+    [bonusKey]: clampInt(raw[bonusKey] ?? fb[bonusKey], 0, 500, bonusFallback),
+    repairMoney: clampInt(raw.repairMoney ?? fb.repairMoney, 0, 99999, fb.repairMoney ?? 50),
+    repairCooldownMs: clampInt(raw.repairCooldownMs ?? fb.repairCooldownMs, 0, RECRUIT_COOLDOWN_MS_MAX, fb.repairCooldownMs ?? 0),
+    plunder: normalizeEstatePlunder(normalizeReward(raw.plunder, fb.plunder), bonusKey),
+  };
+}
+
 function normalizeFortress(src, fallback) {
   const raw = src && typeof src === 'object' ? src : {};
   const fb = fallback && typeof fallback === 'object' ? fallback : DEFAULT_CONFIG.fortress;
@@ -904,6 +953,8 @@ export function normalizeConfig(input, base) {
     ),
     cityDefense: normalizeCityDefense(src.cityDefense, fallback.cityDefense || DEFAULT_CONFIG.cityDefense),
     fortress: normalizeFortress(src.fortress, fallback.fortress || DEFAULT_CONFIG.fortress),
+    farm: normalizeEstate(src.farm, fallback.farm || DEFAULT_CONFIG.farm, 'foodBonusPercent'),
+    market: normalizeEstate(src.market, fallback.market || DEFAULT_CONFIG.market, 'moneyBonusPercent'),
     minDailyMoney: clampInt(src.minDailyMoney ?? fallback.minDailyMoney, 0, 9999, fallback.minDailyMoney),
     minDailyFood: clampInt(src.minDailyFood ?? fallback.minDailyFood, 0, 9999, fallback.minDailyFood),
     troopFoodPerDay: clampInt(src.troopFoodPerDay ?? fallback.troopFoodPerDay, 0, 9999, fallback.troopFoodPerDay),

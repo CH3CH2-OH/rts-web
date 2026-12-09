@@ -2222,6 +2222,7 @@ function buildRoundSnapshot() {
     runtimeCityLevels: [...state.runtimeCityLevels.entries()],
     cityDefense: [...state.cityDefense.entries()],
     fortresses: typeof api.fortressSnapshot === 'function' ? api.fortressSnapshot() : [],
+    estates: typeof api.estateSnapshot === 'function' ? api.estateSnapshot() : [],
     wallShields: typeof api.lordWallShieldSnapshot === 'function' ? api.lordWallShieldSnapshot() : [],
     ambushes: typeof api.lordAmbushSnapshot === 'function' ? api.lordAmbushSnapshot() : [],
     neutralCities: [...state.neutralCities.entries()],
@@ -2348,6 +2349,7 @@ function restoreRoundSnapshotFromDisk() {
     state.runtimeCityLevels = new Map(snap.runtimeCityLevels || []);
     state.cityDefense = new Map(snap.cityDefense || []);
     if (typeof api.restoreFortresses === 'function') api.restoreFortresses(snap.fortresses);
+    if (typeof api.restoreEstates === 'function') api.restoreEstates(snap.estates);
     if (typeof api.restoreLordWallShields === 'function') api.restoreLordWallShields(snap.wallShields);
     if (Array.isArray(snap.ambushes) && typeof api.restoreLordAmbushes === 'function') api.restoreLordAmbushes(snap.ambushes);
     api.initializeCityLevels();

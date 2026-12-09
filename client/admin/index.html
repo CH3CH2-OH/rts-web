@@ -513,6 +513,36 @@
           <p class="field-tip">建造费用是在当前城的非核心领地格上建一座堡垒要花的钱。堡垒兵力是这座堡垒能抵消的攻方兵力，填 0 表示不能建造。修复费用是把可抵消数从 0 补满的钱，实际按损失比例向上取整。建造和修复都只使用钱。修复冷却按每座堡垒单独计算，单位是真实毫秒，默认 6000。0 表示修完可以马上再修。</p>
         </div>
 
+        <div class="field field-wide">
+          <label>农庄</label>
+          <div class="res-row">
+            <span class="res"><em>建造费用</em><input id="fFarmBuildMoney" type="number" min="0" max="99999" step="1" /></span>
+            <span class="res"><em>防御力</em><input id="fFarmDefense" type="number" min="0" max="9999" step="1" /></span>
+            <span class="res"><em>粮加成</em><input id="fFarmFoodBonus" type="number" min="0" max="500" step="1" /><span class="cooldown-unit">%</span></span>
+            <span class="res"><em>修复费用</em><input id="fFarmRepairMoney" type="number" min="0" max="99999" step="1" /></span>
+          </div>
+          <div class="res-row">
+            <span class="res"><em>劫掠粮</em><input id="fFarmPlunderFood" type="number" min="0" max="99999" step="1" /></span>
+            <span class="res"><em>修复时间</em><input id="fFarmRepairCooldown" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+          </div>
+          <p class="field-tip">建造方式和堡垒一样，只能建在自己城池的非核心空地上。防御力填 0 表示不能建造。路过不会交战，只有别人主动劫掠才打。防御力当兵计算，不克制、不耗粮。同势力部队加入后先打部队，农庄排在最后。劫掠方打赢后农庄损毁，可按损失比例花修复费用修好。粮加成是这座城每座完好农庄增加的粮产量百分比，多座相加。劫掠粮从持有农庄的城池扣粮，粮不够也继续扣，可以变成负数，再记入打出最后一拍的部队出发的城。修复时间按每座农庄单独计算，单位是真实毫秒，默认 0，表示付钱后立即修复完成。</p>
+        </div>
+
+        <div class="field field-wide">
+          <label>市场</label>
+          <div class="res-row">
+            <span class="res"><em>建造费用</em><input id="fMarketBuildMoney" type="number" min="0" max="99999" step="1" /></span>
+            <span class="res"><em>防御力</em><input id="fMarketDefense" type="number" min="0" max="9999" step="1" /></span>
+            <span class="res"><em>钱加成</em><input id="fMarketMoneyBonus" type="number" min="0" max="500" step="1" /><span class="cooldown-unit">%</span></span>
+            <span class="res"><em>修复费用</em><input id="fMarketRepairMoney" type="number" min="0" max="99999" step="1" /></span>
+          </div>
+          <div class="res-row">
+            <span class="res"><em>劫掠钱</em><input id="fMarketPlunderMoney" type="number" min="0" max="99999" step="1" /></span>
+            <span class="res"><em>修复时间</em><input id="fMarketRepairCooldown" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+          </div>
+          <p class="field-tip">规则和农庄相同。钱加成是这座城每座完好市场增加的钱产量百分比，多座相加。市场损毁后不再加成，修好后恢复。劫掠钱从持有市场的城池扣钱，可以扣成负数。修复时间按每座市场单独计算，单位是真实毫秒，默认 0，表示付钱后立即修复完成。</p>
+        </div>
+
         <div class="rule-sub-section">
           <div class="rule-sub-head">
             <h3>计谋参数</h3>

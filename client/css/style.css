@@ -114,6 +114,40 @@ body {
 }
 
 /* 地图区：铺满左侧聊天栏之外的剩余空间；地图坐标在 view.js 内独立换算 */
+.estate-plunder-tag {
+  position: absolute;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid rgba(200, 161, 90, 0.85);
+  border-radius: 4px;
+  background: rgba(5, 12, 13, 0.95);
+  color: #f6fbf9;
+  font: 600 12px "Microsoft YaHei", "Segoe UI", sans-serif;
+  pointer-events: auto;
+}
+
+.estate-plunder-tag[hidden] {
+  display: none;
+}
+
+.estate-plunder-tag strong {
+  color: #f5d785;
+}
+
+.estate-plunder-tag button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(245, 215, 133, 0.7);
+  border-radius: 3px;
+  background: rgba(200, 161, 90, 0.2);
+  color: #f5d785;
+  cursor: pointer;
+}
+
 .game-viewport {
   position: relative;
   flex: 1 1 auto;
@@ -2607,6 +2641,7 @@ body {
 }
 
 .defense-fort-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2616,6 +2651,47 @@ body {
   border-radius: 6px;
   background: linear-gradient(180deg, rgba(63, 224, 200, 0.1), rgba(5, 12, 13, 0.4));
   cursor: pointer;
+}
+
+.defense-fort-tip {
+  display: none;
+  position: fixed;
+  z-index: 80;
+  width: 220px;
+  padding: 8px 10px;
+  border: 1px solid rgba(63, 224, 200, 0.34);
+  border-radius: 4px;
+  background: #0a1717;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+
+.defense-fort-card:hover > .defense-fort-tip,
+.build-card:hover > .defense-fort-tip,
+.build-modal-row:hover > .defense-fort-tip {
+  display: block;
+}
+
+.build-modal-row > .defense-fort-tip,
+.build-card > .defense-fort-tip {
+  display: none;
+  position: fixed;
+}
+
+.defense-fort-tip b,
+.defense-fort-tip span {
+  display: block;
+}
+
+.defense-fort-tip b {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .defense-fort-top {
@@ -2903,6 +2979,11 @@ body {
 .pp-manage-embedded .build-modal .build-qty {
   grid-column: 3;
   grid-row: 1 / span 2;
+}
+
+.pp-manage-embedded .build-modal .build-modal-row > .defense-fort-tip {
+  grid-column: auto;
+  grid-row: auto;
 }
 
 .pp-manage-embedded .build-modal .build-card-title,
@@ -3676,10 +3757,15 @@ button.pp-office-slot {
 .pp-building-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  align-content: start;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+#ppBuildings .defense-fort-actions {
+  grid-template-columns: 1fr;
 }
 
 .pp-building-cards > .pp-empty {

@@ -1373,6 +1373,19 @@ function renderAttackTargetBox() {
     setAttackBlockHelp('');
     return;
   }
+  if (t.mode === 'plunder') {
+    const label = t.estate && t.estate.kind === 'market' ? '市场' : '农庄';
+    const block = selectedAttackBlock(t);
+    if (refs.apTargetName) refs.apTargetName.textContent = (t.estate && t.estate.name) || label;
+    if (refs.apTargetMeta) {
+      const cityName = t.city && t.city.name ? t.city.name : '城池';
+      refs.apTargetMeta.textContent = `${cityName} (${t.hit.x}, ${t.hit.y})`;
+      refs.apTargetMeta.classList.remove('is-warn');
+    }
+    paintSelectedTone(true, !!block);
+    setAttackBlockHelp(block);
+    return;
+  }
   if (t.mode === 'chase') {
     const live = (marchView.marches || []).find((march) => march && t.march && String(march.id) === String(t.march.id));
     if (live) t.march = live;
@@ -1428,6 +1441,11 @@ function attackCoreBlockReason(city, owner) {
 
 /** 已选的是攻打目标、并且当前不能出征时，返回要显示的原因。 */
 function selectedAttackBlock(t) {
+  if (t && t.mode === 'plunder') {
+    if ((Number(t.estate && t.estate.defenseLeft) || 0) <= 0) return '这座建筑已经损毁';
+    if (t.owner && factionPlayerIds().has(t.owner.id)) return '不能劫掠己方建筑';
+    return '';
+  }
   if (t && t.mode === 'chase') {
     const march = t.march;
     if (!march) return '这支部队已经不在';
@@ -2154,6 +2172,7 @@ function conscriptSecondsLeft(until) {
 function attackConfirmLabel() {
   const t = attackPanelState.target;
   if (!t) return '出征';
+  if (t.mode === 'plunder') return '劫掠';
   if (t.mode === 'chase') return '追击';
   if (t.mode === 'move') return '驻军';
   if (t.mode === 'relief') return '驰援';
@@ -3470,6 +3489,16 @@ function submitAttackPanel() {
   if (t.mode === 'move') {
     net.send({ t: 'march-to', x: t.hit.x, y: t.hit.y, troops: total, sources: chosen });
     clearAttackPickFlash();
+  } else if (t.mode === 'plunder') {
+    net.send({
+      t: 'estate-plunder',
+      x: t.hit.x,
+      y: t.hit.y,
+      kind: t.estate && t.estate.kind,
+      troops: total,
+      sources: chosen,
+    });
+    clearAttackPickFlash();
   } else {
     net.send({ t: 'attack', x: t.hit.x, y: t.hit.y, cityId: t.city.id, troops: total, sources: chosen });
     commitAttackCellFlash(t.hit, t.city.id);
@@ -3581,6 +3610,30 @@ function initAttackPanel() {
  * 空格子（城池领地或地图空地）行军驻扎；敌方和无主城池的核心可以攻打。
  * 选中后目标写进右侧攻打面板，出兵数量与来源都在面板里设置。
  */
+export function beginEstatePlunder(row) {
+  if (!row) return;
+  const label = row.kind === 'market' ? '市场' : '农庄';
+  const map = getGameMap();
+  const city = cityAtCell(map, row.x, row.y);
+  const owner = ownerOfCity(row.cityId);
+  if ((Number(row.defenseLeft) || 0) <= 0) {
+    showNotice(`这座${label}已经损毁`);
+    return;
+  }
+  if (owner && factionPlayerIds().has(owner.id)) {
+    showNotice(`不能劫掠己方${label}`);
+    return;
+  }
+  if (!ownCities().length) {
+    showNotice('你还没有城池，无法出征');
+    return;
+  }
+  setAttackMode(true);
+  setAttackPanelTab('own');
+  setAttackTarget({ x: row.x, y: row.y }, city, owner, 'plunder');
+  if (attackPanelState.target) attackPanelState.target.estate = row;
+}
+
 export function handleAttackClick(hit) {
   if (!attackState.active) return false;
   if (!hit) {
@@ -4106,6 +4159,7 @@ export function initMarch() {
     marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
     marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
     marchView.fortresses = Array.isArray(msg.fortresses) ? msg.fortresses : [];
+    marchView.estates = Array.isArray(msg.estates) ? msg.estates : [];
     syncMarchClock(msg.serverNow);
     updateCityAlertGlow(marchView.marches, marchView.battles);
     syncAttackCellFlash();
@@ -4263,12 +4317,14 @@ function paintAttackResources() {
       marchView.battles = Array.isArray(msg.battles) ? msg.battles : [];
       marchView.bridges = Array.isArray(msg.bridges) ? msg.bridges : [];
       marchView.fortresses = Array.isArray(msg.fortresses) ? msg.fortresses : marchView.fortresses;
+      marchView.estates = Array.isArray(msg.estates) ? msg.estates : marchView.estates;
       syncMarchClock(numberOrZero(msg.serverNow) || Date.now());
       updateCityAlertGlow(marchView.marches, marchView.battles);
     } else {
       marchView.marches = [];
       marchView.battles = [];
       marchView.bridges = [];
+      marchView.estates = [];
       marchView.routeSignature = 0;
       marchView.routeVersion += 1;
       resetMarchClock();

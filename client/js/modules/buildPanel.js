@@ -6,7 +6,7 @@
  */
 
 import { lobby, myBuildBoost, myBuildings, myCities, myResources, refs, roundClock } from './state.js';
-import { buildingInstanceName, registerCityView, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
+import { bindCardBonusTip, buildingInstanceName, registerCityView, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
 import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
 
@@ -54,6 +54,44 @@ function itemLabel(item) {
 }
 
 /** 开工要花的资源，不含建造时长。 */
+const BARRACKS_UNIT = {
+  barracks: '步兵',
+  archerBarracks: '弓兵',
+  cavalryBarracks: '骑兵',
+};
+const PRODUCE_LABEL = { money: '钱', food: '粮', troops: '兵', stratagem: '计谋' };
+
+function buildingDefOf(id) {
+  const list = Array.isArray(lobby.buildings) ? lobby.buildings : [];
+  return list.find((item) => item && item.id === id) || null;
+}
+
+/** 一座建筑对这座城的加成。建造格和已建造卡片共用。 */
+export function buildingCityBonusText(idOrDef) {
+  const def = idOrDef && typeof idOrDef === 'object' ? idOrDef : buildingDefOf(idOrDef);
+  if (!def) return '没有城池加成';
+  const bits = [];
+  const output = Math.max(0, Math.round(Number(def.output) || 0));
+  const produce = PRODUCE_LABEL[def.produce];
+  if (produce && output > 0) bits.push(`每日${produce} +${output}`);
+  const unit = BARRACKS_UNIT[def.id];
+  if (unit) {
+    const upkeep = Math.max(0, Math.round(Number(def.upkeepReduce) || 0));
+    const speed = Math.max(0, Math.round(Number(def.marchSpeedBonus) || 0));
+    const recruit = Math.max(0, Math.round(Number(def.recruitTimeBonus) || 0));
+    if (upkeep > 0) bits.push(`${unit}粮耗 -${upkeep}%`);
+    if (speed > 0) bits.push(`${unit}移动 +${speed}%`);
+    if (recruit > 0) bits.push(`${unit}招兵时间 -${recruit}%`);
+  }
+  if (!bits.length) {
+    const note = String(def.note || '').trim();
+    return note || '没有城池加成';
+  }
+  return unit
+    ? `这座城${bits.join(' · ')}。多座叠加，单项最高 100%`
+    : `这座城${bits.join(' · ')}`;
+}
+
 function costItems(building) {
   const cost = costOf(building);
   const items = RESOURCE_KINDS.filter((kind) => cost[kind] > 0).map((kind) => resourceItem(kind, String(cost[kind])));
@@ -286,6 +324,8 @@ const BUILD_SUB_TABS = [
   ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
   ['defense', 'ppOpenDefenseBtn', 'ppBuildDefensePane'],
   ['fortress', 'ppOpenFortressBtn', 'ppBuildFortressPane'],
+  ['farm', 'ppOpenFarmBtn', 'ppBuildFarmPane'],
+  ['market', 'ppOpenMarketBtn', 'ppBuildMarketPane'],
 ];
 
 export function currentBuildSubTab() {
@@ -533,6 +573,7 @@ export function openBuildModal() {
       labeledLine('time', [{ kind: '', text: formatDuration(building.buildSeconds) }]),
       stepper,
     );
+    bindCardBonusTip(row, buildingCityBonusText(building));
     list.append(row);
   }
   syncQtyControls();
@@ -667,7 +708,10 @@ function renderWorksites() {
   const pageItems = pending.slice(queuePage * BUILD_PAGE_SIZE, queuePage * BUILD_PAGE_SIZE + BUILD_PAGE_SIZE);
   const keys = pageItems.map((item) => String(item.key || ''));
   const cards = [...refs.buildQueue.querySelectorAll('.build-card')];
-  if (cards.length === keys.length && cards.every((card, index) => card.dataset.key === keys[index])) {
+  if (
+    cards.length === keys.length
+    && cards.every((card, index) => card.dataset.key === keys[index] && card.querySelector('.defense-fort-tip'))
+  ) {
     cards.forEach((card, index) => {
       const item = pageItems[index];
       const startedAt = numberOrZero(item.startedAt);
@@ -717,6 +761,7 @@ function renderWorksites() {
       }, 2200);
     });
     li.append(name, time, cancel);
+    bindCardBonusTip(li, buildingCityBonusText(item.id));
     refs.buildQueue.append(li);
   }
 }

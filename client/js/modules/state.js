@@ -92,6 +92,8 @@ export const refs = {
   ppOpenRecruitBtn: document.getElementById('ppOpenRecruitBtn'),
   ppOpenDefenseBtn: document.getElementById('ppOpenDefenseBtn'),
   ppOpenFortressBtn: document.getElementById('ppOpenFortressBtn'),
+  ppOpenFarmBtn: document.getElementById('ppOpenFarmBtn'),
+  ppOpenMarketBtn: document.getElementById('ppOpenMarketBtn'),
   ppAbandonCityBtn: document.getElementById('ppAbandonCityBtn'),
   ppMoveCapitalBtn: document.getElementById('ppMoveCapitalBtn'),
   ppTaskList: document.getElementById('ppTaskList'),
@@ -398,7 +400,7 @@ export const reinforcePick = { active: false, marchId: '' };
 export const lordHexPick = { active: false };
 
 /** 城防里建造堡垒：点当前城的非核心领地格 */
-export const fortressPick = { active: false, cityId: '' };
+export const fortressPick = { active: false, cityId: '', kind: '' };
 
 /** 自己设下的伏兵。只存在于使用者客户端，别人看不到这些格子。 */
 export const myAmbushes = { list: [], name: '', effect: '' };
@@ -420,6 +422,7 @@ export const marchView = {
   /** 还在生效的据水断桥。所有玩家都能看到城池闪烁，非本势力部队在城里减速。 */
   bridges: [],
   fortresses: [],
+  estates: [],
 };
 
 /**

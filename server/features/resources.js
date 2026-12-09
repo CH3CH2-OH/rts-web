@@ -99,7 +99,7 @@ import {
   rebelPriceLevelCost,
   rebelPriceUpgradeCost,
 } from '../config-defaults.js';
-import { buildingProduction, cityOutputAfterDecay, ownedDailyFloor, scaleCountByFactor, withCityDailyFloor } from '../production.js';
+import { applyPercentBonus, buildingProduction, cityOutputAfterDecay, ownedDailyFloor, scaleCountByFactor, withCityDailyFloor } from '../production.js';
 
 const watchedCityStocks = new WeakSet();
 
@@ -195,7 +195,7 @@ function cityStockRow(cityId) {
   const stock = state.cityResources.get(String(cityId || '')) || { money: 0, food: 0, troops: 0 };
   syncTroopSum(stock);
   return {
-    money: Math.max(0, Math.floor(Number(stock.money) || 0)),
+    money: Math.floor(Number(stock.money) || 0),
     food: Math.floor(Number(stock.food) || 0),
     troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
     infantry: Math.max(0, Math.floor(Number(stock.infantry) || 0)),
@@ -322,9 +322,9 @@ function addCityStock(cityId, key, delta) {
   const before = Math.floor(Number(stock[key]) || 0);
   const deltaN = Math.round(Number(delta) || 0);
   let after;
-  if (key === 'food' && deltaN >= 0) after = before + deltaN;
-  else if (key === 'food' && before < 0) after = before;
-  else after = Math.max(0, Math.max(0, before) + deltaN);
+  if (deltaN >= 0) after = before + deltaN;
+  else if (before < 0) after = before;
+  else after = Math.max(0, before + deltaN);
   stock[key] = after;
   return after - before;
 }
@@ -361,7 +361,7 @@ function playerCityStockTotal(uid, key) {
     const stock = state.cityResources.get(String(cityId));
     if (!stock) continue;
     const value = Number(stock[key]) || 0;
-    total += key === 'food' ? value : Math.max(0, value);
+    total += key === 'troops' ? Math.max(0, value) : value;
   }
   total = Math.floor(total);
   if (key !== 'troops') return total;
@@ -399,9 +399,9 @@ function applyCityStockDelta(uid, key, delta) {
   }
   if (remaining > 0) {
     const primary = cityStockOf(order[0]);
-    const base = key === 'food'
-      ? Math.floor(Number(primary[key]) || 0)
-      : Math.max(0, Math.floor(Number(primary[key]) || 0));
+    const base = key === 'troops'
+      ? Math.max(0, Math.floor(Number(primary[key]) || 0))
+      : Math.floor(Number(primary[key]) || 0);
     primary[key] = base + remaining;
     return remaining;
   }
@@ -736,6 +736,12 @@ function cityDailyOutputOf(p, city) {
   const foodScale = Number(lordScales.food);
   if (Number.isFinite(moneyScale) && moneyScale !== 1) out.money = Math.max(0, Math.floor(out.money * moneyScale));
   if (Number.isFinite(foodScale) && foodScale !== 1) out.food = Math.max(0, Math.floor(out.food * foodScale));
+  const estateBonus = typeof api.estateBonusOf === 'function' ? (api.estateBonusOf(city && city.id) || {}) : {};
+  const estateMoneyPercent = Math.max(0, Math.round(Number(estateBonus.moneyPercent) || 0));
+  const estateFoodPercent = Math.max(0, Math.round(Number(estateBonus.foodPercent) || 0));
+  const beforeEstate = { money: out.money, food: out.food };
+  if (estateMoneyPercent > 0) out.money = applyPercentBonus(out.money, estateMoneyPercent);
+  if (estateFoodPercent > 0) out.food = applyPercentBonus(out.food, estateFoodPercent);
   out.foodUpkeep = cityTroopFoodOf(p, city.id);
   // 告诉客户端：钱粮已经含每座城的每日最低系统产出，详情不要再加一次，也不要当成 0
   out.systemFloor = true;
@@ -801,6 +807,13 @@ function cityDailyOutputOf(p, city) {
       moneyScale: Number.isFinite(moneyScale) ? moneyScale : 1,
       foodScale: Number.isFinite(foodScale) ? foodScale : 1,
       reform: lordScales.reform === 'food' || lordScales.reform === 'money' ? lordScales.reform : '',
+    },
+    estates: {
+      moneyPercent: estateMoneyPercent,
+      foodPercent: estateFoodPercent,
+      before: beforeEstate,
+      farm: estateBonus.farm || { percent: 0, count: 0 },
+      market: estateBonus.market || { percent: 0, count: 0 },
     },
   };
   return out;
@@ -879,6 +892,7 @@ function resetRoundResources() {
   state.cityResources.clear();
   state.cityDefense.clear();
   state.fortresses.clear();
+  if (state.estates) state.estates.clear();
   state.roundHonor.clear();
   state.neutralCities.clear();
   state.shopPurchases.clear();
@@ -1640,6 +1654,7 @@ function stopGameClock() {
   state.cityResources.clear();
   state.cityDefense.clear();
   state.fortresses.clear();
+  if (state.estates) state.estates.clear();
   state.roundHonor.clear();
   state.shopPurchases.clear();
   state.roundBuildings.clear();

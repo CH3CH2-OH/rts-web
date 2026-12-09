@@ -158,6 +158,7 @@ function onFortressBuild(p, msg) {
   const core = coreCell(city);
   if (core && core.x === x && core.y === y) return reply(p, false, 'build', '核心格不能建造堡垒', cityId, x, y);
   if (state.fortresses.has(fortressKey(x, y))) return reply(p, false, 'build', '这一格已经有堡垒', cityId, x, y);
+  if (typeof api.estateAt === 'function' && api.estateAt(x, y)) return reply(p, false, 'build', '这一格已经有建筑', cityId, x, y);
   const rules = fortressRules();
   const absorb = Math.max(0, Math.round(Number(rules.absorb) || 0));
   if (absorb <= 0) return reply(p, false, 'build', '本局不能建造堡垒', cityId, x, y);

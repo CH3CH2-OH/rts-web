@@ -140,7 +140,9 @@ function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cu
   for (const type of UNIT_TYPES) {
     if (defTypes.has(type) && !order.includes(type)) order.push(type);
   }
-  const focusType = order[0] || '';
+  // 农庄、市场当守方兵力，但排在所有兵种后面。城防是先打，这两种建筑是最后打。
+  const structureType = ['farm', 'market'].find((type) => defTypes.has(type) && !order.includes(type)) || '';
+  const focusType = order[0] || structureType || '';
   const defender = rows
     .filter((row) => row.side === 'defender' && row.troops > 0 && (row.unitType || 'infantry') === focusType)
     .sort(byArrival)[0] || null;
@@ -239,6 +241,7 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
   const attackerOrder = rows.filter((row) => row.side === 'attacker').sort(byArrival);
   const log = Array.isArray(trace) ? trace : null;
   let attackerCursor = 0;
+  let structurePrize = null;
   let tick = 0;
   for (; tick < cap; tick += 1) {
     if (timed) {
@@ -251,6 +254,12 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     }
     const beforeTroops = log ? new Map(rows.map((row) => [row.id, row.troops])) : null;
     const beforeWall = shield;
+    const beforeRows = rows.map((row) => ({
+      id: row.id,
+      side: row.side,
+      unitType: row.unitType,
+      troops: row.troops,
+    }));
     const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
     attackerCursor = built.nextCursor;
     // 没有守军时，攻方这一拍的伤害只打在城防上，不看兵种克制。
@@ -269,6 +278,16 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     }
     const settled = settlePlans(built.plans, rows, shield, built.focusType);
     shield = settled.shield;
+    if (!structurePrize) {
+      const beforeStruct = structureTroops(beforeRows);
+      const afterStruct = structureTroops(rows);
+      if (beforeStruct > 0 && afterStruct <= 0) {
+        structurePrize = {
+          id: structureKillingStrike(built.plans, beforeRows, beforeWall),
+          troops: rows.map((row) => ({ id: row.id, side: row.side, troops: row.troops })),
+        };
+      }
+    }
     const counteredIds = new Set(settled.counterHit.keys());
     if (!log) continue;
     log.push({
@@ -301,8 +320,49 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     wall: shield,
     attackerFocusId: focus.attackerFocusId,
     defenderFocusId: focus.defenderFocusId,
+    structurePrize,
     remainderMs,
   };
+}
+
+function structureTroops(rows) {
+  let total = 0;
+  for (const row of rows || []) {
+    if (row.unitType !== 'farm' && row.unitType !== 'market') continue;
+    total += Math.max(0, Math.floor(Number(row.troops) || 0));
+  }
+  return total;
+}
+
+/** 这一拍里把农庄或市场打到 0 的那支部队。攻方伤害先结算，和城防吸收的顺序一致。 */
+function structureKillingStrike(plans, beforeRows, shield) {
+  const left = new Map();
+  for (const row of beforeRows || []) {
+    if (row.unitType !== 'farm' && row.unitType !== 'market') continue;
+    if (row.troops > 0) left.set(row.id, row.troops);
+  }
+  if (!left.size) return '';
+  const ordered = [
+    ...(plans || []).filter((plan) => plan.army.side === 'attacker').sort((a, b) => byArrival(a.army, b.army)),
+    ...(plans || []).filter((plan) => plan.army.side !== 'attacker'),
+  ];
+  let guard = Math.max(0, Math.floor(Number(shield) || 0));
+  let killer = '';
+  for (const plan of ordered) {
+    let damage = plan.damage;
+    if (plan.army.side === 'attacker' && guard > 0) {
+      const absorbed = Math.min(guard, planScale(plan));
+      guard -= absorbed;
+      damage = planScale(plan) - absorbed;
+    }
+    const prev = left.get(plan.target.id);
+    if (!(prev > 0) || damage <= 0) continue;
+    const next = prev - damage;
+    left.set(plan.target.id, next);
+    if (next <= 0) killer = plan.army.id;
+  }
+  const ruined = [...left.values()].every((n) => n <= 0);
+  return ruined ? killer : '';
 }
 
 /** 下一拍会挨打的那一支：攻方按入场轮换，守方按扣兵顺序。 */

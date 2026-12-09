@@ -83,6 +83,14 @@ export function dailyProduction(defs, list, floor) {
  * 把整数数量按系数缩放。系数高于 1 向上取整，低于 1 向下取整，
  * 这样和 1 有差别时结果至少差 1，不会被「先乘再取整」抹平。
  */
+/** 按百分比加成。10 表示在现有数量上再加一成。0 或负数不改。 */
+export function applyPercentBonus(amount, percent) {
+  const pct = Math.max(0, Math.round(Number(percent) || 0));
+  const base = Math.max(0, Math.floor(Number(amount) || 0));
+  if (pct <= 0 || base <= 0) return base;
+  return scaleCountByFactor(base, 1 + pct / 100);
+}
+
 export function scaleCountByFactor(amount, factor) {
   const base = Math.max(0, Math.floor(Number(amount) || 0));
   const scale = Number(factor);

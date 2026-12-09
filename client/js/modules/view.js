@@ -15,7 +15,7 @@ import { marchKindLabel } from '../unitKinds.js';
 import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
-import { attackFlashCells, attackHoverKind, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, beginEstatePlunder, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -624,6 +624,7 @@ function onOpsShortcutKeydown(e) {
   if (e.key === 'Escape' && fortressPick.active) {
     fortressPick.active = false;
     fortressPick.cityId = '';
+    fortressPick.kind = '';
     if (refs.canvas) delete refs.canvas.dataset.fortressPick;
     markSceneDirty();
     window.dispatchEvent(new Event('rts:redraw'));
@@ -2754,7 +2755,11 @@ function handleFortressPickClick(cell) {
   const gameMap = getGameMap();
   const city = fortressCity(gameMap, fortressPick.cityId);
   const targetIndex = city && gameMap ? gameMap.cities.indexOf(city) : -1;
-  const occupied = !!(cell && fortressRows().some((row) => row && row.x === cell.x && row.y === cell.y));
+  const occupied = !!(cell && (
+    fortressRows().some((row) => row && row.x === cell.x && row.y === cell.y)
+    || estateRows().some((row) => row && row.x === cell.x && row.y === cell.y)
+  ));
+  const buildingLabel = fortressPick.kind === 'market' ? '市场' : (fortressPick.kind === 'farm' ? '农庄' : '堡垒');
   const allowed = fortressCellAllowed({
     cityIndex: cell ? cellCityIndex(gameMap, cell.x, cell.y) : -1,
     targetIndex,
@@ -2762,15 +2767,92 @@ function handleFortressPickClick(cell) {
     occupied,
   });
   if (!allowed) {
-    if (cell && cellIsCityCore(gameMap, cell) && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice('核心格不能建造堡垒');
-    else if (occupied && cell && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice('这一格已经有堡垒');
-    else showNotice('请点这座城还没有堡垒的领地格');
+    if (cell && cellIsCityCore(gameMap, cell) && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice(`核心格不能建造${buildingLabel}`);
+    else if (occupied && cell && cellCityIndex(gameMap, cell.x, cell.y) === targetIndex) showNotice('这一格已经有建筑');
+    else showNotice(`请点这座城还没有${buildingLabel}的领地格`);
     return;
   }
-  net.send({ t: 'fortress-build', cityId: fortressPick.cityId, x: cell.x, y: cell.y });
+  if (fortressPick.kind === 'farm' || fortressPick.kind === 'market') {
+    net.send({ t: 'estate-build', kind: fortressPick.kind, cityId: fortressPick.cityId, x: cell.x, y: cell.y });
+  } else {
+    net.send({ t: 'fortress-build', cityId: fortressPick.cityId, x: cell.x, y: cell.y });
+  }
   fortressPick.active = false;
   fortressPick.cityId = '';
+  fortressPick.kind = '';
   if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+}
+
+function estateRows() {
+  return Array.isArray(marchView.estates) ? marchView.estates : [];
+}
+
+function estateAtCell(cell) {
+  if (!cell) return null;
+  return estateRows().find((row) => row && row.x === cell.x && row.y === cell.y) || null;
+}
+
+function hideEstatePlunderTag() {
+  const tag = document.getElementById('estatePlunderTag');
+  if (tag) tag.hidden = true;
+}
+
+function showEstatePlunderTag(row, event) {
+  const tag = document.getElementById('estatePlunderTag');
+  const viewport = refs.canvas && refs.canvas.closest('.game-viewport');
+  if (!tag || !viewport || !row) return;
+  const label = row.kind === 'market' ? '市场' : '农庄';
+  const title = document.getElementById('estatePlunderTitle');
+  const meta = document.getElementById('estatePlunderMeta');
+  const button = document.getElementById('estatePlunderBtn');
+  if (title) title.textContent = row.name || label;
+  const left = Math.max(0, Math.round(Number(row.defenseLeft) || 0));
+  const max = Math.max(0, Math.round(Number(row.defenseMax) || 0));
+  if (meta) meta.textContent = `防御 ${left}/${max}`;
+  if (button) {
+    button.disabled = left <= 0;
+    button.dataset.kind = row.kind || 'farm';
+  }
+  tag.dataset.x = String(row.x);
+  tag.dataset.y = String(row.y);
+  tag.hidden = false;
+  const rect = viewport.getBoundingClientRect();
+  const width = tag.offsetWidth || 160;
+  const leftPx = Math.max(8, Math.min(viewport.clientWidth - width - 8, event.clientX - rect.left - width / 2));
+  const topPx = Math.max(8, event.clientY - rect.top - 44);
+  tag.style.left = `${leftPx}px`;
+  tag.style.top = `${topPx}px`;
+}
+
+function drawEstateMarkers(layout, gameMap) {
+  const rows = estateRows();
+  if (!inGameView() || !layout || !gameMap || !rows.length) return;
+  const hex = layout.hex;
+  for (const row of rows) {
+    const x = Math.round(Number(row.x));
+    const y = Math.round(Number(row.y));
+    if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+    const cx = layout.ox + hex.centerX(x, y);
+    const cy = layout.oy + hex.centerY(y);
+    const broken = Math.round(Number(row.defenseLeft) || 0) <= 0;
+    const code = row.kind === 'market' ? '3t' : '12';
+    const icon = decorImage(code);
+    g.save();
+    if (broken) {
+      g.filter = 'grayscale(1)';
+      g.globalAlpha = 0.7;
+    }
+    if (icon) drawDecorSprite(g, icon, cx, cy, layout.radius, code);
+    else {
+      const size = Math.max(8, layout.radius * 0.36);
+      g.fillStyle = broken ? '#8d9390' : (row.kind === 'market' ? '#d4a24a' : '#7dbe6a');
+      g.beginPath();
+      g.arc(cx, cy, size / 2, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.filter = 'none';
+    g.restore();
+  }
 }
 
 const fortressArt = { base: null, flag: null, tinted: new Map() };
@@ -3579,6 +3661,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   }
 
   drawFortressMarkers(layout, gameMap);
+  drawEstateMarkers(layout, gameMap);
   drawFortressHighlight(layout, gameMap, now);
   drawAmbushMarkers(layout, gameMap);
   marchDrawMode.routesOnly = false;
@@ -4145,6 +4228,15 @@ function onCanvasClick(e) {
     markSceneDirty();
     return;
   }
+  const estate = !attackState.active && !pickingDest ? estateAtCell(hit) : null;
+  if (estate) {
+    showEstatePlunderTag(estate, e);
+    selected = hit;
+    refs.canvas.dataset.selected = `${hit.x + 1},${hit.y + 1}`;
+    markSceneDirty();
+    return;
+  }
+  hideEstatePlunderTag();
   if (hit && !attackState.active) {
     window.dispatchEvent(new CustomEvent('rts:map-city', { detail: { x: hit.x, y: hit.y } }));
   }
@@ -4311,6 +4403,19 @@ export function initView() {
   g = refs.canvas.getContext('2d');
 
   refs.canvas.addEventListener('click', onCanvasClick);
+  const plunderBtn = document.getElementById('estatePlunderBtn');
+  if (plunderBtn && plunderBtn.dataset.bound !== '1') {
+    plunderBtn.dataset.bound = '1';
+    plunderBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const tag = document.getElementById('estatePlunderTag');
+      const x = Number(tag && tag.dataset.x);
+      const y = Number(tag && tag.dataset.y);
+      const row = estateRows().find((item) => item && item.x === x && item.y === y);
+      hideEstatePlunderTag();
+      if (row) beginEstatePlunder(row);
+    });
+  }
   refs.canvas.addEventListener('pointerdown', onCanvasPointerDown);
   refs.canvas.addEventListener('pointermove', onCanvasPointerMove);
   refs.canvas.addEventListener('pointerup', endDrag);
@@ -4343,9 +4448,10 @@ export function initView() {
     if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
     if (fortressPick.active) {
-      fortressPick.active = false;
-      fortressPick.cityId = '';
-      if (refs.canvas) delete refs.canvas.dataset.fortressPick;
+    fortressPick.active = false;
+    fortressPick.cityId = '';
+    fortressPick.kind = '';
+    if (refs.canvas) delete refs.canvas.dataset.fortressPick;
       markSceneDirty();
       window.dispatchEvent(new Event('rts:redraw'));
     }

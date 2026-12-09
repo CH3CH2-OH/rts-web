@@ -23,7 +23,10 @@ export function garrisonSendRows(counts = {}) {
   }));
 }
 
+const STRUCTURE_LABELS = { farm: '农庄', market: '市场' };
+
 export function marchKindLabel(unitType) {
+  if (STRUCTURE_LABELS[unitType]) return STRUCTURE_LABELS[unitType];
   const found = KINDS.find(([key]) => key === unitType);
   return found ? found[1] : '步兵';
 }

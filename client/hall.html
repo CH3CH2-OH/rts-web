@@ -163,6 +163,11 @@
       </div>
       <div class="game-viewport">
         <canvas id="game"></canvas>
+        <div id="estatePlunderTag" class="estate-plunder-tag" hidden>
+          <strong id="estatePlunderTitle"></strong>
+          <span id="estatePlunderMeta"></span>
+          <button id="estatePlunderBtn" type="button">劫掠</button>
+        </div>
         <div id="roomBroadcast" class="room-broadcast" hidden aria-live="polite">
           <span id="roomBroadcastText" class="room-broadcast-text"></span>
         </div>
@@ -286,10 +291,14 @@
                 <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
                 <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
                 <button id="ppOpenFortressBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">堡垒</button>
+                <button id="ppOpenFarmBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">农庄</button>
+                <button id="ppOpenMarketBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">市场</button>
               </div>
               <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
               <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
               <div id="ppBuildFortressPane" class="pp-manage-pane hidden"></div>
+              <div id="ppBuildFarmPane" class="pp-manage-pane hidden"></div>
+              <div id="ppBuildMarketPane" class="pp-manage-pane hidden"></div>
               <div id="ppBuildBuiltPane" class="pp-build-built hidden">
                 <section class="pp-section">
                   <div class="build-section-head">
@@ -299,7 +308,7 @@
                       <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
                     </div>
                   </div>
-                  <ul id="ppBuildings" class="pp-building-cards">
+                  <ul id="ppBuildings" class="defense-fort-list">
                     <li class="pp-empty">暂无建筑</li>
                   </ul>
                 </section>

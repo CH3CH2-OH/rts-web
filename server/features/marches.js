@@ -719,6 +719,12 @@ function battleArmyWho(battle, army, side) {
   return side === 'defender' ? battle.defender : battle.attacker;
 }
 
+function shownBattleType(unitType) {
+  const raw = String(unitType || '');
+  if (raw === 'farm' || raw === 'market') return raw;
+  return unitTypeOf(raw) || 'infantry';
+}
+
 /** 这一方还活着的玩家和各自剩余兵力。同一玩家的多支军队合并。兵力为 0 的不列出。 */
 function battleSidePlayers(battle, side, troops) {
   const armies = side === 'defender' ? battle.defenderArmies : battle.attackerArmies;
@@ -737,11 +743,11 @@ function battleSidePlayers(battle, side, troops) {
       name: who.name || (side === 'defender' ? '守方' : '攻方'),
       troops: 0,
       berserkUntil: typeof api.lordBoatsUntil === 'function' ? api.lordBoatsUntil(who.uid) : 0,
-      byType: { infantry: 0, archer: 0, cavalry: 0 },
+      byType: { infantry: 0, archer: 0, cavalry: 0, farm: 0, market: 0 },
       armies: [],
     };
     row.troops += count;
-    const type = unitTypeOf(army && army.unitType) || 'infantry';
+    const type = shownBattleType(army && army.unitType);
     row.byType[type] += count;
     row.armies.push({
       unitType: type,
@@ -751,7 +757,7 @@ function battleSidePlayers(battle, side, troops) {
     rows.set(key, row);
   });
   return [...rows.values()].map((row) => {
-    const kinds = ['infantry', 'archer', 'cavalry']
+    const kinds = ['infantry', 'archer', 'cavalry', 'farm', 'market']
       .filter((type) => row.byType[type] > 0)
       .map((type) => ({ unitType: type, troops: row.byType[type] }));
     return {
@@ -858,6 +864,7 @@ function marchStatePayload(viewerUid = null) {
     battles: [...state.battles.values()].map(battleRow),
     bridges: typeof api.lordBridgeWindows === 'function' ? api.lordBridgeWindows() : [],
     fortresses: typeof api.fortressPublic === 'function' ? api.fortressPublic() : [],
+    estates: typeof api.estatePublic === 'function' ? api.estatePublic() : [],
   };
 }
 
@@ -2471,7 +2478,9 @@ function defenderLossOrder(battle, defenderArmies) {
   if (!Array.isArray(battle.defenderLossOrder)) battle.defenderLossOrder = [];
   const present = [];
   for (const army of defenderArmies || []) {
-    const type = unitTypeOf(army && army.unitType) || 'infantry';
+    const raw = String(army && army.unitType || '');
+    if (raw === 'farm' || raw === 'market') continue;
+    const type = unitTypeOf(raw) || 'infantry';
     if ((Number(army && army.initial) || 0) <= 0 || present.includes(type)) continue;
     present.push(type);
   }
@@ -2564,6 +2573,9 @@ function battleCountsAt(battle, now) {
     }
   }
   const aliveSides = (attacker > 0 ? 1 : 0) + (defender > 0 ? 1 : 0) + partyTroops.filter((n) => n > 0).length;
+  if (battle.estate && exchange.structurePrize && exchange.structurePrize.id && !battle.estatePrize) {
+    battle.estatePrize = exchange.structurePrize;
+  }
   const wallLeft = exchange.wall;
   // 守军已经没了，城防还在时攻方仍要一拍一拍打城防，不能直接把城丢掉。
   const defenseHolds = attacker > 0 && defender <= 0 && wallLeft > 0;
@@ -3112,6 +3124,7 @@ function markCombatTold(battle, uid) {
 
 function combatModeLabel(battle, kind) {
   const mode = kind || (battle && battle.contactKind) || '';
+  if (battle && battle.estate) return '劫掠';
   if (battle && battle.fortress) return '遭遇';
   if (mode === 'chase') return '追击';
   if (mode === 'encounter' || mode === 'ambush') return '遭遇';
@@ -3120,6 +3133,7 @@ function combatModeLabel(battle, kind) {
 }
 
 function combatPlaceLabel(battle) {
+  if (battle && battle.estate) return battle.cityName || '建筑';
   const field = !!(battle && (battle.field || battle.fortress || battle.encounter));
   const named = cityNameAtCell(battle && battle.target);
   if (field) return named ? `${named}野外` : '野外';
@@ -3127,15 +3141,16 @@ function combatPlaceLabel(battle) {
 }
 
 function unitCountText(armies) {
-  const totals = { infantry: 0, archer: 0, cavalry: 0 };
+  const totals = { infantry: 0, archer: 0, cavalry: 0, farm: 0, market: 0 };
+  const labels = { ...UNIT_LABELS, farm: '农庄', market: '市场' };
   for (const army of armies || []) {
-    const type = unitTypeOf(army && army.unitType) || 'infantry';
+    const type = shownBattleType(army && army.unitType);
     const count = Math.max(0, Math.round(Number(army && (army.initial ?? army.troops)) || 0));
     totals[type] += count;
   }
   const parts = [];
-  for (const type of ['infantry', 'archer', 'cavalry']) {
-    if (totals[type] > 0) parts.push(`${UNIT_LABELS[type]} ${totals[type]}`);
+  for (const type of ['infantry', 'archer', 'cavalry', 'farm', 'market']) {
+    if (totals[type] > 0) parts.push(`${labels[type]} ${totals[type]}`);
   }
   return parts.join('、');
 }
@@ -3429,6 +3444,10 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
   const preview = previewGroupArmies(battle, { attacker: attackerTroops, defender: defenderTroops });
   if (battle.fortress) {
     finishFortressBattle(battle, preview, now);
+    return;
+  }
+  if (battle.estate) {
+    finishEstateBattle(battle, preview, now, attackerWon);
     return;
   }
   if (!battle.lossesNoted) {
@@ -4323,7 +4342,7 @@ function joinPassingBattles(now) {
   const battles = snapshotValues(scanBattles, state.battles);
   for (let b = 0; b < battles.length; b += 1) {
     const battle = battles[b];
-    if (!battle || !battle.field || !battle.target) continue;
+    if (!battle || !battle.field || !battle.target || battle.estate) continue;
     const marches = snapshotValues(scanMarches, state.marches);
     for (let m = 0; m < marches.length; m += 1) {
       const march = marches[m];
@@ -4775,6 +4794,324 @@ function tickNonCoreEncounters(now) {
   return started;
 }
 
+function estateBattleOn(cell) {
+  if (!cell) return null;
+  const key = `${cell.x},${cell.y}`;
+  return [...state.battles.values()].find((item) => item && item.estate && item.estateKey === key) || null;
+}
+
+function rebaseEstateBattle(battle, now) {
+  battleCountsAt(battle, now);
+  const sum = (armies) => (armies || []).reduce((total, army) => {
+    const live = Number.isFinite(Number(army && army.live)) ? Number(army.live) : Number(army && army.initial) || 0;
+    army.initial = Math.max(0, Math.round(live));
+    return total + army.initial;
+  }, 0);
+  battle.initialAttacker = sum(battle.attackerArmies);
+  battle.initialDefender = sum(battle.defenderArmies);
+  battle.attackerTroops = battle.initialAttacker;
+  battle.defenderTroops = battle.initialDefender;
+  battle.startedAt = now;
+}
+
+function rememberEstateDefense(battle) {
+  const army = (battle.defenderArmies || []).find((item) => item && item.structure);
+  if (!army || !battle.target || typeof api.setEstateDefense !== 'function') return;
+  const left = Number.isFinite(Number(army.live)) ? army.live : army.initial;
+  api.setEstateDefense(battle.target.x, battle.target.y, left);
+}
+
+function ownerGarrisonsOn(row, cell, now) {
+  const list = [];
+  for (const other of state.marches.values()) {
+    if (!other || other.battleId || other.status !== 'garrison') continue;
+    const at = marchCellAt(other, now);
+    if (!at || at.x !== cell.x || at.y !== cell.y) continue;
+    if (typeof api.estateFriendly !== 'function' || !api.estateFriendly(other, row.ownerUid)) continue;
+    list.push(other);
+  }
+  return list;
+}
+
+function estateDefenderIdentity(cityId, uid) {
+  const player = uid ? (state.players.get(uid) || state.players.get(Number(uid))) : null;
+  if (player) return { uid: player.uid, id: player.id, name: player.name || '城主' };
+  return { uid: uid || null, id: '', name: '城主' };
+}
+
+function openEstateBattle(march, row, cell, now) {
+  const label = row.kind === 'market' ? '市场' : '农庄';
+  const defenders = ownerGarrisonsOn(row, cell, now);
+  const defenderArmies = defenders.map((item) => ({
+    marchId: item.id,
+    initial: Math.max(0, Math.round(Number(item.troops) || 0)),
+    unitType: unitTypeOf(item.unitType) || 'infantry',
+    joinedAt: now,
+    uid: item.uid,
+  }));
+  // 建筑防御不吃粮，也不进兵种克制。有同势力部队时排在那些部队后面。
+  defenderArmies.push({
+    marchId: '',
+    structure: true,
+    unitType: row.kind,
+    initial: Math.max(0, Math.round(Number(row.defenseLeft) || 0)),
+    joinedAt: 0,
+    uid: row.ownerUid,
+  });
+  const defenderTroops = defenderArmies.reduce((sum, army) => sum + army.initial, 0);
+  const id = `E-${state.nextBattleId++}`;
+  march.motionBeforeBattle = march.status;
+  march.status = 'fighting';
+  march.battleId = id;
+  for (const item of defenders) {
+    item.motionBeforeBattle = item.status;
+    item.status = 'fighting';
+    item.battleId = id;
+  }
+  const battle = {
+    id,
+    estate: true,
+    estateKind: row.kind,
+    estateKey: `${cell.x},${cell.y}`,
+    estateOwnerUid: row.ownerUid,
+    field: true,
+    cityId: '',
+    estateCityId: row.cityId,
+    cityName: label,
+    target: { x: cell.x, y: cell.y },
+    attacker: { uid: march.uid, id: march.playerId, name: march.playerName || '' },
+    defender: estateDefenderIdentity(row.cityId, row.ownerUid),
+    attackerMarchId: march.id,
+    defenderMarchId: defenders[0] ? defenders[0].id : '',
+    attackerTroops: march.troops,
+    defenderTroops,
+    initialAttacker: march.troops,
+    initialDefender: defenderTroops,
+    attackerSupportMarchIds: [],
+    parties: [],
+    attackerArmies: [{
+      marchId: march.id,
+      initial: march.troops,
+      unitType: unitTypeOf(march.unitType) || 'infantry',
+      uid: march.uid,
+      joinedAt: now,
+    }],
+    defenderArmies,
+    defenseStart: 0,
+    startedAt: now,
+    lossIntervalMs: battleLossIntervalMs(),
+    lossTiers: battleLossTiersOf(),
+  };
+  state.battles.set(id, battle);
+  notifyBattleOpened(battle, 'plunder');
+  bumpMarchStruct(march);
+  return battle;
+}
+
+function joinEstatePlunder(battle, march, now) {
+  // 和攻城一样：同势力并进已有的一方，别的势力单独成一方，归零就退出。
+  const side = battleFactionOf(battle, march);
+  if (side === 'defender') {
+    joinEstateDefender(battle, march, now);
+    return;
+  }
+  if (side === 'attacker') {
+    addAttackerSupportToBattle(march, battle, now);
+    return;
+  }
+  addPartyToBattle(march, battle, now);
+}
+
+function joinEstateDefender(battle, march, now) {
+  rebaseEstateBattle(battle, now);
+  const army = {
+    marchId: march.id,
+    initial: Math.max(0, Math.round(Number(march.troops) || 0)),
+    unitType: unitTypeOf(march.unitType) || 'infantry',
+    uid: march.uid,
+    joinedAt: now,
+  };
+  const index = (battle.defenderArmies || []).findIndex((item) => item && item.structure);
+  if (index >= 0) battle.defenderArmies.splice(index, 0, army);
+  else battle.defenderArmies.push(army);
+  battle.initialDefender += army.initial;
+  battle.defenderTroops = battle.initialDefender;
+  battle.startedAt = now;
+  march.motionBeforeBattle = march.status;
+  march.status = 'fighting';
+  march.battleId = battle.id;
+  bumpMarchStruct(march);
+}
+
+function startEstatePlunder(march, cell, now) {
+  if (!march || !cell || typeof api.estateShouldFight !== 'function' || typeof api.estateAt !== 'function') return false;
+  const row = api.estateAt(cell.x, cell.y);
+  if (!api.estateShouldFight(march, row)) {
+    march.plunderKey = '';
+    return false;
+  }
+  const battle = estateBattleOn(cell);
+  if (battle) joinEstatePlunder(battle, march, now);
+  else openEstateBattle(march, row, cell, now);
+  return true;
+}
+
+function joinEstateDefense(march, cell, now) {
+  const battle = estateBattleOn(cell);
+  if (!battle || !march || march.battleId || march.plunderKey) return false;
+  if (typeof api.estateFriendly !== 'function' || !api.estateFriendly(march, battle.estateOwnerUid)) return false;
+  joinEstateDefender(battle, march, now);
+  return true;
+}
+
+function rewardText(reward) {
+  const parts = [];
+  if (reward.money) parts.push(`钱 ${reward.money}`);
+  if (reward.food) parts.push(`粮 ${reward.food}`);
+  if (reward.troops) parts.push(`兵 ${reward.troops}`);
+  if (reward.honor) parts.push(`荣誉 ${reward.honor}`);
+  if (reward.premium) parts.push(`元宝 ${reward.premium}`);
+  return parts.length ? parts.join('、') : '没有奖励';
+}
+
+function marchOfPrizeRow(battle, row) {
+  const id = String(row && row.id || '');
+  if (id.startsWith('attacker:')) {
+    const mark = id.slice('attacker:'.length);
+    const direct = state.marches.get(mark);
+    if (direct) return direct;
+    const army = (battle.attackerArmies || [])[Number(mark)];
+    return army && army.marchId ? state.marches.get(army.marchId) : null;
+  }
+  const parties = battle.parties || [];
+  const party = parties.find((item, index) => (item.id || `party:${index}`) === id);
+  const marchId = party && (party.marchIds || []).find((item) => state.marches.has(item));
+  return marchId ? state.marches.get(marchId) : null;
+}
+
+/** 打出最后一拍的部队还有兵就由它领奖；归零则顺延给同一方后面还有兵的部队。 */
+function plunderPrizeMarch(battle) {
+  const prize = battle && battle.estatePrize;
+  const rows = prize && Array.isArray(prize.troops) ? prize.troops : [];
+  const killer = rows.find((row) => row.id === prize.id);
+  if (!killer || killer.side === 'defender') return null;
+  const sideRows = rows.filter((row) => row.side === killer.side);
+  const index = sideRows.findIndex((row) => row.id === prize.id);
+  const taker = cityTakerIndex(sideRows.map((row) => row.troops), index);
+  if (taker < 0) return null;
+  return marchOfPrizeRow(battle, sideRows[taker]);
+}
+
+function onlinePlayer(uid) {
+  if (uid === null || uid === undefined || uid === '') return null;
+  return state.players.get(uid) || state.players.get(Number(uid)) || null;
+}
+
+function estateHostName(cityId) {
+  const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  const city = map && Array.isArray(map.cities)
+    ? map.cities.find((item) => item && String(item.id) === String(cityId))
+    : null;
+  return (city && city.name) || '城池';
+}
+
+function sendLossNotice(player, text) {
+  if (!player || !player.ws || !text) return;
+  send(player.ws, { t: 'toast', tone: 'danger', category: 'loss', text });
+  send(player.ws, { t: 'player-notice', kind: 'loss', at: Date.now(), text });
+}
+
+/** 市场被劫走钱粮时，持有方和得手方都记一条折损，并弹出提示。 */
+function notifyMarketPlunder(battle, march, reward) {
+  const place = estateHostName(battle.estateCityId);
+  const amount = rewardText(reward);
+  const gained = amount === '没有奖励' ? '' : amount;
+  sendLossNotice(
+    onlinePlayer(battle.estateOwnerUid),
+    gained ? `「${place}」的市场被劫掠，折损${gained}` : `「${place}」的市场被劫掠`,
+  );
+  sendLossNotice(
+    onlinePlayer(march.uid),
+    gained ? `劫掠「${place}」的市场成功，获得 ${gained}` : `劫掠「${place}」的市场成功`,
+  );
+}
+
+/** 建筑防御归零后，奖励只发给最后一拍那支部队出发的城。 */
+function grantEstatePlunderIfRuined(battle) {
+  if (!battle || !battle.estate || battle.estateRewardPaid || typeof api.grantEstateReward !== 'function') return;
+  const army = (battle.defenderArmies || []).find((item) => item && item.structure);
+  if (!army) return;
+  const left = Number.isFinite(Number(army.live))
+    ? Math.round(Number(army.live))
+    : Math.round(Number(army.initial) || 0);
+  if (left > 0) return;
+  const march = plunderPrizeMarch(battle);
+  battle.estateRewardPaid = true;
+  if (!march) return;
+  const cityId = marchOriginCityId(march);
+  if (!cityId) return;
+  const reward = api.grantEstateReward(cityId, battle.estateKind, battle.estateCityId);
+  if (battle.estateKind === 'market') {
+    notifyMarketPlunder(battle, march, reward);
+  } else {
+    const cityName = march.homeCityName || cityId;
+    const text = `${battle.cityName || '建筑'}被劫掠，${cityName}获得 ${rewardText(reward)}`;
+    const ws = sessions.get(String(march.uid))?.ws;
+    if (ws && ws.readyState === 1) send(ws, { t: 'toast', text });
+  }
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+}
+
+function absorbPromotedEstateAttacker(battle, attackerTroops) {
+  const ids = [battle.attackerMarchId, ...(battle.attackerSupportMarchIds || [])].filter(Boolean);
+  const known = new Set((battle.attackerArmies || []).map((army) => army && army.marchId).filter(Boolean));
+  if (!ids.length || ids.every((id) => known.has(id))) return false;
+  assignMarchPortions(ids, attackerTroops);
+  const marches = ids.map((id) => state.marches.get(id)).filter(Boolean);
+  battle.attackerArmies = marches.map((march) => ({
+    marchId: march.id,
+    initial: Math.max(0, Math.round(Number(march.troops) || 0)),
+    unitType: unitTypeOf(march.unitType) || 'infantry',
+    uid: march.uid,
+  }));
+  battle.initialAttacker = Math.max(0, Math.round(Number(attackerTroops) || 0));
+  return true;
+}
+
+function finishEstateBattle(battle, preview, now, attackerWon) {
+  const attackerTotal = (preview.attacker.troops || []).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  if (absorbPromotedEstateAttacker(battle, attackerTotal)) {
+    preview = {
+      attacker: { troops: battle.attackerArmies.map((army) => army.initial), cursor: 0, lastHitIndex: -1 },
+      defender: preview.defender,
+    };
+  }
+  const cell = battle.target || { x: 0, y: 0 };
+  const structure = (battle.defenderArmies || []).find((army) => army && army.structure);
+  const index = structure ? battle.defenderArmies.indexOf(structure) : -1;
+  const left = index >= 0 ? Math.max(0, Math.round(Number(preview.defender.troops[index]) || 0)) : 0;
+  if (typeof api.setEstateDefense === 'function') api.setEstateDefense(cell.x, cell.y, attackerWon ? 0 : left);
+  const settleSide = (armies, pack) => {
+    (armies || []).forEach((army, armyIndex) => {
+      if (!army || !army.marchId) return;
+      const march = state.marches.get(army.marchId);
+      if (!march) return;
+      const troops = Math.max(0, Math.round(Number(pack.troops[armyIndex]) || 0));
+      if (troops <= 0) {
+        state.marches.delete(march.id);
+        return;
+      }
+      garrisonMarchAtCell(march, cell, troops, now, battle.cityName || '驻扎点');
+      march.plunderKey = '';
+      march.battleId = '';
+    });
+  };
+  settleSide(battle.attackerArmies, preview.attacker);
+  settleSide(battle.defenderArmies, preview.defender);
+  if (!battle.estateRewardPaid && attackerWon) grantEstatePlunderIfRuined(battle);
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+}
+
 function finishFortressBattle(battle, preview, now) {
   const counts = battleCountsAt(battle, now);
   const left = Math.max(0, Math.round(Number(counts.defenseLeft) || 0));
@@ -4969,6 +5306,7 @@ function tickMarchEngine() {
   let changed = tickChanged.value;
 
   if (typeof api.settleFortressRepairs === 'function' && api.settleFortressRepairs(now)) changed = true;
+  if (typeof api.settleEstateRepairs === 'function' && api.settleEstateRepairs(now)) changed = true;
   if (tickFortressEntries(now)) changed = true;
 
   // 1) 到达目的地的部队：攻方进入交战，援军加入守方
@@ -5007,12 +5345,14 @@ function tickMarchEngine() {
       && partySame;
     battle.attackerTroops = counts.attacker;
     battle.defenderTroops = counts.defender;
+    if (battle.estate) rememberEstateDefense(battle);
     if (counts.defenseLeft !== undefined) battle.defenseLeft = counts.defenseLeft;
     if (battle.defenseExtraStart !== undefined || battle.defenseWallStart !== undefined) {
       battle.defenseExtraLeft = Math.max(0, Math.round(Number(counts.extraLeft) || 0));
       battle.defenseWallLeft = Math.max(0, Math.round(Number(counts.wallLeft) || 0));
     }
     rememberPartyTroops(battle, counts);
+    if (battle.estate) grantEstatePlunderIfRuined(battle);
     syncBattleMarchTroops(battle, counts);
     const multi = Array.isArray(battle.parties) && battle.parties.length > 0;
     if (multi && counts.done) concludeMultiBattle(battle, counts, now);
@@ -6578,7 +6918,11 @@ function attackOrder(p, msg) {
   api.broadcastResources();
 }
 
-function marchToTileFromSources(p, map, city, target, sources) {
+function marchToTileFromSources(p, map, city, target, sources, options = {}) {
+  const plunder = options.plunder === true;
+  const placeName = plunder
+    ? (options.label || '建筑')
+    : (city ? `${city.name} 领地` : `空地 (${target.x}, ${target.y})`);
   const speedMs = marchTileMs();
   const now = Date.now();
   const ownIds = api.ownedCityIdsOf(p.uid);
@@ -6677,7 +7021,7 @@ function marchToTileFromSources(p, map, city, target, sources) {
           decoyArmy: false,
           name: '',
           targetCityId: city ? city.id : '',
-          targetCityName: city ? `${city.name} 领地` : `空地 (${target.x}, ${target.y})`,
+          targetCityName: placeName,
           target,
           home: march.home || plan.cell,
           homeCityName: march.homeCityName || '',
@@ -6696,6 +7040,7 @@ function marchToTileFromSources(p, map, city, target, sources) {
           battleId: '',
         };
         stampCityArmyName(split, cityLabelOf(split.originCityId, split.homeCityName));
+        if (plunder) split.plunderKey = `${target.x},${target.y}`;
         state.marches.set(id, split);
         longest = Math.max(longest, timing.duration);
         dispatched.push(`${split.name} ${peeled.take}`);
@@ -6716,7 +7061,8 @@ function marchToTileFromSources(p, map, city, target, sources) {
       bumpMarchStruct(march);
       march.targetCityId = city ? city.id : '';
       bumpMarchStruct(march);
-      march.targetCityName = city ? `${city.name} 领地` : `空地 (${target.x}, ${target.y})`;
+      march.targetCityName = placeName;
+      if (plunder) march.plunderKey = `${target.x},${target.y}`;
       longest = Math.max(longest, timing.duration);
       dispatched.push(`驻军 ${plan.troops}`);
       continue;
@@ -6735,7 +7081,7 @@ function marchToTileFromSources(p, map, city, target, sources) {
       role: 'move',
       status: 'marching',
       targetCityId: city ? city.id : '',
-      targetCityName: city ? `${city.name} 领地` : `空地 (${target.x}, ${target.y})`,
+      targetCityName: placeName,
       target,
       home: plan.route[0],
       homeCityName: plan.city.name || '',
@@ -6754,6 +7100,7 @@ function marchToTileFromSources(p, map, city, target, sources) {
       battleId: '',
     };
     stampCityArmyName(march, plan.city);
+    if (plunder) march.plunderKey = `${target.x},${target.y}`;
     if (!(plan.decoyAdd > 0) && plan.decoys === true && typeof api.attachLordDecoys === 'function') api.attachLordDecoys(march, true);
     const decoyError = takeHomeDecoys(plan, march);
     if (decoyError) {
@@ -6772,9 +7119,11 @@ function marchToTileFromSources(p, map, city, target, sources) {
 
   send(p.ws, {
     t: 'toast',
-    text: city
-      ? `已向「${city.name}」领地驻军：${dispatched.join('、')} 兵，预计 ${Math.round(longest / 1000)} 秒抵达后驻扎`
-      : `已向空地 (${target.x}, ${target.y}) 驻军：${dispatched.join('、')} 兵，预计 ${Math.round(longest / 1000)} 秒抵达后驻扎`,
+    text: plunder
+      ? `已向${placeName}出兵劫掠：${dispatched.join('、')} 兵，预计 ${Math.round(longest / 1000)} 秒抵达后交战`
+      : (city
+        ? `已向「${city.name}」领地驻军：${dispatched.join('、')} 兵，预计 ${Math.round(longest / 1000)} 秒抵达后驻扎`
+        : `已向空地 (${target.x}, ${target.y}) 驻军：${dispatched.join('、')} 兵，预计 ${Math.round(longest / 1000)} 秒抵达后驻扎`),
   });
   broadcastMarchState();
   api.broadcastResources();
@@ -6942,6 +7291,10 @@ function startNonCoreEncounter(march, opponent, cell, now) {
 
 function arriveMarchAtTile(march, now) {
   const cell = march.target || march.from;
+  if (march.plunderKey && startEstatePlunder(march, cell, now)) {
+    api.saveRoundSnapshotNow();
+    return;
+  }
   const map = api.roomMap();
   const targetIndex = cityIndexAt(map, cell.x, cell.y);
   const city = targetIndex >= 0 ? map.cities[targetIndex] : null;
@@ -6968,6 +7321,10 @@ function arriveMarchAtTile(march, now) {
     if (ws && ws.readyState === 1) {
       send(ws, { t: 'toast', text: '禁行军的格子不能驻军，部队返程' });
     }
+    api.saveRoundSnapshotNow();
+    return;
+  }
+  if (joinEstateDefense(march, cell, now)) {
     api.saveRoundSnapshotNow();
     return;
   }
@@ -8093,6 +8450,7 @@ Object.assign(api, {
   tickFortressEntries,
   engageFortressAt,
   tickMarchEngine,
+  startEstatePlunder,
   chaseOrder,
   startFieldBattle,
   garrisonAttackCandidates,
@@ -8143,6 +8501,50 @@ function onMarchTo(p, msg) {
       return marchToTileOrder(p, msg);
 }
 
+function onEstatePlunder(p, msg) {
+  if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '当前不在对局中' });
+  }
+  const x = Math.round(Number(msg.x));
+  const y = Math.round(Number(msg.y));
+  const row = typeof api.estateAt === 'function' ? api.estateAt(x, y) : null;
+  if (!row) return send(p.ws, { t: 'toast', text: '这里没有农庄或市场' });
+  const label = row.kind === 'market' ? '市场' : '农庄';
+  if (row.defenseLeft <= 0) return send(p.ws, { t: 'toast', text: `这座${label}已经损毁` });
+  if (typeof api.estateFriendly === 'function' && api.estateFriendly({ uid: p.uid }, row.ownerUid)) {
+    return send(p.ws, { t: 'toast', text: `不能劫掠己方${label}` });
+  }
+  const map = api.roomMap();
+  if (!map) return send(p.ws, { t: 'toast', text: '当前地图不可用' });
+  const sources = normalizeAttackSources(msg.sources);
+  const here = [];
+  const rest = [];
+  for (const src of sources) {
+    if (src.type !== 'garrison') {
+      rest.push(src);
+      continue;
+    }
+    const march = state.marches.get(src.marchId);
+    const at = march && (march.target || march.from);
+    if (march && at && at.x === x && at.y === y) here.push(march);
+    else rest.push(src);
+  }
+  if (!here.length && !rest.length) return send(p.ws, { t: 'toast', text: '请先选择出兵来源' });
+  const now = Date.now();
+  for (const march of here) {
+    march.plunderKey = `${x},${y}`;
+    startEstatePlunder(march, { x, y }, now);
+  }
+  if (rest.length) {
+    const targetIndex = cityIndexAt(map, x, y);
+    const city = targetIndex >= 0 ? map.cities[targetIndex] : null;
+    return marchToTileFromSources(p, map, city, { x, y }, rest, { plunder: true, label });
+  }
+  send(p.ws, { t: 'toast', text: `已对${label}发起劫掠` });
+  broadcastMarchState();
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+}
+
 function onRecallMarch(p, msg) {
       return api.recallMarch(p, String(msg.id || ''));
 }
@@ -8174,6 +8576,7 @@ function onChase(p, msg) {
 export const wsHandlers = {
   'attack': onAttack,
   'march-to': onMarchTo,
+  'estate-plunder': onEstatePlunder,
   'recall-march': onRecallMarch,
   'return-conscript': onReturnConscript,
   'station-march': onStationMarch,

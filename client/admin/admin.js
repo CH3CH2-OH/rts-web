@@ -240,6 +240,18 @@ const refs = {
   fMarchInsideMs: el('fMarchInsideMs'),
   fBattleSeconds: el('fBattleSeconds'),
   fFortressBuildMoney: el('fFortressBuildMoney'),
+  fFarmBuildMoney: el('fFarmBuildMoney'),
+  fFarmDefense: el('fFarmDefense'),
+  fFarmFoodBonus: el('fFarmFoodBonus'),
+  fFarmRepairMoney: el('fFarmRepairMoney'),
+  fFarmPlunderFood: el('fFarmPlunderFood'),
+  fFarmRepairCooldown: el('fFarmRepairCooldown'),
+  fMarketBuildMoney: el('fMarketBuildMoney'),
+  fMarketDefense: el('fMarketDefense'),
+  fMarketMoneyBonus: el('fMarketMoneyBonus'),
+  fMarketRepairMoney: el('fMarketRepairMoney'),
+  fMarketPlunderMoney: el('fMarketPlunderMoney'),
+  fMarketRepairCooldown: el('fMarketRepairCooldown'),
   fFortressAbsorb: el('fFortressAbsorb'),
   fFortressRepairMoney: el('fFortressRepairMoney'),
   fFortressRepairCooldown: el('fFortressRepairCooldown'),
@@ -3523,6 +3535,40 @@ function fillCityDefense(config) {
   renderDefenseLevels(rows, 0);
 }
 
+function fillEstate(prefix, config, bonusKey, bonusFallback) {
+  const row = config && typeof config === 'object' ? config : {};
+  const plunder = row.plunder && typeof row.plunder === 'object' ? row.plunder : {};
+  const money = prefix === 'fFarm' ? refs.fFarmBuildMoney : refs.fMarketBuildMoney;
+  const defense = prefix === 'fFarm' ? refs.fFarmDefense : refs.fMarketDefense;
+  const bonus = prefix === 'fFarm' ? refs.fFarmFoodBonus : refs.fMarketMoneyBonus;
+  const repair = prefix === 'fFarm' ? refs.fFarmRepairMoney : refs.fMarketRepairMoney;
+  const cooldown = prefix === 'fFarm' ? refs.fFarmRepairCooldown : refs.fMarketRepairCooldown;
+  const plunderInput = prefix === 'fFarm' ? refs.fFarmPlunderFood : refs.fMarketPlunderMoney;
+  money.value = row.buildMoney === undefined ? 100 : Math.max(0, Math.round(Number(row.buildMoney) || 0));
+  defense.value = row.defense === undefined ? 10 : Math.max(0, Math.round(Number(row.defense) || 0));
+  bonus.value = row[bonusKey] === undefined ? bonusFallback : Math.max(0, Math.round(Number(row[bonusKey]) || 0));
+  repair.value = row.repairMoney === undefined ? 50 : Math.max(0, Math.round(Number(row.repairMoney) || 0));
+  const wait = row.repairCooldownMs;
+  cooldown.value = wait === undefined || wait === null ? 0 : Math.max(0, Math.round(Number(wait) || 0));
+  const defaults = prefix === 'fFarm' ? 20 : 20;
+  const stored = prefix === 'fFarm' ? plunder.food : plunder.money;
+  plunderInput.value = stored === undefined ? defaults : Math.max(0, Math.round(Number(stored) || 0));
+}
+
+function readEstate(prefix, bonusKey) {
+  const farm = prefix === 'fFarm';
+  return {
+    buildMoney: readDefenseNumber(farm ? refs.fFarmBuildMoney : refs.fMarketBuildMoney),
+    defense: Math.max(0, Math.min(9999, readDefenseNumber(farm ? refs.fFarmDefense : refs.fMarketDefense))),
+    [bonusKey]: Math.max(0, Math.min(500, Math.round(Number((farm ? refs.fFarmFoodBonus : refs.fMarketMoneyBonus).value) || 0))),
+    repairMoney: readDefenseNumber(farm ? refs.fFarmRepairMoney : refs.fMarketRepairMoney),
+    repairCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number((farm ? refs.fFarmRepairCooldown : refs.fMarketRepairCooldown).value) || 0))),
+    plunder: farm
+      ? { money: 0, food: readDefenseNumber(refs.fFarmPlunderFood) }
+      : { money: readDefenseNumber(refs.fMarketPlunderMoney), food: 0 },
+  };
+}
+
 function fillFortress(config) {
   const fortress = config && typeof config === 'object' ? config : {};
   refs.fFortressBuildMoney.value = fortress.buildMoney === undefined ? 100 : Math.max(0, Math.round(Number(fortress.buildMoney) || 0));
@@ -3614,6 +3660,8 @@ function fillRulesValues(d) {
   renderBattleLossTiers(d.battleLossTiers);
   fillCityDefense(d.cityDefense);
   fillFortress(d.fortress);
+  fillEstate('fFarm', d.farm, 'foodBonusPercent', 10);
+  fillEstate('fMarket', d.market, 'moneyBonusPercent', 10);
   const scheme = d.scheme && typeof d.scheme === 'object' ? d.scheme : {};
   const publicityPay = publicityPayOf(scheme.publicity && scheme.publicity.cost);
   refs.fPublicityPayKind.value = publicityPay.kind;
@@ -4184,6 +4232,8 @@ function readRulesForm() {
       repairMoney: readDefenseNumber(refs.fFortressRepairMoney),
       repairCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fFortressRepairCooldown && refs.fFortressRepairCooldown.value) || 0))),
     },
+    farm: readEstate('fFarm', 'foodBonusPercent'),
+    market: readEstate('fMarket', 'moneyBonusPercent'),
     scheme,
     depriveCost: readCost(refs.fDepriveCost),
     defyCost: readCost(refs.fDefyCost),
@@ -9620,6 +9670,18 @@ for (const id of [
   'fMarchInsideMs',
   'fBattleSeconds',
   'fFortressBuildMoney',
+  'fFarmBuildMoney',
+  'fFarmDefense',
+  'fFarmFoodBonus',
+  'fFarmRepairMoney',
+  'fFarmPlunderFood',
+  'fFarmRepairCooldown',
+  'fMarketBuildMoney',
+  'fMarketDefense',
+  'fMarketMoneyBonus',
+  'fMarketRepairMoney',
+  'fMarketPlunderMoney',
+  'fMarketRepairCooldown',
   'fFortressAbsorb',
   'fFortressRepairMoney',
   'fFortressRepairCooldown',

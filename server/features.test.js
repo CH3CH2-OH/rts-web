@@ -139,7 +139,7 @@ test('city messages are registered once', async () => {
 test('march messages are registered once', async () => {
   const marches = await import('./features/marches.js');
   assert.deepEqual(Object.keys(mergeWsHandlers([marches.wsHandlers])).sort(), [
-    'attack', 'chase', 'march-to', 'recall-march', 'reinforce-march', 'retarget-cell', 'retarget-march', 'station-march',
+    'attack', 'battle-detail', 'battle-dismiss', 'chase', 'estate-plunder', 'march-to', 'recall-march', 'reinforce-march', 'retarget-cell', 'retarget-march', 'return-conscript', 'station-march',
   ]);
 });
 
@@ -157,7 +157,7 @@ test('faction messages are registered once', async () => {
 test('relief messages are registered once', async () => {
   const relief = await import('./features/relief.js');
   assert.deepEqual(Object.keys(mergeWsHandlers([relief.wsHandlers])).sort(), [
-    'relief-dispatch', 'relief-reply', 'relief-request',
+    'aid-cancel', 'aid-request', 'relief-dispatch', 'relief-reply', 'relief-request',
   ]);
   assert.deepEqual(relief.httpClaims, []);
   assert.equal(relief.handleHttp({}, {}, new URL('http://localhost/nope')), false);
@@ -166,7 +166,7 @@ test('relief messages are registered once', async () => {
 test('room messages and routes are registered once', async () => {
   const roomsFeature = await import('./features/rooms.js');
   assert.deepEqual(Object.keys(mergeWsHandlers([roomsFeature.wsHandlers])).sort(), [
-    'color', 'kick-player', 'leave-round', 'load-progress', 'name', 'ping', 'ready', 'round-return', 'start-room', 'stop',
+    'color', 'kick-player', 'leave-round', 'load-progress', 'name', 'ping', 'ready', 'room-invite', 'room-invite-answer', 'room-settings', 'round-return', 'start-room', 'stop', 'toggle-seat',
   ]);
   const keys = roomsFeature.httpClaims.map((item) => `${item.method} ${item.pathname}`).sort();
   assert.deepEqual(keys, [
@@ -193,7 +193,7 @@ test('duplicate http claim throws before listen', () => {
 });
 
 const MESSAGE_NAMES = [
-  'name', 'color', 'ready', 'start-room', 'kick-player', 'leave-round', 'stop', 'round-return', 'ping', 'load-progress', 'toggle-seat',
+  'name', 'color', 'ready', 'start-room', 'kick-player', 'leave-round', 'stop', 'round-return', 'ping', 'load-progress', 'toggle-seat', 'room-invite', 'room-invite-answer', 'room-settings',
   'build', 'cancel-build', 'demolish-building',
   'scheme-block', 'scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-fire', 'scheme-dagger', 'scheme-publicity', 'scheme-claim',
   'hegemony-choice', 'enfeoff', 'vassal-request', 'vassal-response', 'vassal-choice', 'vassal-notice-close',
@@ -201,9 +201,9 @@ const MESSAGE_NAMES = [
   'vassal-refresh', 'vassal-tax', 'vassal-cabinet', 'vassal-cabinet-apply', 'vassal-cabinet-apply-reply', 'vassal-cabinet-clear', 'vassal-gift-city', 'vassal-gift-reply', 'vassal-deprive',
   'vassal-rebel', 'raise-rebel-price', 'vassal-mobilize', 'vassal-order-reply', 'vassal-order-cancel', 'conscript-target-change', 'troop-conscript', 'return-conscript',
   'relief-request', 'relief-reply', 'relief-dispatch', 'aid-request', 'aid-cancel',
-  'attack', 'march-to', 'recall-march', 'station-march', 'retarget-march', 'retarget-cell', 'reinforce-march', 'chase',
+  'attack', 'battle-detail', 'battle-dismiss', 'march-to', 'recall-march', 'station-march', 'retarget-march', 'retarget-cell', 'reinforce-march', 'chase',
   'transport-resource', 'transport-task-create', 'transport-task-pause', 'transport-task-resume', 'transport-task-cancel',
-  'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'fortress-build', 'fortress-repair', 'fortress-demolish', 'move-capital', 'recruit-troops', 'cancel-recruit',
+  'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'fortress-build', 'fortress-repair', 'fortress-demolish', 'estate-build', 'estate-repair', 'estate-demolish', 'estate-plunder', 'move-capital', 'recruit-troops', 'cancel-recruit',
   'trade-create', 'trade-captives', 'trade-accept', 'trade-reject', 'trade-ignore', 'trade-counter',
   'chat', 'room-chat', 'pm', 'faction-chat',
   'friend-add', 'friend-accept', 'friend-reject', 'friend-remove',
