@@ -283,26 +283,23 @@
             </div>
           </section>
 
-          <!-- 建筑：建造是开工列表，已建造是这座城已经落成和正在施工的建筑，城防和堡垒也在这里 -->
+          <!-- 建筑只有一层子标签：城内建造、城外建造、城内已建、城外已建、城防。 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
             <div class="pp-manage-layout">
               <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
-                <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造</button>
-                <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
+                <button id="ppBuildTabConstruct" class="pp-transport-btn pp-build-branch-btn is-active" type="button" role="tab" aria-selected="true">城内建造</button>
+                <button id="ppOutdoorTabBuild" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外建造</button>
+                <button id="ppBuildTabBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城内已建</button>
+                <button id="ppBuildTabOutdoorBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外已建</button>
                 <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
-                <button id="ppOpenFortressBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">堡垒</button>
-                <button id="ppOpenFarmBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">农庄</button>
-                <button id="ppOpenMarketBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">市场</button>
               </div>
               <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
+              <div id="ppOutdoorBuildPane" class="pp-manage-pane hidden"></div>
               <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
-              <div id="ppBuildFortressPane" class="pp-manage-pane hidden"></div>
-              <div id="ppBuildFarmPane" class="pp-manage-pane hidden"></div>
-              <div id="ppBuildMarketPane" class="pp-manage-pane hidden"></div>
               <div id="ppBuildBuiltPane" class="pp-build-built hidden">
                 <section class="pp-section">
                   <div class="build-section-head">
-                    <h2>在「<span id="builtCityName" class="pp-view-city">—</span>」已建造</h2>
+                    <h2>「<span id="builtCityName" class="pp-view-city">—</span>」城内已建</h2>
                     <div id="builtPager" class="build-pager hidden">
                       <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
                       <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
@@ -324,6 +321,11 @@
                   <ul id="buildQueue" class="build-list"></ul>
                 </section>
               </div>
+              <div id="ppBuildOutdoorBuiltPane" class="pp-manage-pane pp-outdoor-built hidden">
+                <div id="ppBuildFortressPane" class="pp-outdoor-built-slot"></div>
+                <div id="ppBuildFarmPane" class="pp-outdoor-built-slot"></div>
+                <div id="ppBuildMarketPane" class="pp-outdoor-built-slot"></div>
+              </div>
             </div>
           </section>
 
@@ -334,7 +336,7 @@
             <div class="pp-manage-pane">
             <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
               <h2>尚未建成幕府</h2>
-              <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」中建造幕府。</p>
+              <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」的城内建造中建造幕府。</p>
               <button id="schemeBuildBtn" class="pp-exit-btn scheme-build-btn" type="button">在本城建造幕府</button>
             </section>
 

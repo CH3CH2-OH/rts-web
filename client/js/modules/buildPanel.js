@@ -1,7 +1,7 @@
 /**
  * 建筑子视图（城池面板内）
- * 「建造」是开工列表，「已建造」是这座城已落成和正在施工的建筑。
- * 「城防」「堡垒」的内容由城池面板填进对应子页。
+ * 「城内建造」是开工列表，「城内已建」是这座城已落成和正在施工的城内建筑。
+ * 子标签只有一层：城内建造、城外建造、城内已建、城外已建、城防。
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
@@ -207,6 +207,25 @@ function countInCity(list, cityId, buildingId) {
   }).length;
 }
 
+/** 这种建筑在这座城还剩几座 / 单种上限。上限没配时显示不限。已建成和正在施工的都占名额。 */
+function typeQuota(city, building) {
+  const total = Math.max(0, Math.round(numberOrZero(building && building.maxCount)));
+  const owned = city
+    ? countInCity(myBuildings.completed, city.id, building.id)
+      + countInCity(myBuildings.pending, city.id, building.id)
+    : 0;
+  if (total <= 0) return { text: '不限', empty: false };
+  const left = Math.max(0, total - owned);
+  return { text: `${left}/${total}`, empty: left <= 0 };
+}
+
+function paintTypeQuota(node, city, building) {
+  if (!node) return;
+  const quota = typeQuota(city, building);
+  if (node.textContent !== quota.text) node.textContent = quota.text;
+  node.classList.toggle('is-empty', quota.empty);
+}
+
 /** 这座城已建成数量 / 建筑上限。上限没配时总数显示为不限。 */
 function cityBuildCountText(city) {
   const built = city ? countInCity(myBuildings.completed, city.id) : 0;
@@ -321,11 +340,10 @@ let buildSubTabListener = null;
 
 const BUILD_SUB_TABS = [
   ['construct', 'ppBuildTabConstruct', 'ppBuildConstructPane'],
+  ['outdoor', 'ppOutdoorTabBuild', 'ppOutdoorBuildPane'],
   ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
+  ['outdoorBuilt', 'ppBuildTabOutdoorBuilt', 'ppBuildOutdoorBuiltPane'],
   ['defense', 'ppOpenDefenseBtn', 'ppBuildDefensePane'],
-  ['fortress', 'ppOpenFortressBtn', 'ppBuildFortressPane'],
-  ['farm', 'ppOpenFarmBtn', 'ppBuildFarmPane'],
-  ['market', 'ppOpenMarketBtn', 'ppBuildMarketPane'],
 ];
 
 export function currentBuildSubTab() {
@@ -371,7 +389,7 @@ function syncBuildSubTab() {
   }
 }
 
-/** 幕府页「在本城建造幕府」直接落到建筑页的建造标签。 */
+/** 幕府页「在本城建造幕府」直接落到建筑页的城内建造。 */
 export function focusBuildConstruct() {
   setBuildSubTab('construct');
   showCityView('build');
@@ -533,6 +551,10 @@ export function openBuildModal() {
     name.textContent = building.name || '建筑';
     if (icon) title.append(icon);
     title.append(name);
+    const quota = document.createElement('span');
+    quota.className = 'build-type-quota';
+    paintTypeQuota(quota, current, building);
+    title.append(quota);
     const stepper = document.createElement('div');
     stepper.className = 'build-qty';
     const minus = document.createElement('button');
@@ -551,7 +573,7 @@ export function openBuildModal() {
     plus.className = 'build-qty-step';
     plus.textContent = '+';
     plus.setAttribute('aria-label', `增加${building.name || '建筑'}`);
-    const entry = { building, amount, minus, plus };
+    const entry = { building, amount, minus, plus, quota };
     minus.addEventListener('click', () => {
       amount.value = String(Math.max(0, qtyOf(amount) - 1));
       syncQtyControls();
@@ -603,6 +625,7 @@ export function openBuildModal() {
     slots.concurrentLeft = next.concurrentLeft;
     hintLine.textContent = constructHint();
     count.textContent = cityBuildCountText(city);
+    for (const row of inputs) paintTypeQuota(row.quota, city, row.building);
     const nextBlocked = buildBlockedText(city, catalog, slots, poolBase);
     block.textContent = nextBlocked;
     syncQtyControls();

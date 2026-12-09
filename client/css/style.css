@@ -1457,12 +1457,17 @@ body {
 }
 
 .pp-manage-tabs.pp-build-tabs {
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .pp-manage-tabs.pp-build-tabs > .pp-transport-btn {
-  flex: 0 0 64px;
-  height: 64px;
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  padding: 2px 0;
+  overflow: hidden;
+  letter-spacing: 0.04em;
+  font-size: 12px;
 }
 
 #ppViewBuild:not(.hidden) {
@@ -1470,6 +1475,73 @@ body {
   min-height: 0;
   overflow: hidden;
   gap: 0;
+}
+
+#ppViewBuild:not(.hidden) > .pp-manage-layout {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+#ppViewBuild > .pp-manage-layout > .pp-manage-tabs.pp-build-tabs {
+  align-self: stretch;
+  height: auto;
+  overflow: hidden;
+}
+
+#ppBuildOutdoorBuiltPane {
+  overflow: auto;
+  gap: 8px;
+}
+
+.outdoor-build-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
+
+.outdoor-build-hint {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.outdoor-build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.outdoor-build-card.is-picking {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.outdoor-build-meta {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.outdoor-build-card .defense-fort-actions {
+  grid-template-columns: 1fr;
+}
+
+.pp-outdoor-built-slot {
+  flex: none;
+}
+
+#ppBuildOutdoorBuiltPane .modal-mask.pp-manage-embedded,
+#ppBuildOutdoorBuiltPane .pp-manage-embedded .modal-card,
+#ppBuildOutdoorBuiltPane .manage-action-modal .manage-modal-body {
+  height: auto;
+  flex: none;
+  overflow: visible;
 }
 
 #ppBuildBuiltPane {
@@ -2748,6 +2820,12 @@ body {
   line-height: 22px;
 }
 
+.outdoor-build-card .outdoor-build-go:disabled {
+  opacity: 0.45;
+  color: var(--dim);
+  cursor: default;
+}
+
 .defense-fort-cd-row {
   min-width: 0;
 }
@@ -2974,7 +3052,15 @@ body {
 }
 
 .pp-manage-embedded .build-modal .build-card-line.is-cost { grid-row: 1; }
-.pp-manage-embedded .build-modal .build-card-line.is-time { grid-row: 2; }
+.pp-manage-embedded .build-modal .build-card-line.is-time,
+.pp-manage-embedded .build-modal .build-card-line.is-effect { grid-row: 2; }
+
+.build-qty-step.outdoor-build-go {
+  width: auto;
+  min-width: 44px;
+  padding: 0 6px;
+  font-size: 12px;
+}
 
 .pp-manage-embedded .build-modal .build-qty {
   grid-column: 3;
@@ -3358,6 +3444,20 @@ button.pp-office-slot {
   gap: 4px;
   width: 100%;
   white-space: nowrap;
+}
+
+.build-modal-row .build-type-quota {
+  display: inline;
+  flex: none;
+  margin-left: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.build-modal-row .build-type-quota.is-empty {
+  color: var(--dim);
 }
 
 .build-type-icon {

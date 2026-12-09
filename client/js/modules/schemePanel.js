@@ -645,7 +645,7 @@ export function renderSchemePanel() {
     if (refs.schemeLockHint) {
       refs.schemeLockHint.textContent = pending
         ? '幕府正在建造中，建成后才能使用幕府技能。'
-        : '还没有幕府，不能使用幕府技能。请先在「建筑」中建造幕府。';
+        : '还没有幕府，不能使用幕府技能。请先在「建筑」的城内建造中建造幕府。';
     }
     if (refs.schemeBuildBtn) refs.schemeBuildBtn.textContent = '建造幕府';
     if (refs.schemeSkillCount) refs.schemeSkillCount.textContent = '0';

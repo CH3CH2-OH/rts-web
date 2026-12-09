@@ -41,7 +41,7 @@ import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
 import { avatarOf } from './avatar.js';
 import { showGameToast } from './modals.js';
 import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
-import { highlightFortress, markSceneDirty, pulseCity, setGiftCityFlash } from './view.js';
+import { highlightFortress, markSceneDirty, outdoorPlotsLeft, pulseCity, setGiftCityFlash } from './view.js';
 
 let selectedCityId = '';
 let cityDetailOpen = false;
@@ -63,7 +63,7 @@ const recruitCooldownUntilByCity = new Map();
 let recruitCooldownShownLeft = 0;
 let recruitTicker = 0;
 
-/** 城池面板内的子视图：管理 / 建造 / 计谋 / 任务 */
+/** 城池面板内的子视图：管理 / 运输 / 建筑 / 幕府 / 官员 */
 const CITY_VIEWS = ['detail', 'transport', 'build', 'scheme', 'npc'];
 let activeView = 'detail';
 
@@ -834,7 +834,7 @@ function renderCityContext(selected, cities) {
   if (refs.ppCtxDecay) refs.ppCtxDecay.classList.add('hidden');
 }
 
-/** 切换子视图：同步标签选中态，以及管理 / 建造 / 计谋 / 官员 的显隐 */
+/** 切换子视图：同步标签选中态，以及管理 / 建筑 / 幕府 / 官员 的显隐 */
 function syncCityView(selected) {
   const tabs = refs.ppViewTabs ? Array.from(refs.ppViewTabs.querySelectorAll('.pp-view-tab')) : [];
   const hasCity = Boolean(selected);
@@ -872,6 +872,9 @@ function syncCityView(selected) {
     closeBuildModal();
     document.getElementById('cityDefenseMask')?.remove();
     document.getElementById('cityFortressMask')?.remove();
+    document.getElementById('cityFarmMask')?.remove();
+    document.getElementById('cityMarketMask')?.remove();
+    if (fortressPick.active) stopFortressPick();
   }
 
   const render = cityViewRenderers.get(activeView);
@@ -890,7 +893,7 @@ const MANAGE_TAB_IDS = {
 };
 
 /**
- * 管理页弹窗栈。招兵、迁都、弃城都从这里打开。城防和堡垒在建筑标签页。运输在管理后面的独立标签页。
+ * 管理页弹窗栈。招兵、迁都、弃城都从这里打开。城防、城内建造和城外已建在建筑标签页。运输在管理后面的独立标签页。
  * 只有栈顶显示；新弹窗压上来时，下面的先藏起来。关掉栈顶后，再露出下一层。
  */
 const manageModalStack = [];
@@ -958,7 +961,7 @@ function closeManageModals() {
   syncManageTab();
 }
 
-/** 城防、堡垒放进建筑页对应的子页，不进管理页弹窗栈。 */
+/** 城防、城外建造和城外已建都放进建筑页对应的子页，不进管理页弹窗栈。 */
 function presentBuildSubPane(mask, paneId) {
   const pane = document.getElementById(paneId);
   if (!mask || !pane) return;
@@ -976,13 +979,10 @@ function ensureBuildSubModal(city) {
   if (tab === 'defense') {
     const mask = document.getElementById('cityDefenseMask');
     if (!mask || mask.dataset.cityId !== city.id) openDefenseModal(city);
-  } else if (tab === 'fortress') {
-    const mask = document.getElementById('cityFortressMask');
-    if (!mask || mask.dataset.cityId !== city.id) openFortressModal(city);
-  } else if (tab === 'farm' || tab === 'market') {
-    const maskId = tab === 'farm' ? 'cityFarmMask' : 'cityMarketMask';
-    const mask = document.getElementById(maskId);
-    if (!mask || mask.dataset.cityId !== city.id) openEstateModal(tab, city);
+  } else if (tab === 'outdoor') {
+    renderOutdoorBuildCards(city);
+  } else if (tab === 'outdoorBuilt') {
+    showOutdoorBuilt(city);
   }
 }
 
@@ -3296,6 +3296,9 @@ function tickPanelCooldowns() {
   }
   if (fortressOpen) tickFortressRepairButtons();
   if (cityOpen) tickEstateRepairButtons();
+  if (cityOpen && activeView === 'build' && currentBuildSubTab() === 'outdoor') {
+    refreshOutdoorBuildCards(cityList().find((item) => item.id === selectedCityId) || null);
+  }
   if (taskOpen) renderTransportTasks();
 }
 
@@ -3847,6 +3850,12 @@ function defenseAffordable(cost, city) {
   });
 }
 
+function forgetOutdoorPending(msg) {
+  if (!msg || !Array.isArray(fortressPick.pending)) return;
+  const key = `${Math.round(Number(msg.x))},${Math.round(Number(msg.y))}`;
+  fortressPick.pending = fortressPick.pending.filter((item) => item !== key);
+}
+
 function stopFortressPick() {
   fortressPick.active = false;
   fortressPick.cityId = '';
@@ -4098,6 +4107,12 @@ function paintDefenseFortresses(city) {
   if (!list) return;
   const items = cityFortressItems(city);
   if (count) count.textContent = String(items.length);
+  const fortSlot = list.closest('.pp-outdoor-built-slot');
+  if (fortSlot) fortSlot.hidden = items.length === 0;
+  if (!items.length) {
+    list.replaceChildren();
+    return;
+  }
   if (selectedFortressKey && !items.some((item) => fortressSelectKey(item) === selectedFortressKey)) {
     selectedFortressKey = '';
   }
@@ -4213,6 +4228,156 @@ function openDefenseModal(city) {
   refreshDefenseModal(city);
 }
 
+function fortressRulesOf() {
+  const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10 };
+  return {
+    buildMoney: Math.max(0, Math.round(Number(rules.buildMoney) || 0)),
+    absorb: Math.max(0, Math.round(Number(rules.absorb) || 0)),
+  };
+}
+
+function outdoorOffer(kind, city) {
+  if (kind === 'fortress') {
+    const rules = fortressRulesOf();
+    const enabled = rules.absorb > 0;
+    return {
+      label: '堡垒',
+      enabled,
+      count: cityFortressItems(city).length,
+      cost: `${rules.buildMoney} 钱`,
+      detail: enabled ? `抵消 ${rules.absorb}` : '本局不能建造',
+      tip: enabled
+        ? `可抵消 ${rules.absorb} 兵力。敌方部队经过这一格时先和这座堡垒交战`
+        : '本局不能建造堡垒',
+    };
+  }
+  const rules = estateRulesOf(kind);
+  const ui = ESTATE_UI[kind] || ESTATE_UI.farm;
+  const enabled = rules.defense > 0;
+  return {
+    label: ui.label,
+    enabled,
+    count: cityEstateItems(city, kind).length,
+    cost: `${rules.buildMoney} 钱`,
+    detail: enabled ? `防御 ${rules.defense} · ${ui.bonus} +${rules.bonus}%` : '本局不能建造',
+    tip: enabled
+      ? `这座城${ui.bonus} ${signedPercent(rules.bonus)}。完好才计入，打在主公技能之后，再向上取整`
+      : `本局不能建造${ui.label}`,
+  };
+}
+
+function outdoorBuildStamp() {
+  const fort = fortressRulesOf();
+  const farm = estateRulesOf('farm');
+  const market = estateRulesOf('market');
+  return [
+    fort.buildMoney, fort.absorb,
+    farm.buildMoney, farm.defense, farm.bonus,
+    market.buildMoney, market.defense, market.bonus,
+  ].join(',');
+}
+
+function outdoorBuildRow(kind) {
+  const card = document.createElement('article');
+  card.className = 'defense-fort-card outdoor-build-card';
+  card.dataset.kind = kind;
+  const name = document.createElement('strong');
+  const quota = document.createElement('span');
+  quota.className = 'defense-fort-stat';
+  const top = document.createElement('div');
+  top.className = 'defense-fort-top';
+  top.append(name, quota);
+  const meta = document.createElement('p');
+  meta.className = 'outdoor-build-meta';
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.className = 'outdoor-build-go';
+  const actions = document.createElement('div');
+  actions.className = 'defense-fort-actions';
+  actions.append(go);
+  const offer = outdoorOffer(kind, selectedCity());
+  name.textContent = offer.label;
+  card.append(top, meta, actions);
+  card.addEventListener('click', () => {
+    const current = selectedCity();
+    if (!current || current.isVassal === true) return;
+    if (!outdoorOffer(kind, current).enabled) return;
+    if (outdoorPlotsLeft(current.id) <= 0) return;
+    const picking = fortressPick.active && fortressPick.kind === kind && fortressPick.cityId === current.id;
+    if (picking) return;
+    if (kind === 'fortress') startFortressPick(current.id);
+    else startEstatePick(kind, current.id);
+    refreshOutdoorBuildCards(current);
+  });
+  card.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!fortressPick.active) return;
+    stopFortressPick();
+    refreshOutdoorBuildCards(selectedCity());
+  });
+  bindCardBonusTip(card, offer.tip);
+  return card;
+}
+
+function refreshOutdoorBuildCards(city) {
+  const list = document.getElementById('ppOutdoorBuildList');
+  if (!list || !city) return;
+  const noLand = outdoorPlotsLeft(city.id) <= 0;
+  if (noLand && fortressPick.active && String(fortressPick.cityId) === String(city.id)) stopFortressPick();
+  for (const row of list.querySelectorAll('.outdoor-build-card')) {
+    const kind = row.dataset.kind || '';
+    const offer = outdoorOffer(kind, city);
+    const quota = row.querySelector('.defense-fort-stat');
+    if (quota) quota.textContent = `已建 ${offer.count}`;
+    const meta = row.querySelector('.outdoor-build-meta');
+    const metaText = `${offer.cost} · ${offer.detail}`;
+    if (meta && meta.textContent !== metaText) meta.textContent = metaText;
+    const picking = !noLand && fortressPick.active === true && fortressPick.kind === kind && String(fortressPick.cityId) === String(city.id);
+    row.classList.toggle('is-picking', picking);
+    const go = row.querySelector('.outdoor-build-go');
+    if (!go) continue;
+    const full = offer.enabled && noLand;
+    go.textContent = full ? '无空地' : (picking ? '建造中' : '建造');
+    go.disabled = !offer.enabled || full;
+    go.title = full ? '这座城没有空地可以建造' : (picking ? '可连续建造，右键取消' : (offer.enabled ? '点领地格连续建造' : offer.tip));
+  }
+}
+
+function renderOutdoorBuildCards(city) {
+  const pane = document.getElementById('ppOutdoorBuildPane');
+  if (!pane || !city) return;
+  const stamp = `${city.id}|${outdoorBuildStamp()}`;
+  if (pane.dataset.stamp !== stamp || !document.getElementById('ppOutdoorBuildList')) {
+    pane.dataset.stamp = stamp;
+    const board = document.createElement('div');
+    board.className = 'outdoor-build-board';
+    const hint = document.createElement('p');
+    hint.className = 'outdoor-build-hint';
+    hint.textContent = '选中后可以连续点领地格建造，右键取消。';
+    const list = document.createElement('div');
+    list.id = 'ppOutdoorBuildList';
+    list.className = 'outdoor-build-list';
+    list.append(outdoorBuildRow('fortress'), outdoorBuildRow('farm'), outdoorBuildRow('market'));
+    board.append(hint, list);
+    pane.replaceChildren(board);
+  }
+  refreshOutdoorBuildCards(city);
+}
+
+function showOutdoorBuilt(city) {
+  if (!city || city.isVassal === true) return;
+  const fort = document.getElementById('cityFortressMask');
+  if (!fort || fort.dataset.cityId !== city.id) openFortressModal(city);
+  else refreshFortressModal(city);
+  for (const kind of ['farm', 'market']) {
+    const ui = ESTATE_UI[kind];
+    const mask = ui ? document.getElementById(ui.mask) : null;
+    if (!mask || mask.dataset.cityId !== city.id) openEstateModal(kind, city);
+    else refreshEstateModal(kind, city);
+  }
+}
+
 function openFortressModal(city) {
   const existing = document.getElementById('cityFortressMask');
   if (existing && city && existing.dataset.cityId === city.id) {
@@ -4227,51 +4392,15 @@ function openFortressModal(city) {
   mask.dataset.cityId = city.id || '';
   const card = document.createElement('div');
   card.className = 'modal-card manage-action-modal';
-  const head = document.createElement('div');
-  head.className = 'manage-modal-head';
-  const title = document.createElement('h3');
-  title.textContent = '堡垒';
-  head.append(title, manageModalNote());
   const body = document.createElement('div');
   body.className = 'manage-modal-body defense-body';
-  const fortress = document.createElement('section');
-  fortress.className = 'defense-fortress';
-  const fortHead = document.createElement('div');
-  fortHead.className = 'defense-fortress-head';
-  const fortTitle = document.createElement('strong');
-  fortTitle.textContent = '堡垒';
-  const fortCount = document.createElement('span');
-  fortCount.id = 'cityFortressCount';
-  fortCount.className = 'defense-count';
-  fortCount.textContent = '0';
-  const buildBtn = document.createElement('button');
-  buildBtn.type = 'button';
-  buildBtn.id = 'cityFortressBtn';
-  buildBtn.className = 'small';
-  buildBtn.textContent = '建造';
-  const cancelPickBtn = document.createElement('button');
-  cancelPickBtn.type = 'button';
-  cancelPickBtn.id = 'cityFortressCancel';
-  cancelPickBtn.className = 'ghost small';
-  cancelPickBtn.textContent = '取消选格';
-  fortHead.append(fortTitle, fortCount, buildBtn, cancelPickBtn);
   const fortList = document.createElement('ul');
   fortList.id = 'cityFortresses';
   fortList.className = 'defense-fort-list';
-  fortress.append(
-    fortHead,
-    Object.assign(document.createElement('p'), { className: 'defense-fortress-hint', id: 'cityFortressHint' }),
-    fortList,
-  );
-  body.append(fortress);
-  card.append(head, body);
+  body.append(fortList);
+  card.append(body);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) mask.remove();
-  });
-  buildBtn.addEventListener('click', () => startFortressPick(city.id));
-  cancelPickBtn.addEventListener('click', () => {
-    stopFortressPick();
-    refreshFortressModal(city);
   });
   mask.append(card);
   presentBuildSubPane(mask, 'ppBuildFortressPane');
@@ -4354,7 +4483,6 @@ function refreshFortressModal(city) {
   if (!current) return;
   const rules = (lobby.config && lobby.config.fortress) || { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 };
   const fortressLine = document.getElementById('cityFortressHint');
-  const buildBtn = document.getElementById('cityFortressBtn');
   const cancelPickBtn = document.getElementById('cityFortressCancel');
   if (fortressLine) {
     const cooldown = Math.max(0, Math.round(Number(rules.repairCooldownMs) || 0));
@@ -4365,7 +4493,6 @@ function refreshFortressModal(city) {
       ? `建造 ${rules.buildMoney || 0} 钱 · 抵消 ${rules.absorb} · 修复 ${rules.repairMoney || 0} 钱${cooldownText}`
       : '本局不能建造堡垒';
   }
-  if (buildBtn) buildBtn.hidden = !(Number(rules.absorb) > 0);
   if (cancelPickBtn) cancelPickBtn.hidden = !(fortressPick.active && fortressPick.kind === 'fortress' && fortressPick.cityId === current.id);
   paintDefenseFortresses(current);
 }
@@ -4546,14 +4673,12 @@ function refreshEstateModal(kind, city) {
   if (!current) return;
   const rules = estateRulesOf(kind);
   const hint = document.getElementById(ui.hint);
-  const buildBtn = document.getElementById(ui.build);
   const cancelPickBtn = document.getElementById(ui.cancel);
   if (hint) {
     hint.textContent = rules.defense > 0
       ? `建造 ${rules.buildMoney} 钱 · 防御 ${rules.defense} · ${ui.bonus} +${rules.bonus}% · 修复 ${rules.repairMoney} 钱${estateCooldownText(rules.repairCooldownMs)}`
       : `本局不能建造${ui.label}`;
   }
-  if (buildBtn) buildBtn.hidden = !(rules.defense > 0);
   if (cancelPickBtn) {
     cancelPickBtn.hidden = !(fortressPick.active && fortressPick.kind === kind && fortressPick.cityId === current.id);
   }
@@ -4561,7 +4686,12 @@ function refreshEstateModal(kind, city) {
   const count = document.getElementById(ui.count);
   const items = cityEstateItems(current, kind);
   if (count) count.textContent = String(items.length);
-  if (list) renderList(list, items, `本城还没有${ui.label}`, paintEstateCard);
+  if (list) {
+    const slot = list.closest('.pp-outdoor-built-slot');
+    if (slot) slot.hidden = items.length === 0;
+    if (!items.length) list.replaceChildren();
+    else renderList(list, items, '', paintEstateCard);
+  }
 }
 
 function openEstateModal(kind, city) {
@@ -4580,53 +4710,15 @@ function openEstateModal(kind, city) {
   mask.dataset.cityId = city.id || '';
   const card = document.createElement('div');
   card.className = 'modal-card manage-action-modal';
-  const head = document.createElement('div');
-  head.className = 'manage-modal-head';
-  const title = document.createElement('h3');
-  title.textContent = ui.label;
-  head.append(title, manageModalNote());
   const body = document.createElement('div');
   body.className = 'manage-modal-body defense-body';
-  const section = document.createElement('section');
-  section.className = 'defense-fortress';
-  const fortHead = document.createElement('div');
-  fortHead.className = 'defense-fortress-head';
-  const fortTitle = document.createElement('strong');
-  fortTitle.textContent = ui.label;
-  const fortCount = document.createElement('span');
-  fortCount.id = ui.count;
-  fortCount.className = 'defense-count';
-  fortCount.textContent = '0';
-  const buildBtn = document.createElement('button');
-  buildBtn.type = 'button';
-  buildBtn.id = ui.build;
-  buildBtn.className = 'small';
-  buildBtn.textContent = '建造';
-  const cancelPickBtn = document.createElement('button');
-  cancelPickBtn.type = 'button';
-  cancelPickBtn.id = ui.cancel;
-  cancelPickBtn.className = 'ghost small';
-  cancelPickBtn.textContent = '取消选格';
-  fortHead.append(fortTitle, fortCount, buildBtn, cancelPickBtn);
-  const hint = document.createElement('p');
-  hint.className = 'defense-fortress-hint';
-  hint.id = ui.hint;
   const list = document.createElement('ul');
   list.id = ui.list;
   list.className = 'defense-fort-list';
-  section.append(fortHead, hint, list);
-  body.append(section);
-  card.append(head, body);
+  body.append(list);
+  card.append(body);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) mask.remove();
-  });
-  buildBtn.addEventListener('click', () => {
-    startEstatePick(kind, city.id);
-    refreshEstateModal(kind, city);
-  });
-  cancelPickBtn.addEventListener('click', () => {
-    stopFortressPick();
-    refreshEstateModal(kind, city);
   });
   mask.append(card);
   presentBuildSubPane(mask, ui.pane);
@@ -4640,6 +4732,7 @@ export function initPlayerPanel() {
     refreshFortressModal(selectedCity());
     refreshEstateModal('farm', selectedCity());
     refreshEstateModal('market', selectedCity());
+    refreshOutdoorBuildCards(selectedCity());
   });
   registerCityView('transport', renderTransportView);
   if (!transportDestPickBound) {
@@ -4737,14 +4830,16 @@ export function initPlayerPanel() {
   }
   onBuildSubTabChange((tab) => {
     if (tab !== 'defense') document.getElementById('cityDefenseMask')?.remove();
-    if (tab !== 'fortress') document.getElementById('cityFortressMask')?.remove();
-    if (tab !== 'farm') document.getElementById('cityFarmMask')?.remove();
-    if (tab !== 'market') document.getElementById('cityMarketMask')?.remove();
+    if (tab !== 'outdoor' && tab !== 'outdoorBuilt') {
+      document.getElementById('cityFortressMask')?.remove();
+      document.getElementById('cityFarmMask')?.remove();
+      document.getElementById('cityMarketMask')?.remove();
+      if (fortressPick.active) stopFortressPick();
+    }
     const city = selectedCity();
     if (tab === 'defense') openDefenseModal(city);
-    if (tab === 'farm') openEstateModal('farm', city);
-    if (tab === 'market') openEstateModal('market', city);
-    if (tab === 'fortress') openFortressModal(city);
+    if (tab === 'outdoor') renderOutdoorBuildCards(city);
+    if (tab === 'outdoorBuilt') showOutdoorBuilt(city);
   });
   if (refs.ppAbandonCityBtn && refs.ppAbandonCityBtn.dataset.bound !== '1') {
     refs.ppAbandonCityBtn.dataset.bound = '1';
@@ -4803,7 +4898,8 @@ export function initPlayerPanel() {
     const ok = !!(msg && msg.ok);
     const text = String((msg && msg.text) || (ok ? '堡垒已更新' : '堡垒没有变更'));
     if (mask) setManageModalNote(mask, text, ok);
-    if (ok) stopFortressPick();
+    forgetOutdoorPending(msg);
+    if (ok && msg.action !== 'build') stopFortressPick();
     renderPlayerPanel();
   });
   net.on('estate-result', (msg) => {
@@ -4813,7 +4909,8 @@ export function initPlayerPanel() {
     const label = kind === 'market' ? '市场' : '农庄';
     const text = String((msg && msg.text) || (ok ? `${label}已更新` : `${label}没有变更`));
     if (mask) setManageModalNote(mask, text, ok);
-    if (ok) stopFortressPick();
+    forgetOutdoorPending(msg);
+    if (ok && msg.action !== 'build') stopFortressPick();
     renderPlayerPanel();
   });
   net.on('transport-tasks', (msg) => {

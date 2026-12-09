@@ -1825,6 +1825,9 @@ export function drawDecorSprite(ctx, img, cx, cy, radius, code) {
   } else if (file === 'civ6Plantation.png') {
     size = 0.55;
     dy = 0.45;
+  } else if (file === 'marketplace00.png') {
+    size = 0.52;
+    dy = 0.48;
   }
   const maxW = SQRT3 * radius * 1.35 * size;
   const maxH = radius * 2.6 * size;
