@@ -611,12 +611,21 @@ function abandonOwnedCity(uid, cityId) {
   return { city, taskOwners: [...taskOwners], npcUids: [...npcUids], detached };
 }
 
+function capitalLevelError(mainCity, target) {
+  if (!mainCity || !target) return '';
+  if (cityLevelOf(mainCity) !== 1 || cityLevelOf(target) !== 1) return '只能在 1 级城池之间迁都';
+  return '';
+}
+
 function finishCapitalMove(p, cityId) {
   const city = api.playerCities(p).find((item) => item && item.id === cityId);
   if (!city) return { error: '这座城已经不是你的' };
   const mainId = designatedMainCityId(p);
   if (!mainId) return { error: '还没有主城，不能迁都' };
   if (city.id === mainId) return { error: '这座城已经是主城' };
+  const previousCity = mapCities().find((item) => item && item.id === mainId);
+  const levelError = capitalLevelError(previousCity, city);
+  if (levelError) return { error: levelError };
 
   for (const entry of state.roundBuildings.get(p.uid) || []) {
     if (entry && !entry.cityId) entry.cityId = mainId;
@@ -738,6 +747,8 @@ function moveCapitalOrder(p, msg) {
   if (cityBattleAt(mainId)) {
     return send(p.ws, { t: 'toast', text: `「${mainCity && mainCity.name || '主城'}」正在交战，不能迁都` });
   }
+  const levelError = capitalLevelError(mainCity, city);
+  if (levelError) return send(p.ws, { t: 'toast', text: levelError });
 
   const wait = capitalMoveBaseMs();
   if (wait <= 0) {

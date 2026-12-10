@@ -71,6 +71,29 @@ test('劫掠百分比随游戏规则保存，缺省为 40', () => {
   assert.equal(normalizeConfig({}, { raidPercent: 0 }).raidPercent, 0);
 });
 
+test('劫掠钱粮百分比和拆建筑开关随游戏规则保存', () => {
+  const fresh = normalizeConfig({}, {});
+  assert.equal(fresh.raidMoneyPercent, 40);
+  assert.equal(fresh.raidFoodPercent, 40);
+  assert.equal(fresh.raidDemolishBuildings, false);
+  const legacy = normalizeConfig({ raidPercent: 15 }, {});
+  assert.equal(legacy.raidMoneyPercent, 15);
+  assert.equal(legacy.raidFoodPercent, 15);
+  assert.equal(legacy.raidPercent, 15);
+  const split = normalizeConfig({ raidMoneyPercent: 10, raidFoodPercent: 25, raidPercent: 15, raidDemolishBuildings: true }, {});
+  assert.equal(split.raidMoneyPercent, 10);
+  assert.equal(split.raidFoodPercent, 25);
+  assert.equal(split.raidPercent, 10);
+  assert.equal(split.raidDemolishBuildings, true);
+  const kept = normalizeConfig({}, { raidPercent: 0, raidDemolishBuildings: true });
+  assert.equal(kept.raidMoneyPercent, 0);
+  assert.equal(kept.raidFoodPercent, 0);
+  assert.equal(kept.raidDemolishBuildings, true);
+  assert.equal(normalizeConfig({ raidFoodPercent: 0, raidPercent: 15 }, {}).raidFoodPercent, 0);
+  assert.equal(normalizeConfig({ raidMoneyPercent: 140, raidFoodPercent: -3 }, {}).raidMoneyPercent, 100);
+  assert.equal(normalizeConfig({ raidMoneyPercent: 140, raidFoodPercent: -3 }, {}).raidFoodPercent, 0);
+});
+
 test('劫掠荣誉消耗随游戏规则保存，缺省为 10', () => {
   assert.equal(normalizeConfig({}, {}).raidHonorCost, 10);
   assert.equal(normalizeConfig({ raidHonorCost: 25 }, {}).raidHonorCost, 25);
@@ -254,16 +277,16 @@ test('折损速度按毫秒保存，旧的秒数乘 1000', () => {
   assert.deepEqual(
     normalizeConfig({
       battleLossTiers: [
-        { troops: 500, percent: 150 },
-        { troops: 20, percent: 200 },
-        { troops: 20, percent: 300 },
-        { troops: -1, percent: 50 },
+        { troops: 500, percent: 150, multiplier: 2 },
+        { troops: 20, percent: 200, multiplier: 1 },
+        { troops: 20, percent: 300, multiplier: 100 },
+        { troops: -1, percent: 50, multiplier: -3 },
       ],
     }, {}).battleLossTiers,
     [
-      { troops: 0, percent: 50 },
-      { troops: 20, percent: 300 },
-      { troops: 500, percent: 150 },
+      { troops: 0, percent: 50, multiplier: 0 },
+      { troops: 20, percent: 300, multiplier: 99 },
+      { troops: 500, percent: 150, multiplier: 2 },
     ],
   );
 });
@@ -286,6 +309,15 @@ test('运输冷却按毫秒保存，旧的游戏天数按一天多少秒换算',
   assert.equal(normalizeConfig({ transportCooldownSeconds: 3, daySeconds: 10 }, {}).transportCooldownMs, 3000);
   assert.equal(normalizeConfig({ transportCooldownMs: 800, transportCooldownDays: 9 }, {}).transportCooldownMs, 800);
   assert.equal(normalizeConfig({}, { transportCooldownMs: 1500 }).transportCooldownMs, 1500);
+});
+
+test('关闭胜利倒计时的时限默认不关闭', () => {
+  assert.equal(normalizeConfig({}, {}).victoryCountdownCutoffMs, 0);
+  assert.equal(normalizeConfig({ victoryCountdownCutoffMs: 3_600_000 }, {}).victoryCountdownCutoffMs, 3_600_000);
+  assert.equal(normalizeConfig({ victoryCountdownCutoffMs: 0 }, { victoryCountdownCutoffMs: 5000 }).victoryCountdownCutoffMs, 0);
+  assert.equal(normalizeConfig({ victoryCountdownCutoffMs: -1 }, {}).victoryCountdownCutoffMs, 0);
+  assert.equal(normalizeConfig({ victoryCountdownCutoffMs: 9_999_999_999 }, {}).victoryCountdownCutoffMs, 604_800_000);
+  assert.equal(normalizeConfig({}, { victoryCountdownCutoffMs: 120_000 }).victoryCountdownCutoffMs, 120_000);
 });
 
 test('迁都冷却按毫秒保存', () => {

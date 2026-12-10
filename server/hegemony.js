@@ -36,6 +36,20 @@ export function hegemonyCitiesLeft(ownerUids, occupierUid, lordOf) {
   return Math.max(0, ownerUids.length - held);
 }
 
+/**
+ * 开局真实时间达到关闭时限后，不再开启胜利倒计时。
+ * cutoffMs 为 0、空或非法时不关闭。没有开局时间时也不关闭。
+ */
+export function victoryCountdownClosed(cutoffMs, roundStartedAt, now) {
+  const limit = Math.round(Number(cutoffMs));
+  if (!Number.isFinite(limit) || limit <= 0) return false;
+  const started = Number(roundStartedAt) || 0;
+  if (!started) return false;
+  const at = Number(now);
+  if (!Number.isFinite(at)) return false;
+  return at - started >= limit;
+}
+
 /** 非一级城被占领后的房间广播。还差 0 座时改为宣布已经凑齐。 */
 export function occupationBroadcastText(cityName, playerName, remain) {
   const city = String(cityName || '城池');

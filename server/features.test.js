@@ -412,6 +412,8 @@ test('ranked room keeps the chosen lord when refreshing an online profile', asyn
 test('图穷匕见失败时由目标获得放出城的破城，成功后所有幕府移除该计谋', async () => {
   const lords = await import('./features/lords.js');
   await import('./features/schemes.js');
+  await import('./features/cities.js');
+  await import('./features/factions.js');
   const { api, createRoomState, rooms, inRoom } = await import('./runtime.js');
   let skillId = 0;
   let lordId = 0;
@@ -517,6 +519,32 @@ test('图穷匕见失败时由目标获得放出城的破城，成功后所有�
       assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c1' }), false);
       assert.equal(offers.length, 0);
       assert.deepEqual(api.lordDaggerCities(caster.uid).slice().sort(), ['c1', 'c3']);
+
+      const latestToast = () => [...caster.heard].reverse().find((msg) => msg.t === 'toast');
+      roomState.occupationShields.set('c2', Date.now() + 86400000);
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.equal(offers.length, 0);
+      assert.match(String(latestToast() && latestToast().text), /占领保护/);
+      assert.deepEqual(api.lordDaggerCities(caster.uid).slice().sort(), ['c1', 'c3']);
+      roomState.occupationShields.delete('c2');
+
+      roomState.vassalInfo.set(blocked.uid, { lordUid: caster.uid, cabinet: false });
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.match(String(latestToast() && latestToast().text), /附庸/);
+      roomState.vassalInfo.set(blocked.uid, { lordUid: caster.uid, cabinet: true });
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.match(String(latestToast() && latestToast().text), /内阁/);
+      roomState.vassalInfo.delete(blocked.uid);
+      roomState.vassalInfo.set(caster.uid, { lordUid: blocked.uid, cabinet: false });
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.match(String(latestToast() && latestToast().text), /领主/);
+      roomState.vassalInfo.set(caster.uid, { lordUid: 1, cabinet: false });
+      roomState.vassalInfo.set(blocked.uid, { lordUid: 1, cabinet: true });
+      assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-main', cityId: 'c2' }), false);
+      assert.match(String(latestToast() && latestToast().text), /内阁/);
+      assert.equal(offers.length, 0);
+      assert.deepEqual(api.lordDaggerCities(caster.uid).slice().sort(), ['c1', 'c3']);
+      roomState.vassalInfo.clear();
 
       assert.equal(api.runDaggerScheme(caster, { buildingKey: 'sg-sub', cityId: 'c2' }), true);
       assert.equal(offers.length, 1);

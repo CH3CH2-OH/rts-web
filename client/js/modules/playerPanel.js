@@ -791,11 +791,11 @@ function cityBattleOf(city) {
     && String(row.cityId || '') === String(city.id)) || null;
 }
 
-function paintCityStats(selected) {
-  const defense = selected && selected.defense && typeof selected.defense === 'object' ? selected.defense : {};
+function defenseNow(city) {
+  const defense = city && city.defense && typeof city.defense === 'object' ? city.defense : {};
   const level = Math.max(0, Math.round(Number(defense.level) || 0));
   const max = Math.max(0, Math.round(Number(defense.max) || 0));
-  const battle = cityBattleOf(selected);
+  const battle = cityBattleOf(city);
   let hp = Math.max(0, Math.round(Number(defense.hp) || 0));
   if (battle) {
     if (battle.defenseWallLeft !== undefined && battle.defenseWallLeft !== null) {
@@ -805,7 +805,48 @@ function paintCityStats(selected) {
     }
   }
   if (max > 0) hp = Math.min(max, hp);
+  return { level, hp, max };
+}
+
+function defenseDamaged(city) {
+  if (!city || city.isVassal === true) return false;
+  const { hp, max } = defenseNow(city);
+  return max > 0 && hp < max;
+}
+
+function setTabDot(button, on) {
+  const dot = button && button.querySelector(':scope > .pp-tab-dot');
+  if (dot) dot.hidden = !on;
+}
+
+function syncCityCardDefenseDot(card, city) {
+  if (!card) return;
+  let dot = card.querySelector(':scope > .pp-tab-dot');
+  if (!dot) {
+    dot = document.createElement('span');
+    dot.className = 'pp-tab-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    card.append(dot);
+  }
+  const damaged = defenseDamaged(city);
+  dot.hidden = !damaged;
+  dot.title = damaged ? '城防受损' : '';
+}
+
+/** 城防掉了耐久时，城池操作、建筑标签、城防标签和我的城池卡片一起亮红点。修满后一起消失。 */
+function syncDefenseAlertDots(selected) {
+  const current = selected && selected.isVassal !== true ? selected : null;
+  const any = cityList().some((city) => defenseDamaged(city));
+  const here = !!(current && defenseDamaged(current));
+  setTabDot(document.querySelector('#gameOps [data-action="me"]'), any);
+  setTabDot(refs.ppViewTabs && refs.ppViewTabs.querySelector('[data-view="build"]'), here);
+  setTabDot(refs.ppOpenDefenseBtn, here);
+}
+
+function paintCityStats(selected) {
+  const { level, hp, max } = defenseNow(selected);
   if (refs.ppCtxDefenseLevel) refs.ppCtxDefenseLevel.textContent = `${level}级城防：${hp}/${max}`;
+  syncDefenseAlertDots(selected);
   if (!refs.ppCtxExtraDefense) return;
   const extra = selected ? extraDefenseNow(selected) : null;
   refs.ppCtxExtraDefense.classList.toggle('hidden', extra === null);
@@ -816,7 +857,10 @@ function paintCityStats(selected) {
 function renderCityContext(selected, cities) {
   if (!refs.ppCityContext) return;
   refs.ppCityContext.classList.toggle('hidden', !selected);
-  if (!selected) return;
+  if (!selected) {
+    syncDefenseAlertDots(null);
+    return;
+  }
 
   const isVassal = selected.isVassal === true;
   const isMain = !isVassal && selected.isMain === true;
@@ -1087,6 +1131,37 @@ function cityCardShowsTroopSplit(card) {
   return labels.join(',') === '步兵,弓兵,骑兵' && !outside;
 }
 
+function cityMapLevel(city) {
+  const id = city && city.id;
+  const map = getGameMap();
+  const row = map && id && Array.isArray(map.cities)
+    ? map.cities.find((item) => item && item.id === id)
+    : null;
+  const raw = row && row.level != null ? row.level : city && city.level;
+  const level = Math.round(Number(raw) || 1);
+  return level >= 1 ? level : 1;
+}
+
+function topCityLevel() {
+  const map = getGameMap();
+  const cities = map && Array.isArray(map.cities) ? map.cities : [];
+  let top = 1;
+  for (const city of cities) {
+    const level = Math.max(1, Math.round(Number(city && city.level) || 1));
+    if (level > top) top = level;
+  }
+  return top;
+}
+
+/** 主城仍标主城。地图最高等级大于 1 时，这一档城标高级城池，其余非主城标副城。 */
+function cityCardRole(city) {
+  if (city && city.isVassal === true) return '附庸';
+  if (city && city.isMain === true) return '主城';
+  const top = topCityLevel();
+  if (top > 1 && cityMapLevel(city) >= top) return '高级城池';
+  return '副城';
+}
+
 function renderCityCards() {
   const cities = panelCities();
   const own = cityList();
@@ -1151,6 +1226,13 @@ function renderCityCards() {
       card.classList.toggle('active', city.id === selectedCityId);
       card.classList.toggle('is-main', isMain);
       card.classList.toggle('is-vassal', isVassal);
+      const roleLabel = cityCardRole(city);
+      card.classList.toggle('is-high', roleLabel === '高级城池');
+      const role = card.querySelector('.pp-city-card-role');
+      if (role) role.textContent = roleLabel;
+      card.title = isVassal
+        ? `附庸 ${city.ownerName || ''} 的城池 · 查看 ${city.name || '城池'}`
+        : `${roleLabel} · 查看 ${city.name || '城池'} 的城池信息`;
       const resources = city.resources || {};
       const daily = shownCityOutput(city);
       const troops = cityCardTroopCounts(city);
@@ -1171,6 +1253,7 @@ function renderCityCards() {
         const num = troopNums[slot];
         if (num) num.textContent = String(numberOrZero(line.value));
       });
+      syncCityCardDefenseDot(card, city);
     });
     return cities;
   }
@@ -1179,10 +1262,10 @@ function renderCityCards() {
   for (const city of pageCities) {
     const isVassal = city.isVassal === true;
     const isMain = !isVassal && city.isMain === true;
-    const roleLabel = isVassal ? '附庸' : isMain ? '主城' : '副城';
+    const roleLabel = cityCardRole(city);
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = `pp-city-card${isMain ? ' is-main' : ''}${isVassal ? ' is-vassal' : ''}${city.id === selectedCityId ? ' active' : ''}`;
+    card.className = `pp-city-card${isMain ? ' is-main' : ''}${roleLabel === '高级城池' ? ' is-high' : ''}${isVassal ? ' is-vassal' : ''}${city.id === selectedCityId ? ' active' : ''}`;
     card.dataset.id = city.id || '';
     card.title = isVassal
       ? `附庸 ${city.ownerName || ''} 的城池 · 查看 ${city.name || '城池'}`
@@ -1242,6 +1325,7 @@ function renderCityCards() {
     );
 
     card.append(top, stock);
+    syncCityCardDefenseDot(card, city);
     card.addEventListener('click', () => {
       selectedCityId = city.id;
       cityDetailOpen = true;
@@ -1318,6 +1402,16 @@ function ownMainCity() {
   return cityList().find((city) => city && city.isMain === true && city.isVassal !== true) || null;
 }
 
+function cityTier(city) {
+  const n = Math.round(Number(city && city.level));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+function capitalMoveLevelText(selected) {
+  if (cityTier(ownMainCity()) !== 1 || cityTier(selected) !== 1) return '只能在 1 级城池之间迁都';
+  return '';
+}
+
 function ownMainInBattle() {
   const main = ownMainCity();
   if (!main) return false;
@@ -1347,17 +1441,19 @@ function renderManageActions(selected) {
   const moving = !!(me.capitalMove && me.capitalMove.cityId);
   const mainBattle = ownMainInBattle();
   const mainName = (ownMainCity() && ownMainCity().name) || '主城';
+  const levelText = capitalMoveLevelText(selected);
   if (refs.ppMoveCapitalBtn) {
     const onTarget = moving && selected && selected.id === me.capitalMove.cityId;
-    refs.ppMoveCapitalBtn.disabled = locked || !selected || selected.isMain === true || moving || mainBattle;
+    refs.ppMoveCapitalBtn.disabled = locked || !selected || selected.isMain === true || moving || mainBattle || !!levelText;
     refs.ppMoveCapitalBtn.textContent = '迁都';
     if (onTarget) {
       const remain = Math.max(0, Number(me.capitalMove.finishAt) - serverNowMs());
       refs.ppMoveCapitalBtn.title = `迁都还剩 ${Math.max(1, Math.ceil(remain / 1000))} 秒`;
     } else {
-      refs.ppMoveCapitalBtn.title = mainBattle
-        ? `「${mainName}」正在交战，不能迁都`
-        : (moving ? '迁都尚未完成，完成前不能再次迁都' : '');
+      refs.ppMoveCapitalBtn.title = levelText
+        || (mainBattle
+          ? `「${mainName}」正在交战，不能迁都`
+          : (moving ? '迁都尚未完成，完成前不能再次迁都' : ''));
     }
   }
 }
@@ -1407,6 +1503,7 @@ function confirmAbandonCity() {
 function openMoveCapitalPane() {
   const current = cityList().find((city) => city.id === selectedCityId) || null;
   if (!current || current.isVassal === true || current.isMain === true || me.deprived === true) return;
+  if (capitalMoveLevelText(current)) return;
   if (me.capitalMove && me.capitalMove.cityId) return;
   if (ownMainInBattle()) return;
   document.getElementById('moveCapitalMask')?.remove();
@@ -4243,6 +4340,7 @@ function outdoorOffer(kind, city) {
     return {
       label: '堡垒',
       enabled,
+      money: rules.buildMoney,
       count: cityFortressItems(city).length,
       cost: `${rules.buildMoney} 钱`,
       detail: enabled ? `抵消 ${rules.absorb}` : '本局不能建造',
@@ -4257,6 +4355,7 @@ function outdoorOffer(kind, city) {
   return {
     label: ui.label,
     enabled,
+    money: rules.buildMoney,
     count: cityEstateItems(city, kind).length,
     cost: `${rules.buildMoney} 钱`,
     detail: enabled ? `防御 ${rules.defense} · ${ui.bonus} +${rules.bonus}%` : '本局不能建造',
@@ -4264,6 +4363,10 @@ function outdoorOffer(kind, city) {
       ? `这座城${ui.bonus} ${signedPercent(rules.bonus)}。完好才计入，打在主公技能之后，再向上取整`
       : `本局不能建造${ui.label}`,
   };
+}
+
+function cityLedgerMoney(city) {
+  return Math.max(0, Math.floor(Number(city && city.resources && city.resources.money) || 0));
 }
 
 function outdoorBuildStamp() {
@@ -4301,8 +4404,10 @@ function outdoorBuildRow(kind) {
   card.addEventListener('click', () => {
     const current = selectedCity();
     if (!current || current.isVassal === true) return;
-    if (!outdoorOffer(kind, current).enabled) return;
+    const next = outdoorOffer(kind, current);
+    if (!next.enabled) return;
     if (outdoorPlotsLeft(current.id) <= 0) return;
+    if (cityLedgerMoney(current) < next.money) return;
     const picking = fortressPick.active && fortressPick.kind === kind && fortressPick.cityId === current.id;
     if (picking) return;
     if (kind === 'fortress') startFortressPick(current.id);
@@ -4333,14 +4438,23 @@ function refreshOutdoorBuildCards(city) {
     const meta = row.querySelector('.outdoor-build-meta');
     const metaText = `${offer.cost} · ${offer.detail}`;
     if (meta && meta.textContent !== metaText) meta.textContent = metaText;
-    const picking = !noLand && fortressPick.active === true && fortressPick.kind === kind && String(fortressPick.cityId) === String(city.id);
+    let picking = !noLand && fortressPick.active === true && fortressPick.kind === kind && String(fortressPick.cityId) === String(city.id);
+    const full = offer.enabled && noLand;
+    const poor = offer.enabled && !full && cityLedgerMoney(city) < offer.money;
+    if (poor && picking) {
+      stopFortressPick();
+      picking = false;
+    }
     row.classList.toggle('is-picking', picking);
     const go = row.querySelector('.outdoor-build-go');
     if (!go) continue;
-    const full = offer.enabled && noLand;
-    go.textContent = full ? '无空地' : (picking ? '建造中' : '建造');
-    go.disabled = !offer.enabled || full;
-    go.title = full ? '这座城没有空地可以建造' : (picking ? '可连续建造，右键取消' : (offer.enabled ? '点领地格连续建造' : offer.tip));
+    go.textContent = full ? '无空地' : (poor ? '钱不够' : (picking ? '建造中' : '建造'));
+    go.disabled = !offer.enabled || full || poor;
+    go.title = full
+      ? '这座城没有空地可以建造'
+      : (poor
+        ? '这座城的钱不够'
+        : (picking ? '可连续建造，右键取消' : (offer.enabled ? '点领地格连续建造' : offer.tip)));
   }
 }
 
@@ -4762,8 +4876,9 @@ export function initPlayerPanel() {
     renderManageActions(selected);
   });
   window.addEventListener('rts:redraw', () => {
-    if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
     const selected = panelCities().find((city) => city && city.id === selectedCityId) || null;
+    syncDefenseAlertDots(selected);
+    if (!refs.playerPanel || refs.playerPanel.classList.contains('hidden')) return;
     paintCityStats(selected);
     if (activeView === 'build' || activeView === 'scheme' || document.getElementById('cityDefenseMask') || document.getElementById('cityFortressMask')) renderPlayerPanel();
   });

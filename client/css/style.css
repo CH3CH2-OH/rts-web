@@ -212,7 +212,7 @@ body {
   50% { box-shadow: 0 0 28px rgba(255, 210, 74, 0.62); }
 }
 
-/* 己方城池被攻打/交战时，地图区内侧的红色呼吸光晕（只有光，不画边框线） */
+/* 己方城池被攻打时，地图区内侧呼吸。主城加深为红色，副城加深为黄色。只有光，不画边框线。 */
 .city-alert-glow {
   position: absolute;
   inset: 0;
@@ -229,6 +229,26 @@ body {
   animation: city-alert-breathe 1.8s ease-in-out infinite;
 }
 
+.city-alert-glow.is-deep {
+  box-shadow:
+    inset 0 0 42px 12px rgba(255, 18, 18, 0.82),
+    inset 0 0 128px 36px rgba(160, 0, 0, 0.58);
+}
+
+.city-alert-glow.active.is-deep {
+  animation: city-alert-breathe-deep 1.05s ease-in-out infinite;
+}
+
+.city-alert-glow.is-sub {
+  box-shadow:
+    inset 0 0 42px 12px rgba(255, 196, 24, 0.9),
+    inset 0 0 128px 36px rgba(176, 104, 0, 0.66);
+}
+
+.city-alert-glow.active.is-sub {
+  animation: city-alert-breathe-deep 1.05s ease-in-out infinite;
+}
+
 @keyframes city-alert-breathe {
   0%,
   100% {
@@ -236,6 +256,16 @@ body {
   }
   50% {
     opacity: 0.92;
+  }
+}
+
+@keyframes city-alert-breathe-deep {
+  0%,
+  100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -1075,6 +1105,7 @@ body {
 }
 
 .pp-city-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1093,6 +1124,34 @@ body {
 .pp-city-card.is-main {
   border-color: rgba(232, 180, 90, 0.42);
   background: rgba(232, 180, 90, 0.05);
+}
+
+.pp-city-card.is-high {
+  border-color: #f0c56a;
+  background: linear-gradient(155deg, #8a5610 0%, #e8b45a 54%, #fff1c4 100%);
+  color: #3a2408;
+}
+
+.pp-city-card.is-high .pp-city-card-name,
+.pp-city-card.is-high .pp-city-card-role,
+.pp-city-card.is-high .pp-city-card-stock span,
+.pp-city-card.is-high .pp-city-card-stock b,
+.pp-city-card.is-high .pp-city-card-troops em,
+.pp-city-card.is-high .pp-city-card-troops b {
+  color: #3a2408;
+}
+
+.pp-city-card.is-high .pp-city-card-delta {
+  color: #176b34;
+}
+
+.pp-city-card.is-high .pp-city-card-stock {
+  border-top-color: rgba(58, 36, 8, 0.28);
+}
+
+.pp-city-card.is-high .pp-city-card-stock .pp-city-card-troops span {
+  border-color: rgba(58, 36, 8, 0.28);
+  background: rgba(255, 246, 220, 0.42);
 }
 
 .pp-city-card.is-main .pp-city-card-role {
@@ -1129,10 +1188,20 @@ body {
   border-color: rgba(63, 224, 200, 0.32);
 }
 
+.pp-city-card.is-high:hover,
+.pp-city-card.is-high.active {
+  border-color: #ffe7a3;
+  background: linear-gradient(155deg, #a56a14 0%, #f0c56a 52%, #fff6d4 100%);
+}
+
 .pp-city-card.active {
   background: rgba(63, 224, 200, 0.1);
   border-color: rgba(63, 224, 200, 0.55);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pp-city-card.is-high.active {
+  box-shadow: inset 3px 0 0 #8a5610;
 }
 
 .pp-city-card-name {
@@ -1468,6 +1537,42 @@ body {
   overflow: hidden;
   letter-spacing: 0.04em;
   font-size: 12px;
+}
+
+.game-ops .ops-actions button[data-action="me"],
+.pp-view-tab[data-view="build"],
+#ppOpenDefenseBtn {
+  position: relative;
+}
+
+.game-ops .ops-actions button[data-action="me"] {
+  overflow: visible;
+}
+
+.pp-tab-dot {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e23b3b;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+#ppOpenDefenseBtn .pp-tab-dot {
+  top: 3px;
+  right: 4px;
+}
+
+.pp-city-card > .pp-tab-dot {
+  top: 4px;
+  right: 4px;
+}
+
+.pp-tab-dot[hidden] {
+  display: none;
 }
 
 #ppViewBuild:not(.hidden) {
@@ -11957,6 +12062,13 @@ button.tiny {
   font-weight: 700;
 }
 
+.notice-tick-pace {
+  margin-left: auto;
+  color: #d7e4ea;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .notice-tick-counter {
   padding: 0 4px;
   border-radius: 3px;
@@ -15943,6 +16055,22 @@ button.tiny {
 
 .room-broadcast.is-on .room-broadcast-text {
   animation: room-broadcast-text 0.4s ease both;
+}
+
+.room-broadcast.is-danger {
+  background:
+    linear-gradient(90deg, transparent, rgba(72, 8, 8, 0.94) 14%, rgba(72, 8, 8, 0.94) 86%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 96, 96, 0.55),
+    inset 0 -1px 0 rgba(255, 72, 72, 0.34);
+}
+
+.room-broadcast.is-danger::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 150, 150, 0.42), transparent);
+}
+
+.room-broadcast.is-danger .room-broadcast-text {
+  color: #ffb4b4;
 }
 
 @keyframes room-broadcast-open {

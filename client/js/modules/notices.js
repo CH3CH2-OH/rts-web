@@ -1,5 +1,5 @@
 /**
- * 对局通知：按战事、资源、折损、预警分栏，每栏最多 8 条。
+ * 对局通知：按战事、资源、政务、预警分栏，每栏最多 8 条。
  * 标题旁取消勾选后，这一类新通知不再进入通知栏，对应提示也不再弹出。
  */
 
@@ -11,7 +11,7 @@ import { hasEnteredGame, myCities, onExitGame, refs } from './state.js';
 const TABS = [
   { id: 'battle', label: '战事', empty: '暂无战事' },
   { id: 'resource', label: '资源', empty: '暂无资源' },
-  { id: 'loss', label: '折损', empty: '暂无折损' },
+  { id: 'loss', label: '政务', empty: '暂无政务' },
   { id: 'warn', label: '预警', empty: '暂无预警' },
 ];
 
@@ -59,7 +59,7 @@ function loadFilter() {
 
 const toastFilter = loadFilter();
 
-/** 没标分类的提示始终弹出。标了战事、资源、折损、预警的，只有勾选后才弹。 */
+/** 没标分类的提示始终弹出。标了战事、资源、政务、预警的，只有勾选后才弹。 */
 export function toastCategoryEnabled(category) {
   const known = TABS.some((tab) => tab.id === category);
   if (!category || !known) return true;
@@ -282,7 +282,15 @@ function rememberBattleLog(payload) {
       const n = Number(tick && tick.n);
       if (!tick || !Number.isFinite(n)) continue;
       const shown = base + n;
-      if (byN.has(shown)) continue;
+      if (byN.has(shown)) {
+        const stored = byN.get(shown);
+        if (stored && stored.accelPercent === undefined && tick.accelPercent !== undefined) {
+          stored.accelPercent = tick.accelPercent;
+          stored.attackMultiplier = tick.attackMultiplier;
+          stored.defendMultiplier = tick.defendMultiplier;
+        }
+        continue;
+      }
       byN.set(shown, { ...tick, n: shown });
     }
     prev.ticks = [...byN.values()].sort((a, b) => Number(b.n) - Number(a.n));
@@ -334,6 +342,15 @@ function tickCounterMarks(tick) {
     }
   }
   return marks;
+}
+
+function tickPaceLabel(tick) {
+  if (!tick || tick.accelPercent === undefined || tick.accelPercent === null || tick.accelPercent === '') return '';
+  const percent = Math.max(0, Math.round(Number(tick.accelPercent) || 0));
+  const attack = Math.max(1, Math.round(Number(tick.attackMultiplier) || 1));
+  const defend = Math.max(1, Math.round(Number(tick.defendMultiplier) || 1));
+  const damage = attack === defend ? `伤害 ×${attack}` : `攻 ×${attack} · 守 ×${defend}`;
+  return `加速 ${percent}% · ${damage}`;
 }
 
 function counterHeadline(marks) {
@@ -396,6 +413,13 @@ function renderBattleLog(log) {
       tag.className = 'notice-tick-counter';
       tag.textContent = headline;
       no.append(tag);
+    }
+    const pace = tickPaceLabel(tick);
+    if (pace) {
+      const paceNode = document.createElement('span');
+      paceNode.className = 'notice-tick-pace';
+      paceNode.textContent = pace;
+      no.append(paceNode);
     }
     card.append(no);
     for (const change of tick.changes || []) {

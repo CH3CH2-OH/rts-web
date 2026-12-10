@@ -803,6 +803,27 @@ function targetHasBlock(target) {
   return !!target && anyBlockActive(target);
 }
 
+function sameActor(left, right) {
+  return left !== undefined && left !== null && left !== '' && String(left) === String(right);
+}
+
+/** 图穷匕见不能打自己的领主、自己的附庸或内阁，也不能打同一领主下的内阁成员。 */
+function daggerAllegianceBlock(casterUid, targetUid) {
+  if (!casterUid || !targetUid || String(casterUid) === String(targetUid)) return '';
+  if (typeof api.vassalLordOf !== 'function') return '';
+  const casterLord = api.vassalLordOf(casterUid);
+  const targetLord = api.vassalLordOf(targetUid);
+  const targetCabinet = typeof api.isCabinetMember === 'function' && api.isCabinetMember(targetUid);
+  if (sameActor(casterLord, targetUid)) return '不能对领主的城池使用「图穷匕见」';
+  if (sameActor(targetLord, casterUid)) {
+    return targetCabinet
+      ? '不能对内阁成员的城池使用「图穷匕见」'
+      : '不能对附庸的城池使用「图穷匕见」';
+  }
+  if (sameActor(casterLord, targetLord) && targetCabinet) return '不能对内阁成员的城池使用「图穷匕见」';
+  return '';
+}
+
 function scheduleSchemeResult(uid, result) {
   const data = schemeStateOf(uid);
   const id = `SR-${state.nextSchemeResultId++}`;
@@ -1399,6 +1420,14 @@ function runDaggerScheme(p, msg) {
   const targetRef = schemeTargetByCity(p, String((msg && (msg.cityId || msg.targetCityId)) || ''));
   if (!targetRef || !targetRef.city) return schemeFailToast(p, '找不到目标城池，请重新选择');
   if (targetRef.own || !targetRef.target) return schemeFailToast(p, '图穷匕见只能对有人占领的城池使用');
+  const shielded = typeof api.occupationShieldUntil === 'function'
+    ? api.occupationShieldUntil(targetRef.city.id)
+    : (typeof api.occupationShieldBlock === 'function' && api.occupationShieldBlock(targetRef.city.id));
+  if (shielded) {
+    return schemeFailToast(p, `「${targetRef.city.name || '这座城'}」处于占领保护，不能使用「图穷匕见」`);
+  }
+  const allegianceBlock = daggerAllegianceBlock(p.uid, targetRef.target.uid);
+  if (allegianceBlock) return schemeFailToast(p, allegianceBlock);
   const source = mapCityById(office.cityId);
   const sourceName = office.cityName || (source && source.name) || '城池';
   const blocked = targetHasBlock(targetRef.target);

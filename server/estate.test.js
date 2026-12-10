@@ -96,6 +96,7 @@ test('百分比加成按一成向上取整', () => {
 test('农庄只能建在自己城的非核心空地上', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 300, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 300, food: 0, troops: 0, honor: 0 });
     const p = player(7);
     estates.wsHandlers['estate-build'](p, { kind: 'farm', cityId: 'c1', x: 1, y: 1 });
@@ -105,11 +106,26 @@ test('农庄只能建在自己城的非核心空地上', () => {
     estates.wsHandlers['estate-build'](p, { kind: 'market', cityId: 'c1', x: 1, y: 0 });
     assert.equal(state.estates.get('0,0').kind, 'farm');
     assert.equal(state.estates.get('1,0').kind, 'market');
-    assert.equal(state.roundResources.get(7).money, 100);
+    assert.equal(state.cityResources.get('c1').money, 100);
+    assert.equal(state.roundResources.get(7).money, 300);
     assert.equal(api.estateBonusOf('c1').foodPercent, 10);
     assert.equal(api.estateBonusOf('c1').moneyPercent, 10);
     assert.deepEqual(api.estateBonusOf('c1').farm, { percent: 10, count: 1 });
     assert.deepEqual(api.estateBonusOf('c1').market, { percent: 10, count: 1 });
+  });
+});
+
+test('城池账本不够时不能建造，不扣玩家总账', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 50, food: 0, troops: 0 });
+    state.roundResources.set(7, { money: 500, food: 0, troops: 0, honor: 0 });
+    const p = player(7);
+    estates.wsHandlers['estate-build'](p, { kind: 'farm', cityId: 'c1', x: 0, y: 0 });
+    assert.equal(state.estates.size, 0);
+    assert.equal(state.cityResources.get('c1').money, 50);
+    assert.equal(state.roundResources.get(7).money, 500);
+    assert.equal(p.sent.some((msg) => msg.t === 'toast' && msg.text.includes('这座城的钱不够')), true);
   });
 });
 
@@ -157,6 +173,7 @@ test('有同势力部队时先打部队，农庄不吃克制', () => {
 test('损毁后可修复，完好才有产量加成', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 200, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 200, food: 0, troops: 0, honor: 0 });
     const p = player(7);
     estates.wsHandlers['estate-build'](p, { kind: 'farm', cityId: 'c1', x: 0, y: 0 });
@@ -166,7 +183,8 @@ test('损毁后可修复，完好才有产量加成', () => {
     estates.wsHandlers['estate-repair'](p, { kind: 'farm', cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.estates.get('0,0').defenseLeft, 10);
     assert.equal(api.estateBonusOf('c1').foodPercent, 10);
-    assert.equal(state.roundResources.get(7).money, 50);
+    assert.equal(state.cityResources.get('c1').money, 50);
+    assert.equal(state.roundResources.get(7).money, 200);
   });
 });
 
@@ -174,6 +192,7 @@ test('修复时间结束才恢复防御，到时之前没有产量加成', () =>
   withRoom((state) => {
     api.cfg = () => normalizeConfig({ farm: { repairCooldownMs: 5000, repairMoney: 50, defense: 10 } }, {});
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 200, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 200, food: 0, troops: 0, honor: 0 });
     const p = player(7);
     estates.wsHandlers['estate-build'](p, { kind: 'farm', cityId: 'c1', x: 0, y: 0 });
@@ -187,7 +206,8 @@ test('修复时间结束才恢复防御，到时之前没有产量加成', () =>
     assert.equal(api.settleEstateRepairs(stored.repairedAt + 5000), true);
     assert.equal(state.estates.get('0,0').defenseLeft, 10);
     assert.equal(api.estateBonusOf('c1').foodPercent, 10);
-    assert.equal(state.roundResources.get(7).money, 50);
+    assert.equal(state.cityResources.get('c1').money, 50);
+    assert.equal(state.roundResources.get(7).money, 200);
   });
 });
 
@@ -282,7 +302,7 @@ test('劫掠市场成功后，持有方和得手方都收到折损通知', () =>
   });
 });
 
-test('同势力劫掠并进攻方，其他势力单独成一方', () => {
+test('同势力劫掠并进攻方，其他势力直接来打也并进攻方', () => {
   withRoom((state) => {
     plantFarm(state, 10);
     const first = plunderMarch('M1', 8, 'c2', 6);
@@ -296,10 +316,9 @@ test('同势力劫掠并进攻方，其他势力单独成一方', () => {
     api.startEstatePlunder(ally, { x: 0, y: 0 }, now);
     api.startEstatePlunder(third, { x: 0, y: 0 }, now);
     const battle = [...state.battles.values()][0];
-    assert.equal(battle.attackerArmies.length, 2);
-    assert.equal(battle.parties.length, 1);
-    assert.equal(battle.parties[0].uid, 3);
-    assert.equal(battle.parties[0].marchIds[0], 'M3');
+    assert.equal(battle.attackerArmies.length, 3);
+    assert.equal(battle.parties.length, 0);
+    assert.equal(battle.attackerArmies.some((army) => army.marchId === 'M3'), true);
   });
 });
 
@@ -387,8 +406,9 @@ test('劫掠奖励只发给最后一拍的部队，归零后顺延给同一方�
     api.tickMarchEngine();
     assert.equal(state.estates.get('0,0').defenseLeft, 0);
     assert.equal(foodOf(state, 'c2'), 0);
-    assert.equal(foodOf(state, 'c3'), 0);
+    assert.equal(foodOf(state, 'c3'), 20);
     assert.equal(state.marches.has('M1'), false);
+    assert.equal(state.marches.get('M3').troops > 0, true);
   });
   withRoom((state) => {
     plantFarm(state, 3);

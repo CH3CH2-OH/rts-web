@@ -254,6 +254,38 @@ function reply(p, ok, action, text, cityId, x, y, kind) {
   send(p.ws, { t: 'estate-result', ok, action, text, cityId, x, y, kind });
 }
 
+/** 建造、修复和拆除退款都走这座城自己的钱，不扣玩家总账。 */
+function cityLedger(cityId) {
+  const id = String(cityId || '');
+  if (typeof api.cityStockOf === 'function') return api.cityStockOf(id);
+  let stock = state.cityResources.get(id);
+  if (!stock) {
+    stock = { money: 0, food: 0, troops: 0 };
+    if (id) state.cityResources.set(id, stock);
+  }
+  return stock;
+}
+
+function payCityMoney(cityId, amount) {
+  const need = Math.max(0, Math.round(Number(amount) || 0));
+  const stock = cityLedger(cityId);
+  const have = Math.max(0, Math.floor(Number(stock.money) || 0));
+  if (have < need) return false;
+  stock.money = have - need;
+  return true;
+}
+
+function refundCityMoney(cityId, amount) {
+  const back = Math.max(0, Math.round(Number(amount) || 0));
+  if (back <= 0 || !cityId) return;
+  if (typeof api.addCityStock === 'function') {
+    api.addCityStock(cityId, 'money', back);
+    return;
+  }
+  const stock = cityLedger(cityId);
+  stock.money = Math.max(0, Math.floor(Number(stock.money) || 0)) + back;
+}
+
 function cellTaken(x, y) {
   if (state.estates.has(estateKey(x, y))) return true;
   return typeof api.fortressAt === 'function' && !!api.fortressAt(x, y);
@@ -277,8 +309,7 @@ function onEstateBuild(p, msg) {
   const defense = Math.max(0, Math.round(Number(rules.defense) || 0));
   if (defense <= 0) return reply(p, false, 'build', `本局不能建造${label}`, cityId, x, y, kind);
   const cost = { money: Math.max(0, Math.round(Number(rules.buildMoney) || 0)), food: 0, troops: 0, honor: 0, premium: 0 };
-  if (!api.canAffordCost(p.uid, cost)) return reply(p, false, 'build', `钱不够，不能建造${label}`, cityId, x, y, kind);
-  api.payCost(p.uid, cost);
+  if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'build', `这座城的钱不够，不能建造${label}`, cityId, x, y, kind);
   state.estates.set(estateKey(x, y), { kind, cityId, x, y, defenseLeft: defense, buildMoney: cost.money });
   reply(p, true, 'build', `已在「${city.name || '城池'}」的 (${x},${y}) 建造${label}，防御 ${defense}`, cityId, x, y, kind);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
@@ -303,8 +334,7 @@ function onEstateRepair(p, msg) {
   }
   if (row.defenseLeft >= row.defenseMax) return reply(p, false, 'repair', `${KINDS[row.kind].label}是完好的，不用修复`, cityId, x, y, row.kind);
   const cost = repairCost(row);
-  if (!api.canAffordCost(p.uid, cost)) return reply(p, false, 'repair', `钱不够，不能修复${KINDS[row.kind].label}`, cityId, x, y, row.kind);
-  api.payCost(p.uid, cost);
+  if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'repair', `这座城的钱不够，不能修复${KINDS[row.kind].label}`, cityId, x, y, row.kind);
   const wait = Math.max(0, Math.round(Number(row.repairCooldownMs) || 0));
   const stored = state.estates.get(estateKey(x, y));
   if (wait <= 0) {
@@ -335,10 +365,7 @@ function onEstateDemolish(p, msg) {
   const back = Math.floor((paid * (100 - CANCEL_LOSS)) / 100);
   const name = (estatePublic().find((item) => item.x === x && item.y === y) || {}).name || KINDS[row.kind].label;
   state.estates.delete(estateKey(x, y));
-  if (back > 0 && typeof api.ensureRoundResources === 'function') {
-    const purse = api.ensureRoundResources(p.uid);
-    purse.money = Math.max(0, Math.round(Number(purse.money) || 0)) + back;
-  }
+  refundCityMoney(cityId, back);
   const lossText = CANCEL_LOSS > 0 ? `（折损 ${CANCEL_LOSS}%）` : '';
   reply(p, true, 'demolish', `已拆除${name}，返还 钱 ${back}${lossText}`, cityId, x, y, row.kind);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();

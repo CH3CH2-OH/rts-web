@@ -1412,16 +1412,126 @@ function collectDailyTribute(days = 1) {
   return totals;
 }
 
+function raidBuildingName(entry, pending) {
+  const id = typeof api.buildingIdOf === 'function' ? api.buildingIdOf(entry) : (entry && entry.id);
+  const catalog = typeof api.roomBuildings === 'function' ? api.roomBuildings() : [];
+  const def = catalog.find((item) => item && item.id === id);
+  const name = (entry && entry.name) || (def && def.name) || id || '建筑';
+  return pending ? `${name}（在建）` : name;
+}
+
+function raidClearBuildTimer(pending) {
+  const timer = pending && pending.key ? state.buildTimerByKey.get(pending.key) : null;
+  if (!timer) return;
+  clearTimeout(timer);
+  state.buildTimers.delete(timer);
+  state.buildTimerByKey.delete(pending.key);
+}
+
+function raidRemovedText(names) {
+  if (!names.length) return '，这座城没有建筑';
+  if (names.length <= 6) return `，拆除${names.join('、')}`;
+  return `，拆除这座城的 ${names.length} 座建筑`;
+}
+
+function raidRatesFor(uid) {
+  if (typeof api.lordRaidRates === 'function') return api.lordRaidRates(uid);
+  const money = typeof api.raidMoneyPercent === 'function' ? api.raidMoneyPercent() : api.raidLootPercent();
+  const food = typeof api.raidFoodPercent === 'function' ? api.raidFoodPercent() : money;
+  return { money, food };
+}
+
+/** 拆除被劫掠这座城的城内建筑、在建工程和城外农庄、市场、堡垒。不退费，不动城防。 */
+function raidStripCityBuildings(cityId) {
+  const id = String(cityId || '');
+  const names = [];
+  let outdoor = 0;
+  if (!id) return { names, outdoor };
+  const ownerUid = state.cityOwners.get(id) || null;
+  if (!ownerUid) {
+    const neutral = state.neutralCities.get(id);
+    if (neutral && Array.isArray(neutral.buildings)) {
+      for (const entry of neutral.buildings) names.push(raidBuildingName(entry));
+      neutral.buildings = [];
+    }
+  } else {
+    const profile = relationProfile(ownerUid) || state.players.get(ownerUid);
+    const primary = profile
+      ? String((api.playerCity(profile) && api.playerCity(profile).id) || api.designatedMainCityId(profile) || '')
+      : '';
+    const all = state.roundBuildings.get(ownerUid) || [];
+    const kept = [];
+    const removed = [];
+    for (const entry of all) {
+      if (!entry) continue;
+      const ownerCity = entry.cityId ? String(entry.cityId) : primary;
+      if (ownerCity !== id) kept.push(entry);
+      else {
+        removed.push(entry);
+        names.push(raidBuildingName(entry));
+      }
+    }
+    state.roundBuildings.set(ownerUid, kept);
+    const queue = state.roundBuildQueue.get(ownerUid) || [];
+    const keptQueue = [];
+    for (const pending of queue) {
+      if (!pending) continue;
+      const ownerCity = pending.cityId ? String(pending.cityId) : primary;
+      if (ownerCity !== id) {
+        keptQueue.push(pending);
+        continue;
+      }
+      raidClearBuildTimer(pending);
+      names.push(raidBuildingName(pending, true));
+    }
+    state.roundBuildQueue.set(ownerUid, keptQueue);
+    for (const entry of removed) {
+      if (typeof api.noteBarracksLost === 'function') {
+        api.noteBarracksLost(ownerUid, id, api.buildingIdOf(entry));
+      }
+    }
+  }
+  if (state.estates instanceof Map) {
+    for (const [key, row] of [...state.estates]) {
+      if (!row || String(row.cityId || '') !== id) continue;
+      names.push(row.kind === 'market' ? '市场' : '农庄');
+      state.estates.delete(key);
+      outdoor += 1;
+    }
+  }
+  if (state.fortresses instanceof Map) {
+    for (const [key, row] of [...state.fortresses]) {
+      if (!row || String(row.cityId || '') !== id) continue;
+      names.push('堡垒');
+      state.fortresses.delete(key);
+      outdoor += 1;
+    }
+  }
+  return { names, outdoor };
+}
+
 function resolveVassalChoice(p, msg) {
   const offerId = String(msg.offerId || '');
   const action = String(msg.action || '');
+  const dismissed = msg.dismissed === true;
   const offer = state.vassalOffers.get(offerId);
   const reject = (text) => (action === 'seize' ? replySeizeFailure(p, text) : send(p.ws, { t: 'toast', text }));
-  if (!offer) return reject('这次战后选择已失效');
+  if (!offer) {
+    if (dismissed) return;
+    return reject('这次战后选择已失效');
+  }
   if (offer.attackerUid !== p.uid) return reject('只有攻方可以决定战后处理');
   if (Date.now() > offer.expiresAt) {
-    dropVassalOffer(offerId);
+    expireVassalOffer(offerId);
+    if (dismissed) return;
     return reject('战后选择已超时');
+  }
+  if (dismissed && action === 'vassal') {
+    if (offer.canVassal === false) return;
+    return applyVassalOffer(p, offer, {
+      money: api.clampVassalTax(30, 'money'),
+      food: api.clampVassalTax(30, 'food'),
+    }, true);
   }
   if (action === 'seize') {
     performSeize(p, offer, msg);
@@ -1452,8 +1562,10 @@ function resolveVassalChoice(p, msg) {
     if (captiveIds.size && !api.mainCityIdOf(p.uid)) {
       return send(p.ws, { t: 'toast', text: '没有主城，不能接收这座城的俘虏' });
     }
-    // 只扣被攻打这一座城的钱、粮。副城、附庸的城和建筑都不动。守城的兵不进劫掠。
-    const percent = typeof api.lordRaidPercent === 'function' ? api.lordRaidPercent(p.uid) : api.raidLootPercent();
+    // 只扣被攻打这一座城的钱、粮。副城和附庸的城不动。守城的兵不进劫掠。
+    const rates = raidRatesFor(p.uid);
+    const moneyRate = rates.money;
+    const foodRate = rates.food;
     const lootNpcs = api.lootNpcsAt(offer.cityId, p.uid);
     const rawActions = Array.isArray(msg.npcActions) ? msg.npcActions : [];
     const decided = new Map();
@@ -1484,11 +1596,13 @@ function resolveVassalChoice(p, msg) {
     }
     if (honorCost > 0) honor.honor = haveHonor - honorCost;
     const takenMoney = offer.neutral
-      ? api.lootNeutralStock(offer.cityId, 'money', percent)
-      : api.lootCityStock(offer.cityId, 'money', percent);
+      ? api.lootNeutralStock(offer.cityId, 'money', moneyRate)
+      : api.lootCityStock(offer.cityId, 'money', moneyRate);
     const takenFood = offer.neutral
-      ? api.lootNeutralStock(offer.cityId, 'food', percent)
-      : api.lootCityStock(offer.cityId, 'food', percent);
+      ? api.lootNeutralStock(offer.cityId, 'food', foodRate)
+      : api.lootCityStock(offer.cityId, 'food', foodRate);
+    const demolish = typeof api.raidDemolishBuildings === 'function' && api.raidDemolishBuildings();
+    const removed = demolish ? raidStripCityBuildings(offer.cityId) : { names: [], outdoor: 0 };
     api.applyCityStockDelta(p.uid, 'money', takenMoney);
     api.applyCityStockDelta(p.uid, 'food', takenFood);
     const captured = [];
@@ -1526,15 +1640,18 @@ function resolveVassalChoice(p, msg) {
       executed.length ? `处死 ${executed.join('、')}` : '',
     ].filter(Boolean).join('，');
     const honorText = honorCost > 0 ? `消耗 ${honorCost} 荣誉，` : '';
+    const rateText = moneyRate === foodRate ? `${moneyRate}%` : `钱 ${moneyRate}%、粮 ${foodRate}%`;
+    const removedText = demolish ? raidRemovedText(removed.names) : '';
+    const keptBuildings = demolish ? '' : '建筑、';
     const text = offer.neutral
-      ? `${p.name} 劫掠无主城「${offer.cityName}」：${honorText}按 ${percent}% 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城，城仍无主${npcText ? `；${npcText}` : ''}`
-      : `${p.name} 劫掠「${offer.cityName}」：${honorText}按 ${percent}% 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城；建筑、副城和附庸的城不受影响${npcText ? `；${npcText}` : ''}`;
+      ? `${p.name} 劫掠无主城「${offer.cityName}」：${honorText}按 ${rateText} 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城，城仍无主${removedText}${npcText ? `；${npcText}` : ''}`
+      : `${p.name} 劫掠「${offer.cityName}」：${honorText}按 ${rateText} 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城${removedText}；${keptBuildings}副城和附庸的城不受影响${npcText ? `；${npcText}` : ''}`;
     api.sendTo(api.roundPlayerList(), { t: 'sys', text });
     const defenderOnline = state.players.get(offer.defenderUid);
     if (defenderOnline) {
       send(defenderOnline.ws, {
         t: 'toast',
-        text: `你的城池「${offer.cityName}」被 ${p.name} 按 ${percent}% 劫掠：这座城失去钱 ${takenMoney}、粮 ${takenFood}，其余钱粮和建筑保留；副城与附庸的城不受影响`,
+        text: `你的城池「${offer.cityName}」被 ${p.name} 按 ${rateText} 劫掠：这座城失去钱 ${takenMoney}、粮 ${takenFood}${demolish ? `，其余钱粮留下${raidRemovedText(removed.names)}` : '，其余钱粮和建筑保留'}；副城与附庸的城不受影响`,
       });
     }
     send(p.ws, { t: 'vassal-result', ok: true, action: 'raid', text });
@@ -1543,6 +1660,7 @@ function resolveVassalChoice(p, msg) {
       if (online) online.dailyOutput = api.dailyProductionOf(online);
     }
     api.broadcastResources();
+    if (removed.outdoor > 0 && typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
     api.broadcastNpcState();
     for (const [ownerUid, cards] of capturedByOwner) {
       api.notifyCaptiveCards(ownerUid, p.name, prisonName, cards);
@@ -1850,7 +1968,7 @@ function captureAllowsVassal(defender, cityId) {
   });
 }
 
-function applyVassalOffer(p, offer, rates, auto) {
+function applyVassalOffer(p, offer, rates, auto, cause) {
   const fail = (text) => {
     if (auto) dropVassalOffer(offer.id);
     if (p && p.ws) send(p.ws, { t: 'toast', text });
@@ -1875,7 +1993,9 @@ function applyVassalOffer(p, offer, rates, auto) {
   dropVassalOffer(offer.id);
   const shieldText = shieldTextForResolve(offer);
   const lordName = suzerain.name || p.name;
-  const autoText = auto ? '超时未选择，' : '';
+  const autoText = cause === 'broken'
+    ? '主城被攻破，尚未选择，'
+    : (auto ? '超时未选择，' : '');
   const text = suzerainUid === p.uid
     ? `${autoText}${p.name} 收 ${defender.name} 为附庸，税率 ${api.vassalTaxText(rates)}，${defender.name} 原有的附庸一并转归 ${p.name}${vassalSecondaryText(movedCities)}${shieldText}`
     : `${autoText}${p.name} 打下主城，${defender.name} 成为 ${lordName} 的附庸，税率 ${api.vassalTaxText(rates)}，${defender.name} 原有的附庸一并转归 ${lordName}${vassalSecondaryText(movedCities)}${shieldText}`;
@@ -2125,7 +2245,15 @@ function vassalOfferPayload(offer) {
     defaultTaxMoneyRate: api.clampVassalTax(30, 'money'),
     defaultTaxFoodRate: api.clampVassalTax(30, 'food'),
     npcs: api.publicLootNpcs(api.lootNpcsAt(offer.cityId, offer.attackerUid)),
-    raidPercent: typeof api.lordRaidPercent === 'function' ? api.lordRaidPercent(offer.attackerUid) : api.raidLootPercent(),
+    ...(() => {
+      const rates = raidRatesFor(offer.attackerUid);
+      return {
+        raidPercent: rates.money,
+        raidMoneyPercent: rates.money,
+        raidFoodPercent: rates.food,
+        raidDemolishBuildings: typeof api.raidDemolishBuildings === 'function' && api.raidDemolishBuildings(),
+      };
+    })(),
     raidHonorCost: typeof api.lordRaidHonorCost === 'function' ? api.lordRaidHonorCost(offer.attackerUid) : api.raidHonorCost(),
     attackerTroops: offer.canVassal === false ? api.seizeGarrisonAvailable(offer) : 0,
     garrisonMarches: offer.canVassal === false ? api.seizeGarrisonRows(offer) : [],
@@ -2239,6 +2367,21 @@ function pendingCityBreakOffer(cityId, attackerUid) {
   return null;
 }
 
+/** 守方自己的主城即将弹出附庸提示时，先把守方还没处置的主城城破收成附庸。 */
+function settleAttackerVassalOffers(uid) {
+  const attacker = state.players.get(uid) || relationProfile(uid);
+  if (!attacker) return;
+  const rates = {
+    money: api.clampVassalTax(30, 'money'),
+    food: api.clampVassalTax(30, 'food'),
+  };
+  for (const offer of [...state.vassalOffers.values()]) {
+    if (!offer || offer.canVassal === false) continue;
+    if (Number(offer.attackerUid) !== Number(uid)) continue;
+    applyVassalOffer(attacker, offer, rates, true, 'broken');
+  }
+}
+
 function openVassalOffer(battle, attackerUid) {
   const neutral = !!(battle && battle.neutral);
   const defender = battle.defender && battle.defender.uid ? battle.defender : null;
@@ -2252,6 +2395,7 @@ function openVassalOffer(battle, attackerUid) {
   const defenderProfile = defender ? relationProfile(defender.uid) : null;
   const daggerSeize = !!(battle && battle.daggerSeize);
   const canVassal = neutral || daggerSeize ? false : captureAllowsVassal(defenderProfile, battle.cityId);
+  if (canVassal && defender) settleAttackerVassalOffers(defender.uid);
   const offer = {
     id: offerId,
     neutral,
@@ -2347,6 +2491,9 @@ function openVassalOffer(battle, attackerUid) {
         expiresAt: offer.expiresAt,
         npcs: [],
         raidPercent: 40,
+        raidMoneyPercent: 40,
+        raidFoodPercent: 40,
+        raidDemolishBuildings: false,
         raidHonorCost: 10,
         attackerTroops: 0,
         garrisonMarches: [],
@@ -2413,12 +2560,42 @@ function setVassalCabinet(p, msg) {
 
 function clearVassalCabinet(p) {
   if (state.phase !== 'playing') return send(p.ws, { t: 'toast', text: '对局未在进行中' });
-  send(p.ws, {
-    t: 'vassal-action-result',
-    ok: false,
-    action: 'cabinet',
-    text: '内阁不能由主公撤销。只有该玩家主动叛乱后，才会解除主公与内阁的关系',
-  });
+  if (!state.roundPlayers.has(p.uid) || state.roundLeft.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '你不在本局' });
+  }
+  if (state.roundDeprived.has(p.uid)) {
+    return send(p.ws, { t: 'toast', text: '你已被剥夺附庸身份，本局无法操作' });
+  }
+  const members = [];
+  for (const [vassalUid, info] of [...state.vassalInfo]) {
+    if (!info || info.cabinet !== true || Number(info.lordUid) !== Number(p.uid)) continue;
+    members.push(vassalUid);
+  }
+  if (!members.length) {
+    return send(p.ws, { t: 'vassal-action-result', ok: false, action: 'cabinet-disband', text: '还没有内阁' });
+  }
+  const names = [];
+  for (const uid of members) {
+    const profile = relationProfile(uid) || state.players.get(uid);
+    names.push((profile && profile.name) || '内阁');
+    detachVassal(uid);
+    if (typeof api.turnDefectedReliefIntoAttack === 'function') api.turnDefectedReliefIntoAttack(uid);
+    const online = state.players.get(uid);
+    if (online && online.ws) {
+      send(online.ws, {
+        t: 'toast',
+        text: `${p.name} 解散了内阁，你已脱离内阁，不再是附庸`,
+      });
+    }
+  }
+  const text = `${p.name} 解散内阁，${names.join('、')} 脱离内阁和附庸关系`;
+  api.sendTo(api.roundPlayerList(), { t: 'sys', text });
+  send(p.ws, { t: 'vassal-action-result', ok: true, action: 'cabinet-disband', text });
+  broadcastRelations();
+  api.broadcastResources();
+  if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();
+  api.saveRoundSnapshotNow();
+  checkHegemonyVictory();
 }
 
 function parkLordPostsOffCity(uid, cityId) {

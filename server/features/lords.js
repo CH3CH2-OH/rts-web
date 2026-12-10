@@ -2443,8 +2443,15 @@ Object.assign(api, {
     const base = api.raidHonorCost();
     return lordHasSkill(uid, '纵兵劫掠') ? raidHonorCost(base, passiveParams(uid, '纵兵劫掠').honorReduction) : base;
   },
+  lordRaidRates(uid) {
+    const money = typeof api.raidMoneyPercent === 'function' ? api.raidMoneyPercent() : api.raidLootPercent();
+    const food = typeof api.raidFoodPercent === 'function' ? api.raidFoodPercent() : money;
+    if (!lordHasSkill(uid, '纵兵劫掠')) return { money, food };
+    const mult = passiveParams(uid, '纵兵劫掠').rateMultiplier;
+    return { money: raidRate(money, mult), food: raidRate(food, mult) };
+  },
   lordRaidPercent(uid) {
-    const base = api.raidLootPercent();
+    const base = typeof api.raidMoneyPercent === 'function' ? api.raidMoneyPercent() : api.raidLootPercent();
     return lordHasSkill(uid, '纵兵劫掠') ? raidRate(base, passiveParams(uid, '纵兵劫掠').rateMultiplier) : base;
   },
   lordTributeRates,

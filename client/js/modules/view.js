@@ -26,6 +26,7 @@ import {
   getGameMap,
   inGameView,
   lobby,
+  daggerCityPick,
   lordHexPick,
   fortressPick,
   myAmbushes,
@@ -635,6 +636,10 @@ function onOpsShortcutKeydown(e) {
     releaseOutdoorPick();
     return;
   }
+  if (e.key === 'Escape' && daggerCityPick.active) {
+    window.dispatchEvent(new Event('rts:dagger-city-cancel'));
+    return;
+  }
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const target = e.target;
   if (
@@ -1153,7 +1158,7 @@ function garrisonStackShift(gameMap, march, radius) {
 
 const UNIT_HOVER_RANK = { infantry: 0, archer: 1, cavalry: 2 };
 
-/** 行军中叠在同一点的标记绕开，并记下同一路的 stackKey，悬停时一起列出。 */
+/** 同时出发、叠在同一点的行军沿各自路线向后排开，首尾相接，不再绕成一圈。 */
 function spreadStackedMarchMarkers(items, radius) {
   const groups = new Map();
   for (const item of items) {
@@ -1168,19 +1173,37 @@ function spreadStackedMarchMarkers(items, radius) {
     }
     list.push(item);
   }
-  const dist = Math.min((Number(radius) || 0) * 0.46, 16);
+  const gap = Math.max(18, (Number(radius) || 0) * 0.9);
   for (const list of groups.values()) {
     if (list.length <= 1) continue;
     list.sort((a, b) => {
+      const distA = Number(a.travel) || 0;
+      const distB = Number(b.travel) || 0;
+      if (distA !== distB) return distB - distA;
       const rankA = UNIT_HOVER_RANK[a.march.unitType] ?? 9;
       const rankB = UNIT_HOVER_RANK[b.march.unitType] ?? 9;
       if (rankA !== rankB) return rankA - rankB;
       return String(a.march.id).localeCompare(String(b.march.id));
     });
     for (let i = 0; i < list.length; i += 1) {
-      const angle = (i / list.length) * Math.PI * 2 - Math.PI / 2;
-      list[i].x += Math.cos(angle) * dist;
-      list[i].y += Math.sin(angle) * dist;
+      const item = list[i];
+      const geom = item.geom;
+      if (!geom || !(geom.total > 0) || !geom.points || geom.points.length < 2) continue;
+      const dist = (Number(item.travel) || 0) - i * gap;
+      if (dist >= 0) {
+        const sample = pointOnPath(geom.points, geom.lengths, geom.total, dist / geom.total);
+        if (!sample || !sample.point) continue;
+        item.x = sample.point.x;
+        item.y = sample.point.y;
+        item.faceRight = troopFacesRight(geom.points, sample.index);
+        continue;
+      }
+      const a = geom.points[0];
+      const b = geom.points[1];
+      const span = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      item.x = a.x - ((b.x - a.x) / span) * -dist;
+      item.y = a.y - ((b.y - a.y) / span) * -dist;
+      item.faceRight = troopFacesRight(geom.points, 0);
     }
   }
 }
@@ -1351,7 +1374,11 @@ function cityBattleOf(city) {
   if (!city || !city.id) return null;
   const id = String(city.id);
   const battles = Array.isArray(marchView.battles) ? marchView.battles : [];
-  return battles.find((battle) => battle && battle.field !== true && String(battle.cityId || '') === id) || null;
+  // 堡垒交战也带着所属城池的编号，但不算这座城被攻打，核心点头像继续显示。
+  return battles.find((battle) => battle
+    && battle.field !== true
+    && battle.fortress !== true
+    && String(battle.cityId || '') === id) || null;
 }
 
 function battleSideRows(battle, side) {
@@ -2183,6 +2210,8 @@ function drawMarchLayer(layout, gameMap, now, mode = {}) {
         march,
         x: marker.x,
         y: marker.y,
+        geom: parked ? null : movingGeom,
+        travel: along && Number.isFinite(along.dist) ? along.dist : 0,
         blink,
         color,
         iconCode: troopIconOf(march),
@@ -3427,20 +3456,31 @@ function drawOccupationShields(gameMap, radius, hex, ox, oy) {
   }
 }
 
-function drawCityMarkers(layout, gameMap, cities, radius, hex, ox, oy) {
-  const citySpots = [];
+function cityMarkerSpots(gameMap, cities, radius, hex, ox, oy) {
+  const spots = [];
   for (const city of cities) {
     if (city.x === null || city.y === null || city.x === undefined || city.y === undefined) continue;
     if (city.x < 0 || city.y < 0 || city.x >= gameMap.width || city.y >= gameMap.height) continue;
     const cx = ox + hex.centerX(city.x, city.y);
     const cy = oy + hex.centerY(city.y);
     const marker = cityMarkerMetrics(radius, city.level, city);
-    if (!drawChosenLevelMarker(g, cx, cy, radius, marker.level, city)) {
-      drawCityLevelIcon(g, cx, cy, marker.r, marker.level);
-    }
-    citySpots.push({ city, cx, cy, marker });
+    spots.push({ city, cx, cy, marker });
   }
-  for (const spot of citySpots) {
+  return spots;
+}
+
+function drawCityBuildings(spots, radius) {
+  for (const spot of spots) {
+    if (!drawChosenLevelMarker(g, spot.cx, spot.cy, radius, spot.marker.level, spot.city)) {
+      drawCityLevelIcon(g, spot.cx, spot.cy, spot.marker.r, spot.marker.level);
+    }
+  }
+}
+
+function drawCityFaces(layout, gameMap, spots, radius, hex, ox, oy) {
+  // 盾画在核心点上。头像和城名仍用原来的位置，画在盾和建筑后面。
+  drawOccupationShields(gameMap, radius, hex, ox, oy);
+  for (const spot of spots) {
     drawCityCoreAvatar(spot.city, layout, spot.cx, spot.cy, spot.marker);
     drawCityNameLabel(spot.city.name || '城池', spot.cx, spot.cy + spot.marker.half + 5 / camera.scale);
   }
@@ -3681,8 +3721,8 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
     }
   }
 
-  drawCityMarkers(layout, gameMap, cities, radius, hex, ox, oy);
-  drawOccupationShields(gameMap, radius, hex, ox, oy);
+  const citySpots = cityMarkerSpots(gameMap, cities, radius, hex, ox, oy);
+  drawCityBuildings(citySpots, radius);
 
   drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
   drawFortressPickHighlight(layout, gameMap, now);
@@ -3720,11 +3760,12 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
     g.stroke();
   }
 
-  // 堡垒和城外建筑盖住路线，部队标志和交战再盖住这些建筑。
+  // 城池建筑、堡垒、农庄和市场先画完。玩家头像和交战图标盖在这些建筑上面。
   drawFortressMarkers(layout, gameMap);
   drawEstateMarkers(layout, gameMap);
   drawFortressHighlight(layout, gameMap, now);
   drawAmbushMarkers(layout, gameMap);
+  drawCityFaces(layout, gameMap, citySpots, radius, hex, ox, oy);
   marchDrawMode.routesOnly = false;
   marchDrawMode.skipRoutes = true;
   drawMarchLayer(layout, gameMap, now, marchDrawMode);
@@ -4241,6 +4282,14 @@ function onCanvasClick(e) {
     ignoreNextClick = false;
     return;
   }
+  if (daggerCityPick.active) {
+    const picked = cellFromPointer(e.clientX, e.clientY, true);
+    window.dispatchEvent(new CustomEvent('rts:dagger-city', {
+      detail: picked ? { x: picked.x, y: picked.y } : { missing: true },
+    }));
+    markSceneDirty();
+    return;
+  }
   const pickingDest = !!(refs.canvas && refs.canvas.dataset.transportPick === '1');
   const pickingFortress = fortressPick.active === true;
   const hit = cellFromPointer(e.clientX, e.clientY, attackState.active || lordHexPick.active || pickingDest || pickingFortress);
@@ -4313,9 +4362,10 @@ function onCanvasPointerDown(e) {
   if (!gameMap || !inGameView()) return;
   if (e.button === 2) {
     releaseOutdoorPick();
+    if (daggerCityPick.active) window.dispatchEvent(new Event('rts:dagger-city-cancel'));
     return;
   }
-  if (attackState.active) {
+  if (attackState.active || daggerCityPick.active) {
     refs.canvas.style.cursor = 'crosshair';
     return;
   }
@@ -4365,6 +4415,11 @@ function onCanvasPointerMove(e) {
 
   if (!gameMap || !inGameView()) {
     refs.canvas.style.cursor = 'default';
+    return;
+  }
+  if (daggerCityPick.active) {
+    clearAmbushHover();
+    refs.canvas.style.cursor = 'crosshair';
     return;
   }
   if (attackState.active) {

@@ -90,10 +90,12 @@ test('堡垒记录写入对局快照，恢复后还在', () => {
 test('在非核心领地格建造堡垒并扣钱', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 150, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 150, food: 0, troops: 0, honor: 0 });
     const p = player(7);
     fortresses.wsHandlers['fortress-build'](p, { cityId: 'c1', x: 0, y: 0 });
-    assert.equal(state.roundResources.get(7).money, 50);
+    assert.equal(state.cityResources.get('c1').money, 50);
+    assert.equal(state.roundResources.get(7).money, 150);
     assert.equal(state.fortresses.get('0,0').absorbLeft, 10);
     assert.equal(p.sent.at(-1).ok, true);
   });
@@ -102,6 +104,7 @@ test('在非核心领地格建造堡垒并扣钱', () => {
 test('核心格、别人的城和兵力为 0 不能建造', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 500, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 500, food: 0, troops: 0, honor: 0 });
     const p = player(7);
     fortresses.wsHandlers['fortress-build'](p, { cityId: 'c1', x: 1, y: 1 });
@@ -110,6 +113,7 @@ test('核心格、别人的城和兵力为 0 不能建造', () => {
     api.cfg = () => normalizeConfig({ fortress: { absorb: 0 } }, {});
     fortresses.wsHandlers['fortress-build'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.fortresses.size, 0);
+    assert.equal(state.cityResources.get('c1').money, 500);
     assert.equal(state.roundResources.get(7).money, 500);
   });
 });
@@ -117,6 +121,7 @@ test('核心格、别人的城和兵力为 0 不能建造', () => {
 test('拆除堡垒按两成折损退钱，交战中不能拆，同城按建造顺序命名', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 0, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 0, food: 0, troops: 0, honor: 0 });
     state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 10, buildMoney: 100 });
     state.fortresses.set('2,0', { cityId: 'c1', x: 2, y: 0, absorbLeft: 10, buildMoney: 100 });
@@ -124,36 +129,42 @@ test('拆除堡垒按两成折损退钱，交战中不能拆，同城按建造�
     const p = player(7);
     fortresses.wsHandlers['fortress-demolish'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.fortresses.has('0,0'), false);
-    assert.equal(state.roundResources.get(7).money, 80);
+    assert.equal(state.cityResources.get('c1').money, 80);
+    assert.equal(state.roundResources.get(7).money, 0);
     assert.equal(api.fortressPublic()[0].name, '堡垒一');
     state.battles.set('b1', { fortress: true, fortressKey: '2,0' });
     fortresses.wsHandlers['fortress-demolish'](p, { cityId: 'c1', x: 2, y: 0 });
     assert.equal(state.fortresses.has('2,0'), true);
-    assert.equal(state.roundResources.get(7).money, 80);
+    assert.equal(state.cityResources.get('c1').money, 80);
+    assert.equal(state.roundResources.get(7).money, 0);
   });
 });
 
 test('修复按损失比例向上取整，交战中不能修', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 80, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 80, food: 0, troops: 0, honor: 0 });
     state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 7 });
     const p = player(7);
     fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
-    assert.equal(state.roundResources.get(7).money, 65);
+    assert.equal(state.cityResources.get('c1').money, 65);
+    assert.equal(state.roundResources.get(7).money, 80);
     assert.equal(state.fortresses.get('0,0').absorbLeft, 7);
     delete state.fortresses.get('0,0').repairedAt;
     state.fortresses.get('0,0').absorbLeft = 6;
     state.battles.set('b1', { fortress: true, fortressKey: '0,0' });
     fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.fortresses.get('0,0').absorbLeft, 6);
-    assert.equal(state.roundResources.get(7).money, 65);
+    assert.equal(state.cityResources.get('c1').money, 65);
+    assert.equal(state.roundResources.get(7).money, 80);
   });
 });
 
 test('同一座堡垒修复后要等冷却，冷却结束才能再修', () => {
   withRoom((state) => {
     state.cityOwners.set('c1', 7);
+    state.cityResources.set('c1', { money: 200, food: 0, troops: 0 });
     state.roundResources.set(7, { money: 200, food: 0, troops: 0, honor: 0 });
     state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 7 });
     const p = player(7);
@@ -162,7 +173,8 @@ test('同一座堡垒修复后要等冷却，冷却结束才能再修', () => {
     assert.equal(api.fortressAt(0, 0).repairing, true);
     fortresses.wsHandlers['fortress-repair'](p, { cityId: 'c1', x: 0, y: 0 });
     assert.equal(state.fortresses.get('0,0').absorbLeft, 7);
-    assert.equal(state.roundResources.get(7).money, 185);
+    assert.equal(state.cityResources.get('c1').money, 185);
+    assert.equal(state.roundResources.get(7).money, 200);
     assert.equal(p.sent.at(-1).ok, false);
     state.fortresses.get('0,0').repairedAt = Date.now() - 6000;
     assert.equal(api.settleFortressRepairs(Date.now()), true);
@@ -271,6 +283,36 @@ test('友方和可抵消数为 0 不触发，第二支非友方并入攻方', ()
     const battle = [...state.battles.values()][0];
     assert.equal(battle.initialAttacker, 5);
     assert.equal(state.marches.get('friend').battleId || '', '');
+  });
+});
+
+test('堡垒交战中再有部队加入时，按已经折损的兵力继续', () => {
+  withRoom((state) => {
+    state.cityOwners.set('c1', 7);
+    state.fortresses.set('0,0', { cityId: 'c1', x: 0, y: 0, absorbLeft: 5 });
+    const now = 8_000_000;
+    state.marches.set('enemy', standing('enemy', 8, { x: 0, y: 0 }, {
+      troops: 4,
+      path: [{ x: 0, y: 0 }],
+      stepMs: [],
+      startAt: now,
+      arriveAt: now,
+    }));
+    api.tickFortressEntries(now);
+    const battle = [...state.battles.values()][0];
+    state.marches.set('second', standing('second', 9, { x: 0, y: 0 }, {
+      troops: 2,
+      path: [{ x: 0, y: 0 }],
+      stepMs: [],
+      startAt: now,
+      arriveAt: now,
+    }));
+    api.tickFortressEntries(now + 1000);
+    assert.equal(battle.initialAttacker, 5);
+    assert.equal(battle.attackerArmies[0].initial, 3);
+    assert.equal(battle.attackerArmies[1].initial, 2);
+    assert.equal(api.battleCountsAt(battle, now + 1000).attacker, 5);
+    assert.equal(api.battleCountsAt(battle, now + 1000).defenseLeft, 4);
   });
 });
 

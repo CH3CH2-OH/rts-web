@@ -476,19 +476,23 @@
 
         <div class="field">
           <label for="fBattleSeconds">折损速度</label>
-          <input id="fBattleSeconds" type="number" min="1" max="60000" step="1" />
-          <span class="unit">毫秒/人</span>
-          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过下面的梯度时，就用这个速度。</p>
-        </div>
-
-        <div class="field field-wide">
-          <label>折损加速梯度</label>
-          <div class="level-actions">
-            <div class="level-pager" id="battleLossTierPager" hidden></div>
-            <button type="button" class="btn ghost tiny" id="battleLossTierAdd">增加梯度</button>
+          <div class="battle-loss-base">
+            <span class="res">
+              <em>基础折损速度</em>
+              <input id="fBattleSeconds" type="number" min="1" max="60000" step="1" />
+              <span class="unit">毫秒/人</span>
+            </span>
+          </div>
+          <div class="battle-loss-head">
+            <label class="field-subhead">加速梯度</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="battleLossTierAdd">增加梯度</button>
+              <button type="button" class="btn ghost tiny" id="battleLossTierRemove" hidden>删除</button>
+            </span>
           </div>
           <div id="battleLossTiers"></div>
-          <p class="field-tip">每一档是折损速度的一个加速区间，填的是在基础速度上加快的比例。例如超过 10 人填 20，表示攻方当前兵力超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。只看攻方当前兵力，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
+          <div class="level-pager" id="battleLossTierPager" hidden></div>
+          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过加速梯度时，就用上面的速度。加速梯度填的是在这个速度上加快的比例。例如超过 10 人填 20，表示攻守双方里人数较多的一方超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。取攻方和守方当前兵力的较大值，不用双方相加，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。每一档可以单独填伤害倍数，默认 0，表示不加倍。伤害倍数只给把交战送进当前这一档的一方。例如守方兵更多并超过 10 人，这一档填 2，只有守方伤害变为 2 倍，攻方打守方仍按原来的伤害。之后若是攻方把交战送进更高一档，倍数改记在攻方，并用更高这一档的倍数。兵力退回上一档时，改给当时兵数更多的一方。在某一档双方兵数一样，则双方都按这一档加成。填 0 的档不改伤害。人数掉出所有梯度后，下一拍不再加倍。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
         </div>
 
         <div class="field field-wide defense-field">
@@ -715,10 +719,13 @@
         </div>
 
         <div class="field">
-          <label for="fRaidPercent">劫掠百分比</label>
-          <input id="fRaidPercent" type="number" min="0" max="100" step="1" />
-          <span class="unit">%</span>
-          <p class="field-tip">攻方战胜后点「劫掠」，只按这个百分比扣被攻打那一座城的钱、粮，其余留在这座城。不拆建筑。守方的副城和附庸的城不受影响。0 表示不夺取钱粮，100 表示夺取这座城的全部钱粮。默认 40。随本套规则保存，创建房间时写入快照。</p>
+          <label>劫掠</label>
+          <div class="cost-grid">
+            <span class="cost-cell"><em>钱 %</em><input id="fRaidMoneyPercent" type="number" min="0" max="100" step="1" /></span>
+            <span class="cost-cell"><em>粮 %</em><input id="fRaidFoodPercent" type="number" min="0" max="100" step="1" /></span>
+          </div>
+          <label class="check-line"><input id="fRaidDemolishBuildings" type="checkbox" /> 劫掠时拆除这座城的全部建筑</label>
+          <p class="field-tip">攻方战胜后点「劫掠」，按这里的百分比分别扣被攻打那一座城的钱、粮，其余留在这座城。守方的副城和附庸的城不受影响。勾选后，这次劫掠同时拆除这座城已经建成和正在建造的建筑，以及这座城城外的农庄、市场、堡垒，不退还建造费用；城防保留。不勾选则不拆建筑。钱、粮填 0 表示不夺取该项，100 表示夺取该项全部。默认钱、粮各 40，不拆除。随本套规则保存，创建房间时写入快照。</p>
         </div>
 
         <div class="field">
@@ -743,10 +750,12 @@
         </div>
 
         <div class="field">
-          <label for="fSettleCountdownMs">结算倒计时</label>
-          <input id="fSettleCountdownMs" type="number" min="0" max="600000" step="1" />
-          <span class="unit">毫秒</span>
-          <p class="field-tip">占领全部最高等级城池、触发争霸胜利后，房间内先显示这段倒计时，结束才进入结算。这里按毫秒填写，客户端按秒显示。默认 30000 毫秒，也就是 30 秒。0 表示立刻结算。随本套规则保存；正在进行的对局若快照里还没有这项，按 30000 毫秒。</p>
+          <label>胜利倒计时</label>
+          <div class="res-row">
+            <span class="res"><em>倒计时</em><input id="fSettleCountdownMs" type="number" min="0" max="600000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>定时关闭</em><input id="fVictoryCountdownCutoffMs" type="number" min="0" max="10080" step="1" /><span class="cooldown-unit">分钟</span></span>
+          </div>
+          <p class="field-tip">占领全部最高等级城池后，房间先显示「倒计时」这么久再进入结算。倒计时按毫秒填写，客户端按秒显示。默认 30000 毫秒。0 表示立刻结算。「定时关闭」按分钟填写，从本局开局起按真实时间计算，达到或超过后不再开启胜利倒计时，直接进入结算。0 表示不关闭。默认 0，最长 10080 分钟。随本套规则保存；正在进行的对局若快照里还没有这两项，倒计时按 30000 毫秒，定时关闭按 0。</p>
         </div>
 
         <div class="field">

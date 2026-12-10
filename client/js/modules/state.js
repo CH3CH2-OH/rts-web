@@ -143,6 +143,7 @@ export const refs = {
   vassalHint: document.getElementById('vassalHint'),
   vassalCostSection: document.getElementById('vassalCostSection'),
   raiseVassalRebelBtn: document.getElementById('raiseVassalRebelBtn'),
+  disbandCabinetBtn: document.getElementById('disbandCabinetBtn'),
   raiseCabinetRebelBtn: document.getElementById('raiseCabinetRebelBtn'),
   vassalEmpty: document.getElementById('vassalEmpty'),
   vassalLordSection: document.getElementById('vassalLordSection'),
@@ -398,6 +399,9 @@ export const reinforcePick = { active: false, marchId: '' };
 
 /** 领主技能：点地图格子选目标 */
 export const lordHexPick = { active: false };
+
+/** 图穷匕见：点地图上的城池核心后直接发动 */
+export const daggerCityPick = { active: false, sourceCityId: '', buildingKey: '' };
 
 /** 城防里建造堡垒：点当前城的非核心领地格 */
 export const fortressPick = { active: false, cityId: '', kind: '' };

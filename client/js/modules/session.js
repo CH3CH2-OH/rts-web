@@ -1381,7 +1381,7 @@ export function initSession() {
     renderGameResources();
   });
 
-  // 占领全部最高等级城池后，先在地图顶部正中显示结算倒计时，结束才进入结算
+  // 占领全部最高等级城池后，先在地图顶部正中显示胜利倒计时，结束才进入结算
   net.on('settle-countdown', (msg) => {
     showSettleCountdown(msg || {});
   });

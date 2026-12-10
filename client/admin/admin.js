@@ -301,11 +301,14 @@ const refs = {
     premium: el('fNpcBreedCostPremium'),
     honor: el('fNpcBreedCostHonor'),
   },
-  fRaidPercent: el('fRaidPercent'),
+  fRaidMoneyPercent: el('fRaidMoneyPercent'),
+  fRaidFoodPercent: el('fRaidFoodPercent'),
+  fRaidDemolishBuildings: el('fRaidDemolishBuildings'),
   fRaidHonorCost: el('fRaidHonorCost'),
   fSeizeGarrisonSeconds: el('fSeizeGarrisonSeconds'),
   fOccupationShieldDays: el('fOccupationShieldDays'),
   fSettleCountdownMs: el('fSettleCountdownMs'),
+  fVictoryCountdownCutoffMs: el('fVictoryCountdownCutoffMs'),
   fCabinetMax: el('fCabinetMax'),
   fCabinetApplyCooldownSeconds: el('fCabinetApplyCooldownSeconds'),
   fVassalDecisionSeconds: el('fVassalDecisionSeconds'),
@@ -743,11 +746,12 @@ function renderRoom(state) {
     ['附庸叛乱代价', rebelPriceRuleSummary(applied.rebelPriceMax, applied.rebelPriceLevels, applied.rebelCost)],
     ['内阁叛乱代价', rebelPriceRuleSummary(applied.cabinetRebelPriceMax, applied.cabinetRebelPriceLevels, applied.cabinetRebelCost)],
     ['分封领地奖励', costSummary(applied.enfeoffReward)],
-    ['劫掠百分比', `${applied.raidPercent ?? 40}%`],
+    ['劫掠', raidRuleSummary(applied)],
     ['劫掠荣誉消耗', `${applied.raidHonorCost ?? 10}`],
     ['设置驻军倒计时', `${applied.seizeGarrisonSeconds ?? 30} 秒`],
     ['占领保护', `${applied.occupationShieldDays ?? 1} 天`],
-    ['结算倒计时', `${applied.settleCountdownMs ?? 30000} 毫秒`],
+    ['胜利倒计时', `${applied.settleCountdownMs ?? 30000} 毫秒`],
+    ['定时关闭', victoryCountdownCutoffText(applied.victoryCountdownCutoffMs)],
     ['结婚消耗', costSummary(applied.npcMarryCost)],
     ['离婚消耗', costSummary(applied.npcDivorceCost)],
     ['繁衍消耗', costSummary(applied.npcBreedCost)],
@@ -2902,6 +2906,20 @@ function removeRebelPriceLevel(root) {
   markRuleDirty();
 }
 
+function victoryCountdownCutoffText(ms) {
+  const n = Math.round(Number(ms));
+  if (!Number.isFinite(n) || n <= 0) return '不关闭';
+  return `${Math.round(n / 60000)} 分钟`;
+}
+
+function raidRuleSummary(rule) {
+  const source = rule && typeof rule === 'object' ? rule : {};
+  const money = source.raidMoneyPercent ?? source.raidPercent ?? 40;
+  const food = source.raidFoodPercent ?? source.raidPercent ?? 40;
+  const demolish = source.raidDemolishBuildings === true ? '，拆除这座城的全部建筑' : '';
+  return `钱 ${money}%、粮 ${food}%${demolish}`;
+}
+
 function costSummary(cost) {
   if (!cost || typeof cost !== 'object') return '免费';
   const parts = COST_KEYS.filter(([key]) => Number(cost[key]) > 0).map(([key, name]) => `${name} ${Number(cost[key])}`);
@@ -3259,6 +3277,8 @@ function showBattleLossTierPage(page) {
   rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== battleLossTierPage));
   const title = !count ? '' : `${battleLossTierPage + 1} 档`;
   paintLevelPager(document.getElementById('battleLossTierPager'), battleLossTierPage, count, title);
+  const removeBtn = document.getElementById('battleLossTierRemove');
+  if (removeBtn) removeBtn.hidden = count <= 0;
 }
 
 function battleLossTiersOf(rule) {
@@ -3268,8 +3288,9 @@ function battleLossTiersOf(rule) {
     if (!row || typeof row !== 'object') continue;
     const troops = Math.max(0, Math.min(999999, Math.round(Number(row.troops) || 0)));
     const percent = Math.max(0, Math.min(900, Math.round(Number(row.percent) || 0)));
+    const multiplier = Math.max(0, Math.min(99, Math.round(Number(row.multiplier) || 0)));
     const same = out.findIndex((item) => item.troops === troops);
-    const next = { troops, percent };
+    const next = { troops, percent, multiplier };
     if (same >= 0) out[same] = next;
     else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
   }
@@ -3281,7 +3302,10 @@ function battleLossSpeedText(rule) {
   const base = `${battleLossMsShown(rule)} 毫秒/人`;
   const tiers = battleLossTiersOf(rule);
   if (!tiers.length) return base;
-  const extra = tiers.map((tier) => `攻方超过 ${tier.troops} 人加速 ${tier.percent}%`).join('，');
+  const extra = tiers.map((tier) => {
+    const damage = tier.multiplier > 0 ? `，伤害 ×${tier.multiplier}` : '，伤害不加倍';
+    return `人数较多的一方超过 ${tier.troops} 人加速 ${tier.percent}%${damage}`;
+  }).join('，');
   return `${base}；${extra}`;
 }
 
@@ -3327,12 +3351,22 @@ function renderBattleLossTiers(tiers, page) {
     unit.className = 'unit';
     unit.textContent = '%';
     percent.appendChild(unit);
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'btn ghost tiny';
-    remove.textContent = '删除';
-    remove.dataset.tierRemove = String(index);
-    row.append(troops, percent, remove);
+    const damage = document.createElement('span');
+    damage.className = 'res';
+    damage.innerHTML = '<em>伤害倍数</em>';
+    const damageInput = document.createElement('input');
+    damageInput.type = 'number';
+    damageInput.min = '0';
+    damageInput.max = '99';
+    damageInput.step = '1';
+    damageInput.value = tier.multiplier === undefined || tier.multiplier === null ? '0' : String(tier.multiplier);
+    damageInput.dataset.tierField = 'multiplier';
+    damage.appendChild(damageInput);
+    const damageUnit = document.createElement('span');
+    damageUnit.className = 'unit';
+    damageUnit.textContent = '倍';
+    damage.appendChild(damageUnit);
+    row.append(troops, percent, damage);
     box.appendChild(row);
   }
   showBattleLossTierPage(page === undefined ? battleLossTierPage : page);
@@ -3344,6 +3378,7 @@ function readBattleLossTierInputs() {
   return [...box.querySelectorAll('.battle-loss-tier')].map((row) => ({
     troops: row.querySelector('[data-tier-field="troops"]')?.value ?? '',
     percent: row.querySelector('[data-tier-field="percent"]')?.value ?? '',
+    multiplier: row.querySelector('[data-tier-field="multiplier"]')?.value ?? '',
   }));
 }
 
@@ -3358,6 +3393,7 @@ function addBattleLossTier() {
   tiers.push({
     troops: Number.isFinite(lastTroops) ? String(lastTroops + 10) : '10',
     percent: '20',
+    multiplier: '0',
   });
   renderBattleLossTiers(tiers, tiers.length - 1);
   markRuleDirty();
@@ -3674,11 +3710,18 @@ function fillRulesValues(d) {
   fillRebelPriceEditor(el('fRebelPriceLevels'), rebelPriceMaxOf(d.rebelPriceMax ?? 0), d.rebelPriceLevels, d.rebelCost);
   fillRebelPriceEditor(el('fCabinetRebelPriceLevels'), rebelPriceMaxOf(d.cabinetRebelPriceMax ?? 0), d.cabinetRebelPriceLevels, d.cabinetRebelCost || d.rebelCost);
   fillCost(refs.fEnfeoffReward, d.enfeoffReward);
-  refs.fRaidPercent.value = d.raidPercent === undefined || d.raidPercent === null ? 40 : d.raidPercent;
+  const raidMoney = d.raidMoneyPercent ?? d.raidPercent;
+  const raidFood = d.raidFoodPercent ?? d.raidPercent;
+  refs.fRaidMoneyPercent.value = raidMoney === undefined || raidMoney === null ? 40 : raidMoney;
+  refs.fRaidFoodPercent.value = raidFood === undefined || raidFood === null ? 40 : raidFood;
+  refs.fRaidDemolishBuildings.checked = d.raidDemolishBuildings === true;
   refs.fRaidHonorCost.value = d.raidHonorCost === undefined || d.raidHonorCost === null ? 10 : d.raidHonorCost;
   refs.fSeizeGarrisonSeconds.value = d.seizeGarrisonSeconds === undefined || d.seizeGarrisonSeconds === null ? 30 : d.seizeGarrisonSeconds;
   refs.fOccupationShieldDays.value = d.occupationShieldDays === undefined || d.occupationShieldDays === null ? 1 : d.occupationShieldDays;
   refs.fSettleCountdownMs.value = d.settleCountdownMs === undefined || d.settleCountdownMs === null ? 30000 : d.settleCountdownMs;
+  refs.fVictoryCountdownCutoffMs.value = d.victoryCountdownCutoffMs === undefined || d.victoryCountdownCutoffMs === null
+    ? 0
+    : Math.max(0, Math.round(Number(d.victoryCountdownCutoffMs) / 60000));
   refs.fCabinetMax.value = d.cabinetMax === undefined || d.cabinetMax === null ? 3 : d.cabinetMax;
   refs.fCabinetApplyCooldownSeconds.value = d.cabinetApplyCooldownSeconds === undefined || d.cabinetApplyCooldownSeconds === null
     ? 30
@@ -4242,7 +4285,10 @@ function readRulesForm() {
     ...rebelPricePayload(el('fRebelPriceLevels'), 'rebelCost', 'rebelPriceLevels'),
     ...rebelPricePayload(el('fCabinetRebelPriceLevels'), 'cabinetRebelCost', 'cabinetRebelPriceLevels'),
     enfeoffReward: readCost(refs.fEnfeoffReward),
-    raidPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidPercent.value) || 0))),
+    raidMoneyPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidMoneyPercent.value) || 0))),
+    raidFoodPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidFoodPercent.value) || 0))),
+    raidPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidMoneyPercent.value) || 0))),
+    raidDemolishBuildings: refs.fRaidDemolishBuildings.checked === true,
     raidHonorCost: Math.max(0, Math.min(9999, Math.round(Number(refs.fRaidHonorCost.value) || 0))),
     seizeGarrisonSeconds: Math.max(1, Math.min(600, Math.round(Number(refs.fSeizeGarrisonSeconds.value) || 30))),
     occupationShieldDays: Math.max(0, Math.min(30, Math.round(Number(refs.fOccupationShieldDays.value) || 0))),
@@ -4252,6 +4298,13 @@ function readRulesForm() {
       const n = Math.round(Number(raw));
       if (!Number.isFinite(n)) return 30000;
       return Math.max(0, Math.min(600000, n));
+    })(),
+    victoryCountdownCutoffMs: (() => {
+      const raw = refs.fVictoryCountdownCutoffMs.value;
+      if (raw === '' || raw === null || raw === undefined) return 0;
+      const minutes = Math.round(Number(raw));
+      if (!Number.isFinite(minutes)) return 0;
+      return Math.max(0, Math.min(604800000, minutes * 60000));
     })(),
     cabinetMax: Math.max(0, Math.min(99, Math.round(Number(refs.fCabinetMax.value) || 0))),
     cabinetApplyCooldownSeconds: Math.max(0, Math.min(600, Math.round(Number(refs.fCabinetApplyCooldownSeconds.value) || 0))),
@@ -4603,11 +4656,12 @@ function renderRuleView(rule) {
     ['附庸叛乱代价', rebelPriceRuleSummary(d.rebelPriceMax, d.rebelPriceLevels, d.rebelCost)],
     ['内阁叛乱代价', rebelPriceRuleSummary(d.cabinetRebelPriceMax, d.cabinetRebelPriceLevels, d.cabinetRebelCost)],
     ['分封领地奖励', costSummary(d.enfeoffReward)],
-    ['劫掠百分比', `${d.raidPercent ?? 40}%`],
+    ['劫掠', raidRuleSummary(d)],
     ['劫掠荣誉消耗', `${d.raidHonorCost ?? 10}`],
     ['设置驻军倒计时', `${d.seizeGarrisonSeconds ?? 30} 秒`],
     ['占领保护', `${d.occupationShieldDays ?? 1} 天`],
-    ['结算倒计时', `${d.settleCountdownMs ?? 30000} 毫秒`],
+    ['胜利倒计时', `${d.settleCountdownMs ?? 30000} 毫秒`],
+    ['定时关闭', victoryCountdownCutoffText(d.victoryCountdownCutoffMs)],
     ['结婚消耗', costSummary(d.npcMarryCost)],
     ['离婚消耗', costSummary(d.npcDivorceCost)],
     ['繁衍消耗', costSummary(d.npcBreedCost)],
@@ -9685,11 +9739,13 @@ for (const id of [
   'fFortressAbsorb',
   'fFortressRepairMoney',
   'fFortressRepairCooldown',
-  'fRaidPercent',
+  'fRaidMoneyPercent',
+  'fRaidFoodPercent',
   'fRaidHonorCost',
   'fSeizeGarrisonSeconds',
   'fOccupationShieldDays',
   'fSettleCountdownMs',
+  'fVictoryCountdownCutoffMs',
   'fVassalDecisionSeconds',
   'fConscriptMarchSeconds',
   'fConscriptCooldownSeconds',
@@ -9703,6 +9759,7 @@ for (const id of [
 ]) {
   el(id).addEventListener('input', markRuleDirty);
 }
+el('fRaidDemolishBuildings').addEventListener('change', markRuleDirty);
 for (const id of ['fPublicityPayKind', 'fPublicityCostAmount', 'fCooldownPublicity', 'fPublicityHonor']) {
   el(id).addEventListener('input', markRuleDirty);
   el(id).addEventListener('change', markRuleDirty);
@@ -9717,10 +9774,8 @@ for (const title of document.querySelectorAll('[data-defense-help]')) {
 }
 el('defenseAddLevel').addEventListener('click', addDefenseLevel);
 document.getElementById('battleLossTierAdd')?.addEventListener('click', addBattleLossTier);
-document.getElementById('battleLossTiers')?.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-tier-remove]');
-  if (!button) return;
-  removeBattleLossTier(Number(button.dataset.tierRemove));
+document.getElementById('battleLossTierRemove')?.addEventListener('click', () => {
+  removeBattleLossTier(battleLossTierPage);
 });
 document.getElementById('battleLossTiers')?.addEventListener('input', () => {
   markRuleDirty();

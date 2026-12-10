@@ -25,7 +25,7 @@ function hideBar() {
   const el = bar();
   if (!el) return;
   el.hidden = true;
-  el.classList.remove('is-on', 'is-leave');
+  el.classList.remove('is-on', 'is-leave', 'is-danger');
   setOpen(false);
 }
 
@@ -45,13 +45,14 @@ function finishCurrent() {
   }, LEAVE_MS);
 }
 
-function show(text) {
+function show(item) {
   const el = bar();
   const label = document.getElementById('roomBroadcastText');
   if (!el || !label) return;
-  label.textContent = text;
+  label.textContent = item.text;
   el.hidden = false;
-  el.classList.remove('is-leave');
+  el.classList.remove('is-leave', 'is-danger');
+  el.classList.toggle('is-danger', item.tone === 'danger');
   setOpen(true);
   void el.offsetWidth;
   el.classList.add('is-on');
@@ -69,10 +70,10 @@ function pump() {
   show(queue.shift());
 }
 
-export function pushRoomBroadcast(text) {
+export function pushRoomBroadcast(text, tone = '') {
   const message = String(text || '').trim();
   if (!message || !inGameView()) return;
-  queue.push(message);
+  queue.push({ text: message, tone: tone === 'danger' ? 'danger' : '' });
   if (!busy) pump();
 }
 
@@ -85,6 +86,6 @@ function clearRoomBroadcast() {
 }
 
 export function initRoomBroadcast() {
-  net.on('room-broadcast', (msg) => pushRoomBroadcast(msg && msg.text));
+  net.on('room-broadcast', (msg) => pushRoomBroadcast(msg && msg.text, msg && msg.tone));
   onExitGame(clearRoomBroadcast);
 }

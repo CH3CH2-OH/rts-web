@@ -58,7 +58,7 @@ import {
   equippedAvatarFrame,
 } from '../db/index.js';
 import { isAvatarFrame } from '../../client/js/avatarFrames.js';
-import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
+import { factionRootFrom, hegemonyWinnerFromOwners, victoryCountdownClosed } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -939,6 +939,13 @@ function notePlayerOffline(room, uid, since) {
 function sweepOfflinePlayers() {
   const room = currentRoom();
   if (!room) return;
+  // 匹配房和排位房的进房计时、选主公计时只存在内存里。进程重启后，还停在大厅或倒计时的这类房间没有玩家，也没有计时器，不能再留在房间列表里。
+  if (isMatchOrigin(room) && (state.phase === 'lobby' || state.phase === 'countdown')) {
+    const label = `${room.name}（${room.id}）`;
+    dissolveMatchRoom(room, '服务重启，未开始的匹配已取消');
+    console.log(`[房间] ${label} 重启时尚未开局，已取消`);
+    return;
+  }
   if (state.phase === 'playing' || state.phase === 'result') {
     for (const uid of [...state.roundPlayers]) {
       if (!rooms.has(room.id)) return;
@@ -1291,6 +1298,13 @@ function publicConfig() {
     fortress: typeof api.fortressRules === 'function'
       ? api.fortressRules()
       : { buildMoney: 100, absorb: 10, repairMoney: 50, repairCooldownMs: 6000 },
+    // 农庄、市场的造价和加成随本局规则下发。缺了这两项时，客户端会按默认 100 钱显示。
+    farm: typeof api.estateRules === 'function'
+      ? api.estateRules('farm')
+      : { buildMoney: 100, defense: 10, foodBonusPercent: 10, repairMoney: 50, repairCooldownMs: 0 },
+    market: typeof api.estateRules === 'function'
+      ? api.estateRules('market')
+      : { buildMoney: 100, defense: 10, moneyBonusPercent: 10, repairMoney: 50, repairCooldownMs: 0 },
     // 产出周期：游戏内一天等于多少秒（服务端对局时钟按它推进）
     daySeconds: cfg().daySeconds,
     // 招兵（游戏规则里配置）：开放、结算货币、单位价格 / 单位数量、按城冷却
@@ -1839,6 +1853,12 @@ function settleCountdownMs() {
   return Math.max(0, Math.min(600000, n));
 }
 
+function victoryCountdownCutoffMs() {
+  const n = Math.round(Number(cfg().victoryCountdownCutoffMs));
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(604800000, n));
+}
+
 function settleCountdownPayload() {
   const pending = state.settleCountdown;
   if (!pending) return null;
@@ -1887,6 +1907,11 @@ function finishSettleCountdown() {
 function beginSettleCountdown(reason, winnerUid = '', resultMode = '', resultLabel = '') {
   if (state.phase !== 'playing') return false;
   if (state.settleCountdown) return true;
+  if (victoryCountdownClosed(victoryCountdownCutoffMs(), state.roundStartedAt, Date.now())) {
+    console.log(`[对局] 已过关闭胜利倒计时的时限，直接结算：${reason}`);
+    endRound(reason, winnerUid, resultMode, resultLabel);
+    return true;
+  }
   const durationMs = settleCountdownMs();
   if (durationMs <= 0) {
     endRound(reason, winnerUid, resultMode, resultLabel);
@@ -1909,7 +1934,7 @@ function beginSettleCountdown(reason, winnerUid = '', resultMode = '', resultLab
     t: 'sys',
     text: `${winner ? winner.name : '一方'} 达成争霸胜利，${seconds} 秒后进入结算`,
   });
-  console.log(`[对局] 结算倒计时 ${durationMs} 毫秒：${reason}${winner ? `，胜者 ${winner.name}` : ''}`);
+  console.log(`[对局] 胜利倒计时 ${durationMs} 毫秒：${reason}${winner ? `，胜者 ${winner.name}` : ''}`);
   return true;
 }
 

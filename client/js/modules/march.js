@@ -33,6 +33,7 @@ import {
   reinforcePick,
   retargetPick,
   roundRoster,
+  myCities,
   roundClock,
   occupationShieldOf,
 } from './state.js';
@@ -4099,26 +4100,47 @@ function initChasePanel() {
   if (refs.cpConfirmBtn) refs.cpConfirmBtn.addEventListener('click', submitChasePanel);
 }
 
-/** 己方城池被攻打时，给地图区加红色呼吸光晕（只有发光，没有边框线） */
+/** 己方城池被攻打时，地图区内侧呼吸。主城是加深的红色，副城是加深的黄色。 */
+function ownMainCityId() {
+  const main = (myCities.list || []).find((city) => city && city.isMain === true && city.isVassal !== true);
+  return main && main.id ? String(main.id) : '';
+}
 
-/** 己方城池被攻打时，给地图区加红色呼吸光晕（只有发光，没有边框线） */
 function updateCityAlertGlow(marches, battles) {
   const el = document.getElementById('cityAlertGlow');
   if (!el) return;
-  const myCityId = roundRoster.players.find((p) => p.id === me.id && p.city)?.city?.id || '';
-  const incoming = !!myCityId && (marches || []).some(
+  const mainId = ownMainCityId();
+  const mine = new Set(
+    (myCities.list || [])
+      .filter((city) => city && city.isVassal !== true && city.id)
+      .map((city) => String(city.id)),
+  );
+  if (!mine.size) {
+    const fallback = roundRoster.players.find((p) => p.id === me.id && p.city)?.city?.id || '';
+    if (fallback) mine.add(String(fallback));
+  }
+  const attackOn = (cityId) => !!cityId && (marches || []).some(
     (m) =>
       m &&
       m.role === 'attack' &&
       m.playerId !== me.id &&
-      m.targetCityId === myCityId &&
+      String(m.targetCityId || '') === cityId &&
       m.status !== 'returning' &&
       m.status !== 'garrison',
   );
-  const fighting = (battles || []).some(
-    (b) => b && !b.field && b.defender && b.defender.id === me.id,
+  const fightOn = (cityId) => (battles || []).some(
+    (b) => b && !b.field && b.defender && b.defender.id === me.id && String(b.cityId || '') === cityId,
   );
-  el.classList.toggle('active', !!(inGameView() && (incoming || fighting)));
+  const mainAlert = !!(mainId && (attackOn(mainId) || fightOn(mainId)));
+  let otherAlert = false;
+  for (const id of mine) {
+    if (id === mainId) continue;
+    if (attackOn(id) || fightOn(id)) otherAlert = true;
+  }
+  const shown = !!(inGameView() && (mainAlert || otherAlert));
+  el.classList.toggle('active', shown);
+  el.classList.toggle('is-deep', !!(shown && mainAlert));
+  el.classList.toggle('is-sub', !!(shown && otherAlert && !mainAlert));
 }
 
 export function initMarch() {

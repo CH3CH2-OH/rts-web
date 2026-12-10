@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hegemonyCitiesLeft, hegemonyWinnerFromOwners, occupationBroadcastText } from './hegemony.js';
+import { hegemonyCitiesLeft, hegemonyWinnerFromOwners, occupationBroadcastText, victoryCountdownClosed } from './hegemony.js';
 
 function lordOf(links) {
   return (uid) => links[uid] || '';
@@ -51,6 +51,22 @@ test('非一级城占领广播写明城池、占领者和剩余座数', () => {
     occupationBroadcastText('洛阳', '曹操', 3),
     '【洛阳】被曹操占领，再占有3座即可取得胜利',
   );
+});
+
+test('关闭时限为 0 时不关闭胜利倒计时', () => {
+  assert.equal(victoryCountdownClosed(0, 1_000, 9_000_000), false);
+  assert.equal(victoryCountdownClosed(undefined, 1_000, 9_000_000), false);
+  assert.equal(victoryCountdownClosed(-5, 1_000, 9_000_000), false);
+});
+
+test('开局未满关闭时限时仍走胜利倒计时', () => {
+  assert.equal(victoryCountdownClosed(60_000, 1_000, 60_999), false);
+  assert.equal(victoryCountdownClosed(60_000, 0, 120_000), false);
+});
+
+test('开局达到关闭时限后不再开胜利倒计时', () => {
+  assert.equal(victoryCountdownClosed(60_000, 1_000, 61_000), true);
+  assert.equal(victoryCountdownClosed(60_000, 1_000, 61_001), true);
 });
 
 test('最高等级城已经占满时广播改为宣布凑齐', () => {

@@ -149,7 +149,7 @@
         </div>
         </div>
         <div class="ops-actions" role="group" aria-label="游戏操作">
-          <button class="ghost small" type="button" data-action="me" title="快捷键 1" aria-keyshortcuts="1">城池</button>
+          <button class="ghost small" type="button" data-action="me" title="快捷键 1" aria-keyshortcuts="1">城池<span class="pp-tab-dot" hidden></span></button>
           <button class="ghost small" type="button" data-action="attack" title="快捷键 2" aria-keyshortcuts="2">攻打</button>
           <button class="ghost small" type="button" data-action="subordinate" title="快捷键 3" aria-keyshortcuts="3">附属</button>
           <button class="ghost small" type="button" data-action="shop" title="快捷键 4" aria-keyshortcuts="4">商店</button>
@@ -248,7 +248,7 @@
             <div id="ppViewTabs" class="pp-view-tabs pp-city-tabs hidden" role="tablist" aria-label="城池操作">
               <button type="button" class="pp-view-tab active" data-view="detail" role="tab" aria-selected="true" aria-controls="ppCityDetail">管理</button>
               <button type="button" class="pp-view-tab" data-view="transport" role="tab" aria-selected="false" aria-controls="ppViewTransport">运输</button>
-              <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑</button>
+              <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑<span class="pp-tab-dot" hidden></span></button>
               <button type="button" class="pp-view-tab" data-view="scheme" role="tab" aria-selected="false" aria-controls="ppViewScheme">幕府</button>
               <button type="button" class="pp-view-tab" data-view="npc" role="tab" aria-selected="false" aria-controls="ppViewNpc">官员</button>
             </div>
@@ -291,7 +291,7 @@
                 <button id="ppOutdoorTabBuild" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外建造</button>
                 <button id="ppBuildTabBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城内已建</button>
                 <button id="ppBuildTabOutdoorBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外已建</button>
-                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防</button>
+                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防<span class="pp-tab-dot" hidden></span></button>
               </div>
               <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
               <div id="ppOutdoorBuildPane" class="pp-manage-pane hidden"></div>
@@ -376,13 +376,13 @@
             <div id="noticeFilterMenu" class="notice-filter-menu" hidden>
               <label><span>战事</span><input type="checkbox" data-toast-kind="battle" checked></label>
               <label><span>资源</span><input type="checkbox" data-toast-kind="resource" checked></label>
-              <label><span>折损</span><input type="checkbox" data-toast-kind="loss" checked></label>
+              <label><span>政务</span><input type="checkbox" data-toast-kind="loss" checked></label>
               <label><span>预警</span><input type="checkbox" data-toast-kind="warn" checked></label>
             </div>
             <div class="pp-view-tabs notice-tabs" role="tablist" aria-label="通知分类">
               <button class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-notice-tab="battle">战事</button>
               <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="resource">资源</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="loss">折损</button>
+              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="loss">政务</button>
               <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="warn">预警</button>
             </div>
             <ul id="noticeList" class="pp-task-list">
@@ -462,6 +462,7 @@
             <button id="vassalApplyCabinetBtn" class="vassal-raise-btn" type="button" data-cabinet-apply="1" hidden>申请内阁</button>
             <button id="vassalRebelBtn" class="pp-exit-btn vassal-rebel-btn" type="button" hidden>叛乱</button>
             <button id="raiseVassalRebelBtn" class="vassal-raise-btn" type="button">提升附庸叛乱代价</button>
+            <button id="disbandCabinetBtn" class="vassal-raise-btn" type="button" hidden>解散内阁</button>
             <button id="raiseCabinetRebelBtn" class="vassal-raise-btn" type="button" hidden>提升内阁叛乱代价</button>
           </div>
         </aside>

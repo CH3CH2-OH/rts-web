@@ -283,6 +283,110 @@ test('守军连续招兵时，攻方仍按折损间隔减兵', () => {
   });
 });
 
+test('守军人数超过攻方并跨过梯度后，双方按较快的间隔掉兵', () => {
+  withRoom((state) => {
+    api.cfg = () => ({
+      battleLossMs: 4000,
+      marchMsPerTile: 1000,
+      battleLossTiers: [{ troops: 10, percent: 100 }],
+    });
+    api.setCityTroops = () => {};
+    api.addCityTroopKind = () => {};
+    api.troopsOfCity = () => 8;
+    const start = 2_000_000;
+    const battle = {
+      id: 'B-yunzhong',
+      cityId: 'yunzhong',
+      cityName: '云中城',
+      field: false,
+      attacker: { uid: 57, id: 'P-057', name: '123' },
+      defender: { uid: 177, id: 'P-177', name: '234' },
+      attackerMarchId: 'M-1',
+      attackerTroops: 8,
+      defenderTroops: 8,
+      initialAttacker: 8,
+      initialDefender: 8,
+      attackerArmies: [{ marchId: 'M-1', initial: 8, unitType: 'infantry' }],
+      defenderArmies: [{ marchId: '', garrison: true, initial: 8, unitType: 'infantry' }],
+      attackerCursor: 0,
+      defenderCursor: 0,
+      startedAt: start,
+      lossIntervalMs: 4000,
+      lossTiers: [{ troops: 10, percent: 100 }],
+      supportMarchIds: [],
+      attackerSupportMarchIds: [],
+    };
+    state.battles.set(battle.id, battle);
+    state.cityOwners.set('yunzhong', 177);
+    state.marches.set('M-1', march('M-1', {
+      uid: 57,
+      status: 'fighting',
+      battleId: battle.id,
+      troops: 8,
+      initialTroops: 8,
+    }));
+    for (let at = 500; at <= 20000; at += 500) {
+      api.reinforceDefenderGarrison(battle, 1, start + at);
+    }
+    const after = api.battleCountsAt(battle, start + 20000);
+    assert.equal(after.attacker, 0);
+    assert.equal(after.defender, 31);
+  });
+});
+
+test('一方归零后，其余各方从当前剩余兵力继续', () => {
+  withRoom((state) => {
+    api.cfg = () => ({ battleLossMs: 1000, marchMsPerTile: 1000 });
+    const start = 5_000_000;
+    const battle = {
+      id: 'B-multi',
+      cityId: 'c1',
+      cityName: '测试',
+      field: true,
+      attacker: { uid: 1, id: 'p1', name: '攻' },
+      defender: { uid: 2, id: 'p2', name: '守' },
+      attackerMarchId: 'atk',
+      defenderMarchId: 'def',
+      attackerTroops: 4,
+      defenderTroops: 12,
+      initialAttacker: 4,
+      initialDefender: 12,
+      attackerArmies: [{ marchId: 'atk', initial: 4, unitType: 'infantry', joinedAt: start }],
+      defenderArmies: [{ marchId: 'def', initial: 12, unitType: 'infantry', joinedAt: start }],
+      attackerCursor: 0,
+      defenderCursor: 0,
+      startedAt: start,
+      lossIntervalMs: 1000,
+      supportMarchIds: [],
+      attackerSupportMarchIds: [],
+      parties: [{
+        id: 'S-foe',
+        uid: 3,
+        playerId: 'p3',
+        name: '第三方',
+        initial: 9,
+        troops: 9,
+        marchIds: ['foe'],
+      }],
+    };
+    state.battles.set(battle.id, battle);
+    state.marches.set('atk', march('atk', { uid: 1, status: 'fighting', battleId: battle.id, troops: 4 }));
+    state.marches.set('def', march('def', { uid: 2, playerId: 'p2', playerName: '守', status: 'fighting', battleId: battle.id, troops: 12 }));
+    state.marches.set('foe', march('foe', { uid: 3, playerId: 'p3', playerName: '第三方', status: 'fighting', battleId: battle.id, troops: 9 }));
+    const counts = api.battleCountsAt(battle, start + 4000);
+    assert.equal(counts.attacker, 0);
+    assert.equal(counts.defender, 4);
+    assert.equal(counts.parties[0], 5);
+    assert.equal(counts.eliminatedAttacker, true);
+    api.continueMultiBattle(battle, counts, start + 4000);
+    const next = api.battleCountsAt(battle, start + 4000);
+    assert.equal(next.attacker, 0);
+    assert.equal(next.defender, 4);
+    assert.equal(battle.defenderArmies[0].initial, 4);
+    assert.equal(state.marches.has('atk'), false);
+  });
+});
+
 test('交战在援军抵达前结束时，不论胜负都回撤', () => {
   withRoom((state) => {
     const relief = march('aid', {

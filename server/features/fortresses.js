@@ -147,6 +147,38 @@ function reply(p, ok, action, text, cityId, x, y) {
   send(p.ws, { t: 'fortress-result', ok, action, text, cityId, x, y });
 }
 
+/** 建造、修复和拆除退款都走这座城自己的钱，不扣玩家总账。 */
+function cityLedger(cityId) {
+  const id = String(cityId || '');
+  if (typeof api.cityStockOf === 'function') return api.cityStockOf(id);
+  let stock = state.cityResources.get(id);
+  if (!stock) {
+    stock = { money: 0, food: 0, troops: 0 };
+    if (id) state.cityResources.set(id, stock);
+  }
+  return stock;
+}
+
+function payCityMoney(cityId, amount) {
+  const need = Math.max(0, Math.round(Number(amount) || 0));
+  const stock = cityLedger(cityId);
+  const have = Math.max(0, Math.floor(Number(stock.money) || 0));
+  if (have < need) return false;
+  stock.money = have - need;
+  return true;
+}
+
+function refundCityMoney(cityId, amount) {
+  const back = Math.max(0, Math.round(Number(amount) || 0));
+  if (back <= 0 || !cityId) return;
+  if (typeof api.addCityStock === 'function') {
+    api.addCityStock(cityId, 'money', back);
+    return;
+  }
+  const stock = cityLedger(cityId);
+  stock.money = Math.max(0, Math.floor(Number(stock.money) || 0)) + back;
+}
+
 function onFortressBuild(p, msg) {
   if (state.phase !== 'playing') return reply(p, false, 'build', '对局未在进行中', '', 0, 0);
   const cityId = String(msg.cityId || '');
@@ -163,8 +195,7 @@ function onFortressBuild(p, msg) {
   const absorb = Math.max(0, Math.round(Number(rules.absorb) || 0));
   if (absorb <= 0) return reply(p, false, 'build', '本局不能建造堡垒', cityId, x, y);
   const cost = { money: Math.max(0, Math.round(Number(rules.buildMoney) || 0)), food: 0, troops: 0, honor: 0, premium: 0 };
-  if (!api.canAffordCost(p.uid, cost)) return reply(p, false, 'build', '钱不够，不能建造堡垒', cityId, x, y);
-  api.payCost(p.uid, cost);
+  if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'build', '这座城的钱不够，不能建造堡垒', cityId, x, y);
   state.fortresses.set(fortressKey(x, y), { cityId, x, y, absorbLeft: absorb, buildMoney: cost.money });
   if (typeof api.engageFortressAt === 'function') api.engageFortressAt(x, y, Date.now());
   reply(p, true, 'build', `已在「${city.name || '城池'}」的 (${x},${y}) 建造堡垒，可抵消 ${absorb} 兵力`, cityId, x, y);
@@ -196,8 +227,7 @@ function onFortressRepair(p, msg) {
     return reply(p, false, 'repair', `这座堡垒还在修复冷却，还需 ${left} 秒`, cityId, x, y);
   }
   const cost = fortressRepairCost(current);
-  if (!api.canAffordCost(p.uid, cost)) return reply(p, false, 'repair', '钱不够，不能修复堡垒', cityId, x, y);
-  api.payCost(p.uid, cost);
+  if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'repair', '这座城的钱不够，不能修复堡垒', cityId, x, y);
   const wait = Math.max(0, Math.round(Number(current.repairCooldownMs) || 0));
   const stored = state.fortresses.get(fortressKey(x, y));
   if (wait <= 0) {
@@ -226,10 +256,7 @@ function onFortressDemolish(p, msg) {
   const back = Math.floor((paid * (100 - FORTRESS_CANCEL_LOSS)) / 100);
   const name = (fortressPublic().find((item) => item.x === x && item.y === y) || {}).name || '堡垒';
   state.fortresses.delete(fortressKey(x, y));
-  if (back > 0 && typeof api.ensureRoundResources === 'function') {
-    const purse = api.ensureRoundResources(p.uid);
-    purse.money = Math.max(0, Math.round(Number(purse.money) || 0)) + back;
-  }
+  refundCityMoney(cityId, back);
   const lossText = FORTRESS_CANCEL_LOSS > 0 ? `（折损 ${FORTRESS_CANCEL_LOSS}%）` : '';
   reply(p, true, 'demolish', `已拆除${name}，返还 钱 ${back}${lossText}`, cityId, x, y);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();

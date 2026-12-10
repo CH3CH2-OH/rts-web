@@ -9,16 +9,22 @@
 
 import { net } from '../net.js';
 import {
+  daggerCityPick,
   getGameMap,
   hasEnteredGame,
   lobby,
+  lordHexPick,
   me,
   myBuildings,
   myDailyOutput,
   neutralCities,
+  occupationShieldOf,
   refs,
+  relations,
   roundClock,
   roundRoster,
+  tileCodeAt,
+  tileIndexOfCode,
 } from './state.js';
 import { focusBuildConstruct } from './buildPanel.js';
 import { chineseOrdinal, registerCityView, selectedCity } from './playerPanel.js';
@@ -182,7 +188,7 @@ function panelSkills() {
       key: 'dagger',
       mark: '匕',
       name: '图穷匕见',
-      desc: `对有人占领的城池使用。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标；未命中或被阻断则放出计谋的这座城视为被目标攻破。主城弹出是否成为附庸的城破提示，副城由对方占有并弹出破城提示。`,
+      desc: `在地图上点击城池核心后直接发动。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标；未命中或被阻断则放出计谋的这座城视为被目标攻破。占领保护中的城池，以及领主、附庸、内阁成员的城池不能选择。主城弹出是否成为附庸的城破提示，副城由对方占有并弹出破城提示。`,
     });
   }
   return skills;
@@ -658,6 +664,144 @@ export function renderSchemePanel() {
   ensureCooldownPump();
 }
 
+/** 图穷匕见不能选领主、自己的附庸或内阁，以及同一领主下的内阁成员。 */
+function daggerAllegianceKind(ownerId) {
+  const id = String(ownerId || '');
+  if (!id) return '';
+  const rows = Array.isArray(relations.list) ? relations.list : [];
+  const mine = String(me.id || '');
+  const mineRow = rows.find((row) => row && String(row.vassalId) === mine);
+  if (mineRow && String(mineRow.lordId) === id) return '领主';
+  const down = rows.find((row) => row && String(row.lordId) === mine && String(row.vassalId) === id);
+  if (down) return down.cabinet === true ? '内阁' : '附庸';
+  if (mineRow && mineRow.lordId) {
+    const peerCabinet = rows.find((row) => row
+      && String(row.lordId) === String(mineRow.lordId)
+      && String(row.vassalId) === id
+      && row.cabinet === true);
+    if (peerCabinet) return '内阁';
+  }
+  return '';
+}
+
+function daggerTargetAllowed(target) {
+  if (!target || !target.ownerId) return false;
+  if (occupationShieldOf(target.cityId)) return false;
+  return !daggerAllegianceKind(target.ownerId);
+}
+
+function daggerTargetReason(target) {
+  if (!target || !target.ownerId) return '图穷匕见只能对有人占领的城池使用';
+  if (occupationShieldOf(target.cityId)) return `「${target.cityName || '这座城'}」处于占领保护，不能使用「图穷匕见」`;
+  const kind = daggerAllegianceKind(target.ownerId);
+  if (kind === '领主') return '不能对领主的城池使用「图穷匕见」';
+  if (kind === '附庸') return '不能对附庸的城池使用「图穷匕见」';
+  if (kind === '内阁') return '不能对内阁成员的城池使用「图穷匕见」';
+  return '';
+}
+
+function cityTargetAt(x, y) {
+  const map = getGameMap();
+  if (!map || !Array.isArray(map.grid) || !Number.isInteger(x) || !Number.isInteger(y)) return null;
+  const row = map.grid[y];
+  if (!row) return null;
+  const index = tileIndexOfCode(tileCodeAt(row, x));
+  if (index < 0 || !map.cities || !map.cities[index]) return null;
+  const city = map.cities[index];
+  if (!city || !city.id) return null;
+  const players = Array.isArray(roundRoster.players) ? roundRoster.players : [];
+  const playerCityRows = (player) => {
+    if (!player) return [];
+    if (Array.isArray(player.cities) && player.cities.length) return player.cities;
+    return player.city ? [player.city] : [];
+  };
+  let owner = null;
+  for (const player of players) {
+    if (playerCityRows(player).some((item) => item && item.id === city.id)) {
+      owner = player;
+      break;
+    }
+  }
+  const own = !!(owner && owner.id === me.id);
+  return {
+    cityId: city.id,
+    cityName: city.name || city.id,
+    ownerId: own ? '' : (owner ? owner.id : ''),
+    own,
+    core: Number(city.x) === x && Number(city.y) === y,
+  };
+}
+
+function cancelDaggerCityPick() {
+  if (!daggerCityPick.active) return;
+  daggerCityPick.active = false;
+  daggerCityPick.sourceCityId = '';
+  daggerCityPick.buildingKey = '';
+  if (refs.canvas) refs.canvas.style.cursor = '';
+  if (refs.opsHint) refs.opsHint.textContent = '';
+  document.removeEventListener('keydown', onDaggerCityKey);
+}
+
+function onDaggerCityKey(event) {
+  if (event.key !== 'Escape' || !daggerCityPick.active) return;
+  cancelDaggerCityPick();
+  showNotice('已取消图穷匕见');
+}
+
+function beginDaggerCityPick() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  if (!runtime.daggerCities.includes(String(office.cityId))) {
+    showNotice('这座城的幕府没有「图穷匕见」');
+    return;
+  }
+  daggerCityPick.active = true;
+  daggerCityPick.sourceCityId = String(office.cityId);
+  daggerCityPick.buildingKey = String(office.key);
+  if (lordHexPick.active) lordHexPick.active = false;
+  if (refs.canvas) refs.canvas.style.cursor = 'crosshair';
+  if (refs.opsHint) refs.opsHint.textContent = '图穷匕见：点击地图上的城池核心，立即发动（Esc 取消）';
+  document.removeEventListener('keydown', onDaggerCityKey);
+  document.addEventListener('keydown', onDaggerCityKey);
+  showNotice('请点击地图上的城池核心，发动「图穷匕见」');
+}
+
+function onDaggerMapCity(event) {
+  if (!daggerCityPick.active) return;
+  if (!hasEnteredGame()) {
+    cancelDaggerCityPick();
+    return;
+  }
+  const detail = event.detail || {};
+  const x = Number(detail.x);
+  const y = Number(detail.y);
+  const target = cityTargetAt(x, y);
+  if (!target) {
+    showNotice('请点击城池核心');
+    return;
+  }
+  if (!target.core) {
+    showNotice(`请点击「${target.cityName}」的核心格`);
+    return;
+  }
+  if (target.own || !target.ownerId) {
+    showNotice('图穷匕见只能对有人占领的城池使用');
+    return;
+  }
+  const reason = daggerTargetReason(target);
+  if (reason) {
+    showNotice(reason);
+    return;
+  }
+  const sourceCityId = daggerCityPick.sourceCityId;
+  const buildingKey = daggerCityPick.buildingKey;
+  cancelDaggerCityPick();
+  net.send({ t: 'scheme-dagger', cityId: target.cityId, sourceCityId, buildingKey });
+}
+
 /** 地图上存在的全部城池，排除自己拥有的城池；没有城主的显示为中立城 */
 function targetCities() {
   const players = Array.isArray(roundRoster.players) ? roundRoster.players : [];
@@ -792,13 +936,13 @@ function openTargetModal(skill) {
     return;
   }
   const targets = skill.key === 'dagger'
-    ? targetCities().filter((item) => item.ownerId)
+    ? targetCities().filter((item) => daggerTargetAllowed(item))
     : targetCities();
   const body = document.createElement('div');
   const intro = document.createElement('p');
   intro.className = 'scheme-modal-tip';
   intro.textContent = skill.key === 'dagger'
-    ? `在「${office.cityName || '这座城'}」的幕府释放。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标城池；未命中或被阻断则这座城视为被目标攻破。${actingCity() && actingCity().role === '主城' ? '主城弹出是否成为附庸的城破提示。' : '副城由对方占有并弹出破城提示。'}释放后所有城池的幕府都会移除该计谋。`
+    ? `在「${office.cityName || '这座城'}」的幕府释放。成功率 ${runtime.daggerSuccessRate}%。命中则视为攻破目标城池；未命中或被阻断则这座城视为被目标攻破。占领保护中的城池，以及领主、附庸、内阁成员的城池不能选择。${actingCity() && actingCity().role === '主城' ? '主城弹出是否成为附庸的城破提示。' : '副城由对方占有并弹出破城提示。'}释放后所有城池的幕府都会移除该计谋。`
     : skill.desc;
   body.append(intro);
 
@@ -1161,6 +1305,10 @@ function onSkillClick(skill) {
     openBlockModal();
     return;
   }
+  if (skill.key === 'dagger') {
+    beginDaggerCityPick();
+    return;
+  }
   openTargetModal(skill);
 }
 
@@ -1270,6 +1418,7 @@ function closeResultModal() {
 export function closeSchemePanel() {
   if (refs.schemePanel) refs.schemePanel.classList.add('hidden');
   closeSchemeModal();
+  cancelDaggerCityPick();
 }
 
 function pumpCooldown() {
@@ -1326,7 +1475,9 @@ export function initSchemePanel() {
     if (viewVisible()) renderSchemePanel();
   });
 
+  net.on('round-end', () => cancelDaggerCityPick());
   net.on('game-start', () => {
+    cancelDaggerCityPick();
     runtime.config = null;
     runtime.cooldowns = {};
     runtime.block = { active: false, since: 0, paidDay: 0 };
@@ -1340,6 +1491,13 @@ export function initSchemePanel() {
     skillNodes.clear();
     closeSchemeModal();
     closeResultModal();
+  });
+
+  window.addEventListener('rts:dagger-city', onDaggerMapCity);
+  window.addEventListener('rts:dagger-city-cancel', () => {
+    if (!daggerCityPick.active) return;
+    cancelDaggerCityPick();
+    showNotice('已取消图穷匕见');
   });
 
   // 建造完成 / 拆除 / 每日资源刷新后，如果面板开着就同步一次

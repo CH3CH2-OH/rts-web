@@ -117,22 +117,99 @@ export function cityTakerIndex(troops, lastHitIndex, canTake) {
   return -1;
 }
 
-/** 攻方当前兵力超过梯度人数时，用人数最高的那一档。percent 是加速比例，20 表示在基础速度上加快 20%。 */
-export function lossIntervalForHeadcount(baseMs, tiers, headcount) {
-  const base = Math.max(1, Math.min(60000, Math.round(Number(baseMs) || 1000)));
+/** 折损加速看攻守双方里人数更多的那一方。 */
+export function lossTierHeadcount(attacker, defender) {
+  const attack = Math.max(0, Math.floor(Number(attacker) || 0));
+  const defend = Math.max(0, Math.floor(Number(defender) || 0));
+  return Math.max(attack, defend);
+}
+
+/** 当前人数超过的最高一档。没超过任何一档时没有加速，也没有伤害倍数。 */
+function activeLossTier(tiers, headcount) {
   const count = Math.max(0, Math.round(Number(headcount) || 0));
+  let best = null;
   let bestTroops = -1;
-  let bonus = 0;
   for (const tier of Array.isArray(tiers) ? tiers : []) {
     const troops = Math.round(Number(tier && tier.troops) || 0);
-    const extra = Math.round(Number(tier && tier.percent) || 0);
     if (count > troops && troops >= bestTroops) {
       bestTroops = troops;
-      bonus = extra;
+      best = tier;
     }
   }
+  return best;
+}
+
+/** 当前判断人数超过梯度人数时，用人数最高的那一档。percent 是加速比例，20 表示在基础速度上加快 20%。 */
+export function lossIntervalForHeadcount(baseMs, tiers, headcount) {
+  const base = Math.max(1, Math.min(60000, Math.round(Number(baseMs) || 1000)));
+  const tier = activeLossTier(tiers, headcount);
+  const bonus = Math.round(Number(tier && tier.percent) || 0);
   const ratio = 100 + Math.max(0, Math.min(900, bonus));
   return Math.max(1, Math.min(60000, Math.round(base * 100 / ratio)));
+}
+
+function lossTierMultiplierOf(tier) {
+  const multiplier = Math.max(0, Math.min(99, Math.round(Number(tier && tier.multiplier) || 0)));
+  return multiplier > 0 ? multiplier : 1;
+}
+
+/**
+ * 伤害倍数只给把交战送进当前梯度的一方。
+ * 进入更高一档时，改记在跨过这一档的一方身上。
+ * 退回上一档时，改给当时兵数更多的一方。
+ * 在当前这一档双方兵数相同，则双方都加成。倍数 0 表示这一档不加倍。
+ * tracker 记下上一拍的梯度；同一对人数重复调用不会再切换一次。
+ */
+export function lossTierDamageMultiplier(tiers, attacker, defender, side, tracker) {
+  const attack = Math.max(0, Math.floor(Number(attacker) || 0));
+  const defend = Math.max(0, Math.floor(Number(defender) || 0));
+  const state = tracker && typeof tracker === 'object' ? tracker : null;
+  if (state && state.ready && state.attack === attack && state.defend === defend) {
+    return lossTierDamageGrant(state, side, attack, defend);
+  }
+  const tier = activeLossTier(tiers, Math.max(attack, defend));
+  const tierTroops = tier ? Math.round(Number(tier.troops) || 0) : -1;
+  const leader = attack > defend ? 'attacker' : defend > attack ? 'defender' : 'both';
+  const prev = state && state.ready ? state.tierTroops : null;
+  let cause = state && state.cause ? state.cause : '';
+  if (!tier) cause = '';
+  else if (prev == null || tierTroops !== prev) cause = leader;
+  else if (!cause) cause = leader;
+  const next = {
+    attack,
+    defend,
+    tierTroops,
+    cause,
+    multiplier: tier ? lossTierMultiplierOf(tier) : 1,
+    active: !!tier,
+    ready: true,
+  };
+  if (state) Object.assign(state, next);
+  return lossTierDamageGrant(next, side, attack, defend);
+}
+
+/** 这一拍的梯度加速比例，以及攻守各自的伤害倍数。倍数 1 表示这一方没有加倍。 */
+export function lossTierSnapshot(tiers, attacker, defender, tracker) {
+  const attack = Math.max(0, Math.floor(Number(attacker) || 0));
+  const defend = Math.max(0, Math.floor(Number(defender) || 0));
+  const tier = activeLossTier(tiers, Math.max(attack, defend));
+  const percent = Math.max(0, Math.min(900, Math.round(Number(tier && tier.percent) || 0)));
+  return {
+    percent,
+    attackMultiplier: lossTierDamageMultiplier(tiers, attack, defend, 'attacker', tracker),
+    defendMultiplier: lossTierDamageMultiplier(tiers, attack, defend, 'defender', tracker),
+  };
+}
+
+function lossTierDamageGrant(state, side, attack, defend) {
+  if (!state.active || state.multiplier <= 1) return 1;
+  if (side !== 'attacker' && side !== 'defender') return 1;
+  if (attack === defend) return state.multiplier;
+  if (state.cause === 'both') {
+    const leader = attack > defend ? 'attacker' : 'defender';
+    return side === leader ? state.multiplier : 1;
+  }
+  return side === state.cause ? state.multiplier : 1;
 }
 
 export function battleLossCounts(elapsedMs, intervalMs, attackerTroops, defenderTroops) {

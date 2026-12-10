@@ -152,7 +152,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在自己的主城、副城、内阁成员的主城、副城，以及内阁成员所在领主的主城、副城内；交战后返程、召回整段也用，每格毫秒（1-60000）
   ownCityMarchBonusPercent: 0, // 旧的己方城池移速加成。新规则改用城内移动速度；缺城内速度时仍按这个百分比折算，避免旧房间突然变慢
   battleLossMs: 1000, // 交战折损速度：双方每隔这么多毫秒各减 1 兵，直到一方归零（1-60000，默认 1000）
-  battleLossTiers: Object.freeze([]), // 折损加速梯度：{ troops, percent }。攻方当前兵力超过 troops 时，折损速度在基础速度上加快 percent%
+  battleLossTiers: Object.freeze([]), // 折损加速梯度：{ troops, percent, multiplier }。人数较多的一方超过 troops 时折损加快 percent%。伤害倍数 0 不加倍；大于 0 时只加成把交战送进这一档的一方，双方人数相同则都加成
   // 城防默认 1 级，后台可加到 10 级。每一级各自有升级消耗、修复消耗和可抵消兵力。0 级没有城防。
   // repairCost 是旧规则的共用修复消耗；等级上没有 repairCost 时仍用它。
   cityDefense: Object.freeze({
@@ -238,11 +238,15 @@ export const DEFAULT_CONFIG = Object.freeze({
   cabinetRebelPriceLevels: Object.freeze([
     rebelPriceLevel(150, 0),
   ]),
-  raidPercent: 40, // 战胜后劫掠：只扣被攻打那一座城钱、粮的百分比（0-100，默认 40）。不拆建筑，副城和附庸的城不动
+  raidPercent: 40, // 与劫掠钱百分比相同，留给仍读取单一百分比的旧逻辑
+  raidMoneyPercent: 40, // 战胜后劫掠：扣被攻打那一座城钱的百分比（0-100，默认 40）
+  raidFoodPercent: 40, // 战胜后劫掠：扣被攻打那一座城粮的百分比（0-100，默认 40）
+  raidDemolishBuildings: false, // 劫掠时是否拆除这座城的全部建筑。默认不拆，副城和附庸的城不动
   raidHonorCost: 10, // 劫掠消耗攻方荣誉（0-9999，默认 10）。0 表示不消耗荣誉
   seizeGarrisonSeconds: 30, // 城破提示弹出后的处置倒计时（1-600 秒，默认 30）。到时未选择则占领且不驻军，并关闭城破提示和留守兵数窗口
   occupationShieldDays: 1, // 占领空城、占领玩家副城，或打下玩家主城并收为附庸后的保护，按游戏日计算（0-30，默认 1）。0 表示不保护
-  settleCountdownMs: 30000, // 占领全部最高等级城池后、进入结算前的倒计时（0-600000 毫秒，默认 30000）。客户端按秒显示。倒计时期间玩家仍可操作。0 表示立刻结算
+  settleCountdownMs: 30000, // 占领全部最高等级城池后、进入结算前的胜利倒计时（0-600000 毫秒，默认 30000）。客户端按秒显示。倒计时期间玩家仍可操作。0 表示立刻结算
+  victoryCountdownCutoffMs: 0, // 从本局开局起的真实时间（0-604800000 毫秒，默认 0）。达到后同一势力占领全部最高等级城池时不再开胜利倒计时，直接进入结算。0 表示不关闭
   enfeoffReward: Object.freeze(emptyVassalCost()), // 发起分封的领主获得的奖励；五项全 0 = 没有奖励
   // NPC 结婚、离婚、繁衍：全员共用，不按单个 NPC 配置
   npcMarryCost: Object.freeze(emptyVassalCost()),
@@ -451,7 +455,7 @@ function marchInsideMsPerTileOf(src, outsideMs, base) {
 
 const BATTLE_LOSS_TIER_CAP = 8;
 
-/** 折损加速梯度。percent 是在基础折损速度上加快的比例，20 表示加快 20%。人数相同的只留后一档。 */
+/** 折损加速梯度。percent 是在基础折损速度上加快的比例，20 表示加快 20%。multiplier 是伤害倍数，0 表示不加倍。人数相同的只留后一档。 */
 export function normalizeBattleLossTiers(raw) {
   const list = Array.isArray(raw) ? raw : [];
   const out = [];
@@ -459,8 +463,9 @@ export function normalizeBattleLossTiers(raw) {
     if (!row || typeof row !== 'object') continue;
     const troops = clampInt(row.troops, 0, 999999, 0);
     const percent = clampInt(row.percent, 0, 900, 0);
+    const multiplier = clampInt(row.multiplier, 0, 99, 0);
     const same = out.findIndex((item) => item.troops === troops);
-    const next = { troops, percent };
+    const next = { troops, percent, multiplier };
     if (same >= 0) out[same] = next;
     else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
   }
@@ -987,11 +992,39 @@ export function normalizeConfig(input, base) {
     rebelPriceLevels,
     cabinetRebelPriceMax,
     cabinetRebelPriceLevels,
-    raidPercent: clampInt(src.raidPercent ?? fallback.raidPercent, 0, 100, DEFAULT_CONFIG.raidPercent),
+    ...(() => {
+      const pickRaidPercent = (key) => {
+        if (src[key] !== undefined && src[key] !== null && src[key] !== '') return src[key];
+        if (src.raidPercent !== undefined && src.raidPercent !== null && src.raidPercent !== '') return src.raidPercent;
+        if (key === 'raidFoodPercent' && src.raidMoneyPercent !== undefined && src.raidMoneyPercent !== null && src.raidMoneyPercent !== '') {
+          return src.raidMoneyPercent;
+        }
+        if (baseConfig[key] !== undefined && baseConfig[key] !== null && baseConfig[key] !== '') return baseConfig[key];
+        if (baseConfig.raidPercent !== undefined && baseConfig.raidPercent !== null && baseConfig.raidPercent !== '') {
+          return baseConfig.raidPercent;
+        }
+        if (key === 'raidFoodPercent' && baseConfig.raidMoneyPercent !== undefined && baseConfig.raidMoneyPercent !== null && baseConfig.raidMoneyPercent !== '') {
+          return baseConfig.raidMoneyPercent;
+        }
+        return fallback[key] ?? fallback.raidPercent ?? DEFAULT_CONFIG.raidMoneyPercent;
+      };
+      const raidMoneyPercent = clampInt(pickRaidPercent('raidMoneyPercent'), 0, 100, DEFAULT_CONFIG.raidMoneyPercent);
+      const raidFoodPercent = clampInt(pickRaidPercent('raidFoodPercent'), 0, 100, DEFAULT_CONFIG.raidFoodPercent);
+      const raidDemolishBuildings = src.raidDemolishBuildings === undefined
+        ? fallback.raidDemolishBuildings === true
+        : Boolean(src.raidDemolishBuildings);
+      return {
+        raidPercent: raidMoneyPercent,
+        raidMoneyPercent,
+        raidFoodPercent,
+        raidDemolishBuildings,
+      };
+    })(),
     raidHonorCost: clampInt(src.raidHonorCost ?? fallback.raidHonorCost, 0, 9999, DEFAULT_CONFIG.raidHonorCost),
     seizeGarrisonSeconds: clampInt(src.seizeGarrisonSeconds ?? fallback.seizeGarrisonSeconds, 1, 600, DEFAULT_CONFIG.seizeGarrisonSeconds),
     occupationShieldDays: clampInt(src.occupationShieldDays ?? fallback.occupationShieldDays, 0, 30, DEFAULT_CONFIG.occupationShieldDays),
     settleCountdownMs: clampInt(src.settleCountdownMs ?? fallback.settleCountdownMs, 0, 600000, 30000),
+    victoryCountdownCutoffMs: clampInt(src.victoryCountdownCutoffMs ?? fallback.victoryCountdownCutoffMs, 0, 604800000, 0),
     enfeoffReward,
     npcMarryCost,
     npcDivorceCost,

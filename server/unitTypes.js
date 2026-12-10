@@ -115,13 +115,13 @@ function livingTypes(rows, side) {
   return types;
 }
 
-function armyScale(scaleOf, army) {
-  return Math.max(1, Math.round(Number(scaleOf(army)) || 1));
+function armyScale(scaleOf, army, rows) {
+  return Math.max(1, Math.round(Number(scaleOf(army, rows)) || 1));
 }
 
-function pushPlan(plans, army, target, scaleOf) {
+function pushPlan(plans, army, target, scaleOf, rows) {
   if (!army || !target || army.troops <= 0 || target.troops <= 0) return;
-  const scale = armyScale(scaleOf, army);
+  const scale = armyScale(scaleOf, army, rows);
   plans.push({
     army,
     target,
@@ -158,13 +158,16 @@ function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cu
     }
   }
   if (focus && defender) {
-    pushPlan(plans, focus, defender, scaleOf);
-    pushPlan(plans, defender, focus, scaleOf);
+    pushPlan(plans, focus, defender, scaleOf, rows);
+    pushPlan(plans, defender, focus, scaleOf, rows);
   }
   for (const army of rows) {
     if (army.troops <= 0 || army.side === 'attacker' || army.side === 'defender') continue;
     const enemies = rows.filter((row) => row.side !== army.side && row.troops > 0);
-    pushPlan(plans, army, pickTarget(army, enemies), scaleOf);
+    const target = pickTarget(army, enemies);
+    pushPlan(plans, army, target, scaleOf, rows);
+    // 单独成一方时也要挨打。被打中的那一支还手，这一方的兵力按这一拍减下去。
+    pushPlan(plans, target, army, scaleOf, rows);
   }
   return { plans, focusType, nextCursor, focus };
 }
@@ -290,8 +293,18 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     }
     const counteredIds = new Set(settled.counterHit.keys());
     if (!log) continue;
+    let attackTroops = 0;
+    let defendTroops = 0;
+    for (const row of rows) {
+      const from = beforeTroops.get(row.id);
+      const count = Math.max(0, Math.floor(Number(from !== undefined ? from : row.troops) || 0));
+      if (row.side === 'attacker') attackTroops += count;
+      else if (row.side === 'defender') defendTroops += count;
+    }
     log.push({
       tick: tick + 1,
+      attackTroops,
+      defendTroops,
       wallFrom: beforeWall,
       wallTo: shield,
       countered: rows.flatMap((row) => (

@@ -174,6 +174,42 @@ function closeModal() {
   offer = null;
 }
 
+/** 攻方主城破提示还在时记下。窗口被拿掉且没有提交选择，就按默认税率收为附庸。 */
+const attackerBreak = { id: '', sent: false, money: 30, food: 30 };
+const closedDefenderBreaks = new Set();
+
+function rememberAttackerBreak(msg) {
+  if (!msg || msg.canVassal === false || msg.role === 'defender' || msg.t === 'vassal-defender-wait') {
+    attackerBreak.id = '';
+    attackerBreak.sent = false;
+    return;
+  }
+  attackerBreak.id = String(msg.offerId || '');
+  attackerBreak.sent = false;
+  const money = Math.round(Number(msg.defaultTaxMoneyRate));
+  const food = Math.round(Number(msg.defaultTaxFoodRate));
+  attackerBreak.money = Number.isFinite(money) ? money : 30;
+  attackerBreak.food = Number.isFinite(food) ? food : 30;
+}
+
+function markAttackerBreakSent() {
+  attackerBreak.sent = true;
+}
+
+function attackerBreakRemoved() {
+  if (!attackerBreak.id || attackerBreak.sent) return;
+  if (document.getElementById('vassalMask')) return;
+  attackerBreak.sent = true;
+  net.send({
+    t: 'vassal-choice',
+    offerId: attackerBreak.id,
+    action: 'vassal',
+    dismissed: true,
+    taxMoneyRate: attackerBreak.money,
+    taxFoodRate: attackerBreak.food,
+  });
+}
+
 const OFFER_MODAL_KINDS = new Set(['offer', 'offer-tax', 'loot-npcs', 'defender-wait']);
 let offerClock = null;
 let seizeClock = null;
@@ -569,10 +605,10 @@ function buildActionCard(row) {
     const hint = document.createElement('p');
     hint.className = 'vassal-gift-hint';
     if (row.cabinet) {
-      hint.textContent = '内阁不能撤销。只有这名玩家主动叛乱后，才会解除主公与内阁的关系。';
+      hint.textContent = '不能单独撤销这名内阁。到内阁页点「解散内阁」，会一次性解除全部内阁成员的关系。';
       body.append(hint);
     } else {
-      hint.textContent = `设置为内阁后不可主动撤销内阁。税收变为 0。当前 ${cabinetCount}/${cabinetMax} 人。`;
+      hint.textContent = `设置为内阁后不能单独撤销。税收变为 0。当前 ${cabinetCount}/${cabinetMax} 人。领主可在内阁页解散全部内阁。`;
       const confirm = actionConfirmButton('确定', () => {
         net.send({ t: 'vassal-cabinet', vassalId: row.vassalId });
       });
@@ -709,6 +745,18 @@ function paintRaiseButtons(memberView) {
   };
   paint(vassalBtn, 'vassal', !memberView && vassalTab !== 'cabinet');
   paint(cabinetBtn, 'cabinet', !memberView && vassalTab === 'cabinet');
+  paintDisbandCabinet(memberView);
+}
+
+function paintDisbandCabinet(memberView) {
+  const btn = refs.disbandCabinetBtn;
+  if (!btn) return;
+  const count = (relations.list || []).filter((row) => row && row.lordId === me.id && row.cabinet === true).length;
+  const visible = !memberView && vassalTab === 'cabinet';
+  btn.hidden = !visible;
+  if (!visible) return;
+  btn.disabled = count <= 0;
+  btn.title = count <= 0 ? '还没有内阁' : `解散全部 ${count} 名内阁，他们将脱离附庸关系`;
 }
 
 /** 内阁成员自己看到的卡片：当前玩家已是领主的内阁 */
@@ -1098,9 +1146,20 @@ export function toggleVassalPanel() {
 /* --------------------------- 战后附庸 / 劫掠 --------------------------- */
 
 function openDefenderWait(msg) {
+  if (msg && closedDefenderBreaks.has(String(msg.offerId || ''))) {
+    const dom = document.getElementById('vassalMask');
+    if (dom && dom.dataset.breakRole === 'defender' && String(dom.dataset.offerId || '') === String(msg.offerId || '')) {
+      stopOfferClock();
+      closeModal();
+    }
+    return;
+  }
   closeModal();
+  rememberAttackerBreak(null);
   offer = msg;
   const el = buildMask();
+  el.dataset.offerId = String(msg.offerId || '');
+  el.dataset.breakRole = 'defender';
   const card = document.createElement('div');
   card.className = 'modal-card attack-card';
   const title = document.createElement('h2');
@@ -1124,9 +1183,13 @@ function openDefenderWait(msg) {
 }
 
 function openDefenderNotice(msg) {
+  if (msg && closedDefenderBreaks.has(String(msg.offerId || ''))) return;
   closeModal();
+  rememberAttackerBreak(null);
   offer = msg;
   const el = buildMask();
+  el.dataset.offerId = String(msg.offerId || '');
+  el.dataset.breakRole = 'defender';
   const card = document.createElement('div');
   card.className = 'modal-card attack-card';
   const title = document.createElement('h2');
@@ -1196,8 +1259,20 @@ function openChoice(msg) {
         ? `击败 ${msg.defenderName || '守方'}，需要选择劫掠或占领「${msg.cityName || '目标城池'}」。倒计时结束前没有确定，默认占领这座城，不设置驻军。`
         : `击败 ${msg.defenderName || '守方'}，占领「${msg.cityName || '目标城池'}」后需要选择战后处理方式。`;
 
-  const raidPercent = Math.max(0, Math.min(100, Math.round(Number(msg.raidPercent))));
-  const raidRate = Number.isFinite(raidPercent) ? raidPercent : 40;
+  const raidShare = (value, fallback) => {
+    const n = Math.max(0, Math.min(100, Math.round(Number(value))));
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const moneyRate = raidShare(msg.raidMoneyPercent ?? msg.raidPercent, 40);
+  const foodRate = raidShare(msg.raidFoodPercent ?? msg.raidPercent, moneyRate);
+  const demolish = msg.raidDemolishBuildings === true;
+  const takeText = moneyRate === foodRate
+    ? `只按 ${moneyRate}% 扣这座城的钱和粮`
+    : `按钱 ${moneyRate}%、粮 ${foodRate}% 扣这座城的钱粮`;
+  const buildingText = demolish
+    ? '并拆除这座城的全部建筑，包括在建和城外的农庄、市场、堡垒，不退还建造费用'
+    : '不拆建筑';
+  const raidLine = `劫掠：${takeText}，其余留下，${buildingText}。`;
   const honorCost = Math.max(0, Math.min(9999, Math.round(Number(msg.raidHonorCost))));
   const raidHonor = Number.isFinite(honorCost) ? honorCost : 10;
   const haveHonor = Math.max(0, Math.floor(numberOrZero(myResources.honor)));
@@ -1218,12 +1293,12 @@ function openChoice(msg) {
     ? `附庸：对方成为你的领主 ${myLord.lordName} 的附庸，主城和副城都仍归对方，按天向 ${myLord.lordName} 缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归 ${myLord.lordName}。`
     : '附庸：对方成为你的附庸，主城和副城都仍归对方，按天缴纳税率对应的钱粮；若对方本身是宗主，其名下附庸一并转归你。';
   const explain = msg.daggerSeize
-    ? `这座城按占领处理，不能收为附庸。占领：这座城归你；没有出征部队时不设置留守。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，不拆建筑。${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
+    ? `这座城按占领处理，不能收为附庸。占领：这座城归你；没有出征部队时不设置留守。${raidLine}${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
     : canVassal
-    ? `${vassalLine}主城战败不能占领，只能劫掠或附庸。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，不拆建筑。${honorLine}副城和附庸的城不受影响。守城的兵不参与劫掠，对方荣誉与元宝保留。这座城原有的俘虏改由攻方持有，守方不再持有这些人。城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
+    ? `${vassalLine}主城战败不能占领，只能劫掠或附庸。${raidLine}${honorLine}副城和附庸的城不受影响。守城的兵不参与劫掠，对方荣誉与元宝保留。这座城原有的俘虏改由攻方持有，守方不再持有这些人。城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
     : neutral
-      ? `无主城不能附庸，只能劫掠或占领。占领：这座城归你；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城的库存，设置后剩余兵力才开始回城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，城仍无主，不拆建筑。${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
-      : `副城战败不能附庸，只能劫掠或占领。占领：只取得这座城，其余城池不变；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城的库存，设置后剩余兵力才开始回城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。劫掠：只按 ${raidRate}% 扣这座城的钱粮，其余留下，不拆建筑。${honorLine}守城的兵不参与劫掠。城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`;
+      ? `无主城不能附庸，只能劫掠或占领。占领：这座城归你；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城的库存，设置后剩余兵力才开始回城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。${raidLine}城仍无主。${honorLine}城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`
+      : `副城战败不能附庸，只能劫掠或占领。占领：只取得这座城，其余城池不变；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城的库存，设置后剩余兵力才开始回城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。${raidLine}${honorLine}守城的兵不参与劫掠。城里还有其他 NPC 时，劫掠前要逐个俘虏或处死。`;
   const explainText = document.createElement('span');
   explainText.textContent = explain;
   tip.append(explainText);
@@ -1255,6 +1330,7 @@ function openChoice(msg) {
   raid.addEventListener('click', () => {
     const npcs = Array.isArray(offer && offer.npcs) ? offer.npcs : [];
     if (!npcs.length) {
+      markAttackerBreakSent();
       net.send({ t: 'vassal-choice', offerId: offer.offerId, action: 'raid', npcActions: [] });
       closeModal();
       return;
@@ -1275,6 +1351,7 @@ function openChoice(msg) {
   el.append(card);
   document.body.append(el);
   appendModal(el, card, 'offer', null);
+  rememberAttackerBreak(msg);
   startOfferClock(msg);
 }
 
@@ -1356,6 +1433,7 @@ function openLootNpcs(current) {
       error.classList.remove('hidden');
       return;
     }
+    markAttackerBreakSent();
     net.send({
       t: 'vassal-choice',
       offerId: current.offerId,
@@ -1369,6 +1447,7 @@ function openLootNpcs(current) {
   el.append(card);
   document.body.append(el);
   appendModal(el, card, 'loot-npcs', error);
+  rememberAttackerBreak(current);
 }
 
 /** 生成一行税率输入：标签 + 数字输入，min / max 取该税种的后台区间 */
@@ -1462,6 +1541,7 @@ function openSeizeGarrison(current) {
     seizeSent = true;
     confirm.disabled = true;
     back.disabled = true;
+    markAttackerBreakSent();
     net.send({
       t: 'vassal-choice',
       offerId: current.offerId,
@@ -1622,6 +1702,7 @@ function openOfferTax() {
       bad.select();
       return;
     }
+    markAttackerBreakSent();
     net.send({
       t: 'vassal-choice',
       offerId: current.offerId,
@@ -1648,6 +1729,7 @@ function openOfferTax() {
   el.append(card);
   document.body.append(el);
   appendModal(el, card, 'offer-tax', error);
+  rememberAttackerBreak(current);
   setTimeout(() => {
     moneyField.input.focus();
     moneyField.input.select();
@@ -1940,6 +2022,45 @@ function buildGiftCard(kind, row) {
   return li;
 }
 
+function openDisbandCabinet() {
+  const names = (relations.list || [])
+    .filter((row) => row && row.lordId === me.id && row.cabinet === true)
+    .map((row) => row.vassalName || row.vassalId || '内阁');
+  if (!names.length) return;
+  closeModal();
+  const el = buildMask();
+  const card = document.createElement('div');
+  card.className = 'modal-card attack-card';
+  const title = document.createElement('h2');
+  title.textContent = '解散内阁';
+  const desc = document.createElement('p');
+  desc.className = 'attack-desc';
+  desc.textContent = `解散后，${names.join('、')} 都不再是内阁，也不再是你的附庸。他们自己的附庸不受影响。`;
+  const error = document.createElement('p');
+  error.className = 'attack-error hidden';
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'ghost';
+  cancel.textContent = '取消';
+  cancel.addEventListener('click', closeModal);
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.className = 'primary';
+  confirm.textContent = '解散内阁';
+  confirm.addEventListener('click', () => {
+    confirm.disabled = true;
+    cancel.disabled = true;
+    net.send({ t: 'vassal-cabinet-clear' });
+  });
+  actions.append(cancel, confirm);
+  card.append(title, desc, error, actions);
+  el.append(card);
+  document.body.append(el);
+  appendModal(el, card, 'cabinet-disband', error);
+}
+
 /* ------------------------------- 叛乱 ------------------------------- */
 
 function openRebel(row) {
@@ -1956,7 +2077,7 @@ function openRebel(row) {
   const desc = document.createElement('p');
   desc.className = 'attack-desc';
   desc.textContent = cabinet
-    ? `主动叛乱后脱离领主 ${row.lordName || '宗主'}。主公不能撤销内阁，只有这次叛乱会解除主公与内阁的关系。`
+    ? `主动叛乱后脱离领主 ${row.lordName || '宗主'}。领主也可以在内阁页解散全部内阁。`
     : `脱离领主 ${row.lordName || '宗主'}。同意后解除附庸关系，之后不再向其缴纳税钱与税粮。`;
   const pay = document.createElement('p');
   pay.className = 'attack-desc';
@@ -2944,6 +3065,13 @@ function applyReliefStatus(msg) {
 
 export function initVassal() {
   ensureCabinetApplyTimer();
+  if (!attackerBreak.watching && document.body) {
+    attackerBreak.watching = true;
+    const observer = new MutationObserver(() => {
+      queueMicrotask(attackerBreakRemoved);
+    });
+    observer.observe(document.body, { childList: true });
+  }
   const subordinateBtn = refs.gameOps && refs.gameOps.querySelector('[data-action="subordinate"]');
   if (refs.raiseVassalRebelBtn && refs.raiseVassalRebelBtn.dataset.bound !== '1') {
     refs.raiseVassalRebelBtn.dataset.bound = '1';
@@ -2952,6 +3080,13 @@ export function initVassal() {
   if (refs.raiseCabinetRebelBtn && refs.raiseCabinetRebelBtn.dataset.bound !== '1') {
     refs.raiseCabinetRebelBtn.dataset.bound = '1';
     refs.raiseCabinetRebelBtn.addEventListener('click', () => openRaiseRebelPrice('cabinet'));
+  }
+  if (refs.disbandCabinetBtn && refs.disbandCabinetBtn.dataset.bound !== '1') {
+    refs.disbandCabinetBtn.dataset.bound = '1';
+    refs.disbandCabinetBtn.addEventListener('click', () => {
+      if (refs.disbandCabinetBtn.disabled) return;
+      openDisbandCabinet();
+    });
   }
 
   if (subordinateBtn && subordinateBtn.dataset.vassalPanelBound !== '1') {
@@ -3145,14 +3280,22 @@ export function initVassal() {
   });
 
   net.on('vassal-offer-close', (msg) => {
-    if (!offer || offer.canVassal === false) return;
-    if (offer.role !== 'defender' && offer.t !== 'vassal-defender-wait' && !(me.id && offer.defenderId && String(offer.defenderId) === String(me.id))) return;
-    if (msg && msg.offerId && offer.offerId !== msg.offerId) return;
+    const id = String(msg && msg.offerId || '');
+    if (id) closedDefenderBreaks.add(id);
+    const dom = document.getElementById('vassalMask');
+    const domId = dom && dom.dataset.breakRole === 'defender' ? String(dom.dataset.offerId || '') : '';
+    const kind = activeModal && activeModal.kind;
+    const defenderModal = kind === 'defender-wait' || kind === 'defender-notice' || !!domId;
+    if (!defenderModal) return;
+    if (id && domId && domId !== id) return;
+    if (id && !domId && offer && offer.offerId && String(offer.offerId) !== id) return;
     stopOfferClock();
     closeModal();
+    if (dom && dom.isConnected) dom.remove();
   });
   net.on('vassal-result', (msg) => {
     if (!msg) return;
+    if (msg.ok === true) markAttackerBreakSent();
     if (msg.ok !== true) {
       if (msg.action === 'seize' && seizeUi) seizeUi.fail(msg.text);
       return;
@@ -3162,6 +3305,8 @@ export function initVassal() {
     if (msg.text) showNotice(msg.text);
   });
   net.on('close', () => {
+    attackerBreak.id = '';
+    attackerBreak.sent = true;
     stopOfferClock();
     closeModal();
     closeConscriptPopup();
