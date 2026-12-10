@@ -12064,9 +12064,13 @@ button.tiny {
 
 .notice-tick-pace {
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
   color: #d7e4ea;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
+  text-align: right;
 }
 
 .notice-tick-counter {

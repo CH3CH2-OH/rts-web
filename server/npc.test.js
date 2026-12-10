@@ -278,15 +278,38 @@ test('折损速度按毫秒保存，旧的秒数乘 1000', () => {
     normalizeConfig({
       battleLossTiers: [
         { troops: 500, percent: 150, multiplier: 2 },
-        { troops: 20, percent: 200, multiplier: 1 },
-        { troops: 20, percent: 300, multiplier: 100 },
-        { troops: -1, percent: 50, multiplier: -3 },
+        { troops: 20, percent: 200 },
+        { troops: 20, percent: 300 },
+        { troops: -1, percent: 50 },
       ],
     }, {}).battleLossTiers,
     [
-      { troops: 0, percent: 50, multiplier: 0 },
-      { troops: 20, percent: 300, multiplier: 99 },
-      { troops: 500, percent: 150, multiplier: 2 },
+      { troops: 0, percent: 50 },
+      { troops: 20, percent: 300 },
+      { troops: 500, percent: 150 },
+    ],
+  );
+  assert.deepEqual(normalizeConfig({}, {}).battleDamageLevels, []);
+  assert.deepEqual(
+    normalizeConfig({
+      battleDamageLevels: [
+        { times: 5, multiplier: 8 },
+        { times: 2 },
+        { times: 2, multiplier: 4 },
+        { times: 1, multiplier: 9 },
+        { times: 100, multiplier: 3 },
+        { times: 6, multiplier: '' },
+        { times: 0.5, multiplier: 0.5 },
+        { times: 1.5, multiplier: 2.5 },
+        { times: 0, multiplier: 4 },
+      ],
+    }, {}).battleDamageLevels,
+    [
+      { times: 5, multiplier: 8 },
+      { times: 2, multiplier: 2 },
+      { times: 2, multiplier: 4 },
+      { times: 1, multiplier: 9 },
+      { times: 6, multiplier: 0 },
     ],
   );
 });

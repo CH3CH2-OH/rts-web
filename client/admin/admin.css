@@ -550,7 +550,7 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 .rank-reward-row input,
 .rank-reward-row select { width: 100%; }
 
-/* 页签内的小节：建筑配置 / 计谋参数，整行铺开 */
+/* 页签内的小节：城内建筑配置 / 城外建造配置 / 计谋参数，整行铺开 */
 .rule-sub-section {
   grid-column: 1 / -1;
   padding: 14px;
@@ -576,6 +576,8 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 }
 
 .rule-sub-head .hint { flex: 1 1 320px; margin: 0; }
+
+.rule-sub-section > .field + .field { margin-top: 12px; }
 
 #rulesForm .field {
   display: grid;
@@ -623,8 +625,15 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .field > .battle-loss-base,
 #rulesForm .field > .battle-loss-head,
 #rulesForm .field > #battleLossTiers,
-#rulesForm .field > #battleLossTierPager {
+#rulesForm .field > #battleLossTierPager,
+#rulesForm .field > #battleDamageLevels,
+#rulesForm .field > #battleDamageLevelPager {
   grid-column: 1 / -1;
+}
+#rulesForm .march-speed-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
 }
 #rulesForm .battle-loss-head {
   display: flex;
@@ -643,11 +652,52 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .battle-loss-tiers { display: flex; flex-direction: column; gap: 8px; }
 #rulesForm .battle-loss-tier {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   align-items: stretch;
 }
+#rulesForm .condition-lead-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+  overflow-x: auto;
+}
+#rulesForm .condition-lead-row > .field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+#rulesForm .condition-lead-row > .field > *:not(.help-mark) {
+  width: 100%;
+  min-width: 0;
+}
+#rulesForm .condition-lead-row .countdown-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#rulesForm .condition-lead-row .countdown-line > input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+#rulesForm .condition-lead-row .countdown-line > .unit {
+  flex: 0 0 auto;
+  width: auto;
+}
+#rulesForm .battle-damage-level {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+}
 #rulesForm .battle-loss-tier .res,
+#rulesForm .battle-damage-level .res,
 #rulesForm .battle-loss-base .res {
   min-width: 0;
   padding: 8px 10px 10px;
@@ -657,16 +707,19 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 #rulesForm .battle-loss-tier .res > em,
+#rulesForm .battle-damage-level .res > em,
 #rulesForm .battle-loss-base .res > em {
   color: rgba(232, 214, 164, 0.92);
   font-size: 12px;
 }
-#rulesForm .battle-loss-tier .res > em {
+#rulesForm .battle-loss-tier .res > em,
+#rulesForm .battle-damage-level .res > em {
   font-size: 11px;
   letter-spacing: 0;
   white-space: nowrap;
 }
-#rulesForm #battleLossTierPager {
+#rulesForm #battleLossTierPager,
+#rulesForm #battleDamageLevelPager {
   margin-top: 2px;
   padding-top: 8px;
   border-top: 1px solid var(--border-dim);

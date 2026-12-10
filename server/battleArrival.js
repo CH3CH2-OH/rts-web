@@ -148,68 +148,64 @@ export function lossIntervalForHeadcount(baseMs, tiers, headcount) {
   return Math.max(1, Math.min(60000, Math.round(base * 100 / ratio)));
 }
 
-function lossTierMultiplierOf(tier) {
-  const multiplier = Math.max(0, Math.min(99, Math.round(Number(tier && tier.multiplier) || 0)));
-  return multiplier > 0 ? multiplier : 1;
+function damageLevelDecimal(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const rounded = Math.round(n * 100) / 100;
+  if (rounded < min || rounded > max) return null;
+  return rounded;
 }
 
 /**
- * 伤害倍数只给把交战送进当前梯度的一方。
- * 进入更高一档时，改记在跨过这一档的一方身上。
- * 退回上一档时，改给当时兵数更多的一方。
- * 在当前这一档双方兵数相同，则双方都加成。倍数 0 表示这一档不加倍。
- * tracker 记下上一拍的梯度；同一对人数重复调用不会再切换一次。
+ * 人数较多的一方超过较少一方的某一档倍数时，人数较多的一方按这一档填写的伤害倍数造成伤害。
+ * 超过多档时用超过倍数最高的那一档。倍数可以是小数。伤害倍数 0、刚好等于、双方相同，或有一方没有兵时不加倍。
  */
-export function lossTierDamageMultiplier(tiers, attacker, defender, side, tracker) {
+export function damageRatioMultiplier(levels, attacker, defender, side) {
   const attack = Math.max(0, Math.floor(Number(attacker) || 0));
   const defend = Math.max(0, Math.floor(Number(defender) || 0));
-  const state = tracker && typeof tracker === 'object' ? tracker : null;
-  if (state && state.ready && state.attack === attack && state.defend === defend) {
-    return lossTierDamageGrant(state, side, attack, defend);
+  if (attack <= 0 || defend <= 0) return 1;
+  if (side !== 'attacker' && side !== 'defender') return 1;
+  const more = attack > defend ? 'attacker' : defend > attack ? 'defender' : '';
+  if (side !== more) return 1;
+  const smaller = Math.min(attack, defend);
+  const larger = Math.max(attack, defend);
+  const ratio = larger / smaller;
+  let bestTimes = 0;
+  let bestDamage = 1;
+  for (const level of Array.isArray(levels) ? levels : []) {
+    const times = damageLevelDecimal(level && level.times, 0.01, 99);
+    if (times === null || times < bestTimes || !(ratio > times)) continue;
+    const written = level.multiplier === undefined || level.multiplier === null || level.multiplier === '';
+    const multiplier = written ? times : damageLevelDecimal(level.multiplier, 0, 99);
+    if (multiplier === null || !Number.isInteger(multiplier)) continue;
+    bestTimes = times;
+    bestDamage = multiplier > 0 ? multiplier : 1;
   }
-  const tier = activeLossTier(tiers, Math.max(attack, defend));
-  const tierTroops = tier ? Math.round(Number(tier.troops) || 0) : -1;
-  const leader = attack > defend ? 'attacker' : defend > attack ? 'defender' : 'both';
-  const prev = state && state.ready ? state.tierTroops : null;
-  let cause = state && state.cause ? state.cause : '';
-  if (!tier) cause = '';
-  else if (prev == null || tierTroops !== prev) cause = leader;
-  else if (!cause) cause = leader;
-  const next = {
-    attack,
-    defend,
-    tierTroops,
-    cause,
-    multiplier: tier ? lossTierMultiplierOf(tier) : 1,
-    active: !!tier,
-    ready: true,
-  };
-  if (state) Object.assign(state, next);
-  return lossTierDamageGrant(next, side, attack, defend);
+  return bestDamage;
 }
 
-/** 这一拍的梯度加速比例，以及攻守各自的伤害倍数。倍数 1 表示这一方没有加倍。 */
-export function lossTierSnapshot(tiers, attacker, defender, tracker) {
+/** 人数较多的一方是较少一方的多少倍。有一方没有兵时无法比较。 */
+export function troopCountRatio(attacker, defender) {
+  const attack = Math.max(0, Math.floor(Number(attacker) || 0));
+  const defend = Math.max(0, Math.floor(Number(defender) || 0));
+  if (attack <= 0 || defend <= 0) return null;
+  return Math.round((Math.max(attack, defend) / Math.min(attack, defend)) * 100) / 100;
+}
+
+/** 这一拍的梯度加速比例、兵数差倍数，以及攻守各自的伤害倍数。倍数 1 表示这一方没有加倍。 */
+export function lossTierSnapshot(tiers, attacker, defender, damageLevels) {
   const attack = Math.max(0, Math.floor(Number(attacker) || 0));
   const defend = Math.max(0, Math.floor(Number(defender) || 0));
   const tier = activeLossTier(tiers, Math.max(attack, defend));
   const percent = Math.max(0, Math.min(900, Math.round(Number(tier && tier.percent) || 0)));
   return {
     percent,
-    attackMultiplier: lossTierDamageMultiplier(tiers, attack, defend, 'attacker', tracker),
-    defendMultiplier: lossTierDamageMultiplier(tiers, attack, defend, 'defender', tracker),
+    attackTroops: attack,
+    defendTroops: defend,
+    troopRatio: troopCountRatio(attack, defend),
+    attackMultiplier: damageRatioMultiplier(damageLevels, attack, defend, 'attacker'),
+    defendMultiplier: damageRatioMultiplier(damageLevels, attack, defend, 'defender'),
   };
-}
-
-function lossTierDamageGrant(state, side, attack, defend) {
-  if (!state.active || state.multiplier <= 1) return 1;
-  if (side !== 'attacker' && side !== 'defender') return 1;
-  if (attack === defend) return state.multiplier;
-  if (state.cause === 'both') {
-    const leader = attack > defend ? 'attacker' : 'defender';
-    return side === leader ? state.multiplier : 1;
-  }
-  return side === state.cause ? state.multiplier : 1;
 }
 
 export function battleLossCounts(elapsedMs, intervalMs, attackerTroops, defenderTroops) {

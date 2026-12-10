@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resolveExchange } from './unitTypes.js';
 import {
   lossIntervalForHeadcount,
-  lossTierDamageMultiplier,
+  damageRatioMultiplier,
   lossTierHeadcount,
   lossTierSnapshot,
   isCommittedAttackerMarch,
@@ -106,73 +106,77 @@ test('折损加速按攻守双方人数较多的一方判断', () => {
   assert.equal(lossIntervalForHeadcount(4000, tiers, lossTierHeadcount(11, 4)), 2000);
 });
 
-test('人数较多并进入梯度的一方按该档倍数造成伤害', () => {
-  const tiers = [
-    { troops: 2, percent: 0, multiplier: 2 },
-    { troops: 6, percent: 0, multiplier: 4 },
+test('兵数差超过某一档时，兵多的一方按该档倍数造成伤害', () => {
+  const levels = [{ times: 2, multiplier: 3 }, { times: 4, multiplier: 6 }];
+  assert.equal(damageRatioMultiplier(levels, 9, 4, 'attacker'), 3);
+  assert.equal(damageRatioMultiplier(levels, 9, 4, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(levels, 4, 9, 'defender'), 3);
+  assert.equal(damageRatioMultiplier(levels, 4, 9, 'attacker'), 1);
+  assert.equal(damageRatioMultiplier(levels, 4, 17, 'defender'), 6);
+  assert.equal(damageRatioMultiplier(levels, 17, 4, 'attacker'), 6);
+  assert.equal(damageRatioMultiplier([{ times: 2, multiplier: 0 }], 9, 4, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(levels, 8, 4, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(levels, 8, 8, 'attacker'), 1);
+  assert.equal(damageRatioMultiplier(levels, 8, 8, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(levels, 8, 0, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(levels, 0, 8, 'attacker'), 1);
+  const ladder = [
+    { times: 0.5, multiplier: 0.5 },
+    { times: 1, multiplier: 2.5 },
+    { times: 1.5, multiplier: 5 },
+    { times: 2, multiplier: 10 },
   ];
-  assert.equal(lossTierDamageMultiplier(tiers, 4, 8, 'defender'), 4);
-  assert.equal(lossTierDamageMultiplier(tiers, 4, 8, 'attacker'), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 3, 'attacker'), 4);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 3, 'defender'), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 4, 1, 'attacker'), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 8, 'attacker'), 4);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 8, 'defender'), 4);
-  assert.equal(lossTierDamageMultiplier([{ troops: 2, percent: 20, multiplier: 0 }], 2, 8, 'defender'), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 2, 1, 'attacker'), 1);
+  assert.equal(damageRatioMultiplier(ladder, 3, 2, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(ladder, 4, 2, 'attacker'), 5);
+  assert.equal(damageRatioMultiplier(ladder, 4, 2, 'defender'), 1);
+  assert.equal(damageRatioMultiplier(ladder, 5, 2, 'attacker'), 10);
+  assert.equal(damageRatioMultiplier(ladder, 4, 4, 'attacker'), 1);
+  assert.equal(damageRatioMultiplier(ladder, 4, 4, 'defender'), 1);
 
-  const tracker = {};
-  assert.equal(lossTierDamageMultiplier(tiers, 3, 5, 'defender', tracker), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 3, 5, 'attacker', tracker), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 5, 'attacker', tracker), 4);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 5, 'defender', tracker), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 9, 'attacker', tracker), 4);
-  assert.equal(lossTierDamageMultiplier(tiers, 8, 9, 'defender', tracker), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 4, 5, 'defender', tracker), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 4, 5, 'attacker', tracker), 1);
-  assert.equal(lossTierDamageMultiplier(tiers, 5, 5, 'attacker', tracker), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 5, 5, 'defender', tracker), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 5, 4, 'defender', tracker), 2);
-  assert.equal(lossTierDamageMultiplier(tiers, 5, 4, 'attacker', tracker), 1);
-
-  const pace = {};
-  const paced = [
-    { troops: 2, percent: 20, multiplier: 2 },
-    { troops: 6, percent: 50, multiplier: 4 },
-  ];
-  assert.deepEqual(lossTierSnapshot(paced, 3, 5, pace), { percent: 20, attackMultiplier: 1, defendMultiplier: 2 });
-  assert.deepEqual(lossTierSnapshot(paced, 8, 5, pace), { percent: 50, attackMultiplier: 4, defendMultiplier: 1 });
-  assert.deepEqual(lossTierSnapshot([], 8, 5, {}), { percent: 0, attackMultiplier: 1, defendMultiplier: 1 });
+  assert.deepEqual(
+    lossTierSnapshot([{ troops: 2, percent: 20 }], 4, 9, levels),
+    { percent: 20, attackTroops: 4, defendTroops: 9, troopRatio: 2.25, attackMultiplier: 1, defendMultiplier: 3 },
+  );
+  assert.deepEqual(
+    lossTierSnapshot([{ troops: 6, percent: 50 }], 17, 4, levels),
+    { percent: 50, attackTroops: 17, defendTroops: 4, troopRatio: 4.25, attackMultiplier: 6, defendMultiplier: 1 },
+  );
+  assert.deepEqual(lossTierSnapshot([], 8, 5, []), {
+    percent: 0, attackTroops: 8, defendTroops: 5, troopRatio: 1.6, attackMultiplier: 1, defendMultiplier: 1,
+  });
+  assert.equal(lossTierSnapshot([], 9, 0, []).troopRatio, null);
 
   const scaleOf = (list) => (army, rows) => {
     const sum = (side) => (rows || []).reduce((total, row) => total + (row.side === side ? row.troops : 0), 0);
-    return lossTierDamageMultiplier(list, sum('attacker'), sum('defender'), army.side);
+    return damageRatioMultiplier(list, sum('attacker'), sum('defender'), army.side);
   };
   const defended = resolveExchange({
     ticks: 1,
     wall: 0,
     armies: [
       { id: 'a', side: 'attacker', unitType: 'infantry', troops: 4 },
-      { id: 'd', side: 'defender', unitType: 'infantry', troops: 8 },
+      { id: 'd', side: 'defender', unitType: 'infantry', troops: 9 },
     ],
-    damageOf: scaleOf(tiers),
+    damageOf: scaleOf(levels),
   });
   const defendedById = Object.fromEntries(defended.armies.map((row) => [row.id, row.troops]));
-  assert.equal(defendedById.a, 0);
-  assert.equal(defendedById.d, 7);
+  assert.equal(defendedById.a, 1);
+  assert.equal(defendedById.d, 8);
 
-  const faded = resolveExchange({
-    ticks: 2,
-    wall: 0,
-    armies: [
-      { id: 'a', side: 'attacker', unitType: 'infantry', troops: 7 },
-      { id: 'd', side: 'defender', unitType: 'infantry', troops: 6 },
-    ],
-    damageOf: scaleOf([{ troops: 6, percent: 0, multiplier: 2 }]),
-  });
-  const fadedById = Object.fromEntries(faded.armies.map((row) => [row.id, row.troops]));
-  assert.equal(fadedById.a, 5);
-  assert.equal(fadedById.d, 3);
+  const fractional = (ticks, scale) => {
+    const result = resolveExchange({
+      ticks,
+      wall: 0,
+      armies: [
+        { id: 'a', side: 'attacker', unitType: 'infantry', troops: 10 },
+        { id: 'd', side: 'defender', unitType: 'infantry', troops: 10 },
+      ],
+      damageOf: () => scale,
+    });
+    return Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
+  };
+  assert.deepEqual(fractional(1, 2.5), { a: 8, d: 8 });
+  assert.deepEqual(fractional(2, 0.5), { a: 9, d: 9 });
 });
 
 test('折损加速按当前人数选用最高一档，20% 是在基础速度上加快', () => {

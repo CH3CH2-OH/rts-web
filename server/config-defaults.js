@@ -149,10 +149,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   captiveMax: 12, // 每位玩家同时关押的俘虏上限（0 = 不能俘虏，最长 99）
   maxConcurrentBuilds: 2, // 最大施工量：每人最多同时施工的建筑数（1-20）
   marchMsPerTile: 1000, // 城外移动速度：进攻时不在出发城领地内的格子，每格毫秒（1-60000）
-  marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在自己的主城、副城、内阁成员的主城、副城，以及内阁成员所在领主的主城、副城内；交战后返程、召回整段也用，每格毫秒（1-60000）
-  ownCityMarchBonusPercent: 0, // 旧的己方城池移速加成。新规则改用城内移动速度；缺城内速度时仍按这个百分比折算，避免旧房间突然变慢
+  marchInsideMsPerTile: 1000, // 城内移动速度：进攻时在自己的城、内阁成员的城，以及内阁成员所在领主的城里；返程和召回整段也用，每格毫秒（1-60000）
+  ownCityMarchBonusPercent: 0, // 旧的己方城池移速加成。没有单独的城内速度时，仍按这个百分比从移动速度折算
   battleLossMs: 1000, // 交战折损速度：双方每隔这么多毫秒各减 1 兵，直到一方归零（1-60000，默认 1000）
-  battleLossTiers: Object.freeze([]), // 折损加速梯度：{ troops, percent, multiplier }。人数较多的一方超过 troops 时折损加快 percent%。伤害倍数 0 不加倍；大于 0 时只加成把交战送进这一档的一方，双方人数相同则都加成
+  battleLossTiers: Object.freeze([]), // 折损加速梯度：{ troops, percent }。人数较多的一方超过 troops 时折损加快 percent%
+  battleDamageLevels: Object.freeze([]), // 伤害梯度：{ times, multiplier }，按填写顺序保留。times、multiplier 可以是小数。人数较多的一方超过较少一方的 times 倍时，人数较多的一方造成 multiplier 倍伤害
   // 城防默认 1 级，后台可加到 10 级。每一级各自有升级消耗、修复消耗和可抵消兵力。0 级没有城防。
   // repairCost 是旧规则的共用修复消耗；等级上没有 repairCost 时仍用它。
   cityDefense: Object.freeze({
@@ -455,7 +456,7 @@ function marchInsideMsPerTileOf(src, outsideMs, base) {
 
 const BATTLE_LOSS_TIER_CAP = 8;
 
-/** 折损加速梯度。percent 是在基础折损速度上加快的比例，20 表示加快 20%。multiplier 是伤害倍数，0 表示不加倍。人数相同的只留后一档。 */
+/** 折损加速梯度。percent 是在基础折损速度上加快的比例，20 表示加快 20%。人数相同的只留后一档。 */
 export function normalizeBattleLossTiers(raw) {
   const list = Array.isArray(raw) ? raw : [];
   const out = [];
@@ -463,14 +464,39 @@ export function normalizeBattleLossTiers(raw) {
     if (!row || typeof row !== 'object') continue;
     const troops = clampInt(row.troops, 0, 999999, 0);
     const percent = clampInt(row.percent, 0, 900, 0);
-    const multiplier = clampInt(row.multiplier, 0, 99, 0);
     const same = out.findIndex((item) => item.troops === troops);
-    const next = { troops, percent, multiplier };
+    const next = { troops, percent };
     if (same >= 0) out[same] = next;
     else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
   }
   out.sort((a, b) => a.troops - b.troops);
   return out;
+}
+
+/** 伤害梯度。times 是兵力超过倍数，multiplier 是这一档的伤害倍数。按填写顺序保留，不合并、不重排。两者都保留两位小数。 */
+export function normalizeBattleDamageLevels(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const times = damageRatioDecimal(row.times, 0.01, 99);
+    if (times === null) continue;
+    const missing = row.multiplier === undefined || row.multiplier === null;
+    const multiplier = missing ? times : clampDecimal(row.multiplier, 0, 99, 0, 2);
+    // 原伤害是 1 个兵，伤害倍数必须是整数，避免打出 0.5、1.5 个兵。
+    if (!Number.isInteger(multiplier)) continue;
+    if (out.length < BATTLE_LOSS_TIER_CAP) out.push({ times, multiplier });
+  }
+  return out;
+}
+
+/** 人数倍数：两位小数，小于 0.01 或大于 99 的档丢掉，不收成整数。 */
+function damageRatioDecimal(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const rounded = Math.round(n * 100) / 100;
+  if (rounded < min || rounded > max) return null;
+  return rounded;
 }
 
 /** 折损间隔毫秒。已保存的毫秒优先；旧的「秒/人」乘 1000。 */
@@ -955,6 +981,9 @@ export function normalizeConfig(input, base) {
     battleLossMs: battleLossMsOf(src, baseConfig),
     battleLossTiers: normalizeBattleLossTiers(
       src.battleLossTiers !== undefined ? src.battleLossTiers : fallback.battleLossTiers,
+    ),
+    battleDamageLevels: normalizeBattleDamageLevels(
+      src.battleDamageLevels !== undefined ? src.battleDamageLevels : fallback.battleDamageLevels,
     ),
     cityDefense: normalizeCityDefense(src.cityDefense, fallback.cityDefense || DEFAULT_CONFIG.cityDefense),
     fortress: normalizeFortress(src.fortress, fallback.fortress || DEFAULT_CONFIG.fortress),

@@ -446,32 +446,38 @@
         </div>
         <div class="rule-sub-section">
           <div class="rule-sub-head">
-            <h3>建筑配置</h3>
+            <h3>城内建筑配置</h3>
             <span class="hint">田地产粮、坊市产钱、步兵营、弓兵营和骑兵营降低对应兵种的粮耗、加快移动并缩短招兵时间、幕府出计谋。每张卡片可改建造消耗（钱/粮/兵/荣誉）、建造耗时、取消折损、产出、每方上限与幕府技能；随本套规则保存，创建房间时写入房间快照，之后不再单独按房间调整。</span>
           </div>
           <div class="building-grid" id="ruleBuildingGrid"></div>
         </div>
         </div>
         <div class="rule-tab-pane" data-rule-tab-pane="condition" hidden>
+        <div class="condition-lead-row">
         <div class="field">
           <label for="fCountdown">开局倒计时</label>
-          <input id="fCountdown" type="number" min="1" max="30" step="1" />
-          <span class="unit">秒</span>
+          <div class="countdown-line">
+            <input id="fCountdown" type="number" min="1" max="30" step="1" />
+            <span class="unit">秒</span>
+          </div>
           <p class="field-tip">满员且全员准备后的倒计时长度。</p>
         </div>
 
         <div class="field">
-          <label for="fMarchSeconds">城外移动速度</label>
-          <input id="fMarchSeconds" type="number" min="1" max="60000" step="1" />
-          <span class="unit">毫秒/格</span>
-          <p class="field-tip">进攻时，不在自己出发城领地内的格子用这个速度。别人的城、附庸的城、自己的其他城也用这个速度。旧规则里的「秒/格」会乘 1000 换算。已经出发的部队仍按出发时记下的每步耗时走。</p>
-        </div>
-
-        <div class="field">
-          <label for="fMarchInsideMs">城内移动速度</label>
-          <input id="fMarchInsideMs" type="number" min="1" max="60000" step="1" />
-          <span class="unit">毫秒/格</span>
-          <p class="field-tip">进攻时，只在这支部队出发的那座城（且仍归该玩家）的领地格用这个速度。交战后返程和召回的整段返程都用这个速度。攻占后正在返程、又改去攻打别的城时：还在新占领的那座城领地内用这个速度，出了领地用城外速度。数字越小越快。默认与城外相同。已经出发的部队不改已记下的每步耗时。</p>
+          <label>移动速度</label>
+          <div class="battle-loss-base march-speed-pair">
+            <span class="res">
+              <em>城外移动速度</em>
+              <input id="fMarchSeconds" type="number" min="1" max="60000" step="1" />
+              <span class="unit">毫秒/格</span>
+            </span>
+            <span class="res">
+              <em>城内移动速度</em>
+              <input id="fMarchInsideMs" type="number" min="1" max="60000" step="1" />
+              <span class="unit">毫秒/格</span>
+            </span>
+          </div>
+          <p class="field-tip">城外速度用于进攻时不在出发城领地内的格子。城内速度用于进攻时在自己的城、内阁成员的城，以及自己作为内阁时领主的城里；交战后返程和召回整段也用城内速度。数字越小越快。旧规则里的「秒/格」会乘 1000 换算。已经出发的部队仍按出发时记下的每步耗时走。</p>
         </div>
 
         <div class="field">
@@ -492,7 +498,21 @@
           </div>
           <div id="battleLossTiers"></div>
           <div class="level-pager" id="battleLossTierPager" hidden></div>
-          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过加速梯度时，就用上面的速度。加速梯度填的是在这个速度上加快的比例。例如超过 10 人填 20，表示攻守双方里人数较多的一方超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。取攻方和守方当前兵力的较大值，不用双方相加，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。每一档可以单独填伤害倍数，默认 0，表示不加倍。伤害倍数只给把交战送进当前这一档的一方。例如守方兵更多并超过 10 人，这一档填 2，只有守方伤害变为 2 倍，攻方打守方仍按原来的伤害。之后若是攻方把交战送进更高一档，倍数改记在攻方，并用更高这一档的倍数。兵力退回上一档时，改给当时兵数更多的一方。在某一档双方兵数一样，则双方都按这一档加成。填 0 的档不改伤害。人数掉出所有梯度后，下一拍不再加倍。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
+          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过加速梯度时，就用上面的速度。加速梯度填的是在这个速度上加快的比例。例如超过 10 人填 20，表示攻守双方里人数较多的一方超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。取攻方和守方当前兵力的较大值，不用双方相加，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
+        </div>
+
+        <div class="field">
+          <label>伤害配置</label>
+          <div class="battle-loss-head">
+            <label class="field-subhead">伤害梯度</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="battleDamageLevelAdd">增加等级</button>
+              <button type="button" class="btn ghost tiny" id="battleDamageLevelRemove" hidden>删除</button>
+            </span>
+          </div>
+          <div id="battleDamageLevels"></div>
+          <div class="level-pager" id="battleDamageLevelPager" hidden></div>
+          <p class="field-tip">超过倍数和伤害倍数都按百分比填。超过倍数可以填 50%、150% 这种小数档。伤害倍数只能填 100% 的整数倍，因为原伤害是 1 个兵，结果也必须是整数个兵。100% 是 1 个兵，200% 是 2 个兵，300% 是 3 个兵。150% 会变成 1.5 个兵，50% 会变成 0.5 个兵，都不能保存。伤害倍数填 0% 表示这一档不加倍。人数较多的一方超过这一档时，人数较多的一方按该档伤害百分比造成伤害。超过多档时用超过倍数最高的那一档，不叠加。刚好等于超过倍数、双方兵力相同，或有一方没有兵时，不加倍。人数倍伤只在部队和部队交战时计算。守方是城防时，这一击不乘人数倍伤。堡垒、市场、农庄的交战不乘人数倍伤，也不吃兵种克制。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
         </div>
 
         <div class="field field-wide defense-field">
@@ -505,7 +525,13 @@
           <div id="fDefenseLevels"></div>
           <p class="field-tip">默认 1 级，点「增加等级」往后加，最多 10 级，一页只显示一级。每一级各自填写升级消耗和修复消耗。修复消耗是把这一级城防从 0 补满要支付的资源，实际按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。对局里从 0 级开始，0 级没有城防。交战中不能升级，也不能修复。</p>
         </div>
+        </div>
 
+        <div class="rule-sub-section">
+          <div class="rule-sub-head">
+            <h3>城外建造配置</h3>
+            <span class="hint">堡垒、农庄、市场建在自己城池的非核心空地上。参数随本套规则保存，创建房间时写入房间快照。</span>
+          </div>
         <div class="field field-wide">
           <label>堡垒</label>
           <div class="res-row">
@@ -545,6 +571,7 @@
             <span class="res"><em>修复时间</em><input id="fMarketRepairCooldown" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
           </div>
           <p class="field-tip">规则和农庄相同。钱加成是这座城每座完好市场增加的钱产量百分比，多座相加。市场损毁后不再加成，修好后恢复。劫掠钱从持有市场的城池扣钱，可以扣成负数。修复时间按每座市场单独计算，单位是真实毫秒，默认 0，表示付钱后立即修复完成。</p>
+        </div>
         </div>
 
         <div class="rule-sub-section">

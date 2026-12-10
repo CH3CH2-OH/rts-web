@@ -726,9 +726,9 @@ function renderRoom(state) {
     ['城池派遣上限', `${applied.npcPostLimit ?? 3} 人`],
     ['俘虏上限', Number(applied.captiveMax) > 0 ? `${applied.captiveMax} 人` : (applied.captiveMax === 0 ? '不能俘虏' : '12 人')],
     ['最大施工量', `${applied.maxConcurrentBuilds} 座/人`],
-    ['城外移动速度', `${marchMsShown(applied)} 毫秒/格`],
-    ['城内移动速度', `${marchInsideMsShown(applied)} 毫秒/格`],
+    ['移动速度', `城外 ${marchMsShown(applied)} / 城内 ${marchInsideMsShown(applied)} 毫秒/格`],
     ['折损速度', battleLossSpeedText(applied)],
+    ['伤害配置', battleDamageText(applied)],
     ['计谋冷却', `情报 ${schemeCooldownMsShown(applied.scheme?.intel, applied.daySeconds, 20000)} / 盗窃 ${schemeCooldownMsShown(applied.scheme?.steal, applied.daySeconds, 20000)} / 策反 ${schemeCooldownMsShown(applied.scheme?.incite, applied.daySeconds, 30000)} / 放火 ${schemeCooldownMsShown(applied.scheme?.fire, applied.daySeconds, 30000)} 毫秒`],
     ['宣传', publicityRuleText(applied.scheme, applied.daySeconds)],
     ['内阁人数上限', `${applied.cabinetMax ?? 3} 人`],
@@ -3288,9 +3288,8 @@ function battleLossTiersOf(rule) {
     if (!row || typeof row !== 'object') continue;
     const troops = Math.max(0, Math.min(999999, Math.round(Number(row.troops) || 0)));
     const percent = Math.max(0, Math.min(900, Math.round(Number(row.percent) || 0)));
-    const multiplier = Math.max(0, Math.min(99, Math.round(Number(row.multiplier) || 0)));
     const same = out.findIndex((item) => item.troops === troops);
-    const next = { troops, percent, multiplier };
+    const next = { troops, percent };
     if (same >= 0) out[same] = next;
     else if (out.length < BATTLE_LOSS_TIER_CAP) out.push(next);
   }
@@ -3302,10 +3301,9 @@ function battleLossSpeedText(rule) {
   const base = `${battleLossMsShown(rule)} 毫秒/人`;
   const tiers = battleLossTiersOf(rule);
   if (!tiers.length) return base;
-  const extra = tiers.map((tier) => {
-    const damage = tier.multiplier > 0 ? `，伤害 ×${tier.multiplier}` : '，伤害不加倍';
-    return `人数较多的一方超过 ${tier.troops} 人加速 ${tier.percent}%${damage}`;
-  }).join('，');
+  const extra = tiers.map((tier) => (
+    `人数较多的一方超过 ${tier.troops} 人加速 ${tier.percent}%`
+  )).join('，');
   return `${base}；${extra}`;
 }
 
@@ -3351,22 +3349,7 @@ function renderBattleLossTiers(tiers, page) {
     unit.className = 'unit';
     unit.textContent = '%';
     percent.appendChild(unit);
-    const damage = document.createElement('span');
-    damage.className = 'res';
-    damage.innerHTML = '<em>伤害倍数</em>';
-    const damageInput = document.createElement('input');
-    damageInput.type = 'number';
-    damageInput.min = '0';
-    damageInput.max = '99';
-    damageInput.step = '1';
-    damageInput.value = tier.multiplier === undefined || tier.multiplier === null ? '0' : String(tier.multiplier);
-    damageInput.dataset.tierField = 'multiplier';
-    damage.appendChild(damageInput);
-    const damageUnit = document.createElement('span');
-    damageUnit.className = 'unit';
-    damageUnit.textContent = '倍';
-    damage.appendChild(damageUnit);
-    row.append(troops, percent, damage);
+    row.append(troops, percent);
     box.appendChild(row);
   }
   showBattleLossTierPage(page === undefined ? battleLossTierPage : page);
@@ -3378,7 +3361,6 @@ function readBattleLossTierInputs() {
   return [...box.querySelectorAll('.battle-loss-tier')].map((row) => ({
     troops: row.querySelector('[data-tier-field="troops"]')?.value ?? '',
     percent: row.querySelector('[data-tier-field="percent"]')?.value ?? '',
-    multiplier: row.querySelector('[data-tier-field="multiplier"]')?.value ?? '',
   }));
 }
 
@@ -3393,7 +3375,6 @@ function addBattleLossTier() {
   tiers.push({
     troops: Number.isFinite(lastTroops) ? String(lastTroops + 10) : '10',
     percent: '20',
-    multiplier: '0',
   });
   renderBattleLossTiers(tiers, tiers.length - 1);
   markRuleDirty();
@@ -3403,6 +3384,175 @@ function removeBattleLossTier(index) {
   const tiers = readBattleLossTierInputs();
   tiers.splice(index, 1);
   renderBattleLossTiers(tiers, Math.min(index, Math.max(0, tiers.length - 1)));
+  markRuleDirty();
+}
+
+const BATTLE_DAMAGE_LEVEL_CAP = 8;
+let battleDamageLevelPage = 0;
+
+function showBattleDamageLevelPage(page) {
+  const rows = [...document.querySelectorAll('#battleDamageLevels .battle-damage-level')];
+  const count = rows.length;
+  battleDamageLevelPage = count ? Math.max(0, Math.min(count - 1, page)) : 0;
+  rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== battleDamageLevelPage));
+  const title = !count ? '' : `${battleDamageLevelPage + 1} 档`;
+  paintLevelPager(document.getElementById('battleDamageLevelPager'), battleDamageLevelPage, count, title);
+  const removeBtn = document.getElementById('battleDamageLevelRemove');
+  if (removeBtn) removeBtn.hidden = count <= 0;
+}
+
+function damageLevelDecimal(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const rounded = Math.round(n * 100) / 100;
+  if (rounded < min || rounded > max) return null;
+  return rounded;
+}
+
+function battleDamageLevelsOf(rule) {
+  const list = Array.isArray(rule && rule.battleDamageLevels) ? rule.battleDamageLevels : [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const times = damageLevelDecimal(row.times, 0.01, 99);
+    if (times === null) continue;
+    const missing = row.multiplier === undefined || row.multiplier === null;
+    const multiplier = missing ? times : (damageLevelDecimal(row.multiplier, 0, 99) ?? 0);
+    if (out.length < BATTLE_DAMAGE_LEVEL_CAP) out.push({ times, multiplier });
+  }
+  return out;
+}
+
+function ratioToPercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '';
+  return String(Math.round(n * 100));
+}
+
+function percentToRatio(value) {
+  if (value === '' || value === undefined || value === null) return value;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  return Math.round(n) / 100;
+}
+
+function formatDamagePercent(ratio) {
+  const n = Number(ratio);
+  if (!Number.isFinite(n)) return '';
+  return `${Math.round(n * 100)}%`;
+}
+
+function battleDamageText(rule) {
+  const levels = battleDamageLevelsOf(rule);
+  if (!levels.length) return '不加倍';
+  return levels.map((level) => {
+    const damage = level.multiplier > 0 ? `${formatDamagePercent(level.multiplier)} 伤害` : '不加倍';
+    return `超过 ${formatDamagePercent(level.times)} 时，兵多的一方造成 ${damage}`;
+  }).join('，');
+}
+
+function renderBattleDamageLevels(levels, page) {
+  const box = document.getElementById('battleDamageLevels');
+  if (!box) return;
+  const list = Array.isArray(levels) ? levels : [];
+  box.innerHTML = '';
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'battle-loss-empty';
+    empty.textContent = '还没有伤害配置。';
+    box.appendChild(empty);
+    showBattleDamageLevelPage(0);
+    return;
+  }
+  for (const [index, level] of list.entries()) {
+    const row = document.createElement('div');
+    row.className = 'battle-damage-level';
+    row.dataset.damageIndex = String(index);
+    const times = document.createElement('span');
+    times.className = 'res';
+    times.innerHTML = '<em>超过倍数</em>';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '1';
+    input.max = '9900';
+    input.step = '1';
+    input.value = level.times === undefined || level.times === null ? '' : String(level.times);
+    input.dataset.damageField = 'times';
+    input.autocomplete = 'off';
+    times.appendChild(input);
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = '%';
+    times.appendChild(unit);
+    const damage = document.createElement('span');
+    damage.className = 'res';
+    damage.innerHTML = '<em>伤害倍数</em>';
+    const damageInput = document.createElement('input');
+    damageInput.type = 'number';
+    damageInput.min = '0';
+    damageInput.max = '9900';
+    damageInput.step = '100';
+    const damageValue = level.multiplier === undefined || level.multiplier === null ? level.times : level.multiplier;
+    damageInput.value = damageValue === undefined || damageValue === null ? '' : String(damageValue);
+    damageInput.dataset.damageField = 'multiplier';
+    damageInput.autocomplete = 'off';
+    damage.appendChild(damageInput);
+    const damageUnit = document.createElement('span');
+    damageUnit.className = 'unit';
+    damageUnit.textContent = '%';
+    damage.appendChild(damageUnit);
+    row.append(times, damage);
+    box.appendChild(row);
+  }
+  showBattleDamageLevelPage(page === undefined ? battleDamageLevelPage : page);
+}
+
+function readBattleDamageLevelInputs() {
+  const box = document.getElementById('battleDamageLevels');
+  if (!box) return [];
+  return [...box.querySelectorAll('.battle-damage-level')].map((row) => ({
+    times: row.querySelector('[data-damage-field="times"]')?.value ?? '',
+    multiplier: row.querySelector('[data-damage-field="multiplier"]')?.value ?? '',
+  }));
+}
+
+function damageMultiplierIssue() {
+  const rows = readBattleDamageLevelInputs();
+  for (let index = 0; index < rows.length; index += 1) {
+    const raw = String(rows[index].multiplier ?? '').trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 9900 || Math.round(n) !== n || n % 100 !== 0) return index;
+  }
+  return -1;
+}
+
+function readBattleDamageLevels() {
+  return battleDamageLevelsOf({
+    battleDamageLevels: readBattleDamageLevelInputs().map((row) => ({
+      times: percentToRatio(row.times),
+      multiplier: percentToRatio(row.multiplier),
+    })),
+  });
+}
+
+function addBattleDamageLevel() {
+  const levels = readBattleDamageLevelInputs();
+  if (levels.length >= BATTLE_DAMAGE_LEVEL_CAP) return;
+  const last = Number(levels.length ? levels[levels.length - 1].times : NaN);
+  const times = Number.isFinite(last) ? last + 100 : 200;
+  levels.push({ times: String(times), multiplier: '200' });
+  renderBattleDamageLevels(levels, levels.length - 1);
+  markRuleDirty();
+}
+
+function removeBattleDamageLevel(index) {
+  const levels = readBattleDamageLevelInputs();
+  if (!levels.length) return;
+  const at = Number.isInteger(index) ? index : battleDamageLevelPage;
+  if (at < 0 || at >= levels.length) return;
+  levels.splice(at, 1);
+  renderBattleDamageLevels(levels, Math.min(at, Math.max(0, levels.length - 1)));
   markRuleDirty();
 }
 
@@ -3694,6 +3844,12 @@ function fillRulesValues(d) {
   refs.fMarchInsideMs.value = marchInsideMsShown(d);
   refs.fBattleSeconds.value = battleLossMsShown(d);
   renderBattleLossTiers(d.battleLossTiers);
+  renderBattleDamageLevels((Array.isArray(d.battleDamageLevels) ? d.battleDamageLevels : []).map((level) => ({
+    times: ratioToPercent(level && level.times),
+    multiplier: !level || level.multiplier === undefined || level.multiplier === null
+      ? undefined
+      : ratioToPercent(level.multiplier),
+  })));
   fillCityDefense(d.cityDefense);
   fillFortress(d.fortress);
   fillEstate('fFarm', d.farm, 'foodBonusPercent', 10);
@@ -4228,6 +4384,8 @@ function readRulesForm() {
   };
   const moneyTax = taxRange(refs.fVassalTaxMoneyMin, refs.fVassalTaxMoneyMax);
   const foodTax = taxRange(refs.fVassalTaxFoodMin, refs.fVassalTaxFoodMax);
+  const marchMs = Math.max(1, Math.min(60000, Math.round(Number(refs.fMarchSeconds.value) || 1000)));
+  const marchInsideMs = Math.max(1, Math.min(60000, Math.round(Number(refs.fMarchInsideMs.value) || marchMs)));
   const scheme = readSchemeConfig();
   if (!scheme.publicity || typeof scheme.publicity !== 'object') scheme.publicity = {};
   scheme.publicity.cost = publicityCostOf(refs.fPublicityPayKind && refs.fPublicityPayKind.value, refs.fPublicityCostAmount && refs.fPublicityCostAmount.value);
@@ -4263,11 +4421,12 @@ function readRulesForm() {
     npcPostLimit: Math.max(0, Math.min(99, Math.round(Number(refs.fNpcPostLimit.value) || 0))),
     captiveMax: Math.max(0, Math.min(99, Math.round(Number(refs.fCaptiveMax.value) || 0))),
     maxConcurrentBuilds: Number(refs.fMaxBuilds.value),
-    marchMsPerTile: Math.max(1, Math.min(60000, Math.round(Number(refs.fMarchSeconds.value) || 1000))),
-    marchInsideMsPerTile: Math.max(1, Math.min(60000, Math.round(Number(refs.fMarchInsideMs.value) || 1000))),
+    marchMsPerTile: marchMs,
+    marchInsideMsPerTile: marchInsideMs,
     ownCityMarchBonusPercent: 0,
     battleLossMs: Math.max(1, Math.min(60000, Math.round(Number(refs.fBattleSeconds.value) || 1000))),
     battleLossTiers: readBattleLossTiers(),
+    battleDamageLevels: readBattleDamageLevels(),
     cityDefense: readCityDefense(),
     fortress: {
       buildMoney: readDefenseNumber(refs.fFortressBuildMoney),
@@ -4572,9 +4731,9 @@ function renderRuleView(rule) {
     ['城池派遣上限', `${d.npcPostLimit ?? 3} 人`],
     ['俘虏上限', Number(d.captiveMax) > 0 ? `${d.captiveMax} 人` : (d.captiveMax === 0 ? '不能俘虏' : '12 人')],
     ['最大施工量', `${d.maxConcurrentBuilds ?? '—'} 座/人`],
-    ['城外移动速度', `${marchMsShown(d)} 毫秒/格`],
-    ['城内移动速度', `${marchInsideMsShown(d)} 毫秒/格`],
+    ['移动速度', `城外 ${marchMsShown(d)} / 城内 ${marchInsideMsShown(d)} 毫秒/格`],
     ['折损速度', battleLossSpeedText(d)],
+    ['伤害配置', battleDamageText(d)],
   ]);
 
   const defense = d.cityDefense && typeof d.cityDefense === 'object' ? d.cityDefense : {};
@@ -4613,7 +4772,7 @@ function renderRuleView(rule) {
     }
     return [b.name || b.id, parts.join(' · ')];
   });
-  sec('建筑配置', buildingRows);
+  sec('城内建筑配置', buildingRows);
 
   // 计谋参数：消耗 / 冷却 / 成功率等，全部随规则固定
   const schemeRows = SCHEME_ADMIN_SPEC.map((item) => {
@@ -4738,6 +4897,14 @@ async function saveRuleSet() {
   if (!mapId) {
     refs.ruleMapSelect?.focus();
     return toast('请先选择这套规则使用的游戏地图', 'error');
+  }
+  const badDamage = damageMultiplierIssue();
+  if (badDamage >= 0) {
+    switchRuleTab('condition');
+    showBattleDamageLevelPage(badDamage);
+    const input = [...document.querySelectorAll('#battleDamageLevels [data-damage-field="multiplier"]')][badDamage];
+    input?.focus();
+    return toast(`伤害配置第 ${badDamage + 1} 档的伤害倍数只能填 100% 的整数倍。原伤害是 1 个兵，150% 会变成 1.5 个兵，不能保存。`, 'error');
   }
   const payload = {
     name,
@@ -9785,6 +9952,18 @@ bindLevelPager(
   document.getElementById('battleLossTierPager'),
   () => battleLossTierPage,
   showBattleLossTierPage,
+);
+document.getElementById('battleDamageLevelAdd')?.addEventListener('click', addBattleDamageLevel);
+document.getElementById('battleDamageLevelRemove')?.addEventListener('click', () => {
+  removeBattleDamageLevel(battleDamageLevelPage);
+});
+document.getElementById('battleDamageLevels')?.addEventListener('input', () => {
+  markRuleDirty();
+});
+bindLevelPager(
+  document.getElementById('battleDamageLevelPager'),
+  () => battleDamageLevelPage,
+  showBattleDamageLevelPage,
 );
 el('defenseRemoveLevel').addEventListener('click', removeDefenseLevel);
 bindLevelPager(

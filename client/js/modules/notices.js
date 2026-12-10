@@ -289,6 +289,11 @@ function rememberBattleLog(payload) {
           stored.attackMultiplier = tick.attackMultiplier;
           stored.defendMultiplier = tick.defendMultiplier;
         }
+        if (stored && stored.troopRatio === undefined && tick.troopRatio !== undefined) {
+          stored.troopRatio = tick.troopRatio;
+          stored.attackTroops = tick.attackTroops;
+          stored.defendTroops = tick.defendTroops;
+        }
         continue;
       }
       byN.set(shown, { ...tick, n: shown });
@@ -344,13 +349,25 @@ function tickCounterMarks(tick) {
   return marks;
 }
 
+function formatMultiplier(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return '100%';
+  return `${Math.round(n * 100)}%`;
+}
+
+function troopRatioText(tick) {
+  const ratio = Number(tick && tick.troopRatio);
+  if (!Number.isFinite(ratio) || ratio <= 0) return '兵数差 —';
+  return `兵数差 ${Math.round(ratio * 100)}%`;
+}
+
 function tickPaceLabel(tick) {
   if (!tick || tick.accelPercent === undefined || tick.accelPercent === null || tick.accelPercent === '') return '';
   const percent = Math.max(0, Math.round(Number(tick.accelPercent) || 0));
-  const attack = Math.max(1, Math.round(Number(tick.attackMultiplier) || 1));
-  const defend = Math.max(1, Math.round(Number(tick.defendMultiplier) || 1));
-  const damage = attack === defend ? `伤害 ×${attack}` : `攻 ×${attack} · 守 ×${defend}`;
-  return `加速 ${percent}% · ${damage}`;
+  const attack = formatMultiplier(tick.attackMultiplier);
+  const defend = formatMultiplier(tick.defendMultiplier);
+  const damage = attack === defend ? `伤害加成 ${attack}` : `伤害加成 攻 ${attack} · 守 ${defend}`;
+  return `加速 ${percent}% · ${troopRatioText(tick)} · ${damage}`;
 }
 
 function counterHeadline(marks) {

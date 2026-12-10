@@ -56,7 +56,39 @@ test('步兵克制骑兵，损失 1 名步兵对应 2 名骑兵', () => {
   assert.deepEqual(byId, { horse: 0, foot: 5 });
 });
 
-test('1 名骑兵对 1 名弓兵时留下骑兵', () => {
+test('局外建筑交战不形成克制，弓兵打步兵只造成加成后的 1 倍', () => {
+  const trace = [];
+  const result = resolveExchange({
+    ticks: 1,
+    wall: 0,
+    plainCombat: true,
+    damageOf: (army) => (army.side === 'attacker' ? 10 : 1),
+    trace,
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 8, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 8, joinedAt: 0 },
+    ],
+  });
+  const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
+  assert.deepEqual(byId, { arch: 7, foot: 0 });
+  assert.deepEqual(trace[0].countered, []);
+});
+
+test('有伤害加成时，1 兵对 1 兵不再保留克制方', () => {
+  const result = resolveExchange({
+    ticks: 1,
+    wall: 0,
+    damageOf: (army) => (army.side === 'attacker' ? 10 : 1),
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 1, joinedAt: 0 },
+      { id: 'horse', side: 'defender', unitType: 'cavalry', troops: 1, joinedAt: 0 },
+    ],
+  });
+  const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
+  assert.deepEqual(byId, { arch: 0, horse: 0 });
+});
+
+test('没有人数差加成时，1 兵克制 1 兵，被克制的一方归零，克制方留下这 1 兵', () => {
   const result = resolveExchange({
     ticks: 1,
     wall: 0,
@@ -82,7 +114,22 @@ test('弓兵人数正好够吃下克制伤害时仍会还手', () => {
   assert.deepEqual(byId, { horse: 1, arch: 0 });
 });
 
-test('3 名骑兵打 3 名弓兵，最后剩下 2 名骑兵', () => {
+test('被克制方有 10 倍加成时，克制方受到 10，被克制方受到 2，人不够就归零', () => {
+  const result = resolveExchange({
+    ticks: 1,
+    wall: 0,
+    damageOf: (army) => (army.side === 'attacker' ? 10 : 1),
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 1, joinedAt: 0 },
+      { id: 'horse', side: 'defender', unitType: 'cavalry', troops: 3, joinedAt: 0 },
+      { id: 'other', side: 'defender', unitType: 'cavalry', troops: 8, joinedAt: 1 },
+    ],
+  });
+  const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
+  assert.deepEqual(byId, { arch: 0, horse: 0, other: 8 });
+});
+
+test('伤害超过兵力时多出的丢掉，被打光的一方这一拍仍然还手', () => {
   const result = resolveExchange({
     ticks: 2,
     wall: 0,
@@ -92,7 +139,7 @@ test('3 名骑兵打 3 名弓兵，最后剩下 2 名骑兵', () => {
     ],
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.deepEqual(byId, { horse: 2, arch: 0 });
+  assert.deepEqual(byId, { horse: 1, arch: 0 });
 });
 
 test('同兵种 1 对 1 双方都没', () => {
@@ -201,6 +248,37 @@ test('城防按攻方入场顺序吸收普通伤害，克制不会多扣城防',
   assert.deepEqual(trace[0].countered, []);
   assert.equal(trace[0].wallFrom, 2);
   assert.equal(trace[0].wallTo, 1);
+});
+
+test('城防不吃人数倍伤，倍伤打在守军上', () => {
+  const result = resolveExchange({
+    ticks: 1,
+    wall: 10,
+    damageOf: (army) => (army.side === 'attacker' ? 10 : 1),
+    wallDamageOf: () => 1,
+    armies: [
+      { id: 'foot', side: 'attacker', unitType: 'infantry', troops: 20, joinedAt: 0 },
+      { id: 'hold', side: 'defender', unitType: 'infantry', troops: 20, joinedAt: 0 },
+    ],
+  });
+  const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
+  assert.equal(result.wall, 9);
+  assert.equal(byId.hold, 11);
+  assert.equal(byId.foot, 19);
+});
+
+test('只剩城防时不按人数倍伤扣城防', () => {
+  const result = resolveExchange({
+    ticks: 1,
+    wall: 10,
+    damageOf: () => 10,
+    wallDamageOf: () => 1,
+    armies: [
+      { id: 'foot', side: 'attacker', unitType: 'infantry', troops: 5, joinedAt: 0 },
+    ],
+  });
+  assert.equal(result.wall, 9);
+  assert.equal(result.armies[0].troops, 5);
 });
 
 test('城防还在时这一击不把克制漏给守军，城防没了才按克制结算', () => {

@@ -140,6 +140,56 @@ test('路过不交战，只有带着劫掠标记的非己方才打', () => {
   });
 });
 
+test('农庄、市场和堡垒交战不吃人数倍伤，也不吃克制', () => {
+  withRoom(() => {
+    const now = 10_000;
+    const levels = [{ times: 1, multiplier: 10 }];
+    const farm = api.battleCountsAt({
+      id: 'E-farm',
+      estate: true,
+      estateKind: 'farm',
+      startedAt: now - 1000,
+      lossIntervalMs: 1000,
+      damageLevels: levels,
+      attackerArmies: [{ marchId: 'M-A', initial: 20, unitType: 'archer', joinedAt: 0 }],
+      defenderArmies: [
+        { marchId: 'M-D', initial: 4, unitType: 'infantry', joinedAt: 0 },
+        { marchId: '', structure: true, unitType: 'farm', initial: 6, joinedAt: 0 },
+      ],
+    }, now);
+    assert.equal(farm.attacker, 19);
+    assert.equal(farm.defender, 9);
+
+    const market = api.battleCountsAt({
+      id: 'E-market',
+      estate: true,
+      estateKind: 'market',
+      startedAt: now - 1000,
+      lossIntervalMs: 1000,
+      damageLevels: levels,
+      attackerArmies: [{ marchId: 'M-B', initial: 20, unitType: 'cavalry', joinedAt: 0 }],
+      defenderArmies: [{ marchId: '', structure: true, unitType: 'market', initial: 6, joinedAt: 0 }],
+    }, now);
+    assert.equal(market.attacker, 19);
+    assert.equal(market.defender, 5);
+
+    const fort = api.battleCountsAt({
+      id: 'E-fort',
+      fortress: true,
+      startedAt: now - 1000,
+      lossIntervalMs: 1000,
+      damageLevels: levels,
+      initialAttacker: 20,
+      defenseExtraStart: 0,
+      defenseWallStart: 6,
+      attackerArmies: [{ marchId: 'M-C', initial: 20, unitType: 'archer', joinedAt: 0 }],
+      defenderArmies: [],
+    }, now);
+    assert.equal(fort.attacker, 19);
+    assert.equal(fort.defenseLeft, 5);
+  });
+});
+
 test('有同势力部队时先打部队，农庄不吃克制', () => {
   const trace = [];
   const first = resolveExchange({

@@ -69,7 +69,7 @@ import {
   settleBattleTroops,
   battleLossCounts,
   lossIntervalForHeadcount,
-  lossTierDamageMultiplier,
+  damageRatioMultiplier,
   lossTierHeadcount,
   lossTierSnapshot,
   roundRobinRemain,
@@ -96,6 +96,7 @@ import {
   normalizeBuilding as normalizeBuildingParams,
   normalizeConfig,
   normalizeBattleLossTiers,
+  normalizeBattleDamageLevels,
   normalizeSchemeConfig,
   normalizeShop,
   DEFENSE_LEVEL_CAP,
@@ -2398,11 +2399,17 @@ function battleLossTiersOf(source) {
   return normalizeBattleLossTiers(row.battleLossTiers);
 }
 
+function battleDamageLevelsOf(source) {
+  const row = source && typeof source === 'object' ? source : (api.cfg() || {});
+  return normalizeBattleDamageLevels(row.battleDamageLevels);
+}
+
 function applyBattleLossRule(battle) {
   if (!battle) return;
   const source = api.cfg() || {};
   battle.lossIntervalMs = battleLossMsOf(source);
   battle.lossTiers = battleLossTiersOf(source);
+  battle.damageLevels = battleDamageLevelsOf(source);
 }
 
 function battleSideHeadcount(rows) {
@@ -2431,19 +2438,34 @@ function battleSideTroops(rows, side) {
   return total;
 }
 
-/** 伤害倍数记在把交战送进当前梯度的一方；升档、退档时按当时人数改记。 */
+function battleRatioLevels(battle) {
+  // 堡垒、农庄、市场不吃人数倍伤。城池部队对部队才用伤害梯度。
+  if (battle && (battle.estate || battle.fortress)) return [];
+  return Array.isArray(battle && battle.damageLevels) ? battle.damageLevels : [];
+}
+
+/** 打出这一击的一方的伤害加成。人数多的一方才有人数差加成，再乘领主技能。 */
 function battleDamageOf(battle, hits) {
-  const tiers = Array.isArray(battle && battle.lossTiers) ? battle.lossTiers : [];
-  const tracker = {};
+  const levels = battleRatioLevels(battle);
   return (army, liveRows) => {
-    const base = army && army.side === 'attacker' ? hits.attacker : 1;
-    return base * lossTierDamageMultiplier(
-      tiers,
+    const side = army && army.side;
+    const lord = side === 'attacker' ? hits.attacker : side === 'defender' ? hits.defender : 1;
+    return lord * damageRatioMultiplier(
+      levels,
       battleSideTroops(liveRows, 'attacker'),
       battleSideTroops(liveRows, 'defender'),
-      army && army.side,
-      tracker,
+      side,
     );
+  };
+}
+
+/** 打在城防上的伤害。人数倍伤不参与，只保留领主技能。 */
+function battleWallDamageOf(battle, hits) {
+  return (army) => {
+    const side = army && army.side;
+    if (side === 'attacker') return hits.attacker;
+    if (side === 'defender') return hits.defender;
+    return 1;
   };
 }
 
@@ -2552,7 +2574,7 @@ function battleCountsAt(battle, now) {
   const tiers = Array.isArray(battle.lossTiers) ? battle.lossTiers : [];
   const baseInterval = battleLossIntervalMs(battle);
   if (battle.fortress) {
-    // 堡垒和城防一样，不跟任何兵种形成克制。每拍攻方和堡垒各扣 1。人数只算攻方兵力。
+    // 堡垒不跟任何兵种形成克制，也不吃人数倍伤。每拍攻方和堡垒各扣 1。人数只算攻方兵力。
     const attacker0 = Math.max(0, Math.round(Number(battle.initialAttacker) || 0));
     const shield = defensePools(battle).total;
     const progress = fortressLossProgress(elapsed, baseInterval, tiers, attacker0, shield);
@@ -2610,7 +2632,9 @@ function battleCountsAt(battle, now) {
     elapsedMs: elapsed,
     intervalOf: battleLossIntervalOf(battle),
     damageOf: battleDamageOf(battle, hits),
+    wallDamageOf: battleWallDamageOf(battle, hits),
     defenderLossOrder: defenderLossOrder(battle, battle.defenderArmies),
+    plainCombat: battle.estate === true || battle.fortress === true,
   });
   let attacker = 0;
   let defender = 0;
@@ -2672,12 +2696,15 @@ function battleTickLines(battle, now) {
     const shield = defensePools(battle).total;
     const progress = fortressLossProgress(elapsed, baseInterval, tiers, attacker0, shield);
     const name = (battle.attacker && battle.attacker.name) || '攻方';
-    const tracker = {};
+    const damageLevels = battleRatioLevels(battle);
     return progress.marks.map((mark, index) => {
-      const pace = lossTierSnapshot(tiers, mark.attackerFrom, 0, tracker);
+      const pace = lossTierSnapshot(tiers, mark.attackerFrom, 0, damageLevels);
       return {
         n: index + 1,
         accelPercent: pace.percent,
+        attackTroops: pace.attackTroops,
+        defendTroops: pace.defendTroops,
+        troopRatio: pace.troopRatio,
         attackMultiplier: pace.attackMultiplier,
         defendMultiplier: pace.defendMultiplier,
         changes: [{
@@ -2729,22 +2756,27 @@ function battleTickLines(battle, now) {
   });
   const hits = battleHits(battle);
   const trace = [];
-  const paceTracker = {};
+  const damageLevels = battleRatioLevels(battle);
   resolveExchange({
     armies: rows,
     wall: defensePools(battle).total,
     elapsedMs: elapsed,
     intervalOf: battleLossIntervalOf(battle),
     damageOf: battleDamageOf(battle, hits),
+    wallDamageOf: battleWallDamageOf(battle, hits),
     defenderLossOrder: defenderLossOrder(battle, battle.defenderArmies),
+    plainCombat: battle.estate === true || battle.fortress === true,
     trace,
   });
   return trace.flatMap((row) => {
     if (!row.changes.length && row.wallFrom === row.wallTo) return [];
-    const pace = lossTierSnapshot(tiers, row.attackTroops, row.defendTroops, paceTracker);
+    const pace = lossTierSnapshot(tiers, row.attackTroops, row.defendTroops, damageLevels);
     return [{
       n: row.tick,
       accelPercent: pace.percent,
+      attackTroops: pace.attackTroops,
+      defendTroops: pace.defendTroops,
+      troopRatio: pace.troopRatio,
       attackMultiplier: pace.attackMultiplier,
       defendMultiplier: pace.defendMultiplier,
       changes: row.changes.map((change) => ({
@@ -4628,6 +4660,7 @@ function startBattle(march, now) {
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
     lossTiers: battleLossTiersOf(),
+    damageLevels: battleDamageLevelsOf(),
     supportMarchIds: [],
     supportBase: 0,
     supportTotal: 0,
@@ -4919,7 +4952,7 @@ function openEstateBattle(march, row, cell, now) {
     joinedAt: now,
     uid: item.uid,
   }));
-  // 建筑防御不吃粮，也不进兵种克制。有同势力部队时排在那些部队后面。
+  // 建筑防御不吃粮。整场不吃人数倍伤，也不形成克制。有同势力部队时排在建筑前面。
   defenderArmies.push({
     marchId: '',
     structure: true,
@@ -4971,6 +5004,7 @@ function openEstateBattle(march, row, cell, now) {
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
     lossTiers: battleLossTiersOf(),
+    damageLevels: battleDamageLevelsOf(),
   };
   state.battles.set(id, battle);
   notifyBattleOpened(battle, 'plunder');
@@ -5275,6 +5309,7 @@ function openFortressBattle(march, row, cell, now) {
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
     lossTiers: battleLossTiersOf(),
+    damageLevels: battleDamageLevelsOf(),
   };
   state.battles.set(id, battle);
   notifyBattleOpened(battle, 'encounter');
@@ -5937,6 +5972,7 @@ function startFieldBattle(chase, target, cell, now, encounter = false) {
     startedAt: now,
     lossIntervalMs: battleLossIntervalMs(),
     lossTiers: battleLossTiersOf(),
+    damageLevels: battleDamageLevelsOf(),
     supportMarchIds: [],
     supportBase: 0,
     supportTotal: 0,
@@ -8540,6 +8576,7 @@ Object.assign(api, {
   battleLossMsOf,
   battleLossIntervalMs,
   battleLossTiersOf,
+  battleDamageLevelsOf,
   sendAmbushBattleNotice,
   battleCountsAt,
   readBattleExtraDefense,

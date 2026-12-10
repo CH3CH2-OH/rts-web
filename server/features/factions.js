@@ -3064,6 +3064,7 @@ function removeDeprivedTroopsFromBattle(battle, uid, ownedIds, now) {
   battle.startedAt = now;
   battle.lossIntervalMs = api.battleLossIntervalMs();
   battle.lossTiers = api.battleLossTiersOf();
+  battle.damageLevels = typeof api.battleDamageLevelsOf === 'function' ? api.battleDamageLevelsOf() : [];
   if (removeAttackerOwn) {
     const replacement = battle.attackerSupportMarchIds.map((id) => state.marches.get(id)).find(Boolean);
     battle.attackerMarchId = replacement ? replacement.id : '';

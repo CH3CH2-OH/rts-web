@@ -44,7 +44,7 @@ export function countsOf(source) {
 }
 
 export function hitDamage(attackerType, defenderType) {
-  // 弓兵克步兵，骑兵克弓兵，步兵克骑兵。克制打掉 2，否则打掉 1。
+  // 弓兵克步兵，骑兵克弓兵，步兵克骑兵。被克制的一方基础伤害是 2，否则是 1。
   return COUNTER[attackerType] === defenderType ? 2 : 1;
 }
 
@@ -55,10 +55,10 @@ function byArrival(a, b) {
   return String(a.id || '').localeCompare(String(b.id || ''));
 }
 
-export function pickTarget(attacker, enemies) {
+export function pickTarget(attacker, enemies, plain) {
   const live = (enemies || []).filter((row) => Math.floor(Number(row && row.troops) || 0) > 0);
   if (!attacker || !live.length) return null;
-  const countered = live.filter((row) => row.unitType === COUNTER[attacker.unitType]);
+  const countered = plain ? [] : live.filter((row) => row.unitType === COUNTER[attacker.unitType]);
   const choices = countered.length ? countered : live;
   const most = Math.max(...choices.map((row) => Math.floor(Number(row.troops) || 0)));
   const tied = choices.filter((row) => Math.floor(Number(row.troops) || 0) === most);
@@ -66,13 +66,45 @@ export function pickTarget(attacker, enemies) {
   return tied[0];
 }
 
+function wholeShield(value) {
+  const n = Math.max(0, Number(value) || 0);
+  if (n <= 1e-9) return 0;
+  return Math.ceil(n - 1e-9);
+}
+
+function positiveScale(value) {
+  const scale = Number(value);
+  if (!Number.isFinite(scale) || scale <= 0) return 1;
+  return Math.round(scale * 100) / 100;
+}
+
 function planScale(plan) {
-  const scale = Math.round(Number(plan && plan.scale) || 0);
-  return scale > 0 ? scale : 1;
+  return positiveScale(plan && plan.scale);
+}
+
+/** 打在城防上的伤害不带人数倍伤。没单独给出时，沿用这一击的原伤害。 */
+function wallHitOf(plan) {
+  if (plan && plan.wallScale !== undefined && plan.wallScale !== null) return positiveScale(plan.wallScale);
+  return planScale(plan);
+}
+
+/** 伤害可以是 0.5、2.5 这种小数。凑满 1 才扣 1 个兵，余数留到后面的拍。 */
+function absorbDamage(army, amount) {
+  let left = Math.max(0, Number(amount) || 0);
+  if (left <= 0 || army.troops <= 0) return left;
+  army.damageBank = (army.damageBank || 0) + left;
+  while (army.troops > 0 && army.damageBank >= 1 - 1e-9) {
+    army.troops -= 1;
+    army.damageBank -= 1;
+  }
+  if (army.troops > 0) return 0;
+  const spill = Math.max(0, army.damageBank);
+  army.damageBank = 0;
+  return spill;
 }
 
 /** 城防先吸收攻方的普通伤害。城防不吃兵种克制，打在城防上的这一击也不会把克制漏给守军。 */
-function landPlans(plans, shieldStart) {
+function landPlans(plans, shieldStart, plain) {
   let shield = shieldStart;
   const incoming = new Map();
   const counterHit = new Map();
@@ -80,11 +112,11 @@ function landPlans(plans, shieldStart) {
   const attackers = plans.filter((plan) => plan.army.side === 'attacker').sort((a, b) => byArrival(a.army, b.army));
   for (const plan of attackers) {
     let damage = plan.damage;
-    let countered = COUNTER[plan.army.unitType] === plan.target.unitType;
+    let countered = !plain && COUNTER[plan.army.unitType] === plan.target.unitType;
     if (shield > 0) {
-      const absorbed = Math.min(shield, planScale(plan));
+      const absorbed = Math.min(shield, wallHitOf(plan));
       shield -= absorbed;
-      damage = planScale(plan) - absorbed;
+      damage = Math.max(0, planScale(plan) - absorbed);
       countered = false;
     }
     landed.push({ plan, damage, countered });
@@ -94,7 +126,7 @@ function landPlans(plans, shieldStart) {
     landed.push({
       plan,
       damage: plan.damage,
-      countered: COUNTER[plan.army.unitType] === plan.target.unitType,
+      countered: !plain && COUNTER[plan.army.unitType] === plan.target.unitType,
     });
   }
   for (const hit of landed) {
@@ -116,22 +148,30 @@ function livingTypes(rows, side) {
 }
 
 function armyScale(scaleOf, army, rows) {
-  return Math.max(1, Math.round(Number(scaleOf(army, rows)) || 1));
+  return positiveScale(scaleOf(army, rows));
 }
 
-function pushPlan(plans, army, target, scaleOf, rows) {
+function pushPlan(plans, army, target, scaleOf, rows, wallScaleOf, plain) {
   if (!army || !target || army.troops <= 0 || target.troops <= 0) return;
-  const scale = armyScale(scaleOf, army, rows);
-  plans.push({
+  // 基础伤害 1。打出这一击的兵种克制对方时，对方受到的基础变成 2。再乘打出这一击的一方的伤害加成。
+  // 堡垒、农庄、市场整场不形成克制，基础始终是 1。
+  const bonus = armyScale(scaleOf, army, rows);
+  const base = plain ? 1 : hitDamage(army.unitType, target.unitType);
+  const plan = {
     army,
     target,
-    scale,
-    damage: hitDamage(army.unitType, target.unitType) * scale,
-  });
+    scale: bonus,
+    damage: base * bonus,
+  };
+  // 城防只吃不带人数倍伤的伤害。人数倍伤留在部队对部队的这一击上。
+  if (army.side === 'attacker' && typeof wallScaleOf === 'function') {
+    plan.wallScale = positiveScale(wallScaleOf(army, rows));
+  }
+  plans.push(plan);
 }
 
-/** 每拍只让攻守各一支部队交手。被克制扣 2，否则扣 1。一方只剩一个兵种时也是这样。 */
-function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cursor) {
+/** 每拍服务器同时给攻守双方各发一次伤害。被克制受到 2，否则受到 1，再乘对方的伤害加成。 */
+function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cursor, wallScaleOf, plain) {
   const plans = [];
   const defTypes = livingTypes(rows, 'defender');
   const order = (Array.isArray(defenderLossOrder) ? defenderLossOrder : [])
@@ -158,81 +198,54 @@ function buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, cu
     }
   }
   if (focus && defender) {
-    pushPlan(plans, focus, defender, scaleOf, rows);
-    pushPlan(plans, defender, focus, scaleOf, rows);
+    pushPlan(plans, focus, defender, scaleOf, rows, wallScaleOf, plain);
+    pushPlan(plans, defender, focus, scaleOf, rows, wallScaleOf, plain);
+    if (!plain) keepLoneCounterTroop(plans, rows, focus, defender);
   }
   for (const army of rows) {
     if (army.troops <= 0 || army.side === 'attacker' || army.side === 'defender') continue;
     const enemies = rows.filter((row) => row.side !== army.side && row.troops > 0);
-    const target = pickTarget(army, enemies);
-    pushPlan(plans, army, target, scaleOf, rows);
+    const target = pickTarget(army, enemies, plain);
+    pushPlan(plans, army, target, scaleOf, rows, wallScaleOf, plain);
     // 单独成一方时也要挨打。被打中的那一支还手，这一方的兵力按这一拍减下去。
-    pushPlan(plans, target, army, scaleOf, rows);
+    pushPlan(plans, target, army, scaleOf, rows, wallScaleOf, plain);
   }
   return { plans, focusType, nextCursor, focus };
 }
 
-function settlePlans(plans, rows, shield, focusType) {
-  const suppressed = new Set();
-  let landed = landPlans(plans, shield);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const army of rows) {
-      if (army.troops <= 0 || suppressed.has(army.id)) continue;
-      if ((landed.counterHit.get(army.id) || 0) > army.troops) {
-        suppressed.add(army.id);
-        grew = true;
-      }
-    }
-    if (focusType) {
-      let troops = 0;
-      let counter = 0;
-      const ids = [];
-      for (const army of rows) {
-        if (army.side !== 'defender' || (army.unitType || 'infantry') !== focusType) continue;
-        if (army.troops <= 0 || suppressed.has(army.id)) continue;
-        troops += army.troops;
-        counter += landed.counterHit.get(army.id) || 0;
-        ids.push(army.id);
-      }
-      if (ids.length && counter > troops) {
-        for (const id of ids) {
-          if (!suppressed.has(id)) {
-            suppressed.add(id);
-            grew = true;
-          }
-        }
-      }
-    }
-    if (grew) landed = landPlans(plans.filter((plan) => !suppressed.has(plan.army.id)), shield);
+function sideTroopTotal(rows, side) {
+  let total = 0;
+  for (const row of rows) {
+    if (row.side === side) total += Math.max(0, row.troops);
   }
-  if (focusType) {
-    const stacks = rows
-      .filter((row) => row.side === 'defender' && (row.unitType || 'infantry') === focusType && row.troops > 0)
-      .sort(byArrival);
-    const wiped = stacks.length > 0 && stacks.every((stack) => suppressed.has(stack.id));
-    if (wiped) {
-      for (const stack of stacks) stack.troops = 0;
-    } else {
-      let pool = stacks.reduce((sum, stack) => sum + (landed.incoming.get(stack.id) || 0), 0);
-      for (const stack of stacks) {
-        const take = Math.min(stack.troops, pool);
-        stack.troops -= take;
-        pool -= take;
-      }
-    }
-    for (const army of rows) {
-      if (army.side === 'defender' && (army.unitType || 'infantry') === focusType) continue;
-      army.troops = Math.max(0, army.troops - (landed.incoming.get(army.id) || 0));
-    }
-  } else {
-    for (const army of rows) army.troops = Math.max(0, army.troops - (landed.incoming.get(army.id) || 0));
+  return total;
+}
+
+/** 没有人数差加成、双方各只剩 1 兵、又形成克制时，被克制的一方归零，克制的一方留下这 1 兵。 */
+function keepLoneCounterTroop(plans, rows, attacker, defender) {
+  if (sideTroopTotal(rows, 'attacker') !== 1 || sideTroopTotal(rows, 'defender') !== 1) return;
+  const outgoing = plans.find((plan) => plan.army === attacker && plan.target === defender);
+  const incoming = plans.find((plan) => plan.army === defender && plan.target === attacker);
+  if (!outgoing || !incoming || outgoing.scale !== 1 || incoming.scale !== 1) return;
+  const attackerCounters = COUNTER[attacker.unitType] === defender.unitType;
+  const defenderCounters = COUNTER[defender.unitType] === attacker.unitType;
+  if (attackerCounters === defenderCounters) return;
+  if (attackerCounters) incoming.damage = 0;
+  else outgoing.damage = 0;
+}
+
+function settlePlans(plans, rows, shield, plain) {
+  // 两边的伤害按开打前的兵力同时算好。超过这支部队人数的部分丢掉，不转给其他部队。
+  const landed = landPlans(plans, shield, plain);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const [id, damage] of landed.incoming) {
+    const army = byId.get(id);
+    if (army) absorbDamage(army, damage);
   }
   return { shield: landed.shield, counterHit: landed.counterHit };
 }
 
-export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, damageOf, defenderLossOrder, trace }) {
+export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, damageOf, wallDamageOf, defenderLossOrder, trace, plainCombat }) {
   const rows = (armies || []).map((row) => ({ ...row, troops: Math.max(0, Math.floor(Number(row.troops) || 0)) }));
   let shield = Math.max(0, Math.floor(Number(wall) || 0));
   const timed = typeof intervalOf === 'function' && elapsedMs !== undefined && elapsedMs !== null;
@@ -241,6 +254,8 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
   const steps = Math.max(0, Math.floor(Number(ticks) || 0));
   const cap = timed ? 1000000 : steps;
   const scaleOf = typeof damageOf === 'function' ? damageOf : () => 1;
+  const wallScaleOf = typeof wallDamageOf === 'function' ? wallDamageOf : null;
+  const plain = plainCombat === true;
   const attackerOrder = rows.filter((row) => row.side === 'attacker').sort(byArrival);
   const log = Array.isArray(trace) ? trace : null;
   let attackerCursor = 0;
@@ -263,15 +278,18 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
       unitType: row.unitType,
       troops: row.troops,
     }));
-    const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
+    const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor, wallScaleOf, plain);
     attackerCursor = built.nextCursor;
-    // 没有守军时，攻方这一拍的伤害只打在城防上，不看兵种克制。
+    // 没有守军时，攻方这一拍的伤害只打在城防上，不看兵种克制，也不乘人数倍伤。
     if (!built.plans.length && built.focus && shield > 0) {
-      const scale = Math.max(1, Math.round(Number(scaleOf(built.focus)) || 1));
+      const scale = wallScaleOf
+        ? positiveScale(wallScaleOf(built.focus, rows))
+        : positiveScale(scaleOf(built.focus, rows));
       built.plans.push({
         army: built.focus,
         target: { id: '__wall__', side: 'wall', unitType: 'wall', troops: shield },
         scale,
+        wallScale: scale,
         damage: scale,
       });
     }
@@ -279,7 +297,7 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
       remainderMs = timeLeft;
       break;
     }
-    const settled = settlePlans(built.plans, rows, shield, built.focusType);
+    const settled = settlePlans(built.plans, rows, shield, plain);
     shield = settled.shield;
     if (!structurePrize) {
       const beforeStruct = structureTroops(beforeRows);
@@ -305,8 +323,8 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
       tick: tick + 1,
       attackTroops,
       defendTroops,
-      wallFrom: beforeWall,
-      wallTo: shield,
+      wallFrom: wholeShield(beforeWall),
+      wallTo: wholeShield(shield),
       countered: rows.flatMap((row) => (
         counteredIds.has(row.id)
           ? [{ side: row.side, unitType: row.unitType || 'infantry', name: row.name || '' }]
@@ -330,7 +348,7 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
   const focus = nextBattleFocus(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor);
   return {
     armies: rows,
-    wall: shield,
+    wall: wholeShield(shield),
     attackerFocusId: focus.attackerFocusId,
     defenderFocusId: focus.defenderFocusId,
     structurePrize,
@@ -364,9 +382,9 @@ function structureKillingStrike(plans, beforeRows, shield) {
   for (const plan of ordered) {
     let damage = plan.damage;
     if (plan.army.side === 'attacker' && guard > 0) {
-      const absorbed = Math.min(guard, planScale(plan));
+      const absorbed = Math.min(guard, wallHitOf(plan));
       guard -= absorbed;
-      damage = planScale(plan) - absorbed;
+      damage = Math.max(0, planScale(plan) - absorbed);
     }
     const prev = left.get(plan.target.id);
     if (!(prev > 0) || damage <= 0) continue;
