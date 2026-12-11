@@ -53,8 +53,35 @@ input, textarea {
   display: flex;
   align-items: safe center;
   justify-content: center;
-  padding: 36px 18px;
+  padding: 36px 18px 120px;
   overflow: auto;
+}
+
+.health-note {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 2;
+  width: min(520px, calc(100% - 160px));
+  margin: 0;
+  transform: translateX(-50%);
+  color: rgba(255, 246, 230, 0.92);
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(20, 12, 6, 0.72);
+  pointer-events: none;
+}
+
+.health-note-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+}
+
+.health-note p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .login-card {
@@ -434,4 +461,6 @@ button.age-tip:hover:not(:disabled) { filter: none; }
 @media (max-width: 520px) {
   .login-card { padding: 22px 18px; }
   .avatar-pick-row { flex-wrap: wrap; }
+  .health-note { width: calc(100% - 28px); bottom: 72px; }
+  .login-stage { padding-bottom: 168px; }
 }
