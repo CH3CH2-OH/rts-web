@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadFunloomSettings, saveFunloomSettings } from '../db/index.js';
+import { loadFunloomSettings, loadOAuthProvider, saveFunloomSettings } from '../db/index.js';
 import { createFunloomServerClient } from '@funloom/sdk/server';
 import { FunloomApiError } from '@funloom/sdk/errors';
 import { api, sendJson, readJsonBody } from '../runtime.js';
@@ -59,6 +59,7 @@ function funloomEnv() {
     apiBaseUrl: stored.apiBaseUrl,
     frontendBaseUrl: stored.frontendBaseUrl,
     redirectUri: String(process.env.FUNLOOM_REDIRECT_URI || '').trim(),
+    enabled: !!stored.enabled,
   };
 }
 
@@ -104,15 +105,19 @@ function funloomErrorText(err) {
   return 'Funloom 登录失败，请重试';
 }
 
-function sendConfig(req, res) {
+function funloomReady(req) {
   const env = configuredEnv();
-  if (!env) {
-    return sendJson(res, 200, {
-      ok: true,
-      configured: false,
-      error: 'Funloom 登录尚未配置',
-    });
+  if (!env) return { ok: false, error: 'Funloom 登录尚未配置' };
+  if (!env.enabled) return { ok: false, error: 'Funloom 登录未启用' };
+  return { ok: true, env };
+}
+
+function sendConfig(req, res) {
+  const ready = funloomReady(req);
+  if (!ready.ok) {
+    return sendJson(res, 200, { ok: true, configured: false, error: ready.error });
   }
+  const env = ready.env;
   return sendJson(res, 200, {
     ok: true,
     configured: true,
@@ -123,11 +128,26 @@ function sendConfig(req, res) {
   });
 }
 
+function sendProviderSwitches(res) {
+  const funloom = loadFunloomSettings();
+  const google = loadOAuthProvider('google');
+  const wechat = loadOAuthProvider('wechat');
+  const douyin = loadOAuthProvider('douyin');
+  return sendJson(res, 200, {
+    ok: true,
+    funloom: !!funloom.enabled,
+    google: !!google.enabled,
+    wechat: !!wechat.enabled,
+    douyin: !!douyin.enabled,
+  });
+}
+
 async function prepare(req, res) {
   if (typeof api.allowLogin === 'function' && !api.allowLogin()) {
     return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
   }
   if (!client()) return sendJson(res, 503, { ok: false, error: 'Funloom 登录尚未配置' });
+  if (!configuredEnv().enabled) return sendJson(res, 403, { ok: false, error: 'Funloom 登录未启用' });
   try {
     const body = await readJsonBody(req, 8 * 1024);
     const requested = String(body.externalUserId || '').trim();
@@ -149,6 +169,7 @@ async function exchange(req, res) {
   }
   const funloom = client();
   if (!funloom) return sendJson(res, 503, { ok: false, error: 'Funloom 登录尚未配置' });
+  if (!configuredEnv().enabled) return sendJson(res, 403, { ok: false, error: 'Funloom 登录未启用' });
 
   try {
     const body = await readJsonBody(req, 16 * 1024);
@@ -221,12 +242,17 @@ async function exchange(req, res) {
 export const wsHandlers = {};
 
 export const httpClaims = [
+  { method: 'GET', pathname: '/api/oauth/providers' },
   { method: 'GET', pathname: '/api/funloom/config' },
   { method: 'POST', pathname: '/api/funloom/prepare' },
   { method: 'POST', pathname: '/api/funloom/exchange' },
 ];
 
 export function handleHttp(req, res, url) {
+  if (url.pathname === '/api/oauth/providers' && req.method === 'GET') {
+    sendProviderSwitches(res);
+    return true;
+  }
   if (url.pathname === '/api/funloom/config' && req.method === 'GET') {
     sendConfig(req, res);
     return true;

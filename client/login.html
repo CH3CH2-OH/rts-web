@@ -51,16 +51,25 @@
     <section class="login-card">
       <form id="loginForm" autocomplete="off">
         <div class="field">
-          <input id="account" maxlength="16" placeholder="填账号名或昵称" aria-label="账号 / 昵称" autocomplete="username" autofocus />
+          <div class="field-box">
+            <input id="account" maxlength="16" placeholder="填账号名或昵称" aria-label="账号 / 昵称" autocomplete="username" autofocus />
+            <span class="field-msg"></span>
+          </div>
         </div>
         <div class="field password-row">
-          <input id="password" type="password" maxlength="64" placeholder="已设密码的账号必填" aria-label="登录密码" autocomplete="current-password" />
+          <div class="field-box">
+            <input id="password" type="password" maxlength="64" placeholder="请输入密码" aria-label="登录密码" autocomplete="current-password" />
+            <span class="field-msg"></span>
+          </div>
           <button id="forgotBtn" class="text-btn forgot-btn" type="button">找回密码</button>
         </div>
         <div class="register-only" id="registerFields" hidden>
           <div class="field">
             <label class="field-label" for="newname">昵称</label>
-            <input id="newname" maxlength="6" placeholder="2–6 个字符，中文、英文、数字、下划线" autocomplete="off" />
+            <div class="field-box">
+              <input id="newname" maxlength="6" placeholder="2–6 个字符，中文、英文、数字、下划线" autocomplete="off" />
+              <span class="field-msg"></span>
+            </div>
           </div>
           <div class="field avatar-field">
             <label class="field-label" for="avatarInput">头像 <span class="note">可不传</span></label>
@@ -73,16 +82,16 @@
             </div>
           </div>
         </div>
-        <label class="agree" for="agree">
+        <label class="agree" id="agreeRow" for="agree">
           <input id="agree" type="checkbox" />
           <span>我已阅读并同意<span class="agree-name">《用户协议》</span>及<span class="agree-name">《隐私政策》</span></span>
         </label>
-        <button id="submitBtn" type="submit" disabled>登录</button>
+        <button id="submitBtn" type="submit">登录</button>
         <p class="switch-line">
           <span id="switchText">没有账号？</span>
           <button id="switchBtn" class="text-btn" type="button">去注册</button>
         </p>
-        <div class="oauth-row" id="oauthRow">
+        <div class="oauth-row" id="oauthRow" hidden>
           <button id="funloomBtn" class="oauth-btn funloom-btn" type="button" aria-label="Funloom 登录">Funloom 登录</button>
           <button id="googleBtn" class="oauth-btn google-btn" type="button" aria-label="Google 登录">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -110,7 +119,6 @@
             </svg>
           </button>
         </div>
-        <p class="hint" id="formError"></p>
       </form>
 
       <div class="existing" id="existingBox" hidden>
@@ -123,11 +131,7 @@
   </main>
 
   <button type="button" class="age-tip" id="ageTip" aria-label="适龄提示，16周岁以上" aria-expanded="false" aria-controls="ageSheet">
-    <span class="age-mark">
-      <span class="age-num">16+</span>
-      <span class="age-org">CADPA</span>
-    </span>
-    <span class="age-label">适龄提示</span>
+    <img src="/img/cadpa-16.svg" alt="" />
   </button>
   <div class="age-sheet" id="ageSheet" hidden>
     <div class="age-sheet-card" role="dialog" aria-labelledby="ageSheetTitle">

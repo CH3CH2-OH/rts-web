@@ -129,6 +129,14 @@ body:not(.admin-locked) .login-screen,
   align-items: start;
 }
 .admin-account-form { margin-bottom: 8px; }
+#view-oauth .admin-account-form { margin-top: 16px; }
+#view-oauth .oauth-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+#view-oauth .oauth-enable input { width: auto; }
 .admin-account-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .admin-account-row {
   display: flex;

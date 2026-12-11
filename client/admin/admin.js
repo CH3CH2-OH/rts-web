@@ -10181,7 +10181,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'players', 'admins']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
@@ -10245,6 +10245,7 @@ function switchView(view) {
   }
   if (view === 'players') loadPlayerAdmin();
   if (view === 'admins') loadAdminAccounts();
+  if (view === 'oauth') loadFunloomOauth();
   if (snapshot) syncConfigRoomPicker(snapshot);
   if (RUNTIME_VIEWS.has(view)) refresh(true);
 }
@@ -11172,6 +11173,102 @@ el('adminLogoutBtn')?.addEventListener('click', async () => {
   adminToken = '';
   localStorage.removeItem(ADMIN_TOKEN_KEY);
   showAdminLogin('已退出');
+});
+
+async function loadOauthProviderForm(path, fields) {
+  const data = await api(path);
+  el(fields.id).value = data.clientId || '';
+  el(fields.secret).value = data.clientSecret || '';
+  el(fields.redirect).value = data.redirectUri || '';
+  el(fields.enabled).checked = !!data.enabled;
+  return data;
+}
+
+async function saveOauthProviderForm(path, label, fields) {
+  const status = el('oauthStatus');
+  if (status) status.textContent = `正在保存 ${label}…`;
+  const data = await api(path, {
+    method: 'PUT',
+    body: JSON.stringify({
+      clientId: el(fields.id).value.trim(),
+      clientSecret: el(fields.secret).value,
+      redirectUri: el(fields.redirect).value.trim(),
+      enabled: el(fields.enabled).checked,
+    }),
+  });
+  el(fields.id).value = data.clientId || '';
+  el(fields.secret).value = data.clientSecret || '';
+  el(fields.redirect).value = data.redirectUri || '';
+  el(fields.enabled).checked = !!data.enabled;
+  if (status) status.textContent = data.configured ? `${label} 登录参数已保存。` : `${label} 登录参数已清空。`;
+  toast(`已保存 ${label} 登录配置`);
+}
+
+const OAUTH_PROVIDER_FORMS = [
+  ['/oauth/google', 'Google', { id: 'googleClientId', secret: 'googleClientSecret', redirect: 'googleRedirectUri', enabled: 'googleEnabled' }, 'googleOauthForm'],
+  ['/oauth/wechat', '微信', { id: 'wechatAppId', secret: 'wechatAppSecret', redirect: 'wechatRedirectUri', enabled: 'wechatEnabled' }, 'wechatOauthForm'],
+  ['/oauth/douyin', '抖音', { id: 'douyinClientKey', secret: 'douyinClientSecret', redirect: 'douyinRedirectUri', enabled: 'douyinEnabled' }, 'douyinOauthForm'],
+];
+
+async function loadFunloomOauth() {
+  const status = el('oauthStatus');
+  if (status) status.textContent = '正在读取…';
+  try {
+    const data = await api('/oauth/funloom');
+    el('funloomAppId').value = data.appId || '';
+    el('funloomApiBaseUrl').value = data.apiBaseUrl || '';
+    el('funloomFrontendBaseUrl').value = data.frontendBaseUrl || '';
+    el('funloomAppSecret').value = data.appSecret || '';
+    el('funloomEnabled').checked = !!data.enabled;
+    const hint = el('funloomSecretHint');
+    if (hint) hint.textContent = data.appSecret
+      ? '这里显示已保存的应用密钥，只有登录管理后台才能看到。游戏登录页不会收到它。'
+      : '还没有应用密钥。请填写后保存。';
+    await Promise.all(OAUTH_PROVIDER_FORMS.map(([path, , fields]) => loadOauthProviderForm(path, fields)));
+    if (status) status.textContent = data.configured ? 'Funloom 登录已配置。' : 'Funloom 还有参数没填，玩家暂时不能使用 Funloom 登录。';
+  } catch (err) {
+    if (status) status.textContent = err.message || '读取失败';
+  }
+}
+
+for (const [path, label, fields, formId] of OAUTH_PROVIDER_FORMS) {
+  el(formId)?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      await saveOauthProviderForm(path, label, fields);
+    } catch (err) {
+      const status = el('oauthStatus');
+      if (status) status.textContent = err.message || '保存失败';
+      toast(err.message || '保存失败', 'error');
+    }
+  });
+}
+
+el('funloomOauthForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = el('oauthStatus');
+  if (status) status.textContent = '正在保存…';
+  try {
+    const data = await api('/oauth/funloom', {
+      method: 'PUT',
+      body: JSON.stringify({
+        appId: el('funloomAppId').value.trim(),
+        apiBaseUrl: el('funloomApiBaseUrl').value.trim(),
+        frontendBaseUrl: el('funloomFrontendBaseUrl').value.trim(),
+        appSecret: el('funloomAppSecret').value,
+        enabled: el('funloomEnabled').checked,
+      }),
+    });
+    el('funloomAppSecret').value = data.appSecret || el('funloomAppSecret').value;
+    const hint = el('funloomSecretHint');
+    if (hint) hint.textContent = '这里显示已保存的应用密钥，只有登录管理后台才能看到。游戏登录页不会收到它。';
+    if (status) status.textContent = '已保存。玩家下次点击 Funloom 登录会使用这份配置。';
+    toast('已保存 Funloom 登录配置');
+    return data;
+  } catch (err) {
+    if (status) status.textContent = err.message || '保存失败';
+    toast(err.message || '保存失败', 'error');
+  }
 });
 
 el('adminPasswordForm')?.addEventListener('submit', async (event) => {

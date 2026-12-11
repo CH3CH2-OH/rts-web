@@ -1401,6 +1401,91 @@
         </div>
       </div>
     </section>
+
+    <section class="view" id="view-oauth" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>三方登录</h2>
+          <p class="hint">Funloom、Google、微信和抖音的登录参数保存在服务器数据库里，不写入代码仓库。应用密钥在这里显示，游戏登录页不会收到。修改后立即生效，不用改代码，也不用重启。</p>
+        </div>
+      </div>
+      <p class="status-line" id="oauthStatus"></p>
+      <form id="funloomOauthForm" class="admin-account-form panel">
+        <h3>Funloom</h3>
+        <label class="oauth-enable" for="funloomEnabled">
+          <input id="funloomEnabled" type="checkbox" />
+          启用
+        </label>
+        <label>应用 ID
+          <input id="funloomAppId" type="text" maxlength="80" autocomplete="off" required />
+        </label>
+        <label>接口地址
+          <input id="funloomApiBaseUrl" type="url" maxlength="200" autocomplete="off" placeholder="http://example.com" required />
+        </label>
+        <label>授权页地址
+          <input id="funloomFrontendBaseUrl" type="url" maxlength="200" autocomplete="off" placeholder="http://example.com/funloom" required />
+        </label>
+        <label>应用密钥
+          <input id="funloomAppSecret" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <p class="hint" id="funloomSecretHint">这里显示已保存的应用密钥，只有登录管理后台才能看到。游戏登录页不会收到它。</p>
+        <button class="btn primary" type="submit">保存 Funloom</button>
+      </form>
+      <form id="googleOauthForm" class="admin-account-form panel">
+        <h3>Google</h3>
+        <label class="oauth-enable" for="googleEnabled">
+          <input id="googleEnabled" type="checkbox" />
+          启用
+        </label>
+        <label>客户端 ID
+          <input id="googleClientId" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>客户端密钥
+          <input id="googleClientSecret" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>回调地址
+          <input id="googleRedirectUri" type="url" maxlength="200" autocomplete="off" placeholder="https://游戏地址/login" />
+        </label>
+        <p class="hint">客户端密钥只在管理后台显示。登录按钮接上 Google 之前，这里先保存开放平台里的应用参数。</p>
+        <button class="btn primary" type="submit">保存 Google</button>
+      </form>
+      <form id="wechatOauthForm" class="admin-account-form panel">
+        <h3>微信</h3>
+        <label class="oauth-enable" for="wechatEnabled">
+          <input id="wechatEnabled" type="checkbox" />
+          启用
+        </label>
+        <label>AppID
+          <input id="wechatAppId" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>AppSecret
+          <input id="wechatAppSecret" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>回调地址
+          <input id="wechatRedirectUri" type="url" maxlength="200" autocomplete="off" placeholder="https://游戏地址/login" />
+        </label>
+        <p class="hint">AppSecret 只在管理后台显示。登录按钮接上微信之前，这里先保存开放平台里的应用参数。</p>
+        <button class="btn primary" type="submit">保存微信</button>
+      </form>
+      <form id="douyinOauthForm" class="admin-account-form panel">
+        <h3>抖音</h3>
+        <label class="oauth-enable" for="douyinEnabled">
+          <input id="douyinEnabled" type="checkbox" />
+          启用
+        </label>
+        <label>Client Key
+          <input id="douyinClientKey" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>Client Secret
+          <input id="douyinClientSecret" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>回调地址
+          <input id="douyinRedirectUri" type="url" maxlength="200" autocomplete="off" placeholder="https://游戏地址/login" />
+        </label>
+        <p class="hint">Client Secret 只在管理后台显示。登录按钮接上抖音之前，这里先保存开放平台里的应用参数。</p>
+        <button class="btn primary" type="submit">保存抖音</button>
+      </form>
+    </section>
   </section>
 </main>
 

@@ -67,6 +67,8 @@ import {
   adminFromSession,
   loadFunloomSettings,
   saveFunloomSettings,
+  loadOAuthProvider,
+  saveOAuthProvider,
   revokeAdminSession,
   loadGeneralRecord,
   getPlayerRank,
@@ -733,7 +735,9 @@ async function handleAdminApi(req, res, url) {
           appId: stored.appId,
           apiBaseUrl: stored.apiBaseUrl,
           frontendBaseUrl: stored.frontendBaseUrl,
+          appSecret: stored.appSecret,
           secretSet: !!stored.appSecret,
+          enabled: !!stored.enabled,
           configured: !!(stored.appId && stored.appSecret && stored.apiBaseUrl && stored.frontendBaseUrl),
         });
       }
@@ -747,16 +751,59 @@ async function handleAdminApi(req, res, url) {
       if (!/^https?:\/\//i.test(frontendBaseUrl)) return sendJson(res, 400, { error: '授权页地址需要以 http:// 或 https:// 开头' });
       if (appSecret.length > 200) return sendJson(res, 400, { error: '应用密钥过长' });
       if (!appSecret && !loadFunloomSettings().appSecret) return sendJson(res, 400, { error: '请填写应用密钥' });
-      const saved = saveFunloomSettings({ appId, apiBaseUrl, frontendBaseUrl, appSecret });
+      const saved = saveFunloomSettings({
+        appId,
+        apiBaseUrl,
+        frontendBaseUrl,
+        appSecret,
+        enabled: !!body.enabled,
+      });
+      const stored = loadFunloomSettings();
       console.log(`[后台] ${adminUser} 更新了 Funloom 登录配置`);
       return sendJson(res, 200, {
         ok: true,
         appId: saved.appId,
         apiBaseUrl: saved.apiBaseUrl,
         frontendBaseUrl: saved.frontendBaseUrl,
-        secretSet: true,
-        configured: true,
+        appSecret: stored.appSecret,
+        secretSet: !!stored.appSecret,
+        enabled: !!stored.enabled,
+        configured: !!(stored.appId && stored.appSecret && stored.apiBaseUrl && stored.frontendBaseUrl),
       });
+    }
+
+    const oauthProvider = p.match(/^\/oauth\/(google|wechat|douyin)$/);
+    if (oauthProvider && (method === 'GET' || method === 'PUT')) {
+      const provider = oauthProvider[1];
+      const label = provider === 'google' ? 'Google' : provider === 'wechat' ? '微信' : '抖音';
+      if (method === 'GET') {
+        const stored = loadOAuthProvider(provider);
+        return sendJson(res, 200, {
+          ok: true,
+          ...stored,
+          configured: !!(stored.clientId && stored.clientSecret),
+        });
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const clientId = String(body.clientId || '').trim();
+      const clientSecret = String(body.clientSecret || '').trim();
+      const redirectUri = String(body.redirectUri || '').trim();
+      if (clientId.length > 200) return sendJson(res, 400, { error: `${label} 应用编号过长` });
+      if (clientSecret.length > 200) return sendJson(res, 400, { error: `${label} 应用密钥过长` });
+      if (redirectUri && !/^https?:\/\//i.test(redirectUri)) {
+        return sendJson(res, 400, { error: `${label} 回调地址需要以 http:// 或 https:// 开头` });
+      }
+      if ((clientId || clientSecret || redirectUri) && (!clientId || !clientSecret)) {
+        return sendJson(res, 400, { error: `请同时填写 ${label} 的应用编号和应用密钥` });
+      }
+      const saved = saveOAuthProvider(provider, {
+        clientId,
+        clientSecret,
+        redirectUri,
+        enabled: !!body.enabled,
+      });
+      console.log(`[后台] ${adminUser} 更新了 ${label} 登录配置`);
+      return sendJson(res, 200, { ok: true, ...saved });
     }
 
     function normalizeRuleMatch(raw) {

@@ -14,7 +14,7 @@ const MODE = {
     account: '账号 / 昵称',
     accountPlaceholder: '填账号名或昵称',
     password: '登录密码',
-    passwordPlaceholder: '已设密码的账号必填',
+    passwordPlaceholder: '请输入密码',
     passwordAutocomplete: 'current-password',
     submit: '登录',
     switchText: '没有账号？',
@@ -43,6 +43,7 @@ const refs = {
   avatarPlaceholder: document.getElementById('avatarPlaceholder'),
   submitBtn: document.getElementById('submitBtn'),
   agree: document.getElementById('agree'),
+  agreeRow: document.getElementById('agreeRow'),
   oauthRow: document.getElementById('oauthRow'),
   funloomBtn: document.getElementById('funloomBtn'),
   googleBtn: document.getElementById('googleBtn'),
@@ -51,7 +52,6 @@ const refs = {
   forgotBtn: document.getElementById('forgotBtn'),
   switchText: document.getElementById('switchText'),
   switchBtn: document.getElementById('switchBtn'),
-  error: document.getElementById('formError'),
   existingBox: document.getElementById('existingBox'),
   existingLabel: document.getElementById('existingLabel'),
 };
@@ -90,9 +90,40 @@ function clearToken() {
   }
 }
 
-function setError(text) {
-  refs.error.textContent = text || '';
-  refs.error.className = `hint${text ? ' error' : ''}`;
+function clearFieldMessages() {
+  for (const input of [refs.account, refs.password, refs.newname]) {
+    const box = input && input.closest('.field-box');
+    if (!box) continue;
+    box.classList.remove('is-invalid');
+    const msg = box.querySelector('.field-msg');
+    if (msg) msg.textContent = '';
+  }
+}
+
+function showInField(input, text) {
+  clearFieldMessages();
+  if (!text || !input) return;
+  const box = input.closest('.field-box');
+  if (!box) return;
+  box.classList.add('is-invalid');
+  const msg = box.querySelector('.field-msg');
+  if (msg) msg.textContent = text;
+  input.focus();
+}
+
+function fieldForMessage(text, input) {
+  if (input) return input;
+  if (/密码/.test(text || '')) return refs.password;
+  if (/昵称|头像/.test(text || '') && refs.registerFields && !refs.registerFields.hidden) return refs.newname;
+  return refs.account;
+}
+
+function setError(text, input) {
+  if (!text) {
+    clearFieldMessages();
+    return;
+  }
+  showInField(fieldForMessage(text, input), text);
 }
 
 function agreed() {
@@ -100,10 +131,16 @@ function agreed() {
 }
 
 function syncControls() {
-  const blocked = loginBusy || !agreed();
-  refs.submitBtn.disabled = blocked;
+  refs.submitBtn.disabled = loginBusy;
   refs.funloomBtn.disabled = loginBusy;
   refs.switchBtn.disabled = loginBusy;
+}
+
+function showAgreeToast() {
+  if (!refs.agreeRow) return;
+  refs.agreeRow.classList.remove('is-alert');
+  void refs.agreeRow.offsetWidth;
+  refs.agreeRow.classList.add('is-alert');
 }
 
 function busy(on) {
@@ -111,10 +148,41 @@ function busy(on) {
   syncControls();
 }
 
+let oauthEnabled = { funloom: false, google: false, wechat: false, douyin: false };
+
+function applyOauthVisibility() {
+  const loginMode = mode === 'login';
+  refs.funloomBtn.hidden = !(loginMode && oauthEnabled.funloom);
+  refs.googleBtn.hidden = !(loginMode && oauthEnabled.google);
+  refs.wechatBtn.hidden = !(loginMode && oauthEnabled.wechat);
+  refs.douyinBtn.hidden = !(loginMode && oauthEnabled.douyin);
+  const any = !refs.funloomBtn.hidden || !refs.googleBtn.hidden || !refs.wechatBtn.hidden || !refs.douyinBtn.hidden;
+  refs.oauthRow.hidden = !any;
+}
+
+async function refreshOauthSwitches() {
+  try {
+    const res = await fetch('/api/oauth/providers');
+    const data = await res.json();
+    if (data && data.ok) {
+      oauthEnabled = {
+        funloom: !!data.funloom,
+        google: !!data.google,
+        wechat: !!data.wechat,
+        douyin: !!data.douyin,
+      };
+    }
+  } catch {
+    /* 开关接口失败时保持按钮隐藏 */
+  }
+  applyOauthVisibility();
+}
+
 function setMode(next) {
   mode = next === 'register' ? 'register' : 'login';
   const copy = MODE[mode];
   refs.oauthRow.hidden = mode !== 'login';
+  applyOauthVisibility();
   refs.forgotBtn.hidden = mode !== 'login';
   refs.account.setAttribute('aria-label', copy.account);
   refs.account.placeholder = copy.accountPlaceholder;
@@ -308,6 +376,7 @@ async function postJson(url, body) {
 }
 
 async function boot() {
+  await refreshOauthSwitches();
   setMode('login');
   if (await completeFunloomCallback()) return;
   if (passwordReady || wasRevoked || forceSwitch) {
@@ -339,19 +408,38 @@ function finish(data) {
   location.replace(hallPath(accountUid(data), data.token));
 }
 
+function markPasswordEmpty(on) {
+  const box = refs.password.closest('.field-box');
+  if (box) box.classList.toggle('is-empty', on);
+}
+
 async function submitLogin() {
   const account = refs.account.value.trim();
+  const password = refs.password.value;
   if (!account) {
-    setError('请先填账号名或昵称');
-    refs.account.focus();
+    markPasswordEmpty(false);
+    if (refs.agreeRow) refs.agreeRow.classList.remove('is-alert');
+    setError('请输入账号或昵称', refs.account);
     return;
   }
+  clearFieldMessages();
+  if (!password) {
+    if (refs.agreeRow) refs.agreeRow.classList.remove('is-alert');
+    markPasswordEmpty(true);
+    return;
+  }
+  markPasswordEmpty(false);
+  if (!agreed()) {
+    showAgreeToast();
+    return;
+  }
+  if (refs.agreeRow) refs.agreeRow.classList.remove('is-alert');
 
   loginBusy = true;
   busy(true);
   setError('');
   try {
-    const data = await postJson('/api/login', { account, password: refs.password.value });
+    const data = await postJson('/api/login', { account, password });
     finish(data);
   } catch (err) {
     setError(err.message || '登录失败，请重试');
@@ -364,12 +452,12 @@ async function submitRegister() {
   const username = refs.account.value.trim();
   const name = refs.newname.value.trim();
   if (!username) {
-    setError('请填账号名（2–16 位中文、字母、数字、下划线或短横线）');
+    setError('请填账号名（2–16 位中文、字母、数字、下划线或短横线）', refs.account);
     refs.account.focus();
     return;
   }
   if (!/^[\u4e00-\u9fa5A-Za-z0-9_]{2,6}$/.test(name)) {
-    setError('昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线');
+    setError('昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线', refs.newname);
     refs.newname.focus();
     return;
   }
@@ -380,7 +468,7 @@ async function submitRegister() {
   const password = refs.password.value;
   const invalidPassword = passwordError(password);
   if (invalidPassword) {
-    setError(invalidPassword);
+    setError(invalidPassword, refs.password);
     refs.password.focus();
     return;
   }
@@ -407,18 +495,29 @@ async function submitRegister() {
 refs.form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (loginBusy) return;
-  if (!agreed()) {
-    setError('请先阅读并同意《用户协议》及《隐私政策》');
+  if (mode === 'register') {
+    if (!agreed()) {
+      showAgreeToast();
+      return;
+    }
+    submitRegister();
     return;
   }
-  if (mode === 'register') submitRegister();
-  else submitLogin();
+  submitLogin();
 });
 
 refs.agree.addEventListener('change', () => {
-  if (agreed()) setError('');
+  if (agreed() && refs.agreeRow) refs.agreeRow.classList.remove('is-alert');
   syncControls();
 });
+
+for (const input of [refs.account, refs.password, refs.newname]) {
+  input.addEventListener('input', () => {
+    const box = input.closest('.field-box');
+    if (box && box.classList.contains('is-invalid')) clearFieldMessages();
+    if (input === refs.password && input.value) markPasswordEmpty(false);
+  });
+}
 
 syncControls();
 

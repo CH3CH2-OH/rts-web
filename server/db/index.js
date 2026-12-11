@@ -860,13 +860,23 @@ function trimUrl(value) {
   return String(value || '').trim().replace(/\/+$/, '');
 }
 
+function flagEnabled(key, fallback) {
+  const raw = metaValue(key).trim();
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return fallback;
+}
+
 export function loadFunloomSettings() {
-  return {
+  const settings = {
     appId: metaValue('funloom.appId').trim(),
     appSecret: metaValue('funloom.appSecret').trim(),
     apiBaseUrl: trimUrl(metaValue('funloom.apiBaseUrl')),
     frontendBaseUrl: trimUrl(metaValue('funloom.frontendBaseUrl')),
   };
+  const configured = !!(settings.appId && settings.appSecret && settings.apiBaseUrl && settings.frontendBaseUrl);
+  settings.enabled = flagEnabled('funloom.enabled', configured);
+  return settings;
 }
 
 export function saveFunloomSettings(next = {}) {
@@ -876,11 +886,45 @@ export function saveFunloomSettings(next = {}) {
   const frontendBaseUrl = next.frontendBaseUrl == null ? current.frontendBaseUrl : trimUrl(next.frontendBaseUrl);
   const typedSecret = next.appSecret == null ? '' : String(next.appSecret).trim();
   const appSecret = typedSecret || current.appSecret;
+  const configured = !!(appId && appSecret && apiBaseUrl && frontendBaseUrl);
+  const enabled = next.enabled == null ? flagEnabled('funloom.enabled', configured) : !!next.enabled;
   setMetaValue('funloom.appId', appId);
   setMetaValue('funloom.appSecret', appSecret);
   setMetaValue('funloom.apiBaseUrl', apiBaseUrl);
   setMetaValue('funloom.frontendBaseUrl', frontendBaseUrl);
-  return { appId, apiBaseUrl, frontendBaseUrl, secretSet: !!appSecret };
+  setMetaValue('funloom.enabled', enabled ? '1' : '0');
+  return { appId, apiBaseUrl, frontendBaseUrl, secretSet: !!appSecret, enabled };
+}
+
+export function loadOAuthProvider(provider) {
+  const name = String(provider || '').trim();
+  const clientId = metaValue(`oauth.${name}.id`).trim();
+  const clientSecret = metaValue(`oauth.${name}.secret`).trim();
+  return {
+    clientId,
+    clientSecret,
+    redirectUri: metaValue(`oauth.${name}.redirect`).trim(),
+    enabled: flagEnabled(`oauth.${name}.enabled`, false),
+  };
+}
+
+export function saveOAuthProvider(provider, next = {}) {
+  const name = String(provider || '').trim();
+  const clientId = String(next.clientId ?? '').trim();
+  const clientSecret = String(next.clientSecret ?? '').trim();
+  const redirectUri = String(next.redirectUri ?? '').trim();
+  const enabled = !!next.enabled;
+  setMetaValue(`oauth.${name}.id`, clientId);
+  setMetaValue(`oauth.${name}.secret`, clientSecret);
+  setMetaValue(`oauth.${name}.redirect`, redirectUri);
+  setMetaValue(`oauth.${name}.enabled`, enabled ? '1' : '0');
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    enabled,
+    configured: !!(clientId && clientSecret),
+  };
 }
 
 /** 每个账号当前选用的主公编号。空对象表示还没选。 */

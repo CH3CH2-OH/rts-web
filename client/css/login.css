@@ -132,6 +132,46 @@ input, textarea {
 
 .field { margin-bottom: 14px; }
 
+.field-box { position: relative; }
+
+.field-msg {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--danger);
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.password-row .field-msg { right: 88px; }
+
+.field-box.is-invalid .field-msg { display: block; }
+
+.field-box.is-invalid input {
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.field-box.is-invalid input::placeholder { color: transparent; }
+
+.field-box.is-empty input,
+.field-box.is-empty input:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(229, 107, 107, 0.16);
+}
+
+.field-box.is-empty input::placeholder { color: var(--danger); }
+
 .field-label .note {
   color: #8a6230;
   font-size: 10.5px;
@@ -162,6 +202,17 @@ input, textarea {
 }
 
 .agree-name { color: #0f766e; }
+
+.agree.is-alert,
+.agree.is-alert .agree-name { color: var(--danger); }
+
+.agree.is-alert { animation: agree-shake 0.4s ease; }
+
+@keyframes agree-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
 
 input {
   width: 100%;
@@ -204,10 +255,11 @@ button:hover:not(:disabled) { filter: brightness(1.08); }
   justify-content: center;
   align-items: center;
   gap: 14px;
-  margin-top: 12px;
+  margin-top: 32px;
 }
 
 .oauth-row[hidden] { display: none !important; }
+.oauth-btn[hidden] { display: none !important; }
 
 .oauth-btn {
   display: grid;
@@ -241,78 +293,32 @@ button:hover:not(:disabled) { filter: brightness(1.08); }
 
 button.age-tip {
   position: fixed;
-  top: 14px;
   right: 14px;
+  bottom: 14px;
+  top: auto;
   left: auto;
-  bottom: auto;
   z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  width: 52px;
+  width: 10vmin;
   height: auto;
   margin: 0;
-  padding: 3px 3px 2px;
-  overflow: hidden;
-  border: 2px solid #111;
-  border-radius: 8px;
-  background: #fff;
-  color: #111;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: 0;
-  text-shadow: none;
+  padding: 0;
+  overflow: visible;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
   appearance: none;
 }
 
+button.age-tip img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 144 / 183;
+}
+
 button.age-tip:hover,
 button.age-tip:hover:not(:disabled) { filter: none; }
-
-.age-mark,
-.age-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  margin: 0;
-  box-sizing: border-box;
-}
-
-.age-mark {
-  gap: 2px;
-  min-height: 46px;
-  padding: 5px 0 4px;
-  border-radius: 5px;
-  background: #f5b400;
-  color: #fff;
-}
-
-.age-num {
-  color: #fff;
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
-}
-
-.age-org {
-  color: #fff;
-  font-size: 7px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.age-label {
-  min-height: 14px;
-  padding: 0;
-  background: transparent;
-  color: #111;
-  font-size: 9px;
-  font-weight: 900;
-  letter-spacing: 0;
-}
 
 .age-sheet {
   position: fixed;
@@ -372,9 +378,7 @@ button.age-tip:hover:not(:disabled) { filter: none; }
   text-decoration: underline;
 }
 
-.hint { margin: 10px 0 0; min-height: 18px; color: var(--dim); font-size: 12px; }
-.hint:empty { margin: 0; min-height: 0; }
-.hint.error { color: var(--danger); }
+.hint { margin: 10px 0 0; color: var(--dim); font-size: 12px; }
 
 .existing {
   margin-top: 18px;
