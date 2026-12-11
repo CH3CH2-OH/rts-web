@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-7",
-  "roomName": "咕咕同002的房间",
+  "roomName": "1234的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-10T12:19:12.040Z",
+  "generatedAt": "2026-12-11T12:01:18.189Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -103,7 +103,7 @@
         "honor": 0
       },
       "cooldownMs": 60000,
-      "durationMs": 0
+      "durationMs": 180000
     },
     {
       "key": "publicity",
