@@ -566,12 +566,49 @@ function starterGeneralPayload() {
 }
 
 const EDIT_LOCK_MS = 45000;
+const MAP_EDIT_UNSAVED_MS = 60 * 60 * 1000;
+const RULE_EDIT_KICK_MS = 20000;
 const editLocks = new Map();
+let ruleEditorsClosedUntil = 0;
+
+export { MAP_EDIT_UNSAVED_MS };
+
+/** 同一人连续占用地图时，since 从进入或上次保存起算；心跳只刷新 at。超过 1 小时未保存则这次占用作废。 */
+export function mapEditLockDecision(current, username, now, unsavedMs = MAP_EDIT_UNSAVED_MS) {
+  const same = !!(current && current.username === username);
+  const since = same ? (Number(current.since) || Number(current.at) || now) : now;
+  if (same && now - since > unsavedMs) return { expired: true, since };
+  return { expired: false, since };
+}
 
 function sweepEditLocks(now = Date.now()) {
   for (const [key, lock] of editLocks) {
     if (!lock || now - lock.at > EDIT_LOCK_MS) editLocks.delete(key);
   }
+}
+
+/** 强制结束所有游戏规则编辑。窗口内的占用心跳会收到 edit-lock，打开着的编辑页会退回列表。 */
+export function closeRuleEditors(now = Date.now(), ms = RULE_EDIT_KICK_MS) {
+  const holders = [];
+  for (const [key, lock] of editLocks) {
+    if (!key.startsWith('rule:') || !lock) continue;
+    holders.push({ id: key.slice('rule:'.length), username: lock.username || '' });
+    editLocks.delete(key);
+  }
+  ruleEditorsClosedUntil = now + ms;
+  return { until: ruleEditorsClosedUntil, holders };
+}
+
+export function ruleEditClosed(now = Date.now(), until = ruleEditorsClosedUntil) {
+  if (Number(until) > now) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'edit-lock',
+      error: '游戏规则编辑已被强制结束，未保存的修改已放弃，请重新进入',
+    };
+  }
+  return { ok: true };
 }
 
 function editLockText(kind, name, holder) {
@@ -589,10 +626,39 @@ function editLockConflict(kind, id, username, name) {
 }
 
 function holdEditLock(kind, id, username, name) {
+  if (kind === 'rule') {
+    const closed = ruleEditClosed();
+    if (!closed.ok) return closed;
+  }
   const conflict = editLockConflict(kind, id, username, name);
   if (!conflict.ok) return conflict;
-  editLocks.set(`${kind}:${id}`, { username, at: Date.now() });
+  const key = `${kind}:${id}`;
+  const now = Date.now();
+  if (kind === 'map') {
+    const decision = mapEditLockDecision(editLocks.get(key), username, now);
+    if (decision.expired) {
+      editLocks.delete(key);
+      console.log(`[后台] ${username} 编辑地图「${name || '未命名'}」超过 1 小时未保存，已退出`);
+      return {
+        ok: false,
+        status: 409,
+        code: 'edit-expired',
+        error: `地图「${name || '未命名'}」已超过 1 小时未保存，未保存的修改已放弃，已退出编辑`,
+      };
+    }
+    editLocks.set(key, { username, at: now, since: decision.since });
+    return { ok: true };
+  }
+  editLocks.set(key, { username, at: now });
   return { ok: true };
+}
+
+function markMapEditSaved(id, username) {
+  const current = editLocks.get(`map:${id}`);
+  if (!current || current.username !== username) return;
+  const now = Date.now();
+  current.at = now;
+  current.since = now;
 }
 
 function releaseEditLock(kind, id, username) {
@@ -1123,6 +1189,13 @@ async function handleAdminApi(req, res, url) {
       api.saveRuleSetsConfig();
       console.log(`[后台] 已复制游戏规则「${source.name}」为「${ruleSet.name}」（${ruleSet.id}）`);
       return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
+    }
+
+    if (method === 'POST' && p === '/rule-sets/close-editors') {
+      const closed = closeRuleEditors();
+      const who = closed.holders.map((item) => `${item.username || '未知'}（${item.id}）`).join('、');
+      console.log(`[后台] ${adminUser} 强制结束了所有游戏规则编辑${who ? `，当时占用：${who}` : ''}`);
+      return sendJson(res, 200, { ok: true, until: closed.until, holders: closed.holders });
     }
 
     const ruleLock = p.match(/^\/rule-sets\/([^/]+)\/(lock|unlock)$/);
@@ -1683,6 +1756,7 @@ async function handleAdminApi(req, res, url) {
         if (!held.ok) return rejectEditLock(res, held);
         const written = commitMapBody(existing, source);
         if (written.error) return sendJson(res, 400, { error: written.error });
+        markMapEditSaved(existing.id, adminUser);
         dbSaveMaps(api.maps);
         api.pushMapToRooms(existing);
         console.log(`[后台] 按原编号更新地图 ${existing.id} ${existing.name} ${existing.width}x${existing.height}`);
@@ -1757,6 +1831,7 @@ async function handleAdminApi(req, res, url) {
         // 跨海世界地图允许海洋隔断：不再强制每城与他城领地接壤，隔海国家可独立成块。
         const written = commitMapBody(map, body);
         if (written.error) return sendJson(res, 400, { error: written.error });
+        markMapEditSaved(map.id, adminUser);
         dbSaveMaps(api.maps);
         api.pushMapToRooms(map);
         return sendJson(res, 200, { map, maps: adminState().maps });

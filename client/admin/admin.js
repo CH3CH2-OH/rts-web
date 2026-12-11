@@ -450,6 +450,11 @@ const PHASE_LABEL = { lobby: '大厅', countdown: '倒计时', playing: '对局�
 /* 工具                                                                */
 /* ------------------------------------------------------------------ */
 
+function toastUnlessEditExpired(err) {
+  if (err && err.code === 'edit-expired') return;
+  toast(err && err.message ? err.message : '请求失败', 'error');
+}
+
 function toast(text, kind = 'ok') {
   refs.toast.textContent = text;
   refs.toast.className = `toast${kind === 'ok' ? '' : ` ${kind}`}`;
@@ -511,6 +516,7 @@ async function api(path, options = {}) {
   if (!res.ok) {
     const error = new Error(data.error || `请求失败（${res.status}）`);
     error.code = data.code || '';
+    if (error.code === 'edit-expired') forceLeaveMapEdit(error.message);
     throw error;
   }
   return data;
@@ -519,6 +525,7 @@ async function api(path, options = {}) {
 let mapLockId = '';
 let ruleLockId = '';
 let mapEditBlocked = false;
+let mapEditSession = 0;
 let editLockEpoch = 0;
 
 function editLockPath(kind, id, action) {
@@ -545,6 +552,17 @@ function loseMapLock(message) {
   mapEditBlocked = true;
   showMapStatus(message, 'warn', true);
   toast(message, 'error');
+}
+
+function forceLeaveMapEdit(message) {
+  const id = mapLockId;
+  mapEditSession += 1;
+  mapLockId = '';
+  mapEditBlocked = true;
+  editor.map = null;
+  if (id) releaseEditLockQuiet('map', id);
+  if (activeView === 'maps') switchView('rooms');
+  toast(message || '地图已超过 1 小时未保存，未保存的修改已放弃，已退出编辑', 'error');
 }
 
 function loseRuleLock(message) {
@@ -586,6 +604,7 @@ function resumeEditLocks() {
       mapEditBlocked = false;
       if (wasBlocked) clearMapStatus();
     }).catch((err) => {
+      if (err && err.code === 'edit-expired') return;
       if (epoch !== editLockEpoch || editPageHidden()) return;
       if (err && err.code === 'edit-lock') {
         loseMapLock(err.message);
@@ -621,6 +640,7 @@ function keepEditLocks() {
     acquireEditLock('map', id).then(() => {
       if (epoch !== editLockEpoch || editPageHidden() || !adminAuthed || activeView !== 'maps' || mapLockId !== id) releaseEditLockQuiet('map', id);
     }).catch((err) => {
+      if (err && err.code === 'edit-expired') return;
       if (err && err.code === 'edit-lock' && mapLockId === id && epoch === editLockEpoch) loseMapLock(err.message);
     });
   }
@@ -8469,7 +8489,7 @@ function renderMapList() {
     open.addEventListener('click', () => {
       setMapPickerOpen(false);
       if (editor.map && editor.map.id === m.id) return;
-      loadMap(m.id).catch((e) => toast(e.message, 'error'));
+      loadMap(m.id).catch((e) => toastUnlessEditExpired(e));
     });
     const exp = document.createElement('button');
     exp.type = 'button';
@@ -8606,6 +8626,8 @@ async function loadMap(id) {
 
 async function saveMap() {
   if (!editor.map || mapEditDenied()) return;
+  const session = mapEditSession;
+  const mapId = editor.map.id;
   // 保存前校验：每座城都必须有核心点
   const list = editor.map.cities || [];
   const missing = list.filter((c) => c.x === null || c.x === undefined || c.y === null || c.y === undefined);
@@ -8624,22 +8646,29 @@ async function saveMap() {
     toast('没有领地格子，无法计算地图尺寸', 'error');
     return;
   }
-  const { map } = await api(`/maps/${encodeURIComponent(editor.map.id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      name: editor.map.name,
-      width: editor.map.width,
-      height: editor.map.height,
-      grid: editor.map.grid,
-      terrain: editor.map.terrain || [],
-      wildTerrain: normalizeWildTerrain(editor.map.wildTerrain),
-      decor: editor.map.decor || [],
-      cellAttrs: editor.map.cellAttrs || [],
-      levelMarkers: ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities),
-      cities: editor.map.cities || [],
-      levels: cityLevels(),
-    }),
-  });
+  let map;
+  try {
+    ({ map } = await api(`/maps/${encodeURIComponent(mapId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: editor.map.name,
+        width: editor.map.width,
+        height: editor.map.height,
+        grid: editor.map.grid,
+        terrain: editor.map.terrain || [],
+        wildTerrain: normalizeWildTerrain(editor.map.wildTerrain),
+        decor: editor.map.decor || [],
+        cellAttrs: editor.map.cellAttrs || [],
+        levelMarkers: ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities),
+        cities: editor.map.cities || [],
+        levels: cityLevels(),
+      }),
+    }));
+  } catch (err) {
+    if (err && err.code === 'edit-expired') return;
+    throw err;
+  }
+  if (session !== mapEditSession || !editor.map || editor.map.id !== mapId) return;
   editor.map = map;
   const savedW = map.width;
   const savedH = map.height;
@@ -10253,6 +10282,7 @@ function switchView(view) {
   if (view === 'maps') {
     if (!editor.map && snapshot && snapshot.maps.length) {
       loadMap(snapshot.maps[0].id).catch((err) => {
+        if (err && err.code === 'edit-expired') return;
         showMapStatus(err.message, 'warn', err.code === 'edit-lock');
         toast(err.message, 'error');
       });
@@ -10267,6 +10297,7 @@ function switchView(view) {
           mapLockId = id;
           mapEditBlocked = false;
         }).catch((err) => {
+          if (err && err.code === 'edit-expired') return;
           if (err && err.code === 'edit-lock') {
             mapLockId = '';
             mapEditBlocked = true;
@@ -10920,7 +10951,7 @@ document.getElementById('importMapFile')?.addEventListener('change', (event) => 
   const file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
-  importMapFile(file).catch((e) => toast(e.message, 'error'));
+  importMapFile(file).catch((e) => toastUnlessEditExpired(e));
 });
 document.getElementById('replaceTerrainAssetBtn')?.addEventListener('click', () => requestAssetReplace('terrain'));
 document.getElementById('replaceWildAssetBtn')?.addEventListener('click', () => requestAssetReplace('wild'));
@@ -10965,9 +10996,9 @@ document.getElementById('assetUploadFile')?.addEventListener('change', (event) =
 document.getElementById('assetUploadConfirm')?.addEventListener('click', () => {
   confirmAssetReplace().catch((e) => toast(e.message, 'error'));
 });
-el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toast(e.message, 'error')));
-el('saveMapAsBtn').addEventListener('click', () => saveMapAs().catch((e) => toast(e.message, 'error')));
-el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toast(e.message, 'error')));
+el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toastUnlessEditExpired(e)));
+el('saveMapAsBtn').addEventListener('click', () => saveMapAs().catch((e) => toastUnlessEditExpired(e)));
+el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toastUnlessEditExpired(e)));
 el('renameMapBtn').addEventListener('click', () => openMapRename());
 document.getElementById('mapRenameCancel')?.addEventListener('click', () => closeMapRename());
 document.getElementById('mapRenameModal')?.addEventListener('click', (event) => {
@@ -10976,7 +11007,7 @@ document.getElementById('mapRenameModal')?.addEventListener('click', (event) => 
 document.getElementById('mapRenameForm')?.addEventListener('submit', (event) => {
   event.preventDefault();
   const input = document.getElementById('mapRenameInput');
-  renameMap(input ? input.value : '').catch((e) => toast(e.message, 'error'));
+  renameMap(input ? input.value : '').catch((e) => toastUnlessEditExpired(e));
 });
 
 // 缩放：只影响查看比例，不动地图数据

@@ -613,3 +613,50 @@ test('图穷匕见失败时由目标获得放出城的破城，成功后所有�
     }
   }
 });
+
+test('地图编辑超过 1 小时未保存就退出', async () => {
+  const { mapEditLockDecision, MAP_EDIT_UNSAVED_MS } = await import('./features/admin.js');
+  const start = 1_000_000;
+  const hour = MAP_EDIT_UNSAVED_MS;
+  const held = mapEditLockDecision({ username: 'wt', at: start + hour, since: start }, 'wt', start + hour);
+  assert.equal(held.expired, false);
+  assert.equal(held.since, start);
+  const expired = mapEditLockDecision({ username: 'wt', at: start + hour, since: start }, 'wt', start + hour + 1);
+  assert.equal(expired.expired, true);
+  const saved = mapEditLockDecision({ username: 'wt', at: start + hour, since: start + hour }, 'wt', start + hour + hour);
+  assert.equal(saved.expired, false);
+  assert.equal(saved.since, start + hour);
+  const fresh = mapEditLockDecision(null, 'wt', start);
+  assert.equal(fresh.expired, false);
+  assert.equal(fresh.since, start);
+  const other = mapEditLockDecision({ username: 'wt', since: start }, 'ccc', start + hour + 1);
+  assert.equal(other.expired, false);
+  assert.equal(other.since, start + hour + 1);
+
+  const admin = fs.readFileSync(new URL('../client/admin/admin.js', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.match(server, /code: 'edit-expired'/);
+  assert.match(server, /markMapEditSaved\(map\.id, adminUser\)/);
+  assert.match(admin, /function forceLeaveMapEdit/);
+  assert.match(admin, /error\.code === 'edit-expired'\) forceLeaveMapEdit/);
+  assert.match(admin, /switchView\('rooms'\)/);
+});
+
+test('强制结束游戏规则编辑后，占用心跳会被拒绝', async () => {
+  const { closeRuleEditors, ruleEditClosed } = await import('./features/admin.js');
+  const now = 5_000_000;
+  assert.equal(ruleEditClosed(now, now).ok, true);
+  const rejected = ruleEditClosed(now, now + 1);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.code, 'edit-lock');
+  assert.match(rejected.error, /强制结束/);
+  const closed = closeRuleEditors(now, 1000);
+  assert.equal(closed.until, now + 1000);
+  assert.equal(ruleEditClosed(now + 999).ok, false);
+  assert.equal(ruleEditClosed(now + 1000).ok, true);
+  closeRuleEditors(Date.now(), 0);
+
+  const server = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.match(server, /p === '\/rule-sets\/close-editors'/);
+  assert.match(server, /kind === 'rule'\) \{\s*const closed = ruleEditClosed\(\)/);
+});
