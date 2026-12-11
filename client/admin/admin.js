@@ -1441,6 +1441,11 @@ function renderRankSchemeList() {
     edit.className = 'btn ghost small';
     edit.textContent = '编辑';
     edit.addEventListener('click', () => openRankScheme(scheme.id, 'edit'));
+    const exp = document.createElement('button');
+    exp.type = 'button';
+    exp.className = 'btn ghost small';
+    exp.textContent = '导出';
+    exp.addEventListener('click', () => exportRankReward(scheme));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn ghost small';
@@ -1450,7 +1455,7 @@ function renderRankSchemeList() {
       if (rankActiveId === scheme.id) rankActiveId = rankSchemes[0] ? rankSchemes[0].id : '';
       renderRankSchemeList();
     });
-    cell.append(checkWrap, name, count, view, edit, remove);
+    cell.append(checkWrap, name, count, view, edit, exp, remove);
     list.append(cell);
   }
 }
@@ -2059,6 +2064,11 @@ function renderRankSettingList() {
     edit.className = 'btn ghost small';
     edit.textContent = '编辑';
     edit.addEventListener('click', () => openRankSetting(scheme.id, 'edit'));
+    const exp = document.createElement('button');
+    exp.type = 'button';
+    exp.className = 'btn ghost small';
+    exp.textContent = '导出';
+    exp.addEventListener('click', () => exportRankSetting(scheme));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn ghost small';
@@ -2069,7 +2079,7 @@ function renderRankSettingList() {
       rankSettingsDirty = true;
       renderRankSettingList();
     });
-    cell.append(checkWrap, name, count, view, edit, remove);
+    cell.append(checkWrap, name, count, view, edit, exp, remove);
     list.append(cell);
   }
 }
@@ -2149,6 +2159,159 @@ function addRankSetting() {
   rankSettingSchemes.push(scheme);
   if (!rankSettingActiveId) rankSettingActiveId = scheme.id;
   openRankSetting(scheme.id, 'edit');
+}
+
+function uniqueSchemeName(schemes, raw, fallback) {
+  const taken = new Set(schemes.map((row) => String(row && row.name || '').trim()));
+  const base = String(raw || '').trim().slice(0, 24) || fallback;
+  if (!taken.has(base)) return base;
+  const suffixes = ['副本'];
+  for (let n = 2; n <= 99; n += 1) suffixes.push(`副本${n}`);
+  for (const suffix of suffixes) {
+    if (suffix.length >= 24) continue;
+    const candidate = `${base.slice(0, 24 - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  throw new Error('已有方案太多，无法再生成不重复的名称');
+}
+
+function downloadSchemeFile(name, payload) {
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  const safeName = String(name || '方案').replace(/[\\/:*?"<>|]/g, '_');
+  link.href = url;
+  link.download = `${safeName}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportRankSetting(scheme) {
+  if (!scheme) return;
+  if (scheme.id === rankSettingId && rankSettingMode === 'edit') flushRankSettingForm();
+  downloadSchemeFile(scheme.name, {
+    kind: 'rts-rank-setting',
+    name: scheme.name || '',
+    playerCount: scheme.playerCount,
+    protectThrough: scheme.protectThrough,
+    victory: scheme.victory,
+    ladder: scheme.ladder,
+  });
+  toast(`已导出设置方案：${scheme.name || '方案'}`);
+}
+
+function exportRankReward(scheme) {
+  if (!scheme) return;
+  downloadSchemeFile(scheme.name, {
+    kind: 'rts-rank-reward',
+    name: scheme.name || '',
+    items: (scheme.items || []).map((row) => ({
+      tier: row.tier,
+      stars: row.stars,
+      rewardType: row.rewardType,
+      amount: row.amount,
+      targetId: row.targetId,
+      targetName: row.targetName,
+    })),
+  });
+  toast(`已导出奖励方案：${scheme.name || '方案'}`);
+}
+
+function schemeFileSource(data) {
+  if (data && data.scheme && typeof data.scheme === 'object' && !Array.isArray(data.scheme)) return data.scheme;
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+}
+
+function rankSettingFromFile(source) {
+  const rows = promotionRows({ rankLadder: source.ladder || source.tiers });
+  const victory = source.victory && typeof source.victory === 'object' ? source.victory : {};
+  const count = Math.round(Number(source.playerCount));
+  const protect = Math.round(Number(source.protectThrough));
+  return {
+    id: `scheme-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: uniqueSchemeName(rankSettingSchemes, source.name, '导入方案'),
+    playerCount: Number.isFinite(count) ? Math.min(12, Math.max(1, count)) : 12,
+    protectThrough: Number.isFinite(protect) ? Math.min(7, Math.max(0, protect)) : 3,
+    victory: {
+      totalPoints: clampPromotionPoints(victory.totalPoints, 100),
+      leaderWeight: clampRankWeight(victory.leaderWeight, 1.5),
+      memberWeight: clampRankWeight(victory.memberWeight, 1),
+    },
+    ladder: rows.map((row) => ({
+      starCap: row.starCap,
+      costPoints: row.costPoints,
+      starCosts: row.starCosts.slice(),
+      lossPoints: row.lossPoints,
+    })),
+  };
+}
+
+function rankRewardFromFile(source) {
+  const items = Array.isArray(source.items) ? source.items : [];
+  return {
+    id: `scheme-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: uniqueSchemeName(rankSchemes, source.name, '导入方案'),
+    items: items.map((item) => mapRankReward({ ...item, id: newRankRewardId() })),
+  };
+}
+
+async function readSchemeFile(file) {
+  try {
+    return schemeFileSource(JSON.parse(await file.text()));
+  } catch {
+    throw new Error('方案文件不是合法 JSON');
+  }
+}
+
+async function importRankSettingFile(file) {
+  if (!file) return;
+  const source = await readSchemeFile(file);
+  if (!source || source.kind !== 'rts-rank-setting') throw new Error('这不是排位设置方案');
+  const scheme = rankSettingFromFile(source);
+  rankSettingSchemes.push(scheme);
+  if (!rankSettingActiveId) rankSettingActiveId = scheme.id;
+  const data = await api('/queue-size', {
+    method: 'PUT',
+    body: JSON.stringify({ mode: 'ranked', ...readRankSettingPayload() }),
+  });
+  snapshot = data;
+  rankSettingsDirty = false;
+  rankSettingMode = '';
+  rankSettingId = '';
+  renderQueueSizes(data);
+  const renamed = scheme.name !== String(source.name || '').trim().slice(0, 24);
+  const status = el('rankedQueueStatus');
+  if (status) {
+    status.className = 'status-line ok';
+    status.textContent = renamed
+      ? `已导入设置方案「${scheme.name}」。原名称已存在，已改名。`
+      : `已导入设置方案「${scheme.name}」。`;
+  }
+  toast(renamed ? `已导入设置方案：${scheme.name}（原名称已存在，已改名）` : `已导入设置方案：${scheme.name}`);
+}
+
+async function importRankRewardFile(file) {
+  if (!file) return;
+  const source = await readSchemeFile(file);
+  if (!source || source.kind !== 'rts-rank-reward') throw new Error('这不是排位奖励方案');
+  const scheme = rankRewardFromFile(source);
+  rankSchemes.push(scheme);
+  if (!rankActiveId) rankActiveId = scheme.id;
+  const data = await api('/rank-rewards', {
+    method: 'PUT',
+    body: JSON.stringify({ rewards: readRankRewards() }),
+  });
+  snapshot = data;
+  renderRankRewards(data);
+  const renamed = scheme.name !== String(source.name || '').trim().slice(0, 24);
+  const status = el('rankRewardsStatus');
+  if (status) {
+    status.className = 'status-line ok';
+    status.textContent = renamed
+      ? `已导入奖励方案「${scheme.name}」。原名称已存在，已改名。`
+      : `已导入奖励方案「${scheme.name}」。`;
+  }
+  toast(renamed ? `已导入奖励方案：${scheme.name}（原名称已存在，已改名）` : `已导入奖励方案：${scheme.name}`);
 }
 
 function readRankSettingPayload() {
@@ -9564,6 +9727,438 @@ async function loadHallMallAdmin() {
   }
 }
 
+let playerAdminQuery = '';
+let playerAdminUid = 0;
+let playerAdminDetail = null;
+let playerAdminBusy = false;
+let playerAdminPlayers = [];
+let playerAdminPage = 0;
+const PLAYER_ADMIN_PAGE = 10;
+
+function formatPlayerSeen(ms) {
+  const n = Number(ms) || 0;
+  if (!n) return '没有记录';
+  const d = new Date(n);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function playerAdminStatus(text, ok) {
+  const status = el('playerAdminStatus');
+  if (!status) return;
+  status.className = ok ? 'status-line ok' : 'status-line';
+  status.textContent = text || '';
+}
+
+function markPlayerAdminSelection() {
+  const box = el('playerAdminList');
+  if (!box) return;
+  for (const row of box.querySelectorAll('.player-admin-pick')) {
+    row.classList.toggle('is-selected', Number(row.dataset.uid) === playerAdminUid);
+  }
+}
+
+async function searchPlayers(query, announce) {
+  playerAdminQuery = String(query || '');
+  try {
+    const data = await api(`/players?q=${encodeURIComponent(playerAdminQuery)}`);
+    playerAdminPlayers = data.players || [];
+    if (announce) playerAdminPage = 0;
+    renderPlayerAdminList();
+    if (announce) {
+      const count = playerAdminPlayers.length;
+      playerAdminStatus(count ? `找到 ${count} 名玩家` : '没有匹配的玩家', !!count);
+    }
+  } catch (err) {
+    playerAdminStatus(err.message || '查询失败');
+  }
+}
+
+function renderPlayerAdminList() {
+  const box = el('playerAdminList');
+  if (!box) return;
+  box.replaceChildren();
+  const total = playerAdminPlayers.length;
+  if (!total) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '没有匹配的玩家。';
+    box.append(empty);
+    return;
+  }
+  const pages = Math.ceil(total / PLAYER_ADMIN_PAGE);
+  if (playerAdminPage >= pages) playerAdminPage = pages - 1;
+  if (playerAdminPage < 0) playerAdminPage = 0;
+  const start = playerAdminPage * PLAYER_ADMIN_PAGE;
+  for (const player of playerAdminPlayers.slice(start, start + PLAYER_ADMIN_PAGE)) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'player-admin-pick';
+    row.dataset.uid = String(player.uid);
+    const name = document.createElement('strong');
+    name.textContent = player.name || '未命名';
+    const meta = document.createElement('span');
+    meta.textContent = `${player.id || player.uid} · ${player.username || '无账号名'}${player.roomName ? ` · ${player.roomName}` : ''}`;
+    row.append(name, meta);
+    row.addEventListener('click', () => openPlayerAdmin(player.uid));
+    box.append(row);
+  }
+  if (pages > 1) {
+    const pager = document.createElement('div');
+    pager.className = 'player-admin-pager';
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'btn ghost small';
+    prev.textContent = '上一页';
+    prev.disabled = playerAdminPage <= 0;
+    prev.addEventListener('click', () => {
+      playerAdminPage -= 1;
+      renderPlayerAdminList();
+    });
+    const label = document.createElement('span');
+    label.textContent = `${playerAdminPage + 1} / ${pages}`;
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'btn ghost small';
+    next.textContent = '下一页';
+    next.disabled = playerAdminPage >= pages - 1;
+    next.addEventListener('click', () => {
+      playerAdminPage += 1;
+      renderPlayerAdminList();
+    });
+    pager.append(prev, label, next);
+    box.append(pager);
+  }
+  markPlayerAdminSelection();
+}
+
+async function openPlayerAdmin(uid) {
+  playerAdminUid = Number(uid) || 0;
+  markPlayerAdminSelection();
+  try {
+    const data = await api(`/players/${playerAdminUid}`);
+    playerAdminDetail = data.player || null;
+    renderPlayerAdminDetail(playerAdminDetail);
+    playerAdminStatus('', true);
+  } catch (err) {
+    playerAdminStatus(err.message || '读取玩家失败');
+  }
+}
+
+function playerProfileCell(label, value) {
+  const cell = document.createElement('div');
+  cell.className = 'player-profile-cell';
+  const key = document.createElement('span');
+  key.textContent = label;
+  const text = document.createElement('b');
+  text.textContent = value;
+  cell.append(key, text);
+  return cell;
+}
+
+function playerDeleteButton(player) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn danger small';
+  button.textContent = '删除账号';
+  button.addEventListener('click', () => deletePlayerAccount(player));
+  return button;
+}
+
+async function deletePlayerAccount(player) {
+  const ok = window.confirm(`删除账号「${player.name}」？\n\n会立刻下线，并清掉登录、元宝、主公、信物、段位和好友。不能恢复。正在进行的对局不会回滚。`);
+  if (!ok || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    await api(`/players/${player.uid}/delete`, { method: 'POST', body: '{}' });
+    playerAdminPlayers = playerAdminPlayers.filter((row) => Number(row.uid) !== Number(player.uid));
+    if (playerAdminUid === Number(player.uid)) {
+      playerAdminUid = 0;
+      playerAdminDetail = null;
+      renderPlayerAdminDetail(null);
+    }
+    renderPlayerAdminList();
+    playerAdminStatus(`已删除 ${player.name}`, true);
+    toast(`已删除 ${player.name}`);
+  } catch (err) {
+    playerAdminStatus(err.message || '删除失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+function playerRestrictionButton(player, field, label) {
+  const banned = field === 'loginBanned' ? player.loginBanned : player.chatBanned;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = banned ? 'btn small' : 'btn danger small';
+  button.textContent = label;
+  button.addEventListener('click', () => setPlayerRestriction(player, field, !banned));
+  return button;
+}
+
+async function setPlayerRestriction(player, field, value) {
+  const login = field === 'loginBanned';
+  const text = value
+    ? (login
+      ? `禁止「${player.name}」登录？\n\n他会立刻下线，并且不能再登录。`
+      : `禁止「${player.name}」发言？\n\n公共、房间、私聊和势力频道都会拦住。`)
+    : (login ? `允许「${player.name}」登录？` : `允许「${player.name}」发言？`);
+  if (!window.confirm(text) || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/restrictions`, {
+      method: 'POST',
+      body: JSON.stringify({ [field]: value }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    const done = value
+      ? (login ? '已禁止登录' : '已禁止发言')
+      : (login ? '已允许登录' : '已允许发言');
+    playerAdminStatus(`${player.name} ${done}`, true);
+    toast(`${player.name} ${done}`);
+  } catch (err) {
+    playerAdminStatus(err.message || '保存失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+function renderPlayerAdminDetail(player) {
+  const box = el('playerAdminDetail');
+  if (!box) return;
+  box.replaceChildren();
+  if (!player) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const profile = document.createElement('div');
+  profile.className = 'player-profile';
+  const head = document.createElement('div');
+  head.className = 'player-profile-head';
+  const who = document.createElement('div');
+  const name = document.createElement('div');
+  name.className = 'player-profile-name';
+  name.textContent = player.name || '未命名';
+  const id = document.createElement('div');
+  id.className = 'player-profile-id';
+  id.textContent = player.id || String(player.uid);
+  who.append(name, id);
+  const room = document.createElement('span');
+  room.className = player.roomName ? 'player-profile-room is-in' : 'player-profile-room';
+  room.textContent = player.roomName || '未进房';
+  head.append(who, room);
+  const grid = document.createElement('div');
+  grid.className = 'player-profile-grid';
+  grid.append(
+    playerProfileCell('编号', String(player.uid)),
+    playerProfileCell('账号', player.username || '无账号名'),
+    playerProfileCell('段位', player.rankLine || '庶民 · 0星'),
+    playerProfileCell('星盘', String(player.starDisks || 0)),
+    playerProfileCell('最后上线', formatPlayerSeen(player.lastSeen)),
+    playerProfileCell('最后 IP', player.lastIp || '没有记录'),
+  );
+  const actions = document.createElement('div');
+  actions.className = 'player-profile-actions';
+  actions.append(
+    playerRestrictionButton(player, 'loginBanned', player.loginBanned ? '允许登录' : '禁止登录'),
+    playerRestrictionButton(player, 'chatBanned', player.chatBanned ? '允许发言' : '禁止发言'),
+    playerDeleteButton(player),
+  );
+  profile.append(head, grid, actions);
+
+  const premiumForm = document.createElement('form');
+  premiumForm.className = 'player-premium';
+  const premiumLabel = document.createElement('label');
+  premiumLabel.textContent = '元宝';
+  const premiumInput = document.createElement('input');
+  premiumInput.type = 'number';
+  premiumInput.min = '0';
+  premiumInput.max = '1000000000';
+  premiumInput.step = '1';
+  premiumInput.value = String(player.premium || 0);
+  premiumLabel.append(premiumInput);
+  const premiumBtn = document.createElement('button');
+  premiumBtn.className = 'btn primary small';
+  premiumBtn.type = 'submit';
+  premiumBtn.textContent = '保存元宝';
+  premiumForm.append(premiumLabel, premiumBtn);
+  premiumForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    savePlayerPremium(player, premiumInput.value);
+  });
+
+  const generalHead = document.createElement('div');
+  generalHead.className = 'player-general-head';
+  const generalTitle = document.createElement('h3');
+  generalTitle.textContent = '主公与信物';
+  const unlockAll = document.createElement('button');
+  unlockAll.type = 'button';
+  unlockAll.className = 'btn small';
+  unlockAll.textContent = '解锁全部';
+  const missing = (player.generals || []).filter((general) => !general.owned).length;
+  unlockAll.disabled = missing === 0;
+  unlockAll.addEventListener('click', () => unlockAllPlayerGenerals(player, missing));
+  generalHead.append(generalTitle, unlockAll);
+  const generals = document.createElement('div');
+  generals.className = 'player-generals';
+  for (const general of player.generals || []) {
+    generals.append(renderPlayerGeneral(player, general));
+  }
+
+  box.append(profile, premiumForm, generalHead, generals);
+}
+
+function renderPlayerGeneral(player, general) {
+  const row = document.createElement('div');
+  row.className = 'player-general-card';
+  if (general.owned) row.classList.add('is-owned');
+  if (general.active) row.classList.add('is-active');
+  const name = document.createElement('div');
+  name.className = 'player-general-name';
+  const title = document.createElement('strong');
+  title.textContent = general.name;
+  const note = document.createElement('span');
+  const marks = [`${general.star}星`, general.owned ? '已拥有' : '未拥有'];
+  if (general.active) marks.push('上阵');
+  note.textContent = marks.join(' · ');
+  name.append(title, note);
+
+  const tokenLabel = document.createElement('label');
+  tokenLabel.textContent = '信物';
+  const tokenInput = document.createElement('input');
+  tokenInput.type = 'number';
+  tokenInput.min = '0';
+  tokenInput.max = '9999';
+  tokenInput.step = '1';
+  tokenInput.value = String(general.tokens || 0);
+  tokenLabel.append(tokenInput);
+
+  const actions = document.createElement('div');
+  actions.className = 'player-general-actions';
+  const ownBtn = document.createElement('button');
+  ownBtn.type = 'button';
+  ownBtn.className = general.owned ? 'btn danger small' : 'btn small';
+  ownBtn.textContent = general.owned ? '收回' : '解锁';
+  ownBtn.addEventListener('click', () => changePlayerGeneral(player, general, general.owned ? 'revoke' : 'unlock'));
+  const tokenBtn = document.createElement('button');
+  tokenBtn.type = 'button';
+  tokenBtn.className = 'btn ghost small';
+  tokenBtn.textContent = '保存信物';
+  tokenBtn.addEventListener('click', () => savePlayerTokens(player, general, tokenInput.value));
+  actions.append(ownBtn, tokenBtn);
+  row.append(name, tokenLabel, actions);
+  return row;
+}
+
+async function savePlayerPremium(player, raw) {
+  const premium = Math.round(Number(raw));
+  if (!Number.isInteger(premium) || premium < 0 || premium > 1000000000) {
+    playerAdminStatus('元宝需要是 0 到 1000000000 的整数');
+    return;
+  }
+  if (premium === Number(player.premium)) return;
+  const ok = window.confirm(`把「${player.name}」的元宝从 ${player.premium} 改为 ${premium}？`);
+  if (!ok || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/premium`, {
+      method: 'POST',
+      body: JSON.stringify({ premium }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    playerAdminStatus(`已把元宝改为 ${data.player.premium}`, true);
+    toast(`已把 ${player.name} 的元宝改为 ${data.player.premium}`);
+    await searchPlayers(playerAdminQuery, false);
+  } catch (err) {
+    playerAdminStatus(err.message || '保存元宝失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+async function changePlayerGeneral(player, general, op) {
+  const verb = op === 'revoke' ? '收回' : '解锁';
+  const extra = op === 'revoke' && general.active ? '收回后上阵会改到另一名已拥有的主公。' : '';
+  const ok = window.confirm(`${verb}「${player.name}」的主公「${general.name}」？${extra ? `\n\n${extra}` : ''}`);
+  if (!ok || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/generals`, {
+      method: 'POST',
+      body: JSON.stringify({ portrait: general.portrait, op }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    playerAdminStatus(`已${verb} ${general.name}`, true);
+    toast(`已${verb} ${player.name} 的主公 ${general.name}`);
+  } catch (err) {
+    playerAdminStatus(err.message || `${verb}失败`);
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+async function unlockAllPlayerGenerals(player, missing) {
+  if (!missing) {
+    playerAdminStatus('这名玩家已经拥有全部主公');
+    return;
+  }
+  const ok = window.confirm(`为「${player.name}」解锁全部主公？\n\n还有 ${missing} 名未拥有，信物数量不变。`);
+  if (!ok || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/generals`, {
+      method: 'POST',
+      body: JSON.stringify({ op: 'unlock-all' }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    playerAdminStatus(`已解锁 ${data.unlocked} 名主公`, true);
+    toast(`已为 ${player.name} 解锁 ${data.unlocked} 名主公`);
+  } catch (err) {
+    playerAdminStatus(err.message || '解锁全部失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+async function savePlayerTokens(player, general, raw) {
+  const count = Math.round(Number(raw));
+  if (!Number.isInteger(count) || count < 0 || count > 9999) {
+    playerAdminStatus('信物需要是 0 到 9999 的整数');
+    return;
+  }
+  if (count === Number(general.tokens)) return;
+  const ok = window.confirm(`把「${player.name}」的${general.name}信物从 ${general.tokens} 改为 ${count}？`);
+  if (!ok || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/tokens`, {
+      method: 'POST',
+      body: JSON.stringify({ portrait: general.portrait, count }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    playerAdminStatus(`已把${general.name}信物改为 ${count}`, true);
+    toast(`已把 ${player.name} 的${general.name}信物改为 ${count}`);
+  } catch (err) {
+    playerAdminStatus(err.message || '保存信物失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
+async function loadPlayerAdmin() {
+  const input = el('playerSearchInput');
+  if (input && input.value !== playerAdminQuery) input.value = playerAdminQuery;
+  await searchPlayers(playerAdminQuery, false);
+  if (playerAdminUid) await openPlayerAdmin(playerAdminUid);
+}
+
 function switchView(view) {
   if (view === 'rankRewards') {
     view = 'rankedQueue';
@@ -9586,7 +10181,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'admins']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'players', 'admins']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
@@ -9648,6 +10243,7 @@ function switchView(view) {
       renderRankSchemeScreen();
     }
   }
+  if (view === 'players') loadPlayerAdmin();
   if (view === 'admins') loadAdminAccounts();
   if (snapshot) syncConfigRoomPicker(snapshot);
   if (RUNTIME_VIEWS.has(view)) refresh(true);
@@ -9659,6 +10255,15 @@ function switchView(view) {
 
 for (const btn of document.querySelectorAll('.rail-btn')) {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
+}
+
+const playerSearchForm = el('playerSearchForm');
+if (playerSearchForm) {
+  playerSearchForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = el('playerSearchInput');
+    searchPlayers(input ? input.value : '', true);
+  });
 }
 
 for (const btn of document.querySelectorAll('#hallMallTabs .admin-tab')) {
@@ -9765,6 +10370,26 @@ if (el('saveRankedQueueBtn')) {
 }
 if (el('addRankSettingBtn')) {
   el('addRankSettingBtn').addEventListener('click', () => addRankSetting());
+}
+if (el('importRankSettingBtn') && el('importRankSettingFile')) {
+  el('importRankSettingBtn').addEventListener('click', () => el('importRankSettingFile').click());
+  el('importRankSettingFile').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    importRankSettingFile(file).catch((err) => toast(err.message, 'error'));
+  });
+}
+if (el('importRankRewardBtn') && el('importRankRewardFile')) {
+  el('importRankRewardBtn').addEventListener('click', () => el('importRankRewardFile').click());
+  el('importRankRewardFile').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    importRankRewardFile(file).catch((err) => toast(err.message, 'error'));
+  });
 }
 if (el('backRankSettingBtn')) {
   el('backRankSettingBtn').addEventListener('click', () => {

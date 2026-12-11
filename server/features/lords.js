@@ -2382,6 +2382,13 @@ Object.assign(api, {
     pushPick(Number(uid));
     return true;
   },
+  forgetLordPick(uid) {
+    const id = Number(uid);
+    if (!picks.has(id)) return false;
+    picks.delete(id);
+    persistPicks();
+    return true;
+  },
   lordPortraitUrlOf(lordId) {
     const lord = lordById(lordId);
     return lord ? lordPortraitUrl(lord.portrait) : '';

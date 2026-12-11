@@ -357,6 +357,22 @@ db.exec(`
     db.exec(`ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] users 表已补 password_hash 列');
   }
+  if (!columns.includes('login_banned')) {
+    db.exec(`ALTER TABLE users ADD COLUMN login_banned INTEGER NOT NULL DEFAULT 0`);
+    console.log('[存储] users 表已补 login_banned 列');
+  }
+  if (!columns.includes('chat_banned')) {
+    db.exec(`ALTER TABLE users ADD COLUMN chat_banned INTEGER NOT NULL DEFAULT 0`);
+    console.log('[存储] users 表已补 chat_banned 列');
+  }
+  if (!columns.includes('funloom_user_id')) {
+    db.exec(`ALTER TABLE users ADD COLUMN funloom_user_id TEXT NOT NULL DEFAULT ''`);
+    console.log('[存储] users 表已补 funloom_user_id 列');
+  }
+  if (!columns.includes('external_user_id')) {
+    db.exec(`ALTER TABLE users ADD COLUMN external_user_id TEXT NOT NULL DEFAULT ''`);
+    console.log('[存储] users 表已补 external_user_id 列');
+  }
 }
 
 function readJson(file) {
@@ -457,6 +473,10 @@ export function loadAccounts() {
       starDisks: Number(row.star_disks) || 0,
       avatar: row.avatar || '',
       passwordHash: row.password_hash || '',
+      loginBanned: Number(row.login_banned) === 1,
+      chatBanned: Number(row.chat_banned) === 1,
+      funloomUserId: row.funloom_user_id || '',
+      externalUserId: row.external_user_id || '',
     };
   }
 
@@ -479,8 +499,8 @@ export function saveAccounts(accounts) {
     db.exec('DELETE FROM tokens');
 
     const insertUser = db.prepare(`
-      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar, password_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar, password_hash, login_banned, chat_banned, funloom_user_id, external_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -497,6 +517,10 @@ export function saveAccounts(accounts) {
         Math.max(0, Math.round(Number(user.starDisks) || 0)),
         String(user.avatar || ''),
         String(user.passwordHash || ''),
+        user.loginBanned ? 1 : 0,
+        user.chatBanned ? 1 : 0,
+        String(user.funloomUserId || ''),
+        String(user.externalUserId || ''),
       );
     }
 
@@ -830,6 +854,33 @@ export function metaValue(key) {
 
 export function setMetaValue(key, value) {
   db.prepare('INSERT OR REPLACE INTO app_meta (k, v) VALUES (?, ?)').run(String(key || ''), String(value ?? ''));
+}
+
+function trimUrl(value) {
+  return String(value || '').trim().replace(/\/+$/, '');
+}
+
+export function loadFunloomSettings() {
+  return {
+    appId: metaValue('funloom.appId').trim(),
+    appSecret: metaValue('funloom.appSecret').trim(),
+    apiBaseUrl: trimUrl(metaValue('funloom.apiBaseUrl')),
+    frontendBaseUrl: trimUrl(metaValue('funloom.frontendBaseUrl')),
+  };
+}
+
+export function saveFunloomSettings(next = {}) {
+  const current = loadFunloomSettings();
+  const appId = next.appId == null ? current.appId : String(next.appId).trim();
+  const apiBaseUrl = next.apiBaseUrl == null ? current.apiBaseUrl : trimUrl(next.apiBaseUrl);
+  const frontendBaseUrl = next.frontendBaseUrl == null ? current.frontendBaseUrl : trimUrl(next.frontendBaseUrl);
+  const typedSecret = next.appSecret == null ? '' : String(next.appSecret).trim();
+  const appSecret = typedSecret || current.appSecret;
+  setMetaValue('funloom.appId', appId);
+  setMetaValue('funloom.appSecret', appSecret);
+  setMetaValue('funloom.apiBaseUrl', apiBaseUrl);
+  setMetaValue('funloom.frontendBaseUrl', frontendBaseUrl);
+  return { appId, apiBaseUrl, frontendBaseUrl, secretSet: !!appSecret };
 }
 
 /** 每个账号当前选用的主公编号。空对象表示还没选。 */
@@ -1773,6 +1824,104 @@ export function grantGeneralReward(uid, generalId, amount) {
       addToken.run(id, general, count);
     }
   });
+  return true;
+}
+
+/** 删掉这个账号在库里的主公、信物、段位、好友和外观。账号行本身由调用方从账号表去掉。 */
+export function deletePlayerRecords(uid) {
+  const id = Number(uid);
+  if (!id) return false;
+  tx(() => {
+    const byUid = [
+      'player_generals',
+      'player_tokens',
+      'player_general_pity',
+      'player_cosmetics',
+      'player_city_icons',
+      'player_troop_icons',
+      'player_avatar_frames',
+      'player_rank_rewards',
+      'player_ranks',
+      'leaderboard',
+    ];
+    for (const table of byUid) db.prepare(`DELETE FROM ${table} WHERE uid = ?`).run(id);
+    db.prepare('DELETE FROM friendships WHERE uid_lo = ? OR uid_hi = ?').run(id, id);
+    db.prepare('DELETE FROM friend_requests WHERE from_uid = ? OR to_uid = ?').run(id, id);
+  });
+  return true;
+}
+export function grantOwnedGeneral(uid, generalId) {
+  const id = Number(uid);
+  const general = String(generalId || '');
+  if (!id || !general) return false;
+  const existing = db.prepare('SELECT 1 AS ok FROM player_generals WHERE uid = ? AND general_id = ?').get(id, general);
+  if (existing) return false;
+  const any = db.prepare('SELECT COUNT(*) AS n FROM player_generals WHERE uid = ?').get(id);
+  const active = Number(any && any.n) > 0 ? 0 : 1;
+  db.prepare('INSERT INTO player_generals (uid, general_id, active) VALUES (?, ?, ?)').run(id, general, active);
+  return true;
+}
+
+/** 一次解锁多名主公。已拥有的跳过。账号还没有主公时，第一名直接上阵。返回新解锁的人数。 */
+export function grantOwnedGenerals(uid, generalIds) {
+  const id = Number(uid);
+  if (!id) return 0;
+  const ids = [];
+  const seen = new Set();
+  for (const raw of generalIds || []) {
+    const general = String(raw || '');
+    if (!general || seen.has(general)) continue;
+    seen.add(general);
+    ids.push(general);
+  }
+  if (!ids.length) return 0;
+  let added = 0;
+  const existing = db.prepare('SELECT 1 AS ok FROM player_generals WHERE uid = ? AND general_id = ?');
+  const count = db.prepare('SELECT COUNT(*) AS n FROM player_generals WHERE uid = ?');
+  const insert = db.prepare('INSERT INTO player_generals (uid, general_id, active) VALUES (?, ?, ?)');
+  tx(() => {
+    let hasAny = Number((count.get(id) || {}).n) > 0;
+    for (const general of ids) {
+      if (existing.get(id, general)) continue;
+      insert.run(id, general, hasAny ? 0 : 1);
+      hasAny = true;
+      added += 1;
+    }
+  });
+  return added;
+}
+
+/** 后台收回主公。信物不动。收回的是上阵主公时，改由另一名已拥有主公上阵。 */
+export function revokeOwnedGeneral(uid, generalId) {
+  const id = Number(uid);
+  const general = String(generalId || '');
+  if (!id || !general) return false;
+  const row = db.prepare('SELECT active FROM player_generals WHERE uid = ? AND general_id = ?').get(id, general);
+  if (!row) return false;
+  tx(() => {
+    db.prepare('DELETE FROM player_generals WHERE uid = ? AND general_id = ?').run(id, general);
+    if (Number(row.active) === 1) {
+      const next = db.prepare('SELECT general_id FROM player_generals WHERE uid = ? ORDER BY general_id LIMIT 1').get(id);
+      if (next) db.prepare('UPDATE player_generals SET active = 1 WHERE uid = ? AND general_id = ?').run(id, next.general_id);
+    }
+  });
+  return true;
+}
+
+/** 把某位主公的信物改成指定数量。0 表示删掉这条信物。 */
+export function setOwnedTokenCount(uid, generalId, count) {
+  const id = Number(uid);
+  const general = String(generalId || '');
+  const next = Math.max(0, Math.round(Number(count) || 0));
+  if (!id || !general) return false;
+  if (next <= 0) {
+    db.prepare('DELETE FROM player_tokens WHERE uid = ? AND general_id = ?').run(id, general);
+    return true;
+  }
+  db.prepare(`
+    INSERT INTO player_tokens (uid, general_id, count) VALUES (?, ?, ?)
+    ON CONFLICT(uid, general_id) DO UPDATE SET count = excluded.count
+  `).run(id, general, next);
   return true;
 }
 

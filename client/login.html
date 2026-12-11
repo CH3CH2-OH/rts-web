@@ -4,53 +4,111 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>登录 · 局域网 Web 游戏</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1a1c'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%233fe0c8'/%3E%3C/svg%3E" />
+  <script>
+    try {
+      const nav = performance.getEntriesByType('navigation')[0];
+      if (nav && nav.type === 'reload') {
+        sessionStorage.setItem('rts.boot.next', location.pathname + location.search + location.hash);
+        location.replace('/');
+      } else if (sessionStorage.getItem('rts.boot.enter') === '1') {
+        sessionStorage.removeItem('rts.boot.enter');
+        document.documentElement.classList.add('from-boot');
+      }
+    } catch { /* 刷新检测失败就留在登录页 */ }
+  </script>
+  <style>
+    html.from-boot,
+    html.from-boot body { background: #fff; }
+    html.from-boot body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: #fff;
+      pointer-events: none;
+      animation: login-unveil 1.15s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    }
+    @keyframes login-unveil {
+      0% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    html.from-boot .login-stage {
+      animation: login-rise 1.15s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+    }
+    @keyframes login-rise {
+      0% { opacity: 0; transform: translateY(22px); }
+      38% { opacity: 0; transform: translateY(22px); }
+      100% { opacity: 1; transform: none; }
+    }
+  </style>
+  <link rel="icon" href="/favicon.png" type="image/png" />
   <link rel="stylesheet" href="/css/login.css" />
 </head>
 <body>
-  <header class="bar">
-    <div class="brand">
-      <span class="dot"></span>
-      <span class="title">局域网 Web 游戏</span>
-    </div>
-    <div class="meta">
-      <a class="ghost-link" href="/admin">管理后台 ↗</a>
-    </div>
-  </header>
+  <div class="login-bg" aria-hidden="true"></div>
 
   <main class="login-stage">
     <section class="login-card">
-      <p class="eyebrow">账号登录</p>
-      <h1>用账号进入战场</h1>
-      <p class="sub" id="loginSub">用账号名或昵称，加上登录密码进入。没有账号就先注册，注册时要设置密码。还没有密码的旧账号可以先登录，进入大厅后必须设置密码，设置成功后回到这里重新登录。</p>
-
       <form id="loginForm" autocomplete="off">
         <div class="field">
-          <label class="field-label" for="account">账号 / 昵称</label>
-          <input id="account" maxlength="16" placeholder="填账号名或昵称" autocomplete="username" autofocus />
+          <input id="account" maxlength="16" placeholder="填账号名或昵称" aria-label="账号 / 昵称" autocomplete="username" autofocus />
         </div>
-        <div class="field">
-          <label class="field-label" for="password">登录密码</label>
-          <input id="password" type="password" maxlength="64" placeholder="4–64 个字符" autocomplete="current-password" />
+        <div class="field password-row">
+          <input id="password" type="password" maxlength="64" placeholder="已设密码的账号必填" aria-label="登录密码" autocomplete="current-password" />
+          <button id="forgotBtn" class="text-btn forgot-btn" type="button">找回密码</button>
         </div>
-        <div class="field">
-          <label class="field-label" for="newname">昵称 <span class="note">注册时用；登录可留空</span></label>
-          <input id="newname" maxlength="6" placeholder="2–6 个字符，只能用中文、英文、数字、下划线" autocomplete="off" />
-          <p class="hint">昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线。</p>
-        </div>
-        <div class="field avatar-field">
-          <label class="field-label" for="avatarInput">头像 <span class="note">可选；未上传时自动生成昵称首字头像</span></label>
-          <div class="avatar-pick-row">
-            <img id="avatarPreview" class="avatar-preview" alt="头像预览" hidden />
-            <span id="avatarPlaceholder" class="avatar-placeholder">上传</span>
-            <label class="avatar-pick-btn" for="avatarInput">选择图片</label>
-            <input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-            <span class="avatar-pick-note">会自动裁成方形，支持 PNG / JPG / WebP</span>
+        <div class="register-only" id="registerFields" hidden>
+          <div class="field">
+            <label class="field-label" for="newname">昵称</label>
+            <input id="newname" maxlength="6" placeholder="2–6 个字符，中文、英文、数字、下划线" autocomplete="off" />
+          </div>
+          <div class="field avatar-field">
+            <label class="field-label" for="avatarInput">头像 <span class="note">可不传</span></label>
+            <div class="avatar-pick-row">
+              <img id="avatarPreview" class="avatar-preview" alt="头像预览" hidden />
+              <span id="avatarPlaceholder" class="avatar-placeholder">字</span>
+              <label class="avatar-pick-btn" for="avatarInput">选择图片</label>
+              <input id="avatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <span class="avatar-pick-note">自动裁成方形，PNG / JPG / WebP</span>
+            </div>
           </div>
         </div>
-        <div class="btn-row">
-          <button id="loginBtn" type="submit">登录</button>
-          <button id="registerBtn" type="button" class="secondary">注册新账号</button>
+        <label class="agree" for="agree">
+          <input id="agree" type="checkbox" />
+          <span>我已阅读并同意<span class="agree-name">《用户协议》</span>及<span class="agree-name">《隐私政策》</span></span>
+        </label>
+        <button id="submitBtn" type="submit" disabled>登录</button>
+        <p class="switch-line">
+          <span id="switchText">没有账号？</span>
+          <button id="switchBtn" class="text-btn" type="button">去注册</button>
+        </p>
+        <div class="oauth-row" id="oauthRow">
+          <button id="funloomBtn" class="oauth-btn funloom-btn" type="button" aria-label="Funloom 登录">Funloom 登录</button>
+          <button id="googleBtn" class="oauth-btn google-btn" type="button" aria-label="Google 登录">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M21.6 12.23c0-.74-.07-1.45-.19-2.14H12v4.05h5.38a4.6 4.6 0 0 1-2 3.02v2.5h3.23c1.89-1.74 2.99-4.3 2.99-7.43z"/>
+              <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.61-2.43l-3.23-2.5c-.9.6-2.04.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.08v2.59A10 10 0 0 0 12 22z"/>
+              <path fill="#FBBC05" d="M6.41 13.91A6 6 0 0 1 6.1 12c0-.66.11-1.3.31-1.91V7.5H3.08A10 10 0 0 0 2 12c0 1.61.39 3.14 1.08 4.5l3.33-2.59z"/>
+              <path fill="#EA4335" d="M12 5.97c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 2.99 14.7 2 12 2A10 10 0 0 0 3.08 7.5l3.33 2.59C7.2 7.73 9.4 5.97 12 5.97z"/>
+            </svg>
+          </button>
+          <button id="wechatBtn" class="oauth-btn wechat-btn" type="button" aria-label="微信登录">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#fff" d="M9.2 4.2c-3.7 0-6.7 2.5-6.7 5.6 0 1.8 1 3.4 2.6 4.5l-.7 2.1 2.4-1.2c.7.2 1.5.3 2.3.3.3 0 .6 0 .9-.1-.2-.5-.3-1.1-.3-1.7 0-3.3 3.2-6 7.1-6 .2 0 .5 0 .7.1C16.6 5.7 13.2 4.2 9.2 4.2z"/>
+              <circle cx="7.1" cy="9.3" r="0.8" fill="#07C160"/>
+              <circle cx="11.2" cy="9.3" r="0.8" fill="#07C160"/>
+              <path fill="#fff" d="M17.6 8.8c-3.2 0-5.8 2.2-5.8 4.8s2.6 4.8 5.8 4.8c.6 0 1.2-.1 1.8-.2l1.9 1-.5-1.7c1.2-.8 2-2.1 2-3.5 0-2.6-2.6-4.8-5.2-4.8z"/>
+              <circle cx="15.7" cy="13.4" r="0.7" fill="#07C160"/>
+              <circle cx="19.1" cy="13.4" r="0.7" fill="#07C160"/>
+            </svg>
+          </button>
+          <button id="douyinBtn" class="oauth-btn douyin-btn" type="button" aria-label="抖音登录">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#25F4EE" d="M14.2 4.2h2.1a4.7 4.7 0 0 0 3.4 3.3v2.1a6.7 6.7 0 0 1-3.4-1.1v6.2a5.5 5.5 0 1 1-5.5-5.5c.2 0 .5 0 .7.1v2.3a3.2 3.2 0 1 0 2.2 3.1V4.2z"/>
+              <path fill="#FE2C55" d="M13.6 4.6h2.1a4.7 4.7 0 0 0 3.4 3.3v2.1a6.7 6.7 0 0 1-3.4-1.1v6.2a5.5 5.5 0 1 1-5.5-5.5c.2 0 .5 0 .7.1v2.3a3.2 3.2 0 1 0 2.2 3.1V4.6z"/>
+              <path fill="#fff" d="M13.9 4.4h2.1a4.7 4.7 0 0 0 3.4 3.3v2.1a6.7 6.7 0 0 1-3.4-1.1v6.2a5.5 5.5 0 1 1-5.5-5.5c.2 0 .5 0 .7.1v2.3a3.2 3.2 0 1 0 2.2 3.1V4.4z"/>
+            </svg>
+          </button>
         </div>
         <p class="hint" id="formError"></p>
       </form>
@@ -61,10 +119,25 @@
         </p>
         <a class="link" id="switchLink" href="/login?switch=1">换个账号（清除本机账号）</a>
       </div>
-
-      <p class="foot-note">一个账号只能同时在一个窗口里玩：在别处登录会把前一个窗口顶下线。登录后可点大厅右上角头像修改头像和昵称。头像可不上传，未上传时会用昵称首字生成默认头像。</p>
     </section>
   </main>
+
+  <button type="button" class="age-tip" id="ageTip" aria-label="适龄提示，16周岁以上" aria-expanded="false" aria-controls="ageSheet">
+    <span class="age-mark">
+      <span class="age-num">16+</span>
+      <span class="age-org">CADPA</span>
+    </span>
+    <span class="age-label">适龄提示</span>
+  </button>
+  <div class="age-sheet" id="ageSheet" hidden>
+    <div class="age-sheet-card" role="dialog" aria-labelledby="ageSheetTitle">
+      <h2 id="ageSheetTitle">适龄提示</h2>
+      <p>本游戏适用于 16 周岁（含）以上用户。</p>
+      <p>游戏为策略对战，包含城池争夺和部队交战。画面为非写实风格，对抗内容不对应现实行为。</p>
+      <p>未满 16 周岁的未成年人不建议使用。</p>
+      <button type="button" id="ageSheetClose">知道了</button>
+    </div>
+  </div>
 
   <script type="module" src="/js/login.js"></script>
 </body>

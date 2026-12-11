@@ -118,6 +118,7 @@ import {
 import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from './production.js';
 import { mergeHttpClaims, mergeWsHandlers } from './registry.js';
 import * as accounts from './features/accounts.js';
+import * as funloom from './features/funloom.js';
 import * as chat from './features/chat.js';
 import * as shop from './features/shop.js';
 import * as trade from './features/trade.js';
@@ -152,13 +153,14 @@ import {
 } from './runtime.js';
 
 export const wsHandlers = mergeWsHandlers([
-  accounts.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
+  accounts.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
   marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
   accounts.httpClaims,
+  funloom.httpClaims,
   roomsFeature.httpClaims,
   leaderboard.httpClaims,
   rank.httpClaims,
@@ -2475,10 +2477,35 @@ function serveStatic(req, res) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Bad Request');
     return;
   }
-  // 入口：/ 直接进大厅（没登录过的浏览器会被大厅页自己送回 /login）
-  if (pathname === '/') {
-    res.writeHead(302, { Location: '/hall' });
-    res.end();
+  // 入口：/ 先显示健康游戏忠告，由启动页自己跳到 /login
+  if (pathname === '/') pathname = '/boot.html';
+  if (pathname.startsWith('/vendor/funloom/')) {
+    const name = pathname.slice('/vendor/funloom/'.length);
+    const allowed = name === 'browser.js' || name === 'http.js' || name === 'errors.js';
+    if (!allowed) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
+      return;
+    }
+    const candidates = [
+      path.resolve(__dirname, '../node_modules/@funloom/sdk/dist', name),
+      path.resolve(__dirname, 'node_modules/@funloom/sdk/dist', name),
+    ];
+    const sdkFile = candidates.find((item) => fs.existsSync(item));
+    if (!sdkFile) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
+      return;
+    }
+    fs.readFile(sdkFile, (err, data) => {
+      if (err) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 Not Found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(data);
+    });
     return;
   }
   if (pathname === '/login' || pathname === '/login/') pathname = '/login.html';
@@ -2623,6 +2650,7 @@ function serveStatic(req, res) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
+  if (funloom.handleHttp(req, res, url)) return;
   if (accounts.handleHttp(req, res, url)) return;
   if (roomsFeature.handleHttp(req, res, url)) return;
   if (leaderboard.handleHttp(req, res, url)) return;

@@ -59,7 +59,9 @@
     <button class="rail-btn" data-view="matchQueue">匹配管理</button>
     <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
     <div class="rail-label">账号</div>
+    <button class="rail-btn" data-view="players">玩家管理</button>
     <button class="rail-btn" data-view="admins">管理员</button>
+    <button class="rail-btn" data-view="oauth">三方登录</button>
   </nav>
 
   <section class="content">
@@ -1239,15 +1241,23 @@
           <p class="hint" id="rankedSettingsHint">排位设置先列出方案，勾选正在使用的一套。查看只能浏览，编辑才能修改。增加方案后设置开房人数、段位保护、比赛积分和段位晋级条件。队列凑满所选方案的开房人数后才创建排位房间。每个段位从第 0 星开始，分别填写升到下一星所需的积分。帝皇不再晋级，每颗星使用同一个积分。保护等级及以下失败不掉段。失败按所在段位扣分，胜利按权重分配总分。附庸随宗主获胜时不加分，失败仍扣分。</p>
           <p class="hint" id="rankedRewardsHint" hidden>段位奖励先列出奖励方案，勾选正在使用的一套。查看只能浏览，编辑才能修改。进入方案后按庶民、男爵、子爵、伯爵、侯爵、公爵、王爵、帝皇配置。奖励类型可以是抽卡券、元宝、主公、主公信物、头像、背景框、皮肤。星数填 0 表示刚升到该段位即可领取。</p>
         </div>
-        <div class="head-actions" id="rankedSettingsActions">
-          <button class="btn ghost small" id="addRankSettingBtn" type="button">增加方案</button>
-          <button class="btn ghost small" id="backRankSettingBtn" type="button" hidden>返回列表</button>
-          <button class="btn primary small" id="saveRankedQueueBtn" type="button">保存设置</button>
-        </div>
-        <div class="head-actions" id="rankedRewardsActions" hidden>
-          <button class="btn ghost small" id="addRankSchemeBtn" type="button">增加方案</button>
-          <button class="btn ghost small" id="backRankSchemeBtn" type="button" hidden>返回列表</button>
-          <button class="btn primary small" id="saveRankRewardsBtn" type="button">保存段位奖励</button>
+        <div class="ranked-head-actions">
+          <div class="head-actions" id="rankedImportActions">
+            <button class="btn ghost small" id="importRankSettingBtn" type="button">导入设置方案</button>
+            <input id="importRankSettingFile" type="file" accept="application/json,.json" hidden />
+            <button class="btn ghost small" id="importRankRewardBtn" type="button">导入奖励方案</button>
+            <input id="importRankRewardFile" type="file" accept="application/json,.json" hidden />
+          </div>
+          <div class="head-actions" id="rankedSettingsActions">
+            <button class="btn ghost small" id="addRankSettingBtn" type="button">增加方案</button>
+            <button class="btn ghost small" id="backRankSettingBtn" type="button" hidden>返回列表</button>
+            <button class="btn primary small" id="saveRankedQueueBtn" type="button">保存设置</button>
+          </div>
+          <div class="head-actions" id="rankedRewardsActions" hidden>
+            <button class="btn ghost small" id="addRankSchemeBtn" type="button">增加方案</button>
+            <button class="btn ghost small" id="backRankSchemeBtn" type="button" hidden>返回列表</button>
+            <button class="btn primary small" id="saveRankRewardsBtn" type="button">保存段位奖励</button>
+          </div>
         </div>
       </div>
       <div id="rankedSettingsPane">
@@ -1328,6 +1338,27 @@
         <p class="hint">人数范围是 1 到 12，而且不能超过匹配房间规则里的 1 级城数量。</p>
         <p class="status-line" id="matchQueueStatus"></p>
         <button class="btn primary" id="saveMatchQueueBtn" type="button">保存匹配开房人数</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-players" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>玩家管理</h2>
+          <p class="hint">按编号、玩家号、账号或昵称查询。留空则按最近上线列出，每页 10 名。元宝会立刻推给正在房间里的玩家。主公和信物在玩家重新打开主公界面后显示。把人踢出房间仍在房间数据里操作。</p>
+        </div>
+      </div>
+      <form id="playerSearchForm" class="player-search">
+        <input id="playerSearchInput" type="search" maxlength="32" placeholder="编号 / 玩家号 / 账号 / 昵称" />
+        <button class="btn primary" type="submit">查询</button>
+      </form>
+      <p class="status-line" id="playerAdminStatus"></p>
+      <div class="player-admin-layout">
+        <div class="panel">
+          <h3>查询结果</h3>
+          <div class="order-table" id="playerAdminList"></div>
+        </div>
+        <div class="panel" id="playerAdminDetail" hidden></div>
       </div>
     </section>
 

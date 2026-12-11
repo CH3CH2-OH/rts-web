@@ -2,6 +2,10 @@ node_modules/
 logs/
 *.log
 
+# Funloom 应用密钥只留在本机，不入库
+server/funloom.env
+.env
+
 # 账号、后台口令和会话在 SQLite 里，不入库
 *.db
 *.db-journal

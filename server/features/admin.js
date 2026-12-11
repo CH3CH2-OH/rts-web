@@ -3,7 +3,8 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { presetError } from '../matchmakingTable.js';
-import { normalizeRankRewardSchemes, normalizeRankSettingSchemes, setRankPromotion } from '../rankTable.js';
+import { emptyRank, normalizeRankRewardSchemes, normalizeRankSettingSchemes, publicRank, setRankPromotion } from '../rankTable.js';
+import { catalogPortrait, clampAdminAmount, generalRows, missingPortraits, pickPlayers } from '../playerAdmin.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,7 +65,16 @@ import {
   bindAdminAllowIp,
   createAdminSession,
   adminFromSession,
+  loadFunloomSettings,
+  saveFunloomSettings,
   revokeAdminSession,
+  loadGeneralRecord,
+  getPlayerRank,
+  grantOwnedGeneral,
+  grantOwnedGenerals,
+  revokeOwnedGeneral,
+  setOwnedTokenCount,
+  deletePlayerRecords,
 } from '../db/index.js';
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
@@ -592,6 +602,63 @@ function rejectEditLock(res, result) {
   return sendJson(res, result.status || 409, { error: result.error, code: result.code || 'edit-lock' });
 }
 
+const ADMIN_PREMIUM_MAX = 1000000000;
+const ADMIN_TOKEN_MAX = 9999;
+
+function playerRoomName(uid) {
+  const id = Number(uid);
+  for (const room of rooms.values()) {
+    const live = room && room.state && room.state.players && room.state.players.get(id);
+    if (live && live.ws && live.ws.readyState === 1) return room.name || room.id || '';
+  }
+  return '';
+}
+
+function playerSummary(user) {
+  return {
+    uid: Number(user.uid),
+    id: user.id || '',
+    username: user.username || '',
+    name: user.name || '',
+    premium: api.premiumOfUser(user),
+    lastSeen: Number(user.lastSeen) || 0,
+    roomName: playerRoomName(user.uid),
+  };
+}
+
+function playerDossier(user) {
+  const rank = publicRank(getPlayerRank(user.uid) || emptyRank());
+  return {
+    ...playerSummary(user),
+    starDisks: api.starDisksOfUser(user),
+    lastIp: user.lastIp || '',
+    rankLine: rank.line,
+    loginBanned: !!user.loginBanned,
+    chatBanned: !!user.chatBanned,
+    generals: generalRows(api.lordCatalog, loadGeneralRecord(user.uid)),
+  };
+}
+
+function dropBannedSessions(uid) {
+  if (typeof api.eachOnlineClient !== 'function') return;
+  const seen = new Set();
+  api.eachOnlineClient((client) => {
+    if (Number(client.uid) !== Number(uid) || !client.ws || seen.has(client.ws)) return;
+    seen.add(client.ws);
+    try {
+      send(client.ws, { t: 'toast', text: '该账号已被禁止登录' });
+      client.ws.close(4000, 'login-banned');
+    } catch {
+      /* 连接已经断开 */
+    }
+  });
+}
+
+function playerByUid(uid) {
+  const hit = typeof api.findUserByUid === 'function' ? api.findUserByUid(uid) : null;
+  return hit && hit.user ? hit.user : null;
+}
+
 async function handleAdminApi(req, res, url) {
   const p = url.pathname.replace(/^\/api\/admin/, '') || '/';
   const method = req.method || 'GET';
@@ -656,6 +723,40 @@ async function handleAdminApi(req, res, url) {
 
     if (method === 'GET' && p === '/me') {
       return sendJson(res, 200, { ok: true, username: adminUser });
+    }
+
+    if (p === '/oauth/funloom' && (method === 'GET' || method === 'PUT')) {
+      if (method === 'GET') {
+        const stored = loadFunloomSettings();
+        return sendJson(res, 200, {
+          ok: true,
+          appId: stored.appId,
+          apiBaseUrl: stored.apiBaseUrl,
+          frontendBaseUrl: stored.frontendBaseUrl,
+          secretSet: !!stored.appSecret,
+          configured: !!(stored.appId && stored.appSecret && stored.apiBaseUrl && stored.frontendBaseUrl),
+        });
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const appId = String(body.appId || '').trim();
+      const apiBaseUrl = String(body.apiBaseUrl || '').trim();
+      const frontendBaseUrl = String(body.frontendBaseUrl || '').trim();
+      const appSecret = String(body.appSecret || '').trim();
+      if (!appId || appId.length > 80) return sendJson(res, 400, { error: '请填写应用 ID' });
+      if (!/^https?:\/\//i.test(apiBaseUrl)) return sendJson(res, 400, { error: '接口地址需要以 http:// 或 https:// 开头' });
+      if (!/^https?:\/\//i.test(frontendBaseUrl)) return sendJson(res, 400, { error: '授权页地址需要以 http:// 或 https:// 开头' });
+      if (appSecret.length > 200) return sendJson(res, 400, { error: '应用密钥过长' });
+      if (!appSecret && !loadFunloomSettings().appSecret) return sendJson(res, 400, { error: '请填写应用密钥' });
+      const saved = saveFunloomSettings({ appId, apiBaseUrl, frontendBaseUrl, appSecret });
+      console.log(`[后台] ${adminUser} 更新了 Funloom 登录配置`);
+      return sendJson(res, 200, {
+        ok: true,
+        appId: saved.appId,
+        apiBaseUrl: saved.apiBaseUrl,
+        frontendBaseUrl: saved.frontendBaseUrl,
+        secretSet: true,
+        configured: true,
+      });
     }
 
     function normalizeRuleMatch(raw) {
@@ -1700,6 +1801,92 @@ async function handleAdminApi(req, res, url) {
       dbSaveDrawRates(api.drawRates);
       console.log('[后台] 抽卡概率已恢复默认');
       return sendJson(res, 200, { rates: api.drawRates });
+    }
+
+    if (method === 'GET' && p === '/players') {
+      const users = api.accounts && api.accounts.users;
+      const players = pickPlayers(users, url.searchParams.get('q') || '', 500).map(playerSummary);
+      return sendJson(res, 200, { players });
+    }
+
+    const playerRoute = p.match(/^\/players\/(\d+)(?:\/(premium|generals|tokens|restrictions|delete))?$/);
+    if (playerRoute) {
+      const uid = Number(playerRoute[1]);
+      const user = playerByUid(uid);
+      if (!user) return sendJson(res, 404, { error: '没有这个玩家' });
+      const action = playerRoute[2] || '';
+      if (!action && method === 'GET') return sendJson(res, 200, { player: playerDossier(user) });
+      if (method !== 'POST' || !action) return sendJson(res, 404, { error: '未知接口' });
+      const body = await readJsonBody(req, 8 * 1024);
+      if (action === 'delete') {
+        const hit = api.findUserByUid(uid);
+        if (!hit) return sendJson(res, 404, { error: '没有这个玩家' });
+        dropBannedSessions(uid);
+        if (typeof api.revokeTokensOfUser === 'function') api.revokeTokensOfUser(hit.key);
+        delete api.accounts.users[hit.key];
+        api.saveAccounts();
+        deletePlayerRecords(uid);
+        if (typeof api.forgetLordPick === 'function') api.forgetLordPick(uid);
+        console.log(`[后台] ${adminUser} 删除了账号 ${user.name}(${uid})`);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (action === 'restrictions') {
+        const loginBanned = body && typeof body.loginBanned === 'boolean' ? body.loginBanned : null;
+        const chatBanned = body && typeof body.chatBanned === 'boolean' ? body.chatBanned : null;
+        if (loginBanned == null && chatBanned == null) {
+          return sendJson(res, 400, { error: '请选择禁止登录或禁止发言' });
+        }
+        if (loginBanned != null) user.loginBanned = loginBanned;
+        if (chatBanned != null) user.chatBanned = chatBanned;
+        if (user.loginBanned) {
+          const hit = api.findUserByUid(uid);
+          if (hit && typeof api.revokeTokensOfUser === 'function') api.revokeTokensOfUser(hit.key);
+          dropBannedSessions(uid);
+        }
+        api.saveAccounts();
+        const parts = [];
+        if (loginBanned != null) parts.push(loginBanned ? '禁止登录' : '允许登录');
+        if (chatBanned != null) parts.push(chatBanned ? '禁止发言' : '允许发言');
+        console.log(`[后台] ${adminUser} 对 ${user.name}(${uid}) ${parts.join('、')}`);
+        return sendJson(res, 200, { player: playerDossier(user) });
+      }
+      if (action === 'premium') {
+        const premium = clampAdminAmount(body && body.premium, ADMIN_PREMIUM_MAX);
+        if (premium == null) return sendJson(res, 400, { error: '元宝需要是 0 到 1000000000 的整数' });
+        user.premium = premium;
+        api.saveAccounts();
+        if (typeof api.sendPremiumNow === 'function') api.sendPremiumNow(uid);
+        console.log(`[后台] ${adminUser} 把 ${user.name}(${uid}) 的元宝改为 ${premium}`);
+        return sendJson(res, 200, { player: playerDossier(user) });
+      }
+      if (action === 'generals' && body && body.op === 'unlock-all') {
+        const portraits = missingPortraits(api.lordCatalog, loadGeneralRecord(uid));
+        const added = grantOwnedGenerals(uid, portraits);
+        if (!added) return sendJson(res, 400, { error: '这名玩家已经拥有全部主公' });
+        console.log(`[后台] ${adminUser} 为 ${user.name}(${uid}) 解锁了 ${added} 名主公`);
+        return sendJson(res, 200, { player: playerDossier(user), unlocked: added });
+      }
+      const lord = catalogPortrait(api.lordCatalog, body && body.portrait);
+      if (!lord) return sendJson(res, 400, { error: '主公名单里没有这一位' });
+      if (action === 'generals') {
+        const op = body.op === 'revoke' ? 'revoke' : body.op === 'unlock' ? 'unlock' : '';
+        if (!op) return sendJson(res, 400, { error: '请选择解锁或收回' });
+        const changed = op === 'unlock'
+          ? grantOwnedGeneral(uid, lord.portrait)
+          : revokeOwnedGeneral(uid, lord.portrait);
+        if (!changed) {
+          return sendJson(res, 400, {
+            error: op === 'unlock' ? '这名玩家已经拥有该主公' : '这名玩家没有该主公',
+          });
+        }
+        console.log(`[后台] ${adminUser} ${op === 'unlock' ? '解锁' : '收回'}了 ${user.name}(${uid}) 的主公 ${lord.name}`);
+        return sendJson(res, 200, { player: playerDossier(user) });
+      }
+      const count = clampAdminAmount(body && body.count, ADMIN_TOKEN_MAX);
+      if (count == null) return sendJson(res, 400, { error: '信物需要是 0 到 9999 的整数' });
+      setOwnedTokenCount(uid, lord.portrait, count);
+      console.log(`[后台] ${adminUser} 把 ${user.name}(${uid}) 的${lord.name}信物改为 ${count}`);
+      return sendJson(res, 200, { player: playerDossier(user) });
     }
 
     if (method === 'GET' && p === '/starter-general') {

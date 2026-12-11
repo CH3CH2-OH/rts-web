@@ -3064,6 +3064,11 @@ function handleRoomConnection(ws, req) {
     ws.close(4000, 'invalid-token');
     return;
   }
+  if (acc.loginBanned) {
+    send(ws, { t: 'toast', text: '该账号已被禁止登录' });
+    ws.close(4000, 'login-banned');
+    return;
+  }
   acc.lastSeen = Date.now();
   dropOfflineLobbySeats(acc.uid, room.id);
   const ip = normalizeIp(req);

@@ -39,6 +39,12 @@ import { initAchievements } from './modules/achievements.js';
 import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
 
+document.addEventListener('selectstart', (event) => {
+  const target = event.target;
+  if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return;
+  event.preventDefault();
+});
+
 initView();
 initRoomBroadcast();
 initHallSmoke();

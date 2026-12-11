@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>健康游戏忠告</title>
+  <link rel="icon" href="/favicon.png" type="image/png" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: #fff;
+      color: #111;
+      font: 40px/1.85 "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", "SimSun", serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    body {
+      min-height: 100vh;
+    }
+    .boot-bg {
+      position: fixed;
+      inset: 0;
+      background: #fff;
+    }
+    .boot-stage {
+      position: relative;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 24px;
+    }
+    .advice {
+      margin: 0;
+      max-width: 22em;
+      text-align: center;
+      letter-spacing: 0.04em;
+      animation: boot-in 0.45s ease both;
+      transition: opacity 0.55s ease;
+    }
+    .advice.leaving { opacity: 0; }
+    .advice p { margin: 0; }
+    @keyframes boot-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="boot-bg" aria-hidden="true"></div>
+  <main class="boot-stage">
+    <div class="advice" aria-label="健康游戏忠告">
+      <p>抵制不良游戏，拒绝盗版游戏。</p>
+      <p>注意自我保护，谨防受骗上当。</p>
+      <p>适度游戏益脑，沉迷游戏伤身。</p>
+      <p>合理安排时间，享受健康生活。</p>
+    </div>
+  </main>
+  <script>
+    document.addEventListener('contextmenu', (event) => event.preventDefault());
+    document.addEventListener('selectstart', (event) => event.preventDefault());
+    let next = '/login';
+    try {
+      const stored = sessionStorage.getItem('rts.boot.next') || '';
+      sessionStorage.removeItem('rts.boot.next');
+      if (/^\/(login|hall)(\?[^#]*)?(#.*)?$/.test(stored)) next = stored;
+    } catch { /* 用默认登录页 */ }
+    const advice = document.querySelector('.advice');
+    setTimeout(() => {
+      advice.classList.add('leaving');
+      setTimeout(() => {
+        if (next.startsWith('/login')) {
+          try { sessionStorage.setItem('rts.boot.enter', '1'); } catch { /* 登录页直接出现 */ }
+        }
+        location.replace(next);
+      }, 550);
+    }, 2500);
+  </script>
+</body>
+</html>

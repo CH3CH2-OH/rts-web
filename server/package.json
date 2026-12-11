@@ -9,6 +9,7 @@
     "start": "node index.js"
   },
   "dependencies": {
+    "@funloom/sdk": "^0.1.7",
     "ws": "^8.18.0"
   }
 }

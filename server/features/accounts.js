@@ -220,6 +220,96 @@ function findUserByUsername(username) {
   return user ? { key, user } : null;
 }
 
+function findUserByFunloomId(funloomUserId) {
+  const want = String(funloomUserId || '').trim();
+  if (!want) return null;
+  for (const [key, user] of Object.entries(accounts.users)) {
+    if (user && user.funloomUserId === want) return { key, user };
+  }
+  return null;
+}
+
+function findUserByExternalUserId(externalUserId) {
+  const want = String(externalUserId || '').trim();
+  if (!want) return null;
+  for (const [key, user] of Object.entries(accounts.users)) {
+    if (user && user.externalUserId === want) return { key, user };
+  }
+  return null;
+}
+
+function funloomExternalId(uid) {
+  return `rts-${String(uid).padStart(6, '0')}`;
+}
+
+function allocateFunloomUsername() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const bytes = randomBytes(8);
+    let suffix = '';
+    for (const byte of bytes) suffix += alphabet[byte % alphabet.length];
+    const candidate = `fl${suffix}`;
+    if (!findUserByUsername(candidate)) return candidate;
+  }
+  return '';
+}
+
+function decorateFunloomAccount(user, { funloomUserId = '', externalUserId = '' } = {}) {
+  user.name = defaultName(user.uid);
+  user.avatar = defaultAvatarForName(user.name);
+  user.avatarDefault = true;
+  user.funloomUserId = String(funloomUserId || user.funloomUserId || '');
+  user.externalUserId = externalUserId || user.externalUserId || funloomExternalId(user.uid);
+  if (typeof api.ensureStarterGeneral === 'function') api.ensureStarterGeneral(user.uid);
+  saveAccounts();
+  return user;
+}
+
+function createFunloomShell() {
+  const username = allocateFunloomUsername();
+  if (!username) throw new Error('funloom-username');
+  const user = createUser(
+    username,
+    '玩家',
+    '',
+    true,
+    hashPassword(randomBytes(16).toString('hex')),
+  );
+  return decorateFunloomAccount(user);
+}
+
+function createFunloomUser({ funloomUserId }) {
+  const platformId = String(funloomUserId || '').trim();
+  if (!platformId) throw new Error('missing-funloom-user');
+  const existing = findUserByFunloomId(platformId);
+  if (existing) return existing.user;
+  const user = createFunloomShell();
+  user.funloomUserId = platformId;
+  saveAccounts();
+  console.log(`[账号] ${user.id} 已绑定 Funloom 玩家 ${platformId}`);
+  return user;
+}
+
+function reserveFunloomAccount(externalUserId = '') {
+  const requested = String(externalUserId || '').trim();
+  if (requested) {
+    const existing = findUserByExternalUserId(requested);
+    if (existing) return existing.user;
+  }
+  const user = createFunloomShell();
+  console.log(`[账号] ${user.id} 预留 Funloom 绑定 ${user.externalUserId}`);
+  return user;
+}
+
+function bindFunloomIdentity(uid, { funloomUserId, externalUserId } = {}) {
+  const hit = findUserByUid(uid);
+  if (!hit) return null;
+  if (funloomUserId) hit.user.funloomUserId = String(funloomUserId);
+  if (externalUserId) hit.user.externalUserId = String(externalUserId);
+  saveAccounts();
+  return hit.user;
+}
+
 function resolveAccount(login) {
   const raw = String(login || '').trim();
   if (!raw) return { error: '请填账号名或昵称' };
@@ -335,6 +425,48 @@ function defaultAvatarForName(name) {
   return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 }
 
+function openAccountSession(user, ip) {
+  const key = usernameKey(user.username);
+  user.lastSeen = Date.now();
+  user.lastIp = ip || '';
+
+  // 同一次点击会把登录请求打出两次。第二次若再作废凭证，大厅里那张刚发的凭证会失效，
+  // 点进房间就会被当成未登录退回登录页。短时间内重复登录沿用刚发的凭证。
+  const recent = recentLogins.get(key);
+  if (recent && Date.now() - recent.at < 4000 && findAccount(recent.token)) {
+    return recent.payload;
+  }
+
+  // 后登录顶掉前一个：先断掉在线旧会话，再把该账号所有旧 token 作废，最后发新凭证
+  const online = state.players.get(user.uid);
+  if (online) {
+    send(online.ws, { t: 'toast', text: '该账号已在其他窗口登录，当前连接被替换' });
+    try {
+      online.ws.close(4001, 'replaced');
+    } catch {
+      /* ignore */
+    }
+    state.players.delete(user.uid);
+  }
+  const revoked = revokeTokensOfUser(key);
+  const token = issueToken(key);
+  flushAccounts();
+  console.log(`[账号] ${user.id}「${user.username}」登录成功${revoked ? `，作废旧凭证 ${revoked} 张` : ''}`);
+
+  const payload = {
+    ok: true,
+    token,
+    uid: user.uid,
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    avatar: user.avatar || '',
+    passwordSet: hasPassword(user),
+  };
+  recentLogins.set(key, { token, at: Date.now(), payload });
+  return payload;
+}
+
 function allowLogin() {
   const now = Date.now();
   if (now - loginWindow.start > 60 * 1000) {
@@ -390,6 +522,7 @@ async function handleLoginApi(req, res, url) {
       username: acc.username,
       avatar: acc.avatar || '',
       passwordSet: hasPassword(acc),
+      funloomLinked: !!acc.funloomUserId,
       premium: premiumOfUser(acc),
       starDisks: starDisksOfUser(acc),
       rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
@@ -555,7 +688,14 @@ async function handleLoginApi(req, res, url) {
           reason: found.reason || 'no-user',
         });
       }
-      const { key, user } = found;
+      const { user } = found;
+      if (user.funloomUserId) {
+        return sendJson(res, 403, {
+          ok: false,
+          error: '这个账号请使用 Funloom 登录',
+          reason: 'funloom',
+        });
+      }
       const password = String(body.password ?? '');
       if (hasPassword(user)) {
         if (!password) return sendJson(res, 401, { ok: false, error: '请填写登录密码', reason: 'bad-password' });
@@ -563,45 +703,11 @@ async function handleLoginApi(req, res, url) {
           return sendJson(res, 401, { ok: false, error: '密码不正确', reason: 'bad-password' });
         }
       }
-
-      user.lastSeen = Date.now();
-      user.lastIp = ip;
-
-      // 同一次点击会把登录请求打出两次。第二次若再作废凭证，大厅里那张刚发的凭证会失效，
-      // 点进房间就会被当成未登录退回登录页。短时间内重复登录沿用刚发的凭证。
-      const recent = recentLogins.get(key);
-      if (recent && Date.now() - recent.at < 4000 && findAccount(recent.token)) {
-        return sendJson(res, 200, recent.payload);
+      if (user.loginBanned) {
+        return sendJson(res, 403, { ok: false, error: '该账号已被禁止登录', reason: 'login-banned' });
       }
 
-      // 后登录顶掉前一个：先断掉在线旧会话，再把该账号所有旧 token 作废，最后发新凭证
-      const online = state.players.get(user.uid);
-      if (online) {
-        send(online.ws, { t: 'toast', text: '该账号已在其他窗口登录，当前连接被替换' });
-        try {
-          online.ws.close(4001, 'replaced');
-        } catch {
-          /* ignore */
-        }
-        state.players.delete(user.uid);
-      }
-      const revoked = revokeTokensOfUser(key);
-      const token = issueToken(key);
-      flushAccounts();
-      console.log(`[账号] ${user.id}「${user.username}」登录成功${revoked ? `，作废旧凭证 ${revoked} 张` : ''}`);
-
-      const payload = {
-        ok: true,
-        token,
-        uid: user.uid,
-        id: user.id,
-        username: user.username,
-        name: user.name,
-        avatar: user.avatar || '',
-        passwordSet: hasPassword(user),
-      };
-      recentLogins.set(key, { token, at: Date.now(), payload });
-      return sendJson(res, 200, payload);
+      return sendJson(res, 200, openAccountSession(user, ip));
     } catch (err) {
       const code = err.message === 'too-large' ? 413 : 400;
       return sendJson(res, code, { ok: false, error: err.message === 'bad-json' ? '请求体不是合法 JSON' : '登录失败' });
@@ -641,6 +747,12 @@ Object.assign(api, {
   findAccount,
   accountBrief,
   findUserByUsername,
+  findUserByFunloomId,
+  findUserByExternalUserId,
+  reserveFunloomAccount,
+  createFunloomUser,
+  bindFunloomIdentity,
+  openAccountSession,
   resolveAccount,
   issueToken,
   revokeTokensOfUser,

@@ -169,6 +169,11 @@ function handleHallConnection(ws, req) {
     try { ws.close(4000, 'invalid-token'); } catch { /* ignore */ }
     return;
   }
+  if (acc.loginBanned) {
+    send(ws, { t: 'toast', text: '该账号已被禁止登录' });
+    try { ws.close(4000, 'login-banned'); } catch { /* ignore */ }
+    return;
+  }
   const client = {
     ws,
     uid: acc.uid,
@@ -211,6 +216,10 @@ function handleHallConnection(ws, req) {
       return;
     }
     if (msg.t !== 'chat') return;
+    if (speechBlocked(client.uid)) {
+      send(ws, { t: 'toast', text: '你已被禁止发言' });
+      return;
+    }
     const now = Date.now();
     if (now - client.windowStart >= 1000) {
       client.windowStart = now;
@@ -277,7 +286,13 @@ Object.assign(api, {
 });
 /* END API */
 
+function speechBlocked(uid) {
+  const hit = typeof api.findUserByUid === 'function' ? api.findUserByUid(uid) : null;
+  return !!(hit && hit.user && hit.user.chatBanned);
+}
+
 function onRoomChat(p, msg) {
+  if (speechBlocked(p.uid)) return send(p.ws, { t: 'toast', text: '你已被禁止发言' });
   const text = api.sanitizeText(msg.text, MAX_CHAT_LEN);
   if (!text) return;
   const payload = {
@@ -292,12 +307,14 @@ function onRoomChat(p, msg) {
 }
 
 function onChat(p, msg) {
+  if (speechBlocked(p.uid)) return send(p.ws, { t: 'toast', text: '你已被禁止发言' });
   const text = api.sanitizeText(msg.text, MAX_CHAT_LEN);
   if (!text) return;
   deliverPublicChat(publicLine(p, text));
 }
 
 function onPm(p, msg) {
+  if (speechBlocked(p.uid)) return send(p.ws, { t: 'toast', text: '你已被禁止发言' });
   const text = api.sanitizeText(msg.text, MAX_CHAT_LEN);
   if (!text) return;
   const target = api.allPlayers().find((x) => x.id === String(msg.to || ''));
@@ -391,6 +408,7 @@ function pushFactionChannels(onlyUid) {
 }
 
 function onFactionChat(p, msg) {
+  if (speechBlocked(p.uid)) return send(p.ws, { t: 'toast', text: '你已被禁止发言' });
   const kind = msg.kind === 'cabinet' ? 'cabinet' : msg.kind === 'vassal' ? 'vassal' : '';
   if (!kind) return;
   const text = api.sanitizeText(msg.text, MAX_CHAT_LEN);

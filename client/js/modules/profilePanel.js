@@ -32,6 +32,8 @@ function syncFields(preserveName = false) {
   if (avatar) avatar.src = pendingAvatar || avatarOf(me);
   if (display) display.textContent = me.name || me.id || '—';
   if (username) username.textContent = me.username ? `账号：${me.username}` : '';
+  const funloom = el('profileFunloom');
+  if (funloom) funloom.textContent = me.funloomLinked ? 'Funloom 已绑定' : '未绑定 Funloom';
   if (nameInput && !preserveName) nameInput.value = me.name || '';
 }
 
@@ -44,6 +46,7 @@ async function refreshFromAccount() {
     if (!data || !data.ok) return;
     if (data.name) me.name = data.name;
     if (data.username) me.username = data.username;
+    me.funloomLinked = !!data.funloomLinked;
     if (typeof data.avatar === 'string') me.avatar = data.avatar;
     setRank(data.rank || null);
     syncFields(true);

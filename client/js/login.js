@@ -1,31 +1,75 @@
 /**
  * 登录页
  *   1) 本机已有可用 token → 直接进大厅
- *   2) 账号名或昵称 + 密码 → POST /api/login 换 token，写进 localStorage 后进 /hall
- *   3) 账号名 + 昵称 + 密码 → POST /api/register 注册新账号（登录后可在头像面板修改昵称/头像）
+ *   2) 登录：账号名或昵称 + 密码 → POST /api/login
+ *   3) 注册：账号名 + 昵称 + 密码 → POST /api/register
  *   4) /login?switch=1 → 清掉本机账号，用另一个账号登录
+ *   5) Funloom 按钮：Browser SDK 打开授权页，回调后把授权码交给 /api/funloom/exchange
  */
 
 import { accountUid, hallPath, readStoredToken } from './accountUrl.js';
+
+const MODE = {
+  login: {
+    account: '账号 / 昵称',
+    accountPlaceholder: '填账号名或昵称',
+    password: '登录密码',
+    passwordPlaceholder: '已设密码的账号必填',
+    passwordAutocomplete: 'current-password',
+    submit: '登录',
+    switchText: '没有账号？',
+    switchAction: '去注册',
+  },
+  register: {
+    account: '账号名',
+    accountPlaceholder: '2–16 位中文、字母、数字、下划线或短横线',
+    password: '登录密码',
+    passwordPlaceholder: '4–64 个字符',
+    passwordAutocomplete: 'new-password',
+    submit: '注册并进入',
+    switchText: '已有账号？',
+    switchAction: '去登录',
+  },
+};
 
 const refs = {
   form: document.getElementById('loginForm'),
   account: document.getElementById('account'),
   password: document.getElementById('password'),
   newname: document.getElementById('newname'),
+  registerFields: document.getElementById('registerFields'),
   avatarInput: document.getElementById('avatarInput'),
   avatarPreview: document.getElementById('avatarPreview'),
   avatarPlaceholder: document.getElementById('avatarPlaceholder'),
-  loginBtn: document.getElementById('loginBtn'),
-  registerBtn: document.getElementById('registerBtn'),
+  submitBtn: document.getElementById('submitBtn'),
+  agree: document.getElementById('agree'),
+  oauthRow: document.getElementById('oauthRow'),
+  funloomBtn: document.getElementById('funloomBtn'),
+  googleBtn: document.getElementById('googleBtn'),
+  wechatBtn: document.getElementById('wechatBtn'),
+  douyinBtn: document.getElementById('douyinBtn'),
+  forgotBtn: document.getElementById('forgotBtn'),
+  switchText: document.getElementById('switchText'),
+  switchBtn: document.getElementById('switchBtn'),
   error: document.getElementById('formError'),
-  sub: document.getElementById('loginSub'),
   existingBox: document.getElementById('existingBox'),
   existingLabel: document.getElementById('existingLabel'),
 };
 
 let avatarData = '';
 let avatarBusy = false;
+let mode = 'login';
+let loginBusy = false;
+
+document.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+});
+
+document.addEventListener('selectstart', (event) => {
+  const tag = event.target && event.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  event.preventDefault();
+});
 
 const params = new URLSearchParams(location.search);
 const forceSwitch = params.get('switch') === '1';
@@ -51,9 +95,37 @@ function setError(text) {
   refs.error.className = `hint${text ? ' error' : ''}`;
 }
 
+function agreed() {
+  return !!(refs.agree && refs.agree.checked);
+}
+
+function syncControls() {
+  const blocked = loginBusy || !agreed();
+  refs.submitBtn.disabled = blocked;
+  refs.funloomBtn.disabled = loginBusy;
+  refs.switchBtn.disabled = loginBusy;
+}
+
 function busy(on) {
-  refs.loginBtn.disabled = on;
-  refs.registerBtn.disabled = on;
+  loginBusy = on;
+  syncControls();
+}
+
+function setMode(next) {
+  mode = next === 'register' ? 'register' : 'login';
+  const copy = MODE[mode];
+  refs.oauthRow.hidden = mode !== 'login';
+  refs.forgotBtn.hidden = mode !== 'login';
+  refs.account.setAttribute('aria-label', copy.account);
+  refs.account.placeholder = copy.accountPlaceholder;
+  refs.password.setAttribute('aria-label', copy.password);
+  refs.password.placeholder = copy.passwordPlaceholder;
+  refs.password.autocomplete = copy.passwordAutocomplete;
+  refs.submitBtn.textContent = copy.submit;
+  refs.switchText.textContent = copy.switchText;
+  refs.switchBtn.textContent = copy.switchAction;
+  refs.registerFields.hidden = mode !== 'register';
+  setError('');
 }
 
 function loadImage(file) {
@@ -93,6 +165,126 @@ async function compressAvatar(file) {
   return data;
 }
 
+const FUNLOOM_EXTERNAL_KEY = 'rts.funloom.externalUserId';
+
+/** 局域网 http 页面没有 randomUUID，用 getRandomValues 生成一次性 state。 */
+function randomState() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function rememberedExternalUserId() {
+  try {
+    return localStorage.getItem(FUNLOOM_EXTERNAL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberExternalUserId(id) {
+  const value = String(id || '').trim();
+  if (!/^rts-\d{6}$/.test(value)) return;
+  try {
+    localStorage.setItem(FUNLOOM_EXTERNAL_KEY, value);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function prepareFunloomLogin() {
+  const res = await fetch('/api/funloom/prepare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ externalUserId: rememberedExternalUserId() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.externalUserId) {
+    throw new Error(data.error || 'Funloom 登录失败，请重试');
+  }
+  rememberExternalUserId(data.externalUserId);
+  return data.externalUserId;
+}
+
+async function loadFunloomConfig() {
+  const res = await fetch('/api/funloom/config');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.configured) {
+    throw new Error(data.error || 'Funloom 登录尚未配置');
+  }
+  return data;
+}
+
+async function funloomBrowser(cfg) {
+  const { createFunloomBrowserClient } = await import('/vendor/funloom/browser.js');
+  return createFunloomBrowserClient({
+    appId: cfg.appId,
+    apiBaseUrl: cfg.apiBaseUrl,
+    frontendBaseUrl: cfg.frontendBaseUrl,
+    window,
+  });
+}
+
+function clearFunloomState() {
+  try {
+    sessionStorage.removeItem('funloom.oauth.state');
+    sessionStorage.removeItem('funloom.oauth.externalUserId');
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 授权页回到 /login?code=&state= 时兑换成本机凭证。不是回调则返回 false。 */
+async function completeFunloomCallback() {
+  const query = new URLSearchParams(location.search);
+  if (!query.get('code') && !query.get('error')) return false;
+
+  busy(true);
+  setError('');
+  try {
+    const cfg = await loadFunloomConfig();
+    const funloom = await funloomBrowser(cfg);
+    const result = funloom.auth.handleCallback(location.href);
+    const expectedState = sessionStorage.getItem('funloom.oauth.state') || '';
+    const externalUserId = sessionStorage.getItem('funloom.oauth.externalUserId') || '';
+    clearFunloomState();
+    history.replaceState(null, '', '/login');
+
+    if (result.error) {
+      setError(result.error === 'access_denied' ? '已取消 Funloom 登录' : 'Funloom 登录未完成');
+      busy(false);
+      return true;
+    }
+    if (!expectedState || result.state !== expectedState) {
+      setError('登录状态已失效，请重新点击 Funloom 登录');
+      busy(false);
+      return true;
+    }
+    if (result.externalUserId && externalUserId && result.externalUserId !== externalUserId) {
+      setError('登录状态已失效，请重新点击 Funloom 登录');
+      busy(false);
+      return true;
+    }
+    if (!result.code) {
+      setError('没有收到 Funloom 授权码');
+      busy(false);
+      return true;
+    }
+    const data = await postJson('/api/funloom/exchange', {
+      code: result.code,
+      externalUserId: externalUserId || result.externalUserId || '',
+    });
+    rememberExternalUserId(data.externalUserId);
+    finish(data);
+    return true;
+  } catch (err) {
+    history.replaceState(null, '', '/login');
+    setError(err.message || 'Funloom 登录失败，请重试');
+    busy(false);
+    return true;
+  }
+}
+
 async function fetchAccount(token) {
   const res = await fetch(`/api/account?token=${encodeURIComponent(token)}`);
   if (!res.ok) return null;
@@ -116,25 +308,10 @@ async function postJson(url, body) {
 }
 
 async function boot() {
-  if (passwordReady) {
+  setMode('login');
+  if (await completeFunloomCallback()) return;
+  if (passwordReady || wasRevoked || forceSwitch) {
     clearToken();
-    refs.sub.textContent = '密码已设置，请用新密码重新登录。';
-    refs.account.focus();
-    return;
-  }
-
-  if (wasRevoked) {
-    // 被其他窗口顶下线：凭证已作废，清掉后重新登录（会把那个窗口顶下线）
-    clearToken();
-    setError('');
-    refs.sub.textContent = '账号已在其他窗口登录，本窗口的凭证已作废。在这里重新登录即可抢回来（另一个窗口会被下线）。';
-    refs.account.focus();
-    return;
-  }
-
-  if (forceSwitch) {
-    clearToken();
-    refs.sub.textContent = '旧的账号已从本机清除。用账号名或昵称，加上密码登录另一个账号。';
     refs.account.focus();
     return;
   }
@@ -144,32 +321,25 @@ async function boot() {
 
   const acc = await fetchAccount(token);
   if (acc) {
-    // 已有可用凭证：直接进大厅，地址带上这个账号的 uid 和 token
     refs.existingBox.hidden = false;
     refs.existingLabel.textContent = `${acc.username}（${acc.id}）`;
     location.replace(hallPath(accountUid(acc), token));
     return;
   }
 
-  // 凭证失效（例如这个账号在别处重新登录过），清掉再让用户登录
   clearToken();
 }
 
-function finish(data, okText) {
+function finish(data) {
   try {
     localStorage.setItem('rts.account.token', data.token);
   } catch {
     /* 存不下就只靠地址栏 */
   }
-  if (okText) refs.sub.textContent = okText;
   location.replace(hallPath(accountUid(data), data.token));
 }
 
-let loginBusy = false;
-
-refs.form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (loginBusy) return;
+async function submitLogin() {
   const account = refs.account.value.trim();
   if (!account) {
     setError('请先填账号名或昵称');
@@ -188,6 +358,123 @@ refs.form.addEventListener('submit', async (event) => {
     loginBusy = false;
     busy(false);
   }
+}
+
+async function submitRegister() {
+  const username = refs.account.value.trim();
+  const name = refs.newname.value.trim();
+  if (!username) {
+    setError('请填账号名（2–16 位中文、字母、数字、下划线或短横线）');
+    refs.account.focus();
+    return;
+  }
+  if (!/^[\u4e00-\u9fa5A-Za-z0-9_]{2,6}$/.test(name)) {
+    setError('昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线');
+    refs.newname.focus();
+    return;
+  }
+  if (avatarBusy) {
+    setError('头像还在处理，请稍等');
+    return;
+  }
+  const password = refs.password.value;
+  const invalidPassword = passwordError(password);
+  if (invalidPassword) {
+    setError(invalidPassword);
+    refs.password.focus();
+    return;
+  }
+
+  loginBusy = true;
+  busy(true);
+  setError('');
+  try {
+    const data = await postJson('/api/register', {
+      username,
+      name,
+      avatar: avatarData,
+      password,
+      password2: password,
+    });
+    finish(data);
+  } catch (err) {
+    setError(err.message || '注册失败，请重试');
+    loginBusy = false;
+    busy(false);
+  }
+}
+
+refs.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (loginBusy) return;
+  if (!agreed()) {
+    setError('请先阅读并同意《用户协议》及《隐私政策》');
+    return;
+  }
+  if (mode === 'register') submitRegister();
+  else submitLogin();
+});
+
+refs.agree.addEventListener('change', () => {
+  if (agreed()) setError('');
+  syncControls();
+});
+
+syncControls();
+
+for (const [button, name] of [
+  [refs.googleBtn, 'Google'],
+  [refs.wechatBtn, '微信'],
+  [refs.douyinBtn, '抖音'],
+]) {
+  button.addEventListener('click', () => {
+    if (loginBusy) return;
+    setError(`${name} 登录尚未接入`);
+  });
+}
+
+refs.funloomBtn.addEventListener('click', async () => {
+  if (loginBusy) return;
+  busy(true);
+  setError('');
+  try {
+    const cfg = await loadFunloomConfig();
+    const funloom = await funloomBrowser(cfg);
+    const state = randomState();
+    const externalUserId = await prepareFunloomLogin();
+    sessionStorage.setItem('funloom.oauth.state', state);
+    sessionStorage.setItem('funloom.oauth.externalUserId', externalUserId);
+    funloom.auth.openAuthorize({
+      redirectUri: cfg.redirectUri,
+      state,
+      externalUserId,
+    });
+  } catch (err) {
+    clearFunloomState();
+    setError(err.message || 'Funloom 登录失败，请重试');
+    busy(false);
+  }
+});
+
+const ageTip = document.getElementById('ageTip');
+const ageSheet = document.getElementById('ageSheet');
+const ageSheetClose = document.getElementById('ageSheetClose');
+
+function setAgeSheet(open) {
+  ageSheet.hidden = !open;
+  ageTip.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+ageTip.addEventListener('click', () => setAgeSheet(ageSheet.hidden));
+ageSheetClose.addEventListener('click', () => setAgeSheet(false));
+ageSheet.addEventListener('click', (event) => {
+  if (event.target === ageSheet) setAgeSheet(false);
+});
+
+refs.switchBtn.addEventListener('click', () => {
+  if (loginBusy) return;
+  setMode(mode === 'login' ? 'register' : 'login');
+  refs.account.focus();
 });
 
 refs.avatarInput.addEventListener('change', async () => {
@@ -207,53 +494,6 @@ refs.avatarInput.addEventListener('change', async () => {
     setError(err.message || '头像读取失败');
   } finally {
     avatarBusy = false;
-  }
-});
-
-refs.registerBtn.addEventListener('click', async () => {
-  const username = refs.account.value.trim();
-  const name = refs.newname.value.trim();
-  if (!/^[\u4e00-\u9fa5A-Za-z0-9_]{2,6}$/.test(name)) {
-    setError('昵称需要 2–6 个字符，只能使用中文、英文、数字和下划线');
-    refs.newname.focus();
-    return;
-  }
-  if (avatarBusy) {
-    setError('头像还在处理，请稍等');
-    return;
-  }
-  if (!username) {
-    setError('请填账号名（2–16 位中文、字母、数字、下划线或短横线）');
-    refs.account.focus();
-    return;
-  }
-  if (!name) {
-    setError('请填昵称（会显示在座位和聊天里）');
-    refs.newname.focus();
-    return;
-  }
-  const password = refs.password.value;
-  const invalidPassword = passwordError(password);
-  if (invalidPassword) {
-    setError(invalidPassword);
-    refs.password.focus();
-    return;
-  }
-
-  busy(true);
-  setError('');
-  try {
-    const data = await postJson('/api/register', {
-      username,
-      name,
-      avatar: avatarData,
-      password,
-      password2: password,
-    });
-    finish(data, `账号 ${data.username}（昵称 ${data.name}）已创建，正在进入大厅…`);
-  } catch (err) {
-    setError(err.message || '注册失败，请重试');
-    busy(false);
   }
 });
 
