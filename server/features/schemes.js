@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1381,6 +1382,7 @@ function runSchemeAction(p, kind, msg) {
   result.officeLabel = `幕府 ${office.index}`;
   result.readyAt = schemeOutcomeReadyAt(Date.now());
   if (result.ok) startSchemeActive(p.uid, kind, office.key);
+  replayNote(api.recordReplayAction, p, 'scheme', { name: schemeSkillLabel(kind) });
   scheduleSchemeResult(p.uid, result);
   sendSchemeState(p);
   console.log(
@@ -1488,6 +1490,7 @@ function runDaggerScheme(p, msg) {
     }`,
   );
   if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'scheme');
+  replayNote(api.recordReplayAction, p, 'scheme', { name: '图穷匕见' });
   return true;
 }
 
@@ -1611,6 +1614,7 @@ function runPublicity(p, msg) {
   sendSchemeState(p);
   if (typeof api.noteGoalEvent === 'function') api.noteGoalEvent(p.uid, 'scheme');
   send(p.ws, { t: 'toast', text: honor > 0 ? `宣传完成，获得荣誉 ${honor}` : '宣传完成' });
+  replayNote(api.recordReplayAction, p, 'scheme', { name: '宣传' });
 }
 
 function onSchemeAction(p, msg) {

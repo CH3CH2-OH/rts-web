@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -460,6 +461,8 @@ function demolishBuilding(p, buildingId, cityId = '') {
   p.dailyOutput = api.dailyProductionOf(p);
   api.broadcastResources();
   pushSchemeState(p);
+  const removedName = removed.name || (def && def.name) || '建筑';
+  replayNote(api.recordReplayAction, p, 'demolish', { name: removedName });
   send(p.ws, {
     t: 'building-demolished',
     building: { id: buildingIdOf(removed), name: removed.name || (def && def.name) || '建筑' },
@@ -599,6 +602,7 @@ function startBuild(p, msg) {
   pushSchemeState(p);
   const summary = orders.map((order) => `${order.def.name} ×${order.qty}`).join('、');
   const text = `「${city.name || '本城'}」开始同时建造 ${summary}`;
+  replayNote(api.recordReplayAction, p, 'build', { name: summary });
   send(p.ws, {
     t: 'build-started',
     cityId: city.id,

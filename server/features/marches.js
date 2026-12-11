@@ -3,6 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
 import { BARRACKS_OF_TYPE, resolveExchange, UNIT_LABELS, unitTypeOf } from '../unitTypes.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7085,6 +7086,16 @@ function attackOrder(p, msg) {
       text: `已从「${dispatches[0].city.name}」出征「${city.name}」：${dispatchedTotal} 兵，沿 ${path.length} 格路线前进，预计 ${Math.round(longestDuration / 1000)} 秒`,
     });
   }
+  const fromName = fieldResult
+    ? '城池兵和野外驻军'
+    : dispatches.length > 1
+      ? `${originCity.name}、${mainCity.name}`
+      : dispatches[0].city.name;
+  replayNote(api.recordReplayAction, p, 'attack', {
+    from: fromName,
+    to: city.name,
+    troops: dispatchedTotal,
+  }, target);
   redirectCaptureReturns(p, city, target, now);
   api.cancelCapitalMoveOnCityAttack(city.id);
   if (freshAttack) announceMainCityAttack(city, p);
@@ -7974,6 +7985,7 @@ function recallFightingMarch(p, march, asLord = false) {
   recallToast(p, march, asLord, asLord
     ? `已让被征召部队从交战中返程，剩余 ${alive} 兵开始返回`
     : `已从交战中召回，剩余 ${alive} 兵开始返回`);
+  replayNote(api.recordReplayAction, p, 'recall', { troops: alive }, march.target || march.from);
   api.broadcastMarchState();
   api.broadcastResources();
 }
@@ -8109,6 +8121,7 @@ function recallMarch(p, id, options = {}) {
       ? `已让被征召部队返程：从当前格子返回「${march.homeCityName || '出发城池'}」`
       : `已下令召回：部队从当前格子返回「${march.homeCityName || '出发城池'}」`,
   );
+  replayNote(api.recordReplayAction, p, 'recall', { troops: march.troops }, march.target || march.from);
   api.broadcastMarchState();
 }
 

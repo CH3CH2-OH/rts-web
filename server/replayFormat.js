@@ -131,3 +131,33 @@ export function actionEntry({ t, uid, text, x, y }) {
   }
   return entry;
 }
+
+export function replayActionText(kind, detail) {
+  const row = detail || {};
+  if (kind === 'attack') return `从${row.from}向${row.to}出兵 ${row.troops}`;
+  if (kind === 'build') return `建造${row.name}`;
+  if (kind === 'demolish') return `拆除${row.name}`;
+  if (kind === 'buy') return `购买${row.name} ${row.qty} 份`;
+  if (kind === 'scheme') return `使用计谋${row.name}`;
+  if (kind === 'recall') return `召回 ${row.troops} 兵`;
+  if (kind === 'tax') return `把${row.name}的钱税率设为 ${row.money}、粮税率设为 ${row.food}`;
+  if (kind === 'recruit') return `在${row.city}招兵 ${row.troops}`;
+  if (kind === 'transport') return `从${row.from}向${row.to}运输`;
+  if (kind === 'trade') return `与${row.name}达成交易`;
+  if (kind === 'vassal') return `对${row.name}选择${row.choice}`;
+  if (kind === 'fortress') return '建造堡垒';
+  if (kind === 'estate') return `建造${row.name}`;
+  return '';
+}
+
+export function replayNote(record, player, kind, detail, cell) {
+  if (typeof record !== 'function' || !player) return;
+  const text = replayActionText(kind, detail);
+  if (!text) return;
+  const entry = { uid: player.uid, text };
+  if (cell && cell.x != null && cell.y != null) {
+    entry.x = cell.x;
+    entry.y = cell.y;
+  }
+  record(entry);
+}

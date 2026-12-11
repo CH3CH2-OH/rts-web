@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -608,6 +609,10 @@ function createTransportTask(p, msg) {
   }
   if (task.cycleMs <= 0) finishTransportTaskCycle(task, now);
   sendTransportTaskWatchers(task);
+  replayNote(api.recordReplayAction, p, 'transport', {
+    from: route.sourceCity.name || '出发城',
+    to: route.targetCity.name || '目标城',
+  });
   send(p.ws, { t: 'transport-task-result', ok: true, text: '已创建运输任务' });
 }
 

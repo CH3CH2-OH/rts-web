@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -348,6 +349,7 @@ function onBuy(p, msg) {
       text: `购买${product.name} ×${gain} 成功`,
     });
   }
+  replayNote(api.recordReplayAction, p, 'buy', { name: product.name, qty: count });
   send(p.ws, {
     t: 'shop-buy-result',
     ok: true,

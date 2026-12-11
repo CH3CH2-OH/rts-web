@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1689,6 +1690,7 @@ function resolveVassalChoice(p, msg) {
       });
     }
     send(p.ws, { t: 'vassal-result', ok: true, action: 'raid', text });
+    replayNote(api.recordReplayAction, p, 'vassal', { name: offer.defenderName || '对方', choice: '劫掠' });
     for (const uid of touched) {
       const online = state.players.get(uid);
       if (online) online.dailyOutput = api.dailyProductionOf(online);
@@ -2035,6 +2037,7 @@ function applyVassalOffer(p, offer, rates, auto, cause) {
     });
   }
   if (p && p.ws) send(p.ws, { t: 'vassal-result', ok: true, action: 'vassal', text });
+  replayNote(api.recordReplayAction, p, 'vassal', { name: defender.name, choice: '附庸' });
   broadcastRelations();
   api.broadcastResources();
   api.broadcastNpcState();
@@ -2894,6 +2897,11 @@ function setVassalTax(p, msg) {
     ok: true,
     action: 'tax',
     text: `已将 ${found.vassal.name} 的税率调整为 ${api.vassalTaxText(rates)}`,
+  });
+  replayNote(api.recordReplayAction, p, 'tax', {
+    name: found.vassal.name,
+    money: rates.money,
+    food: rates.food,
   });
   broadcastRelations();
   api.saveRoundSnapshotNow();

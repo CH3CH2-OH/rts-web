@@ -1,4 +1,5 @@
 import { api, send, state } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import { DEFAULT_CONFIG, normalizeConfig } from '../config-defaults.js';
 
 export const httpClaims = [];
@@ -311,6 +312,7 @@ function onEstateBuild(p, msg) {
   const cost = { money: Math.max(0, Math.round(Number(rules.buildMoney) || 0)), food: 0, troops: 0, honor: 0, premium: 0 };
   if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'build', `这座城的钱不够，不能建造${label}`, cityId, x, y, kind);
   state.estates.set(estateKey(x, y), { kind, cityId, x, y, defenseLeft: defense, buildMoney: cost.money });
+  replayNote(api.recordReplayAction, p, 'estate', { name: label }, { x, y });
   reply(p, true, 'build', `已在「${city.name || '城池'}」的 (${x},${y}) 建造${label}，防御 ${defense}`, cityId, x, y, kind);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
   if (typeof api.broadcastMarchState === 'function') api.broadcastMarchState();

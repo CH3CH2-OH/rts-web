@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import { BARRACKS_OF_TYPE, typeOfBarracks, unitTypeOf } from '../unitTypes.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -1510,6 +1511,7 @@ function recruitTroopsOrder(p, msg) {
     text,
   });
   send(p.ws, { t: 'toast', text });
+  replayNote(api.recordReplayAction, p, 'recruit', { city: city.name || '本城', troops: count });
   console.log(`[招兵] ${p.name} 在「${city.name}」${continuous ? '开始持续招兵' : `开始逐个招 ${count} 兵`}`);
   if (state.recruitJobs.has(jobKey)) {
     api.broadcastResources();

@@ -1,4 +1,5 @@
 import { api, send, state } from '../runtime.js';
+import { replayNote } from '../replayFormat.js';
 import { DEFAULT_CONFIG, normalizeConfig } from '../config-defaults.js';
 
 export const httpClaims = [];
@@ -197,6 +198,7 @@ function onFortressBuild(p, msg) {
   const cost = { money: Math.max(0, Math.round(Number(rules.buildMoney) || 0)), food: 0, troops: 0, honor: 0, premium: 0 };
   if (!payCityMoney(cityId, cost.money)) return reply(p, false, 'build', '这座城的钱不够，不能建造堡垒', cityId, x, y);
   state.fortresses.set(fortressKey(x, y), { cityId, x, y, absorbLeft: absorb, buildMoney: cost.money });
+  replayNote(api.recordReplayAction, p, 'fortress', {}, { x, y });
   if (typeof api.engageFortressAt === 'function') api.engageFortressAt(x, y, Date.now());
   reply(p, true, 'build', `已在「${city.name || '城池'}」的 (${x},${y}) 建造堡垒，可抵消 ${absorb} 兵力`, cityId, x, y);
   if (typeof api.broadcastResources === 'function') api.broadcastResources();
