@@ -1,5 +1,20 @@
 import { actionEntry, diffFrame, matchReplayId } from './replayFormat.js';
 
+export function replayBeginInput(room, participants, enabled, map, startedAt) {
+  const people = (participants || []).map((player) => ({
+    uid: Number(player.uid),
+    name: player.name || '',
+  }));
+  return {
+    roomId: room && room.id,
+    roomName: (room && room.name) || '',
+    startedAt,
+    players: people,
+    recipientUids: people.filter((player) => enabled(player.uid)).map((player) => player.uid),
+    map,
+  };
+}
+
 export function createReplaySession(input) {
   const recipients = new Set((input.recipientUids || []).map((uid) => Number(uid)));
   const recording = recipients.size > 0;

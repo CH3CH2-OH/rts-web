@@ -3,6 +3,7 @@ import {
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
   createRoomState,
 } from '../runtime.js';
+import { replayBeginInput } from '../replaySession.js';
 import { dispatchMessage } from '../registry.js';
 import { presetError, settlesRank } from '../matchmakingTable.js';
 import http from 'node:http';
@@ -1647,8 +1648,23 @@ function beginGame() {
   state.loadTimer = setTimeout(() => releaseLoadGate(), 10000);
   state.round += 1;
   state.roundStartedAt = Date.now();
-  // 本局玩家 = 开局这一刻「有座位且已准备」的人；候补、没准备的人不参与
   const participants = readyPlayers();
+  if (typeof api.beginReplay === 'function') {
+    const map = typeof api.roomMap === 'function' ? api.roomMap() : { cities: [] };
+    const input = replayBeginInput(
+      currentRoom() || { id: currentRoomId(), name: '' },
+      participants,
+      (uid) => api.replayEnabled(uid),
+      {
+        cities: (map.cities || []).map((city) => ({
+          id: city.id, name: city.name || '', x: city.x, y: city.y, level: city.level || 1,
+        })),
+      },
+      state.roundStartedAt,
+    );
+    api.beginReplay(input);
+    if (typeof api.captureReplayWorld === 'function') api.sampleReplay(api.captureReplayWorld(), state.roundStartedAt);
+  }
   state.roundPlayers = new Set(participants.map((p) => p.uid));
   for (const p of participants) p.inGame = true;
   // 固化本局玩家快照：之后即使离线/退出，房间仍按这些资料继续存在
@@ -1949,6 +1965,7 @@ function endRound(reason, winnerUid = '', resultMode = '', resultLabel = '') {
   api.stopMarchTimer();
   api.clearBuildTimers();
   state.phase = 'result';
+  if (typeof api.finishReplay === 'function') api.finishReplay();
   const at = Date.now();
   state.resultReturnAt = at + RESULT_AUTO_RETURN_SECONDS * 1000;
   const winner = winnerUid ? api.roundProfileOf(winnerUid) : null;
@@ -2195,6 +2212,7 @@ function leaveRound(p, source = '退出本局') {
 
 function finishResultToIdle(source = '结算倒计时结束') {
   if (state.phase !== 'result') return;
+  if (typeof api.dropReplay === 'function') api.dropReplay();
   const room = currentRoom();
   if (room && (room.origin === 'match' || room.origin === 'ranked')) {
     dissolveMatchRoom(room, '本局已结束');
@@ -2660,6 +2678,7 @@ function backToLobby() {
 }
 
 function resetRoomToIdle(message = '本局已结束，房间恢复空闲', options = {}) {
+  if (typeof api.dropReplay === 'function') api.dropReplay();
   releaseRoundLeavers();
   stopLoadGate();
   stopResultTimer();
