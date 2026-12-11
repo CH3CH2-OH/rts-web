@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crispSpriteRect, garrisonIconDivisors, troopFacesRight, unitIconFile } from './troopMarkers.js';
+import { crispSpriteRect, garrisonIconDivisors, markerDiscPixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
 
 test('行军标记贴图按整数像素原样贴上，移动时不缩放', () => {
   const parked = crispSpriteRect(100, 80, 48, 48);
@@ -22,6 +22,19 @@ test('行军标记贴图按整数像素原样贴上，移动时不缩放', () =>
     [moving.x, moving.y],
     [later.x, later.y],
   );
+});
+
+test('行军中的标记保留亚像素位置，同一像素内的两帧不会贴到同一处', () => {
+  const earlier = crispSpriteRect(100.2, 80.15, 48, 48, false);
+  const later = crispSpriteRect(100.4, 80.45, 48, 48, false);
+  assert.equal(earlier.w, 48);
+  assert.equal(earlier.h, 48);
+  assert.equal(earlier.x, 100.2 - 24);
+  assert.equal(earlier.y, 80.15 - 24);
+  assert.ok(Math.abs(later.x - earlier.x - 0.2) < 1e-9);
+  assert.ok(Math.abs(later.y - earlier.y - 0.3) < 1e-9);
+  assert.equal(Math.round(100.2), Math.round(100.4));
+  assert.notEqual(earlier.x, later.x);
 });
 
 test('空格子上同一势力或同一玩家的多支驻军按支数缩小', () => {
@@ -57,6 +70,94 @@ test('行军往右时皮肤镜像，往左保持原画朝向', () => {
   assert.equal(troopFacesRight(points, 2), false);
   assert.equal(troopFacesRight([{ x: 10, y: 0 }, { x: 0, y: 4 }], 0), false);
   assert.equal(troopFacesRight([{ x: 0, y: 0 }], 0), false);
+});
+
+test('穿过城池时上下相邻的半格横移不来回翻面', () => {
+  const intoCity = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 57, y: 30 },
+    { x: 40, y: 60 },
+    { x: 57, y: 90 },
+    { x: 40, y: 120 },
+  ];
+  assert.equal(troopFacesRight(intoCity, 0), true);
+  assert.equal(troopFacesRight(intoCity, 1), true);
+  assert.equal(troopFacesRight(intoCity, 2), true);
+  assert.equal(troopFacesRight(intoCity, 3), true);
+  assert.equal(troopFacesRight(intoCity, 4), true);
+
+  const onlyZigzag = [
+    { x: 0, y: 0 },
+    { x: 17, y: 30 },
+    { x: 0, y: 60 },
+    { x: 17, y: 90 },
+  ];
+  assert.equal(troopFacesRight(onlyZigzag, 0), false);
+  assert.equal(troopFacesRight(onlyZigzag, 1), false);
+  assert.equal(troopFacesRight(onlyZigzag, 2), false);
+});
+
+test('缩小后的淡边不会收成发虚的标记', () => {
+  const size = 3;
+  const px = new Uint8ClampedArray(size * size * 4);
+  const body = (1 * size + 1) * 4;
+  px[body] = 240;
+  px[body + 1] = 230;
+  px[body + 2] = 210;
+  px[body + 3] = 255;
+  const fringe = (1 * size + 2) * 4;
+  px[fringe] = 250;
+  px[fringe + 1] = 250;
+  px[fringe + 2] = 250;
+  px[fringe + 3] = 80;
+  const solid = solidifySpritePixels(px);
+  assert.equal(px[fringe + 3], 0);
+  assert.equal(px[body + 3], 255);
+  assert.equal(solid[1 * size + 1], 1);
+  assert.equal(solid[1 * size + 2], 0);
+});
+
+test('部队图标内部的空隙会填上，外轮廓以外保持透明', () => {
+  const size = 7;
+  const px = new Uint8ClampedArray(size * size * 4);
+  const solid = new Uint8Array(size * size);
+  const at = (x, y) => (y * size + x) * 4;
+  for (let y = 1; y <= 5; y += 1) {
+    for (let x = 1; x <= 5; x += 1) {
+      if (x !== 1 && y !== 1 && x !== 5 && y !== 5) continue;
+      const i = at(x, y);
+      px[i] = 10;
+      px[i + 1] = 20;
+      px[i + 2] = 30;
+      px[i + 3] = 255;
+      solid[y * size + x] = 1;
+    }
+  }
+  sealSpriteHoles(px, solid);
+  assert.equal(px[at(3, 3) + 3], 255);
+  assert.equal(px[at(3, 3)], 10);
+  assert.equal(px[at(0, 0) + 3], 0);
+  assert.equal(solid[3 * size + 3], 1);
+  assert.equal(solid[0], 0);
+});
+
+test('默认部队圆点边缘是实心的', () => {
+  const size = 16;
+  const px = markerDiscPixels(size, 91, 124, 224);
+  const center = ((size / 2) | 0) * size + ((size / 2) | 0);
+  assert.equal(px[center * 4], 91);
+  assert.equal(px[center * 4 + 3], 255);
+  assert.equal(px[3], 0);
+  let white = 0;
+  let partial = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) continue;
+    if (px[i + 3] !== 255) partial += 1;
+    if (px[i] === 246 && px[i + 1] === 251 && px[i + 2] === 249) white += 1;
+  }
+  assert.equal(partial, 0);
+  assert.ok(white > 0);
 });
 
 test('部队皮肤全兵种共用玩家选择的那一张', () => {
