@@ -5160,12 +5160,22 @@ async function copyRuleSet(rule) {
   }
 }
 
+function ruleMapName(rule) {
+  const maps = Array.isArray(snapshot && snapshot.maps) ? snapshot.maps : [];
+  const found = maps.find((item) => item && item.id === (rule && rule.mapId));
+  if (found && found.name) return String(found.name);
+  const label = String(rule && rule.mapLabel || '');
+  const matched = label.match(/^地图「(.+)」$/);
+  return matched ? matched[1] : '';
+}
+
 function exportRuleSet(rule) {
   if (!rule) return;
   const payload = {
     kind: 'rts-rule-set',
     name: rule.name || '',
     mapId: rule.mapId || '',
+    mapName: ruleMapName(rule),
     config: rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {},
     cityLevels: rule.cityLevels || [],
     buildings: rule.buildings || [],
@@ -5192,11 +5202,20 @@ function importedRuleSource(data) {
   return {
     name: source.name,
     mapId: String(source.mapId || ''),
+    mapName: String(source.mapName || '').trim(),
     config,
     cityLevels: source.cityLevels || [],
     buildings: source.buildings || [],
     match: source.match && typeof source.match === 'object' ? source.match : null,
   };
+}
+
+function resolveImportedMap(source) {
+  const maps = (Array.isArray(snapshot && snapshot.maps) ? snapshot.maps : []).filter((item) => item && item.id);
+  const byId = maps.find((item) => item.id === source.mapId);
+  if (byId) return byId;
+  const label = source.mapName ? `「${source.mapName}」（${source.mapId}）` : `「${source.mapId}」`;
+  throw new Error(`这台服务器没有规则绑定的地图${label}。请先导入这张地图，再导入规则`);
 }
 
 function nextImportedRuleName(raw) {
@@ -5223,18 +5242,15 @@ async function importRuleFile(file) {
   }
   const source = importedRuleSource(data);
   if (!source) throw new Error('这不是可导入的规则文件');
-  if (!source.mapId) throw new Error('规则文件里没有地图，无法导入');
-  const maps = Array.isArray(snapshot && snapshot.maps) ? snapshot.maps : [];
-  if (!maps.some((item) => item && item.id === source.mapId)) {
-    throw new Error('这台服务器没有规则里的地图，无法导入');
-  }
+  if (!source.mapId) throw new Error('规则文件里没有地图编号，无法导入');
+  const map = resolveImportedMap(source);
   const name = nextImportedRuleName(source.name);
   const saved = await api('/rule-sets', {
     method: 'POST',
     body: JSON.stringify({
       name,
       config: source.config,
-      mapId: source.mapId,
+      mapId: map.id,
       cityLevels: source.cityLevels,
       buildings: source.buildings,
       match: source.match,
@@ -8476,6 +8492,7 @@ async function exportMap(id) {
     map = data.map;
   }
   const payload = {
+    id: map.id,
     name: map.name,
     width: map.width,
     height: map.height,
@@ -8511,43 +8528,32 @@ async function importMapFile(file) {
   if (!source || typeof source !== 'object' || !Array.isArray(source.grid)) {
     throw new Error('这不是可导入的地图文件');
   }
-  // 先建一张空地图，再写入文件内容。不走 /maps/某id，避免把「导入」当成地图 id。
-  const created = await api('/maps', {
+  const saved = await api('/maps/import', {
     method: 'POST',
     body: JSON.stringify({
+      id: source.id || '',
       name: source.name,
       width: source.width,
       height: source.height,
+      grid: source.grid,
+      terrain: source.terrain || [],
+      wildTerrain: source.wildTerrain || '',
+      decor: source.decor || [],
+      cellAttrs: source.cellAttrs || [],
+      levelMarkers: source.levelMarkers || {},
+      cities: source.cities || [],
+      levels: source.levels || [],
     }),
   });
-  const id = created.map && created.map.id;
+  const id = saved.map && saved.map.id;
   if (!id) throw new Error('导入失败');
-  try {
-    await api(`/maps/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        name: source.name,
-        width: source.width,
-        height: source.height,
-        grid: source.grid,
-        terrain: source.terrain || [],
-        wildTerrain: source.wildTerrain || '',
-        decor: source.decor || [],
-        cellAttrs: source.cellAttrs || [],
-        levelMarkers: source.levelMarkers || {},
-        cities: source.cities || [],
-        levels: source.levels || [],
-      }),
-    });
-  } catch (err) {
-    await api(`/maps/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
-    throw err;
-  }
   await refresh();
   await loadMap(id);
-  const importedName = created.map ? created.map.name : '地图';
-  showMapStatus(`已导入「${importedName}」，并已打开。`, 'ok');
-  toast(`已导入 ${importedName}`);
+  const importedName = saved.map.name || '地图';
+  const kept = source.id && id === String(source.id);
+  const detail = kept ? `编号仍是 ${id}` : `文件里没有原编号，已新编 ${id}`;
+  showMapStatus(`已导入「${importedName}」，${detail}，并已打开。`, 'ok');
+  toast(`已导入 ${importedName}，${detail}`);
 }
 
 async function loadMap(id) {

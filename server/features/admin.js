@@ -325,6 +325,13 @@ function findMap(id) {
   return api.maps.find((m) => m.id === String(id || ''));
 }
 
+// 地图文件里的原编号。空字符串表示旧文件没有编号；null 表示编号不合法。
+export function importedMapId(raw) {
+  const id = String(raw ?? '').trim();
+  if (!id) return '';
+  return /^map-[a-z0-9]{1,40}$/.test(id) ? id : null;
+}
+
 const CLIENT_IMG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/img');
 
 function replaceMapAsset(kind, file, dataUrl, code) {
@@ -1667,15 +1674,28 @@ async function handleAdminApi(req, res, url) {
       if (!source || typeof source !== 'object' || Array.isArray(source) || !Array.isArray(source.grid)) {
         return sendJson(res, 400, { error: '这不是可导入的地图文件' });
       }
-      const id = `map-${Date.now().toString(36)}${api.nextMapSeq++}`;
+      const requested = importedMapId(source.id);
+      if (requested === null) return sendJson(res, 400, { error: '地图编号无效，无法按原编号导入' });
+      const id = requested || `map-${Date.now().toString(36)}${api.nextMapSeq++}`;
+      const existing = findMap(id);
+      if (existing) {
+        const held = holdEditLock('map', existing.id, adminUser, existing.name);
+        if (!held.ok) return rejectEditLock(res, held);
+        const written = commitMapBody(existing, source);
+        if (written.error) return sendJson(res, 400, { error: written.error });
+        dbSaveMaps(api.maps);
+        api.pushMapToRooms(existing);
+        console.log(`[后台] 按原编号更新地图 ${existing.id} ${existing.name} ${existing.width}x${existing.height}`);
+        return sendJson(res, 200, { map: existing, maps: adminState().maps, keptId: true, replaced: true });
+      }
       const map = api.makeMap(id, source.name, source.width, source.height);
       const written = commitMapBody(map, source);
       if (written.error) return sendJson(res, 400, { error: written.error });
       api.maps.push(map);
       dbSaveMaps(api.maps);
       holdEditLock('map', map.id, adminUser, map.name);
-      console.log(`[后台] 导入地图 ${map.name} ${map.width}x${map.height}`);
-      return sendJson(res, 200, { map, maps: adminState().maps });
+      console.log(`[后台] 导入地图 ${map.id} ${map.name} ${map.width}x${map.height}`);
+      return sendJson(res, 200, { map, maps: adminState().maps, keptId: Boolean(requested), replaced: false });
     }
 
     if (method === 'POST' && p === '/maps') {

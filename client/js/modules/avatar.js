@@ -32,11 +32,17 @@ export function defaultAvatar(name, color) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+/** 外链头像改走本站，由服务器下载后再显示。浏览器直接请求外链会被证书拦住。 */
+function mirroredAvatar(url) {
+  if (!/^https?:\/\//i.test(url)) return '';
+  return `/api/avatar?url=${encodeURIComponent(url)}`;
+}
+
 /** 取玩家头像 URL：优先账号上传的头像，否则生成默认头像 */
 export function avatarOf(person) {
   if (!person) return defaultAvatar('?', '#3fe0c8');
   const url = String(person.avatar || '');
-  if (url) return url;
+  if (url) return mirroredAvatar(url) || url;
   return defaultAvatar(person.name || person.id, person.badgeColor || person.color);
 }
 
@@ -44,8 +50,18 @@ export function avatarOf(person) {
 export function applyAvatar(img, person) {
   if (!img) return;
   const src = avatarOf(person);
+  const fallback = defaultAvatar(
+    (person && (person.name || person.id)) || '?',
+    person && (person.badgeColor || person.color),
+  );
   if (img.dataset.avatarSrc !== src) {
     img.dataset.avatarSrc = src;
+    img.onerror = () => {
+      img.onerror = null;
+      if (img.src === fallback) return;
+      img.dataset.avatarSrc = fallback;
+      img.src = fallback;
+    };
     img.src = src;
   }
   const alt = `${(person && (person.name || person.id)) || '玩家'} 的头像`;

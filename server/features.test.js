@@ -16,6 +16,7 @@ test('account routes are claimed once', async () => {
   const keys = claims.map((item) => `${item.method} ${item.pathname}`);
   assert.deepEqual(keys.sort(), [
     'GET /api/account',
+    'GET /api/avatar',
     'POST /api/account',
     'POST /api/account/password',
     'POST /api/login',
@@ -292,6 +293,21 @@ test('client surfaces mention rank fields', () => {
   assert.match(session, /返回排位组队/);
   assert.doesNotMatch(picker, /匹配模式还没开放/);
   assert.doesNotMatch(picker, /排位模式还没开放/);
+});
+
+test('导入地图时保留文件里的原编号', async () => {
+  const { importedMapId } = await import('./features/admin.js');
+  const admin = fs.readFileSync(new URL('../client/admin/admin.js', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.equal(importedMapId('map-mxfhmheg7'), 'map-mxfhmheg7');
+  assert.equal(importedMapId(' map-1 '), 'map-1');
+  assert.equal(importedMapId(''), '');
+  assert.equal(importedMapId('../map-1'), null);
+  assert.match(admin, /id: map\.id/);
+  assert.match(admin, /\/maps\/import/);
+  assert.match(admin, /请先导入这张地图，再导入规则/);
+  assert.match(server, /keptId: Boolean\(requested\)/);
+  assert.match(server, /按原编号更新地图/);
 });
 
 test('创建规则的匹配标签页和地图、资源、条件并列', () => {

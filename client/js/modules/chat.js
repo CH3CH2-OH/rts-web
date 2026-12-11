@@ -349,12 +349,8 @@ function rankCard(player) {
   const no = document.createElement('span');
   no.className = 'rank-card-no';
   no.textContent = String(player.rank);
-  const avatar = document.createElement(player.avatar ? 'img' : 'span');
-  avatar.className = 'rank-card-avatar';
-  if (player.avatar) {
-    avatar.alt = '';
-    avatar.src = player.avatar;
-  }
+  const avatar = player.avatar ? avatarElement(player, 'rank-card-avatar') : document.createElement('span');
+  if (!player.avatar) avatar.className = 'rank-card-avatar';
   const body = document.createElement('div');
   body.className = 'rank-card-body';
   const name = document.createElement('strong');

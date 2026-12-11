@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { loadMirroredAvatar } from '../avatarMirror.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
@@ -138,6 +139,7 @@ function uniqueNickname(preferred, exceptKey = '') {
 }
 
 const MAX_AVATAR_LEN = 64 * 1024;
+const AVATAR_CACHE_DIR = path.join(DATA_DIR, 'avatars');
 
 const AVATAR_DATA_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -869,9 +871,36 @@ export const httpClaims = [
   { method: 'GET', pathname: '/api/account' },
   { method: 'POST', pathname: '/api/account' },
   { method: 'POST', pathname: '/api/account/password' },
+  { method: 'GET', pathname: '/api/avatar' },
 ];
 
+function sendMirroredAvatar(res, raw) {
+  loadMirroredAvatar(raw, { cacheDir: AVATAR_CACHE_DIR })
+    .then((hit) => {
+      if (!hit) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not Found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': hit.type,
+        'Cache-Control': 'public, max-age=86400',
+        'Content-Length': hit.body.length,
+      });
+      res.end(hit.body);
+    })
+    .catch((err) => {
+      console.warn(`[头像] 未能下载：${err.message}`);
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Bad Gateway');
+      }
+    });
+}
+
 export function handleHttp(req, res, url) {
+  if (req.method === 'GET' && url.pathname === '/api/avatar') {
+    sendMirroredAvatar(res, url.searchParams.get('url') || '');
+    return true;
+  }
   if (
     url.pathname === '/api/login'
     || url.pathname === '/api/register'
