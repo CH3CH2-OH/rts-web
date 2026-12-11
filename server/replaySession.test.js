@@ -41,3 +41,22 @@ test('只有接收人能领取全体玩家的局面', () => {
   session.drop();
   assert.equal(session.claim(1), null);
 });
+
+test('主动退出的接收人不再领取这场回放，留下的人记到结束', () => {
+  const session = createReplaySession({
+    roomId: 'room-1', roomName: '试炼', startedAt: 50,
+    players: [{ uid: 1, name: '甲' }, { uid: 2, name: '乙' }],
+    recipientUids: [1, 2],
+    map: { cities: [] },
+  });
+  session.sample(world, 50);
+  session.action({ uid: 1, text: '退出前出兵', at: 80 });
+  assert.equal(session.cut(1), true);
+  assert.equal(session.recording, true);
+  session.sample({ ...world, day: 2 }, 200);
+  session.action({ uid: 2, text: '退出后出兵', at: 220 });
+  const stayed = session.finish();
+  assert.equal(session.claim(1), null);
+  assert.equal(stayed.actions.length, 2);
+  assert.equal(session.claim(2).actions.length, 2);
+});

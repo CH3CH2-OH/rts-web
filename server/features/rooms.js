@@ -2103,10 +2103,15 @@ function releaseRoundLeavers() {
   for (const p of gone) releaseRoundLeaver(p);
 }
 
-function leaveRound(p, source = '退出本局') {
-  if (state.phase !== 'playing') return;
-  if (!state.roundPlayers.has(p.uid)) return;
-  if (state.roundLeft.has(p.uid)) return;
+function leaveRound(p, source = '退出本局', options = {}) {
+  if (state.phase !== 'playing') return '';
+  if (!state.roundPlayers.has(p.uid)) return '';
+  if (state.roundLeft.has(p.uid)) return '';
+  let replayMatchId = '';
+  if (options.cutReplay && typeof api.cutReplay === 'function') {
+    const cut = api.cutReplay(p.uid);
+    replayMatchId = (cut && cut.matchId) || '';
+  }
   rememberExitFaction(p.uid);
   const room = currentRoom();
   // 房主主动退出本局：对局继续，结算时由胜利方接管房间。原房主可以另开新房间。
@@ -2145,14 +2150,14 @@ function leaveRound(p, source = '退出本局') {
     // 房主已退出且没有其他活跃玩家：没有结算界面可等，直接解散并让大家回大厅
     if (room && room.playerCreated && room.dissolveAfterRound) {
       dissolvePlayerRoom(room, '房主已退出对局，房间已解散');
-      return;
+      return replayMatchId;
     }
     if (room && !roomStillHasPeople(room)) {
       destroyRoomIfEmpty(room);
-      return;
+      return replayMatchId;
     }
     resetRoomToIdle(`${p.name}${source}，所有玩家都已退出本局，房间已清空并恢复空闲`);
-    return;
+    return replayMatchId;
   }
   let sysText = handedToSystem
     ? `${p.name}${source}，房间继续，结算后由胜利方接管`
@@ -2189,7 +2194,7 @@ function leaveRound(p, source = '退出本局') {
         console.log(`[对局] ${p.name} 退出本局（争霸模式），剩余活跃 ${api.activeRoundParticipants().length} 人`);
       }
     }
-    return;
+    return replayMatchId;
   }
 
   const victory = cfg().victoryMode;
@@ -2208,6 +2213,7 @@ function leaveRound(p, source = '退出本局') {
   console.log(
     `[对局] ${p.name} 退出本局，${handedToSystem ? '结算后由胜利方接管房间' : '房间继续'}（${victoryLabel(victory)}），剩余活跃 ${api.activeRoundParticipants().length} 人`,
   );
+  return replayMatchId;
 }
 
 function finishResultToIdle(source = '结算倒计时结束') {
@@ -2678,6 +2684,7 @@ function backToLobby() {
 }
 
 function resetRoomToIdle(message = '本局已结束，房间恢复空闲', options = {}) {
+  if (typeof api.finishReplay === 'function') api.finishReplay();
   if (typeof api.dropReplay === 'function') api.dropReplay();
   releaseRoundLeavers();
   stopLoadGate();
@@ -3023,7 +3030,8 @@ function abandonReconnectSeat(uid) {
         role: 'player',
       };
       try {
-        leaveRound(p, '退出了本局');
+        const matchId = leaveRound(p, '退出了本局', { cutReplay: true });
+        return { ok: true, text: '你已退出本局。主动退出后不能再进入本局', matchId: matchId || '' };
       } catch (err) {
         console.error('[对局] 断线退出本局失败', err);
         if (!state.roundLeft.has(uid)) throw err;
@@ -3586,7 +3594,7 @@ function onToggleSeat(p, msg) {
 function onLeaveRound(p) {
   if (state.phase !== 'playing') return;
   if (p.role !== 'player') return send(p.ws, { t: 'toast', text: '候补状态不能结束对局' });
-  leaveRound(p, '退出了本局');
+  leaveRound(p, '退出了本局', { cutReplay: true });
 }
 
 function onRoundReturn(p) {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { getReplayEnabled, setReplayEnabled } from '../db/index.js';
 import { createReplaySession } from '../replaySession.js';
 import { createShareStore, REPLAY_SHARE_MAX_BYTES } from '../replayShare.js';
-import { api, readJsonBody, send, sendJson, state } from '../runtime.js';
+import { api, readJsonBody, send, sendJson, sessions, state } from '../runtime.js';
 
 const SHARE_DIR = path.resolve(process.cwd(), 'server', 'data', 'replays');
 fs.mkdirSync(SHARE_DIR, { recursive: true });
@@ -18,6 +18,9 @@ const share = createShareStore({
 
 let session = null;
 let timer = null;
+let replayReleased = false;
+const heldReplays = new Map();
+const HELD_REPLAY_MS = 10 * 60 * 1000;
 
 function accountOf(token) {
   return typeof api.findAccount === 'function' ? api.findAccount(token) : null;
@@ -30,6 +33,58 @@ function stopTimer() {
 
 function sessionRecipientUids() {
   return session && typeof session.recipientUids === 'function' ? session.recipientUids() : [];
+}
+
+function holdReplay(uid, file, ws) {
+  const id = Number(uid);
+  const prev = heldReplays.get(id);
+  const sameMatch = !!(prev && prev.file && prev.file.matchId === file.matchId);
+  if (sameMatch && prev.file !== file) {
+    if (ws && !prev.ws) prev.ws = ws;
+    return;
+  }
+  heldReplays.set(id, {
+    file,
+    ws: (sameMatch && prev.ws) || ws || null,
+    until: (sameMatch && prev.until) || 0,
+  });
+}
+
+function heldReplay(uid, matchId) {
+  const row = heldReplays.get(Number(uid));
+  if (!row) return null;
+  if (row.until && row.until <= Date.now()) {
+    heldReplays.delete(Number(uid));
+    return null;
+  }
+  if (matchId && row.file.matchId !== matchId) return null;
+  return row.file;
+}
+
+function claimableReplay(uid, matchId) {
+  if (!replayReleased) return null;
+  const held = heldReplay(uid, matchId);
+  if (held) return held;
+  const file = session && session.claim(uid);
+  if (!file || (matchId && file.matchId !== matchId)) return null;
+  return file;
+}
+
+function notifyReplay(uid, matchId) {
+  const id = Number(uid);
+  const row = heldReplays.get(id);
+  const candidates = [state.players && state.players.get(id), sessions.get(id), sessions.get(String(id))];
+  const seen = new Set();
+  for (const player of candidates) {
+    const ws = player && player.ws;
+    if (!ws || seen.has(ws) || ws.readyState !== 1) continue;
+    seen.add(ws);
+    send(ws, { t: 'replay-ready', matchId });
+  }
+  const saved = row && row.ws;
+  if (saved && saved.readyState === 1 && !seen.has(saved)) {
+    send(saved, { t: 'replay-ready', matchId });
+  }
 }
 
 export const wsHandlers = {};
@@ -48,6 +103,10 @@ Object.assign(api, {
   },
   beginReplay(input) {
     stopTimer();
+    replayReleased = false;
+    for (const [uid, row] of heldReplays) {
+      if (!row.until) heldReplays.delete(uid);
+    }
     session = createReplaySession(input);
     if (!session.recording) return;
     timer = setInterval(() => {
@@ -63,21 +122,31 @@ Object.assign(api, {
     if (session) session.action({ ...entry, at: Date.now() });
   },
   finishReplay() {
+    if (replayReleased) return;
     stopTimer();
-    if (!session) return;
-    const file = session.finish();
-    if (!file) return;
-    for (const uid of sessionRecipientUids()) {
-      const player = state.players.get(Number(uid));
-      if (player && player.ws && player.ws.readyState === 1) {
-        send(player.ws, { t: 'replay-ready', matchId: file.matchId });
-      }
+    const file = session && session.finish();
+    if (file) {
+      for (const uid of sessionRecipientUids()) holdReplay(uid, file, null);
+    }
+    replayReleased = true;
+    const until = Date.now() + HELD_REPLAY_MS;
+    for (const [uid, row] of heldReplays) {
+      if (row.until) continue;
+      row.until = until;
+      notifyReplay(uid, row.file.matchId);
     }
   },
   dropReplay() {
     stopTimer();
     if (session) session.drop();
     session = null;
+  },
+  cutReplay(uid) {
+    if (!session || typeof session.cut !== 'function') return null;
+    const removed = session.cut(uid);
+    if (!removed) return null;
+    if (!session.recording) stopTimer();
+    return null;
   },
   replayRecipients() {
     return sessionRecipientUids();
@@ -161,8 +230,8 @@ export function handleHttp(req, res, url) {
       sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
       return true;
     }
-    const file = session && session.claim(acc.uid);
-    if (!file || file.matchId !== matchId) {
+    const file = claimableReplay(acc.uid, matchId);
+    if (!file) {
       sendJson(res, 404, { ok: false, error: '这场回放已经不能领取' });
       return true;
     }

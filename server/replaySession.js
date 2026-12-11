@@ -17,17 +17,30 @@ export function replayBeginInput(room, participants, enabled, map, startedAt) {
 
 export function createReplaySession(input) {
   const recipients = new Set((input.recipientUids || []).map((uid) => Number(uid)));
-  const recording = recipients.size > 0;
   let prev = null;
   const frames = [];
   const actions = [];
   let file = null;
   let open = true;
+
+  function snapshot() {
+    return {
+      v: 1,
+      matchId: matchReplayId(input.roomId, input.startedAt),
+      roomName: input.roomName || '',
+      startedAt: Number(input.startedAt) || 0,
+      players: input.players || [],
+      map: input.map || { cities: [] },
+      frames: frames.slice(),
+      actions: actions.slice(),
+    };
+  }
+
   return {
-    get recording() { return recording; },
+    get recording() { return open && !file && recipients.size > 0; },
     recipientUids() { return [...recipients]; },
     sample(world, at) {
-      if (!recording || !open || file) return;
+      if (!this.recording) return;
       const next = {
         t: Math.max(0, Number(at) - Number(input.startedAt)),
         day: world.day,
@@ -48,24 +61,21 @@ export function createReplaySession(input) {
       };
     },
     action({ uid, text, x, y, at }) {
-      if (!recording || !open || file) return;
+      if (!this.recording) return;
       actions.push(actionEntry({
         t: Math.max(0, Number(at) - Number(input.startedAt)),
         uid, text, x, y,
       }));
     },
+    cut(uid) {
+      const id = Number(uid);
+      if (!open || file || !recipients.has(id)) return false;
+      recipients.delete(id);
+      return true;
+    },
     finish() {
-      if (!recording || file) return null;
-      file = {
-        v: 1,
-        matchId: matchReplayId(input.roomId, input.startedAt),
-        roomName: input.roomName || '',
-        startedAt: Number(input.startedAt) || 0,
-        players: input.players || [],
-        map: input.map || { cities: [] },
-        frames,
-        actions,
-      };
+      if (file || !open || recipients.size === 0) return file && open ? file : null;
+      file = snapshot();
       return file;
     },
     claim(uid) {
