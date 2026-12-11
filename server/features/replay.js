@@ -3,7 +3,8 @@ import path from 'node:path';
 import { getReplayEnabled, setReplayEnabled } from '../db/index.js';
 import { createReplaySession } from '../replaySession.js';
 import { createShareStore, REPLAY_SHARE_MAX_BYTES } from '../replayShare.js';
-import { api, readJsonBody, send, sendJson, sessions, state } from '../runtime.js';
+import { findReplayMap } from '../replayMap.js';
+import { api, readJsonBody, rooms, send, sendJson, sessions, state } from '../runtime.js';
 
 const SHARE_DIR = path.resolve(process.cwd(), 'server', 'data', 'replays');
 fs.mkdirSync(SHARE_DIR, { recursive: true });
@@ -24,6 +25,15 @@ const HELD_REPLAY_MS = 10 * 60 * 1000;
 
 function accountOf(token) {
   return typeof api.findAccount === 'function' ? api.findAccount(token) : null;
+}
+
+function mapCandidates() {
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room && room.fixedMap) list.push(room.fixedMap);
+  }
+  if (Array.isArray(api.maps)) list.push(...api.maps);
+  return list;
 }
 
 function stopTimer() {
@@ -94,6 +104,7 @@ export const httpClaims = [
   { method: 'GET', pathname: '/api/replay/claim' },
   { method: 'POST', pathname: '/api/replay/share' },
   { method: 'GET', pathname: '/api/replay/shared' },
+  { method: 'POST', pathname: '/api/replay/map' },
 ];
 
 /* BEGIN API */
@@ -258,6 +269,24 @@ export function handleHttp(req, res, url) {
       sendJson(res, 200, { ok: true, code: saved.code, expiresAt: saved.expiresAt });
     }).catch(() => {
       sendJson(res, 400, { ok: false, error: '文件太大，分享失败' });
+    });
+    return true;
+  }
+  if (url.pathname === '/api/replay/map' && req.method === 'POST') {
+    readJsonBody(req, 256 * 1024).then((body) => {
+      const acc = accountOf(body && body.token);
+      if (!acc) {
+        sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+        return;
+      }
+      const map = findReplayMap(mapCandidates(), body && body.cities);
+      if (!map || !Array.isArray(map.grid)) {
+        sendJson(res, 404, { ok: false, error: '没有找到这张地图' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, map });
+    }).catch(() => {
+      sendJson(res, 400, { ok: false, error: '没有找到这张地图' });
     });
     return true;
   }

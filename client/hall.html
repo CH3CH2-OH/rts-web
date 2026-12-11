@@ -164,16 +164,6 @@
             <strong id="opsName">—</strong>
           </button>
         </div>
-        <div id="replayBar" class="ops-actions" hidden>
-          <button id="replayPause" type="button">暂停</button>
-          <button id="replaySpeed1" type="button">1倍</button>
-          <button id="replaySpeed2" type="button">2倍</button>
-          <button id="replaySpeed4" type="button">4倍</button>
-          <input id="replayScrub" type="range" min="0" value="0" />
-          <select id="replayFollow"></select>
-          <div id="replayMarks"></div>
-          <button id="replayExit" type="button">退出回放</button>
-        </div>
       </div>
       <div class="game-viewport">
         <canvas id="game"></canvas>
@@ -1334,6 +1324,25 @@
     </div>
 
   </main>
+
+  <div id="replayStage" class="replay-stage" hidden>
+    <div id="replayBar" class="replay-stage-bar">
+      <button id="replayPause" type="button">暂停</button>
+      <button id="replaySpeed1" type="button">1倍</button>
+      <button id="replaySpeed2" type="button">2倍</button>
+      <button id="replaySpeed4" type="button">4倍</button>
+      <input id="replayScrub" type="range" min="0" value="0" />
+      <span id="replayClock"></span>
+      <label class="replay-view-label" for="replayFollow">视角</label>
+      <select id="replayFollow" aria-label="视角"></select>
+      <span id="replayRes"></span>
+      <span id="replayDay"></span>
+      <button id="replayExit" type="button">退出回放</button>
+    </div>
+    <div id="replayMarks" class="replay-stage-marks"></div>
+    <canvas id="replayCanvas"></canvas>
+    <p id="replayStageNote" class="replay-stage-note" hidden></p>
+  </div>
 
   <script type="module" src="/js/main.js"></script>
     <div id="matchLoad" class="match-load" hidden>

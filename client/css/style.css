@@ -15918,6 +15918,87 @@ button.tiny {
   transform: translateX(18px);
   background: #3fe0c8;
 }
+.replay-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  background: #07110f;
+  color: #f6fbf9;
+}
+.replay-stage[hidden] { display: none; }
+.replay-stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+}
+.replay-stage-bar button,
+.replay-stage-bar select {
+  width: auto;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: #14b8a6;
+  color: #04221f;
+  font: 600 13px "Microsoft YaHei", "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.replay-stage-bar button.is-on {
+  background: #f5d785;
+}
+.replay-stage-bar select {
+  background: #12302e;
+  color: #f6fbf9;
+}
+#replayScrub {
+  flex: 1 1 180px;
+  min-width: 120px;
+  accent-color: #14b8a6;
+}
+.replay-view-label,
+#replayClock,
+#replayRes,
+#replayDay {
+  font: 600 13px "Microsoft YaHei", "Segoe UI", sans-serif;
+  color: #d5e6e2;
+  white-space: nowrap;
+}
+.replay-stage-marks {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 12px 8px;
+}
+.replay-stage-marks:empty { display: none; }
+.replay-stage-marks button {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(20, 184, 166, 0.45);
+  border-radius: 6px;
+  background: #102220;
+  color: #d5e6e2;
+  cursor: pointer;
+}
+.replay-stage canvas {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  touch-action: none;
+  cursor: grab;
+}
+.replay-stage-note {
+  margin: 0;
+  padding: 8px 12px 12px;
+  color: #9eb0ad;
+  font-size: 13px;
+}
+.replay-stage-note[hidden] { display: none; }
 .replay-library {
   display: flex;
   flex-direction: column;

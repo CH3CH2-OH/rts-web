@@ -379,3 +379,31 @@ export function troopMarkerSprite(code, pixelSize, minSize = 24, mirror = false)
   crisp.set(mirrorKey, flipped);
   return flipped;
 }
+
+/** 圆心距离不超过两个半径之和的标记连成一簇。只挨着邻居的也算在同一簇里，中间断开的不算。 */
+export function connectedMarkerIndexes(hits, startIndex) {
+  const list = Array.isArray(hits) ? hits : [];
+  if (!list[startIndex]) return [];
+  const seen = new Uint8Array(list.length);
+  seen[startIndex] = 1;
+  const queue = [startIndex];
+  const indexes = [];
+  while (queue.length) {
+    const index = queue.pop();
+    indexes.push(index);
+    const hit = list[index];
+    const hx = Number(hit.x) || 0;
+    const hy = Number(hit.y) || 0;
+    const hr = Math.max(0, Number(hit.r) || 0);
+    for (let i = 0; i < list.length; i += 1) {
+      if (seen[i]) continue;
+      const other = list[i];
+      if (!other) continue;
+      const dist = Math.hypot(hx - (Number(other.x) || 0), hy - (Number(other.y) || 0));
+      if (dist > hr + Math.max(0, Number(other.r) || 0)) continue;
+      seen[i] = 1;
+      queue.push(i);
+    }
+  }
+  return indexes;
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crispSpriteRect, garrisonIconDivisors, markerDiscPixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
+import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, markerDiscPixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
 
 test('行军标记贴图按整数像素原样贴上，移动时不缩放', () => {
   const parked = crispSpriteRect(100, 80, 48, 48);
@@ -158,6 +158,19 @@ test('默认部队圆点边缘是实心的', () => {
   }
   assert.equal(partial, 0);
   assert.ok(white > 0);
+});
+
+test('挨在一起的部队标记连成一簇，隔开的不并进来', () => {
+  const hits = [
+    { x: 0, y: 0, r: 10 },
+    { x: 18, y: 0, r: 10 },
+    { x: 36, y: 0, r: 10 },
+    { x: 80, y: 0, r: 10 },
+  ];
+  assert.deepEqual(connectedMarkerIndexes(hits, 0).sort((a, b) => a - b), [0, 1, 2]);
+  assert.deepEqual(connectedMarkerIndexes(hits, 2).sort((a, b) => a - b), [0, 1, 2]);
+  assert.deepEqual(connectedMarkerIndexes(hits, 3), [3]);
+  assert.deepEqual(connectedMarkerIndexes(hits, 4), []);
 });
 
 test('部队皮肤全兵种共用玩家选择的那一张', () => {

@@ -4,6 +4,7 @@ import {
   createRoomState,
 } from '../runtime.js';
 import { replayBeginInput } from '../replaySession.js';
+import { replayMapSnapshot } from '../replayMap.js';
 import { dispatchMessage } from '../registry.js';
 import { presetError, settlesRank } from '../matchmakingTable.js';
 import http from 'node:http';
@@ -1650,16 +1651,12 @@ function beginGame() {
   state.roundStartedAt = Date.now();
   const participants = readyPlayers();
   if (typeof api.beginReplay === 'function') {
-    const map = typeof api.roomMap === 'function' ? api.roomMap() : { cities: [] };
+    const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
     const input = replayBeginInput(
       currentRoom() || { id: currentRoomId(), name: '' },
       participants,
       (uid) => api.replayEnabled(uid),
-      {
-        cities: (map.cities || []).map((city) => ({
-          id: city.id, name: city.name || '', x: city.x, y: city.y, level: city.level || 1,
-        })),
-      },
+      replayMapSnapshot(map),
       state.roundStartedAt,
     );
     api.beginReplay(input);

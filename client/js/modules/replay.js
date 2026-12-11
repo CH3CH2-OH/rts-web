@@ -1,26 +1,17 @@
 import { net } from '../net.js';
 import { followActions, followCamera, worldAt } from '../replayPlayback.js';
 import { listSaved, rememberSave, watchButtonVisible } from '../replayLibrary.js';
+import { aimReplayCamera, hasReplayGrid, paintReplayFrame } from '../replayStage.js';
 import { openPage } from './generals.js';
-import { renderLobby } from './lobby.js';
-import { focusCameraOnCity, markReplayFrame } from './view.js';
-import {
-  attackState,
-  getGameMap,
-  marchView,
-  myResources,
-  replayWatch,
-  refs,
-  roundRoster,
-  setGameMap,
-} from './state.js';
+import { matchCameraOnCity, paintMatchFrame } from './view.js';
+import { getGameMap, marchView, me, roundRoster, setGameMap } from './state.js';
 
 const COLORS = ['#e23d3d', '#3d7de2', '#3dbe6e', '#e2b43d', '#9b4de2', '#e27a3d'];
 const DB_NAME = 'rts-replays';
 
 let library = [];
 let playing = null;
-let savedView = null;
+let drag = null;
 
 function el(id) {
   return document.getElementById(id);
@@ -171,51 +162,113 @@ export async function claimReplay(matchId) {
   }
 }
 
-function showResources(world, uid) {
-  const row = (world.resources || []).find((item) => Number(item.uid) === Number(uid)) || {};
-  const money = el('resMoney');
-  const food = el('resFood');
-  const troops = el('resTroops');
-  const honor = el('resHonor');
-  if (money) money.textContent = String(row.money || 0);
-  if (food) food.textContent = String(row.food || 0);
-  if (troops) troops.textContent = String(row.troops || 0);
-  if (honor) honor.textContent = String(row.honor || 0);
-  myResources.money = row.money || 0;
-  myResources.food = row.food || 0;
-  myResources.troops = row.troops || 0;
-  myResources.honor = row.honor || 0;
+function clockText(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-function present(file, ms) {
-  const world = worldAt(file, ms, playing.cache);
-  const uid = playing.uid;
-  roundRoster.players = (file.players || []).map((player, index) => ({
-    id: player.uid,
+function playersOf(file) {
+  return (file.players || []).map((player, index) => ({
     uid: player.uid,
     name: player.name || '',
     color: COLORS[index % COLORS.length],
-    cities: (world.cities || []).filter((city) => Number(city.ownerUid) === Number(player.uid)).map((city, cityIndex) => ({
-      id: city.id,
-      name: city.name || '',
-      x: city.x,
-      y: city.y,
-      isMain: cityIndex === 0,
-    })),
   }));
-  marchView.marches = world.marches || [];
-  marchView.battles = world.battles || [];
-  replayWatch.serverNow = (file.startedAt || 0) + world.t;
-  showResources(world, uid);
-  if (!playing.aimed) {
-    const box = followCamera(world, uid);
+}
+
+function cityColor(map, city) {
+  const found = (map && map.cities || []).find((item) => item && city && item.id === city.id);
+  return (found && found.color) || '';
+}
+
+function present(file, ms) {
+  const canvas = el('replayCanvas');
+  if (!canvas || !playing) return;
+  const world = worldAt(file, ms, playing.cache);
+  const cssW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
+  const map = playing.map;
+  if (!playing.aimed && cssW > 2 && cssH > 2) {
+    const box = followCamera(world, playing.uid);
     const aim = box.points.find((point) => Number.isInteger(point.x) && Number.isInteger(point.y));
-    if (aim) focusCameraOnCity(aim);
+    const placed = aim && hasReplayGrid(map) ? matchCameraOnCity(cssW, cssH, map, aim) : null;
+    playing.camera = placed || aimReplayCamera(cssW, cssH, map, aim || null);
     playing.aimed = true;
   }
-  markReplayFrame();
+  const players = (file.players || []).map((player, index) => {
+    const cities = (world.cities || []).filter((city) => Number(city.ownerUid) === Number(player.uid));
+    return {
+      id: player.uid,
+      uid: player.uid,
+      name: player.name || '',
+      color: cityColor(map, cities[0]) || COLORS[index % COLORS.length],
+      cities: cities.map((city, cityIndex) => ({
+        id: city.id,
+        name: city.name || '',
+        x: city.x,
+        y: city.y,
+        isMain: cityIndex === 0,
+        color: cityColor(map, city),
+      })),
+    };
+  });
+  const saved = {
+    map: getGameMap(),
+    players: roundRoster.players,
+    marches: marchView.marches,
+    battles: marchView.battles,
+    id: me.id,
+  };
+  setGameMap(map || { cities: [] });
+  roundRoster.players = players;
+  marchView.marches = (world.marches || []).map((march) => ({
+    ...march,
+    playerId: march.playerId != null ? march.playerId : march.uid,
+  }));
+  marchView.battles = (world.battles || []).map((battle) => ({
+    ...battle,
+    target: battle.target && Number.isFinite(Number(battle.target.x)) ? battle.target : { x: battle.x, y: battle.y },
+  }));
+  me.id = playing.uid;
+  try {
+    if (hasReplayGrid(map)) {
+      paintMatchFrame(canvas, performance.now(), playing.camera, (file.startedAt || 0) + world.t);
+    } else {
+      const dpr = window.devicePixelRatio || 1;
+      const pixelW = Math.max(1, Math.round(cssW * dpr));
+      const pixelH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== pixelW || canvas.height !== pixelH) {
+        canvas.width = pixelW;
+        canvas.height = pixelH;
+      }
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        paintReplayFrame(ctx, cssW, cssH, dpr, {
+          map,
+          world,
+          players: playersOf(file),
+          camera: playing.camera,
+          now: (file.startedAt || 0) + world.t,
+        });
+      }
+    }
+  } finally {
+    setGameMap(saved.map);
+    roundRoster.players = saved.players;
+    marchView.marches = saved.marches;
+    marchView.battles = saved.battles;
+    me.id = saved.id;
+  }
+  const row = (world.resources || []).find((item) => Number(item.uid) === Number(playing.uid)) || {};
+  const res = el('replayRes');
+  if (res) res.textContent = `钱 ${row.money || 0}  粮 ${row.food || 0}  兵 ${row.troops || 0}  荣誉 ${row.honor || 0}`;
+  const day = el('replayDay');
+  if (day) day.textContent = `第 ${world.day || 1} 天`;
+  const clock = el('replayClock');
+  if (clock) clock.textContent = `${clockText(ms)} / ${clockText(playing.duration)}`;
   const scrub = el('replayScrub');
-  if (scrub && document.activeElement !== scrub) scrub.value = String(ms);
+  if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round(ms));
 }
 
 function paintMarks() {
@@ -247,6 +300,101 @@ function tick(now) {
   playing.frame = requestAnimationFrame(tick);
 }
 
+function copyLoadedMap(cities) {
+  const live = getGameMap();
+  if (!hasReplayGrid(live)) return null;
+  const byId = new Map((live.cities || []).filter((city) => city && city.id).map((city) => [String(city.id), city]));
+  const wanted = cities || [];
+  if (!wanted.length || !wanted.every((city) => {
+    const found = byId.get(String(city && city.id));
+    return found && Number(found.x) === Number(city.x) && Number(found.y) === Number(city.y);
+  })) return null;
+  return {
+    id: live.id || '',
+    name: live.name || '',
+    width: live.width,
+    height: live.height,
+    grid: live.grid.slice(),
+    terrain: Array.isArray(live.terrain) ? live.terrain.slice() : [],
+    wildTerrain: live.wildTerrain || '',
+    decor: Array.isArray(live.decor) ? live.decor.slice() : [],
+    levelMarkers: live.levelMarkers || null,
+    cities: (live.cities || []).map((city) => ({
+      id: city.id,
+      name: city.name || '',
+      x: city.x,
+      y: city.y,
+      level: city.level || 1,
+      color: city.color || '',
+    })),
+  };
+}
+
+async function resolveMap(file) {
+  const stored = (file && file.map) || { cities: [] };
+  const cities = stored.cities || [];
+  if (hasReplayGrid(stored) && Array.isArray(stored.decor)) return stored;
+  if (hasReplayGrid(stored)) {
+    const richer = copyLoadedMap(cities);
+    if (richer) return richer;
+    return stored;
+  }
+  const loaded = copyLoadedMap(cities);
+  if (loaded) return loaded;
+  if (!net.token || !cities.length) return stored;
+  try {
+    const res = await fetch('/api/replay/map', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: net.token,
+        cities: cities.map((city) => ({ id: city.id, x: city.x, y: city.y })),
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && hasReplayGrid(data.map)) return data.map;
+  } catch {
+    /* 找不到地图时仍用城池坐标 */
+  }
+  return stored;
+}
+
+function showStage(file) {
+  const stage = el('replayStage');
+  if (stage) stage.hidden = false;
+  const note = el('replayStageNote');
+  if (note) {
+    const ready = hasReplayGrid(playing && playing.map);
+    note.hidden = ready;
+    note.textContent = ready ? '' : '没有找到这张地图的格子，只标出了城池位置';
+  }
+  const pause = el('replayPause');
+  if (pause) pause.textContent = '暂停';
+  for (const id of ['replaySpeed1', 'replaySpeed2', 'replaySpeed4']) {
+    const button = el(id);
+    if (button) button.classList.toggle('is-on', id === 'replaySpeed1');
+  }
+  const follow = el('replayFollow');
+  if (follow) {
+    follow.replaceChildren();
+    for (const player of file.players || []) {
+      const option = document.createElement('option');
+      option.value = String(player.uid);
+      option.textContent = player.name || String(player.uid);
+      follow.append(option);
+    }
+    follow.value = String(playing.uid);
+  }
+  const scrub = el('replayScrub');
+  if (scrub) {
+    scrub.max = String(playing.duration);
+    scrub.value = '0';
+  }
+  const result = el('roundResult');
+  if (result) result.classList.add('hidden');
+  paintMarks();
+}
+
 export function startReplay(file, returnTo) {
   if (!file || !Array.isArray(file.frames)) {
     const error = el('replayCodeError');
@@ -254,16 +402,9 @@ export function startReplay(file, returnTo) {
     return;
   }
   stopLoop();
-  if (!savedView) {
-    savedView = {
-      map: getGameMap(),
-      players: roundRoster.players.slice(),
-      marches: marchView.marches.slice(),
-      battles: marchView.battles.slice(),
-    };
-  }
   const duration = file.frames.reduce((max, frame) => Math.max(max, Number(frame.t) || 0), 0);
   const first = (file.players && file.players[0] && file.players[0].uid) || 0;
+  const token = {};
   playing = {
     file,
     returnTo,
@@ -275,64 +416,42 @@ export function startReplay(file, returnTo) {
     cache: { marks: [] },
     lastNow: 0,
     frame: 0,
+    map: file.map || { cities: [] },
+    camera: { panX: 0, panY: 0, scale: 1 },
+    aimed: false,
+    token,
   };
-  replayWatch.on = true;
-  replayWatch.returnTo = returnTo;
-  attackState.active = false;
-  setGameMap(file.map || { cities: [] });
-  const live = el('liveOps');
-  const bar = el('replayBar');
-  if (live) live.hidden = true;
-  if (bar) bar.hidden = false;
-  if (refs.gameOps) refs.gameOps.classList.remove('hidden');
-  const result = el('roundResult');
-  if (result) result.classList.add('hidden');
-  const follow = el('replayFollow');
-  if (follow) {
-    follow.replaceChildren();
-    for (const player of file.players || []) {
-      const option = document.createElement('option');
-      option.value = String(player.uid);
-      option.textContent = player.name || String(player.uid);
-      follow.append(option);
-    }
-    follow.value = String(first);
-  }
-  const scrub = el('replayScrub');
-  if (scrub) {
-    scrub.max = String(duration);
-    scrub.value = '0';
-  }
-  paintMarks();
-  renderLobby();
+  showStage(file);
   playing.frame = requestAnimationFrame(tick);
+  resolveMap(file).then((map) => {
+    if (!playing || playing.token !== token) return;
+    playing.map = map;
+    playing.aimed = false;
+    const row = library.find((item) => item.matchId === file.matchId);
+    if (row && hasReplayGrid(map)) {
+      row.file = { ...row.file, map };
+      file.map = map;
+      putFile(row).catch(() => {});
+    }
+    const note = el('replayStageNote');
+    if (note) note.hidden = hasReplayGrid(map);
+    present(file, playing.ms);
+  });
 }
 
 function exitReplay() {
   stopLoop();
   const returnTo = playing && playing.returnTo;
   playing = null;
-  replayWatch.on = false;
-  replayWatch.serverNow = 0;
-  const live = el('liveOps');
-  const bar = el('replayBar');
-  if (live) live.hidden = false;
-  if (bar) bar.hidden = true;
-  if (savedView) {
-    setGameMap(savedView.map);
-    roundRoster.players = savedView.players;
-    marchView.marches = savedView.marches;
-    marchView.battles = savedView.battles;
-    savedView = null;
-  }
-  renderLobby();
+  drag = null;
+  const stage = el('replayStage');
+  if (stage) stage.hidden = true;
   if (returnTo === 'result') {
     const result = el('roundResult');
     if (result) result.classList.remove('hidden');
   } else {
     openPage('settingsPage');
   }
-  markReplayFrame();
 }
 
 async function loadSetting() {
@@ -388,11 +507,14 @@ export function initReplay() {
         return;
       }
       startReplay(data, 'settings');
+      const bar = el('replayBar');
+      if (bar) bar.querySelectorAll('[data-replay-save]').forEach((node) => node.remove());
       const save = document.createElement('button');
       save.type = 'button';
+      save.dataset.replaySave = '1';
       save.textContent = '存到本机';
       save.addEventListener('click', () => saveLocal(data));
-      el('replayBar').append(save);
+      if (bar) bar.append(save);
     });
   }
   const watch = el('roundResultReplay');
@@ -409,8 +531,52 @@ export function initReplay() {
   }
   for (const [id, speed] of [['replaySpeed1', 1], ['replaySpeed2', 2], ['replaySpeed4', 4]]) {
     const button = el(id);
-    if (button) button.addEventListener('click', () => { if (playing) { playing.speed = speed; playing.paused = false; } });
+    if (button) {
+      button.addEventListener('click', () => {
+        if (!playing) return;
+        playing.speed = speed;
+        playing.paused = false;
+        const pause = el('replayPause');
+        if (pause) pause.textContent = '暂停';
+        for (const other of ['replaySpeed1', 'replaySpeed2', 'replaySpeed4']) {
+          const node = el(other);
+          if (node) node.classList.toggle('is-on', other === id);
+        }
+      });
+    }
   }
+  const canvas = el('replayCanvas');
+  if (canvas) {
+    canvas.addEventListener('pointerdown', (event) => {
+      if (!playing) return;
+      drag = { x: event.clientX, y: event.clientY, panX: playing.camera.panX, panY: playing.camera.panY };
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!drag || !playing) return;
+      playing.camera.panX = drag.panX + (event.clientX - drag.x);
+      playing.camera.panY = drag.panY + (event.clientY - drag.y);
+      present(playing.file, playing.ms);
+    });
+    canvas.addEventListener('pointerup', () => { drag = null; });
+    canvas.addEventListener('pointercancel', () => { drag = null; });
+    canvas.addEventListener('wheel', (event) => {
+      if (!playing) return;
+      event.preventDefault();
+      const next = Math.min(4, Math.max(0.4, playing.camera.scale * (event.deltaY < 0 ? 1.1 : 0.9)));
+      const rect = canvas.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const ratio = next / playing.camera.scale;
+      playing.camera.panX = px - (px - playing.camera.panX) * ratio;
+      playing.camera.panY = py - (py - playing.camera.panY) * ratio;
+      playing.camera.scale = next;
+      present(playing.file, playing.ms);
+    }, { passive: false });
+  }
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && playing) exitReplay();
+  });
   const scrub = el('replayScrub');
   if (scrub) {
     scrub.addEventListener('input', () => {

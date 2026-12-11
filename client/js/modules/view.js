@@ -12,7 +12,7 @@ import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerS
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
-import { crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
+import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
 import { attackFlashCells, attackHoverKind, beginEstatePlunder, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -41,7 +41,6 @@ import {
   retargetPick,
   roundRoster,
   territoryOutline,
-  replayWatch,
 } from './state.js';
 
 loadTerrainImages().catch(() => {});
@@ -52,6 +51,9 @@ loadFortressArt().then(() => { sceneDirty = true; }).catch(() => {});
 
 let g = null;
 let dpr = 1;
+/** 回放播放器借用同一套绘制时为真。不改对局镜头，也不吃掉对局里还没画完的高亮。 */
+let forceGameView = false;
+let replayClock = 0;
 
 /** 当前选中的格子（地图坐标，0 基） */
 let selected = null;
@@ -949,8 +951,79 @@ export function pulseCity(city) {
 }
 
 function serverNow() {
-  if (replayWatch.on && replayWatch.serverNow) return replayWatch.serverNow;
+  if (forceGameView && replayClock) return replayClock;
   return marchServerNow();
+}
+
+/** 用和对局相同的适配，把镜头对准一座城。 */
+export function matchCameraOnCity(w, h, map, city) {
+  if (!map || !city || w < 2 || h < 2) return null;
+  if (!Number.isInteger(city.x) || !Number.isInteger(city.y)) return null;
+  const layout = mapLayout(w, h, map);
+  const scale = 2;
+  const cx = layout.ox + layout.hex.centerX(city.x, city.y);
+  const cy = layout.oy + layout.hex.centerY(city.y);
+  const raw = clampCamera(w / 2 - cx * scale, h / 2 - cy * scale, scale, w, h, layout);
+  return { panX: raw.panX, panY: raw.panY, scale };
+}
+
+/** 在另一块画布上用当前地图和部队画一帧，画完把对局镜头还回去。 */
+export function paintMatchFrame(canvas, now, cam, serverNowMs) {
+  if (!canvas || !cam) return;
+  const live = {
+    scale: camera.scale,
+    targetScale: camera.targetScale,
+    panX: camera.panX,
+    panY: camera.panY,
+    targetPanX: camera.targetPanX,
+    targetPanY: camera.targetPanY,
+    animating: cameraAnimating,
+    anim: cameraAnim,
+  };
+  const prevG = g;
+  const prevCanvas = refs.canvas;
+  const prevDpr = dpr;
+  const prevKey = selectedMapKey;
+  camera.scale = cam.scale || 1;
+  camera.targetScale = cam.scale || 1;
+  camera.panX = cam.panX || 0;
+  camera.panY = cam.panY || 0;
+  camera.targetPanX = cam.panX || 0;
+  camera.targetPanY = cam.panY || 0;
+  cameraAnimating = false;
+  cameraAnim = null;
+  g = canvas.getContext('2d');
+  refs.canvas = canvas;
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  const pixelW = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+  const pixelH = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+  }
+  replayClock = Number(serverNowMs) || 0;
+  forceGameView = true;
+  try {
+    drawScene(now);
+  } finally {
+    cam.panX = camera.panX;
+    cam.panY = camera.panY;
+    cam.scale = camera.scale;
+    camera.scale = live.scale;
+    camera.targetScale = live.targetScale;
+    camera.panX = live.panX;
+    camera.panY = live.panY;
+    camera.targetPanX = live.targetPanX;
+    camera.targetPanY = live.targetPanY;
+    cameraAnimating = live.animating;
+    cameraAnim = live.anim;
+    g = prevG;
+    refs.canvas = prevCanvas;
+    dpr = prevDpr;
+    selectedMapKey = prevKey;
+    forceGameView = false;
+    replayClock = 0;
+  }
 }
 
 function playerColorOf(uid) {
@@ -3131,10 +3204,38 @@ function hitMarchAt(px, py, maxDist, predicate) {
   return best;
 }
 
-/** 悬停只认离指针最近的一支部队，不把同一路线上的其他部队并进同一张标签。 */
+/** 悬停从最近的标记出发，把图标挨在一起的部队并成一张标签。同一路线上隔开的仍分开。 */
+function connectedMarches(hits, startIndex, predicate) {
+  const indexes = connectedMarkerIndexes(hits, startIndex);
+  const marches = [];
+  for (let i = 0; i < indexes.length; i += 1) {
+    const hit = hits[indexes[i]];
+    if (!hit || !hit.march) continue;
+    if (predicate && !predicate(hit.march)) continue;
+    marches.push(hit.march);
+  }
+  return marches;
+}
+
 function hitMarchStack(px, py, maxDist, predicate) {
-  const march = hitMarchAt(px, py, maxDist, predicate);
-  return march ? [march] : [];
+  let best = -1;
+  let bestDist = Infinity;
+  const hits = [];
+  for (let i = 0; i < markerHitUsed; i += 1) {
+    const hit = markerHits[i];
+    if (!hit || !hit.march) continue;
+    if (predicate && !predicate(hit.march)) continue;
+    const radius = Math.max(1, Number(hit.r) || maxDist);
+    const index = hits.length;
+    hits.push({ march: hit.march, x: hit.sx, y: hit.sy, r: radius });
+    const dist = Math.hypot(px - hit.sx, py - hit.sy);
+    if (dist <= Math.max(maxDist, radius) && dist < bestDist) {
+      bestDist = dist;
+      best = index;
+    }
+  }
+  if (best < 0) return [];
+  return connectedMarches(hits, best, predicate);
 }
 
 function marchHoverAtPointer(clientX, clientY) {
@@ -3146,7 +3247,8 @@ function marchHoverAtPointer(clientX, clientY) {
   if (markerHitUsed) return hitMarchStack(px, py, 16, null);
   const layout = mapLayout(refs.canvas.clientWidth, refs.canvas.clientHeight, gameMap);
   const srvNow = serverNow();
-  let best = null;
+  const hits = [];
+  let best = -1;
   let bestDist = Infinity;
   for (const march of marches) {
     if (Math.max(0, Number(march.troops) || 0) <= 0) continue;
@@ -3165,14 +3267,16 @@ function marchHoverAtPointer(clientX, clientY) {
     if (!marker) continue;
     const sx = marker.x * camera.scale + camera.panX;
     const sy = marker.y * camera.scale + camera.panY;
+    const index = hits.length;
+    hits.push({ march, x: sx, y: sy, r: 16 });
     const dist = Math.hypot(px - sx, py - sy);
     if (dist <= 16 && dist < bestDist) {
       bestDist = dist;
-      best = { march, x: marker.x, y: marker.y };
+      best = index;
     }
   }
-  if (!best) return [];
-  return [best.march];
+  if (best < 0) return [];
+  return connectedMarches(hits, best, null);
 }
 
 function marchHoverLines(marches) {
@@ -3947,31 +4051,32 @@ export function drawScene(now) {
   const h = c.clientHeight;
 
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (!inGameView()) {
+  const showMatch = forceGameView || inGameView();
+  if (!showMatch) {
     cityPulse.active = false;
     cityPulse.pending = false;
     drawGrid(w, h);
   }
 
-  if (inGameView()) {
+  if (showMatch) {
     const gameMap = getGameMap();
     if (gameMap) {
       const layout = mapLayout(w, h, gameMap);
 
-      // 呼吸灯的计时从真正画出对局地图这一帧开始
-      if (cityPulse.pending) {
+      // 呼吸灯的计时从真正画出对局地图这一帧开始。回放不消耗对局里还没开始的呼吸灯。
+      if (!forceGameView && cityPulse.pending) {
         cityPulse.startedAt = now;
         cityPulse.pending = false;
       }
 
-      // 换地图 / 新一局：重置相机与选中
+      // 换地图 / 新一局：重置相机与选中。回放用自己的镜头，不改对局这份。
       const mapKey = `${gameMap.id || gameMap.name || ''}|${gameMap.width}x${gameMap.height}`;
-      if (selectedMapKey !== mapKey) {
+      if (!forceGameView && selectedMapKey !== mapKey) {
         selectedMapKey = mapKey;
         selected = null;
         resetCamera();
       }
-      applyPendingCityFocus(w, h, layout, gameMap);
+      if (!forceGameView) applyPendingCityFocus(w, h, layout, gameMap);
 
       const clamped = clampCamera(camera.panX, camera.panY, camera.scale, w, h, layout);
       camera.panX = clamped.panX;
@@ -3986,10 +4091,12 @@ export function drawScene(now) {
       drawGameMap(layout, gameMap, now, sceneMode);
       g.restore();
 
-      drawMarchHoverOverlay(now);
-      drawAmbushHoverOverlay();
-      drawFortressHoverOverlay();
-      updateOps();
+      if (!forceGameView) {
+        drawMarchHoverOverlay(now);
+        drawAmbushHoverOverlay();
+        drawFortressHoverOverlay();
+        updateOps();
+      }
       const zoomText = camera.scale.toFixed(2);
       const panText = `${Math.round(camera.panX)},${Math.round(camera.panY)}`;
       if (c.dataset.zoom !== zoomText) c.dataset.zoom = zoomText;

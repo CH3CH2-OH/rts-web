@@ -36,7 +36,6 @@ import {
   myCities,
   roundClock,
   occupationShieldOf,
-  replayWatch,
 } from './state.js';
 import { pushInGameToast } from './gameToast.js';
 import { applyAvatar } from './avatar.js';
@@ -3637,7 +3636,6 @@ export function beginEstatePlunder(row) {
 }
 
 export function handleAttackClick(hit) {
-  if (replayWatch.on) return false;
   if (!attackState.active) return false;
   if (!hit) {
     showNotice('请点击地图内的格子');
