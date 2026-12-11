@@ -35,13 +35,7 @@ let smokeStarted = false;
 export function initHallSmoke() {
   applyHallBackground(readHallBackground());
   const openBtn = document.getElementById('hallSettingsBtn');
-  const toggle = document.getElementById('hallBgToggle');
   if (openBtn) openBtn.addEventListener('click', openHallSettings);
-  if (toggle) {
-    toggle.addEventListener('change', () => {
-      applyHallBackground(toggle.checked);
-    });
-  }
   document.addEventListener('keydown', (event) => {
     const page = document.getElementById('settingsPage');
     if (event.key === 'Escape' && page && !page.hidden) showHallHome();
@@ -80,14 +74,10 @@ function applyHallBackground(on) {
   const card = document.querySelector('.lobby-card');
   if (scene) scene.hidden = !enabled;
   if (card) card.classList.toggle('has-hall-bg', enabled);
-  const toggle = document.getElementById('hallBgToggle');
-  if (toggle) toggle.checked = enabled;
   if (enabled) startHallSmoke();
 }
 
 function openHallSettings() {
-  const toggle = document.getElementById('hallBgToggle');
-  if (toggle) toggle.checked = readHallBackground();
   openPage('settingsPage');
 }
 

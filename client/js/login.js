@@ -375,28 +375,38 @@ async function postJson(url, body) {
   return data;
 }
 
+function revealLogin() {
+  document.documentElement.classList.remove('checking-login');
+}
+
 async function boot() {
   await refreshOauthSwitches();
   setMode('login');
-  if (await completeFunloomCallback()) return;
+  if (await completeFunloomCallback()) {
+    revealLogin();
+    return;
+  }
   if (passwordReady || wasRevoked || forceSwitch) {
     clearToken();
+    revealLogin();
     refs.account.focus();
     return;
   }
 
   const token = readStoredToken();
-  if (!token) return;
+  if (!token) {
+    revealLogin();
+    return;
+  }
 
   const acc = await fetchAccount(token);
   if (acc) {
-    refs.existingBox.hidden = false;
-    refs.existingLabel.textContent = `${acc.username}（${acc.id}）`;
     location.replace(hallPath(accountUid(acc), token));
     return;
   }
 
   clearToken();
+  revealLogin();
 }
 
 function finish(data) {
@@ -596,4 +606,18 @@ refs.avatarInput.addEventListener('change', async () => {
   }
 });
 
+async function loadBuildVersion() {
+  const node = document.getElementById('buildVersion');
+  if (!node) return;
+  try {
+    const res = await fetch('/api/version');
+    const data = await res.json();
+    const version = String(data && data.version || '').trim();
+    if (version) node.textContent = `version: ${version}`;
+  } catch {
+    node.textContent = '';
+  }
+}
+
+loadBuildVersion();
 boot();

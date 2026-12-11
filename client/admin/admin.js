@@ -652,6 +652,13 @@ function setLive(ok, text) {
 
 function renderRoom(state) {
   const r = state.room;
+  if (!r) {
+    if (refs.roomDetailId) refs.roomDetailId.textContent = '—';
+    if (refs.roomStats) refs.roomStats.innerHTML = '';
+    if (refs.roomSeats) refs.roomSeats.innerHTML = '';
+    if (refs.roomConfig) refs.roomConfig.innerHTML = '';
+    return;
+  }
   if (refs.roomDetailId) refs.roomDetailId.textContent = r.id || '—';
   const roomCfg = state.roomConfig || {};
   const fixed = roomCfg.fixed || state.config.applied;
@@ -2388,12 +2395,17 @@ function renderServerRoomRules(state) {
 function renderRooms(state) {
   renderServerRoomRules(state);
   const applied = state.config.applied || {};
-  const rooms = Array.isArray(state.rooms) && state.rooms.length
-    ? state.rooms
-    : [{ id: 'room-1', name: state.room.name || '默认房间', ...state.room, capacity: applied.capacity }];
+  const rooms = Array.isArray(state.rooms) ? state.rooms : [];
 
   if (!refs.roomsGrid) return;
   refs.roomsGrid.innerHTML = '';
+  if (!rooms.length) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '还没有房间。玩家可以在游戏大厅创建，也可以在这里创建空房间。';
+    refs.roomsGrid.append(empty);
+    return;
+  }
   for (const room of rooms) {
     const card = document.createElement('div');
     card.className = 'room-card';
@@ -2772,6 +2784,13 @@ function renderRoomPlayers(state) {
   if (!refs.roomsPlayers) return;
   const r = state.room;
   refs.roomsPlayers.innerHTML = '';
+  if (!r) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '还没有房间。';
+    refs.roomsPlayers.append(empty);
+    return;
+  }
   const players = [...r.players].sort((a, b) => (a.seat || 0) - (b.seat || 0));
   if (!players.length) {
     const empty = document.createElement('div');
@@ -9365,7 +9384,8 @@ async function refresh(force = false) {
     const query = configRoomQuery();
     const state = await api(`/state${query}`);
     applySnapshot(state);
-    setLive(true, `已连接 · ${PHASE_LABEL[state.room.phase] || state.room.phase}`);
+    const phase = state.room ? (PHASE_LABEL[state.room.phase] || state.room.phase) : '没有房间';
+    setLive(true, `已连接 · ${phase}`);
   } catch (err) {
     setLive(false, '后台接口不可用');
     if (force) toast(err.message, 'error');
@@ -10152,6 +10172,33 @@ async function savePlayerTokens(player, general, raw) {
   }
 }
 
+async function loadClientVersion() {
+  const data = await api('/version');
+  const input = el('clientVersionInput');
+  if (input && document.activeElement !== input) input.value = data.version || '';
+}
+
+async function saveClientVersion() {
+  const input = el('clientVersionInput');
+  const version = String(input && input.value || '').trim();
+  const status = el('clientVersionStatus');
+  try {
+    const data = await api('/version', { method: 'PUT', body: JSON.stringify({ version }) });
+    if (input) input.value = data.version || version;
+    if (status) {
+      status.className = 'status-line ok';
+      status.textContent = `已保存。登录页将显示 version: ${data.version || version}`;
+    }
+    toast(`已保存版本号：${data.version || version}`);
+  } catch (err) {
+    if (status) {
+      status.className = 'status-line';
+      status.textContent = err.message || '保存失败';
+    }
+    toast(err.message || '保存失败', 'error');
+  }
+}
+
 async function loadPlayerAdmin() {
   const input = el('playerSearchInput');
   if (input && input.value !== playerAdminQuery) input.value = playerAdminQuery;
@@ -10181,7 +10228,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
@@ -10243,6 +10290,7 @@ function switchView(view) {
       renderRankSchemeScreen();
     }
   }
+  if (view === 'version') loadClientVersion().catch((err) => toast(err.message, 'error'));
   if (view === 'players') loadPlayerAdmin();
   if (view === 'admins') loadAdminAccounts();
   if (view === 'oauth') loadFunloomOauth();
@@ -10365,6 +10413,9 @@ if (el('refreshRoomsBtn')) {
 for (const id of ['matchRoomRuleSelect', 'rankedRoomRuleSelect']) {
   if (!el(id)) continue;
   el(id).addEventListener('change', () => { serverRoomRulesDirty = true; });
+}
+if (el('saveClientVersionBtn')) {
+  el('saveClientVersionBtn').addEventListener('click', () => saveClientVersion());
 }
 if (el('saveRankedQueueBtn')) {
   el('saveRankedQueueBtn').addEventListener('click', () => saveQueueSize('ranked'));

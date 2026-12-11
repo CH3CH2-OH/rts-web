@@ -12,13 +12,7 @@
       const urlToken = new URLSearchParams(location.search).get('token') || '';
       const stored = localStorage.getItem('rts.account.token') || '';
       const hasToken = urlToken.length >= 16 || stored.length >= 16;
-      const nav = performance.getEntriesByType('navigation')[0];
-      if (!hasToken) {
-        location.replace('/');
-      } else if (nav && nav.type === 'reload') {
-        sessionStorage.setItem('rts.boot.next', location.pathname + location.search + location.hash);
-        location.replace('/');
-      }
+      if (!hasToken) location.replace('/');
     } catch {
       location.replace('/');
     }
@@ -1034,17 +1028,16 @@
                 </div>
               </section>
               <section id="settingsPage" class="hall-page" hidden>
-                <label class="settings-row" for="hallBgToggle">
-                  <span>大厅背景</span>
-                  <input id="hallBgToggle" type="checkbox" />
-                </label>
                 <label class="settings-row" for="replayRecordToggle">
                   <span>记录回放</span>
                   <input id="replayRecordToggle" type="checkbox" />
                 </label>
                 <p id="replaySettingError" class="profile-hint error" aria-live="polite"></p>
-                <ul id="replayLocalList" class="room-list"></ul>
-                <form id="replayCodeForm">
+                <section id="replayLibrary" class="replay-library" hidden>
+                  <h3 class="replay-library-title">我的回放</h3>
+                  <ul id="replayLocalList" class="replay-list"></ul>
+                </section>
+                <form id="replayCodeForm" class="replay-code-form">
                   <input id="replayCodeInput" maxlength="8" placeholder="回放码" autocomplete="off" />
                   <button type="submit">打开回放</button>
                 </form>
@@ -1148,6 +1141,7 @@
             <strong id="profileDisplayName">—</strong>
             <span id="profileUsername">—</span>
             <span id="profileFunloom">未绑定 Funloom</span>
+            <span id="profileFunloomNote" class="profile-note" hidden>修改只保存在游戏里，不会改平台资料。没改过的头像和昵称仍显示平台上的。</span>
           </div>
         </div>
         <div class="profile-field">

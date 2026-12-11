@@ -727,6 +727,14 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, { ok: true, username: adminUser });
     }
 
+    if (p === '/version' && (method === 'GET' || method === 'PUT')) {
+      if (method === 'GET') return sendJson(res, 200, { version: api.clientVersion() });
+      const saved = await api.saveVersionBody(req);
+      if (saved.error) return sendJson(res, 400, { error: saved.error });
+      console.log(`[后台] ${adminUser} 把登录页版本号改为 ${saved.version}`);
+      return sendJson(res, 200, { ok: true, version: saved.version });
+    }
+
     if (p === '/oauth/funloom' && (method === 'GET' || method === 'PUT')) {
       if (method === 'GET') {
         const stored = loadFunloomSettings();

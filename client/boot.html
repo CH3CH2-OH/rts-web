@@ -4,6 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>健康游戏忠告</title>
+  <script>
+    try {
+      const token = localStorage.getItem('rts.account.token') || '';
+      if (token.length >= 16) location.replace('/login');
+    } catch { /* 读不到登录状态就继续看启动页 */ }
+  </script>
   <link rel="icon" href="/favicon.png" type="image/png" />
   <style>
     * { box-sizing: border-box; }

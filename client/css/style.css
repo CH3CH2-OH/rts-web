@@ -7710,6 +7710,8 @@ span.pp-office-avatar {
   border-right: 0;
 }
 
+.game-ops .ops-actions[hidden] { display: none; }
+
 .game-ops .ops-actions button:hover {
   background: rgba(63, 224, 200, 0.08);
 }
@@ -15915,6 +15917,87 @@ button.tiny {
 .settings-row input:checked::after {
   transform: translateX(18px);
   background: #3fe0c8;
+}
+.replay-library {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+.replay-library[hidden] { display: none; }
+.replay-library-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.replay-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.replay-list-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 18, 20, 0.82);
+}
+.replay-list-name {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.replay-list-meta {
+  grid-column: 1;
+  color: var(--muted, #9eb0ad);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.replay-list-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: 6px;
+}
+.replay-list-actions button,
+.replay-code-form button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(63, 224, 200, 0.35);
+  border-radius: 6px;
+  background: rgba(12, 28, 30, 0.9);
+  color: var(--text);
+  cursor: pointer;
+}
+.replay-list-empty {
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted, #9eb0ad);
+  font-size: 13px;
+}
+.replay-code-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 420px;
+}
+.replay-code-form input {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(8, 18, 20, 0.82);
+  color: var(--text);
 }
 .round-result-rank {
   color: #e8b45a;

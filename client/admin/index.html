@@ -57,6 +57,7 @@
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
     <button class="rail-btn" data-view="matchQueue">匹配管理</button>
+    <button class="rail-btn" data-view="version">版本号管理</button>
     <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
     <div class="rail-label">账号</div>
     <button class="rail-btn" data-view="players">玩家管理</button>
@@ -1338,6 +1339,23 @@
         <p class="hint">人数范围是 1 到 12，而且不能超过匹配房间规则里的 1 级城数量。</p>
         <p class="status-line" id="matchQueueStatus"></p>
         <button class="btn primary" id="saveMatchQueueBtn" type="button">保存匹配开房人数</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-version" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>版本号管理</h2>
+          <p class="hint">这里填写的版本号显示在登录页左下角。保存后，玩家刷新登录页就能看到。没有单独保存过时，登录页使用默认版本号。</p>
+        </div>
+      </div>
+      <div class="panel">
+        <label class="shop-admin-field">版本号
+          <input id="clientVersionInput" type="text" maxlength="32" placeholder="例如 1.001t.1211" autocomplete="off" />
+        </label>
+        <p class="hint">登录页显示为 version: 加上这里的内容。最多 32 个字符，只能使用字母、数字、点、下划线、加号和短横线。</p>
+        <p class="status-line" id="clientVersionStatus"></p>
+        <button class="btn primary" id="saveClientVersionBtn" type="button">保存版本号</button>
       </div>
     </section>
 

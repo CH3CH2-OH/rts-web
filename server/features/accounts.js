@@ -113,6 +113,30 @@ function nicknameOk(raw) {
   return !nicknameOf(raw).error;
 }
 
+function nicknameKey(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function nicknameOwner(name, exceptKey = '') {
+  const wanted = nicknameKey(name);
+  if (!wanted) return null;
+  for (const [otherKey, other] of Object.entries(accounts.users)) {
+    if (otherKey === exceptKey) continue;
+    if (nicknameKey(other && other.name) === wanted) return { key: otherKey, user: other };
+  }
+  return null;
+}
+
+function uniqueNickname(preferred, exceptKey = '') {
+  const parsed = nicknameOf(preferred);
+  if (!parsed.error && !nicknameOwner(parsed.name, exceptKey)) return parsed.name;
+  for (let n = 1; n <= 99; n += 1) {
+    const candidate = `玩家${String(n).padStart(2, '0')}`;
+    if (!nicknameOwner(candidate, exceptKey)) return candidate;
+  }
+  return '';
+}
+
 const MAX_AVATAR_LEN = 64 * 1024;
 
 const AVATAR_DATA_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -255,7 +279,9 @@ function allocateFunloomUsername() {
 }
 
 function decorateFunloomAccount(user, { funloomUserId = '', externalUserId = '' } = {}) {
-  user.name = defaultName(user.uid);
+  const exceptKey = usernameKey(user.username);
+  user.name = uniqueNickname(defaultName(user.uid), exceptKey);
+  if (!user.name) throw new Error('nickname-exhausted');
   user.avatar = defaultAvatarForName(user.name);
   user.avatarDefault = true;
   user.funloomUserId = String(funloomUserId || user.funloomUserId || '');
@@ -308,6 +334,68 @@ function bindFunloomIdentity(uid, { funloomUserId, externalUserId } = {}) {
   if (externalUserId) hit.user.externalUserId = String(externalUserId);
   saveAccounts();
   return hit.user;
+}
+
+function funloomDisplayName(raw) {
+  const cleaned = String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!cleaned) return '';
+  const direct = nicknameOf(cleaned);
+  if (!direct.error) return direct.name;
+  const compact = Array.from(cleaned).filter((ch) => /[\u4e00-\u9fa5A-Za-z0-9_]/.test(ch)).join('');
+  const sliced = Array.from(compact).slice(0, 6).join('');
+  const parsed = nicknameOf(sliced);
+  return parsed.error ? '' : parsed.name;
+}
+
+function funloomAvatarValue(raw) {
+  const value = String(raw || '').trim();
+  if (!value || value.length > 500) return '';
+  if (value.startsWith('data:image/')) {
+    try {
+      return sanitizeAvatar(value);
+    } catch {
+      return '';
+    }
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (url.username || url.password) return '';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
+function applyFunloomProfile(uid, profile = {}) {
+  const hit = findUserByUid(uid);
+  if (!hit) return null;
+  const user = hit.user;
+  const nextName = funloomDisplayName(profile.nickname);
+  const avatar = String(profile.avatar || '').trim();
+  if (!user.nameCustom && nextName && nextName !== user.name) {
+    if (nicknameOwner(nextName, hit.key)) {
+      console.warn(`[账号] ${user.id} 的 Funloom 昵称「${nextName}」已被占用，保留「${user.name}」`);
+    } else {
+      user.name = nextName;
+      if (!avatar && !user.avatarCustom && (user.avatarDefault || !user.avatar)) {
+        user.avatar = defaultAvatarForName(nextName);
+        user.avatarDefault = true;
+      }
+    }
+  }
+  if (!user.avatarCustom) {
+    const storedAvatar = funloomAvatarValue(avatar);
+    if (storedAvatar) {
+      user.avatar = storedAvatar;
+      user.avatarDefault = false;
+    } else if (avatar) {
+      console.warn('[账号] Funloom 头像未能写入');
+    }
+  }
+  saveAccounts();
+  refreshAccountProfile(user);
+  return user;
 }
 
 function resolveAccount(login) {
@@ -438,7 +526,7 @@ function openAccountSession(user, ip) {
   }
 
   // 后登录顶掉前一个：先断掉在线旧会话，再把该账号所有旧 token 作废，最后发新凭证
-  const online = state.players.get(user.uid);
+  const online = state.players ? state.players.get(user.uid) : null;
   if (online) {
     send(online.ws, { t: 'toast', text: '该账号已在其他窗口登录，当前连接被替换' });
     try {
@@ -540,19 +628,18 @@ async function handleLoginApi(req, res, url) {
       const parsed = nicknameOf(body.name);
       if (parsed.error) return sendJson(res, 400, { ok: false, error: parsed.error });
       const name = parsed.name;
-      const duplicate = Object.entries(accounts.users).find(
-        ([otherKey, other]) =>
-          otherKey !== key && String(other.name || '').trim().toLowerCase() === name.toLowerCase(),
-      );
-      if (duplicate) return sendJson(res, 409, { ok: false, error: '这个昵称已经有人用了，换一个' });
+      if (nicknameOwner(name, key)) {
+        return sendJson(res, 409, { ok: false, error: '这个昵称已经有人用了，换一个' });
+      }
       let avatar = acc.avatar || '';
       let avatarDefault = !!acc.avatarDefault || avatar.startsWith('data:image/svg+xml');
+      const nameChanged = name !== acc.name;
       if (Object.prototype.hasOwnProperty.call(body, 'avatar')) {
         const clean = sanitizeAvatar(body.avatar);
         if (!clean) return sendJson(res, 400, { ok: false, error: '请先上传一张头像图片' });
         avatar = clean;
         avatarDefault = false;
-      } else if (name !== acc.name && (avatarDefault || !avatar)) {
+      } else if (nameChanged && (avatarDefault || !avatar)) {
         // 默认头像跟随昵称首字：只改昵称时重新生成，不影响用户自己上传的头像。
         avatar = defaultAvatarForName(name);
         avatarDefault = true;
@@ -564,6 +651,8 @@ async function handleLoginApi(req, res, url) {
         const nextTitle = api.chooseRankTitle(acc.uid, body.titleId, body.titleText);
         if (!nextTitle.ok) return sendJson(res, 400, { ok: false, error: nextTitle.error });
       }
+      if (nameChanged) acc.nameCustom = true;
+      if (Object.prototype.hasOwnProperty.call(body, 'avatar')) acc.avatarCustom = true;
       acc.name = name;
       acc.avatar = avatar;
       acc.avatarDefault = avatarDefault;
@@ -614,6 +703,9 @@ async function handleLoginApi(req, res, url) {
       const name = parsed.name;
       if (findUserByUsername(username)) {
         return sendJson(res, 409, { ok: false, error: '这个账号名已经有人用了，换一个' });
+      }
+      if (nicknameOwner(name)) {
+        return sendJson(res, 409, { ok: false, error: '这个昵称已经有人用了，换一个' });
       }
       const generatedAvatar = avatar ? '' : defaultAvatarForName(name);
       const user = createUser(username, name, avatar || generatedAvatar, !avatar, hashPassword(password.password));
@@ -752,6 +844,7 @@ Object.assign(api, {
   reserveFunloomAccount,
   createFunloomUser,
   bindFunloomIdentity,
+  applyFunloomProfile,
   openAccountSession,
   resolveAccount,
   issueToken,

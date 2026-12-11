@@ -373,6 +373,14 @@ db.exec(`
     db.exec(`ALTER TABLE users ADD COLUMN external_user_id TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] users 表已补 external_user_id 列');
   }
+  if (!columns.includes('name_custom')) {
+    db.exec(`ALTER TABLE users ADD COLUMN name_custom INTEGER NOT NULL DEFAULT 0`);
+    console.log('[存储] users 表已补 name_custom 列');
+  }
+  if (!columns.includes('avatar_custom')) {
+    db.exec(`ALTER TABLE users ADD COLUMN avatar_custom INTEGER NOT NULL DEFAULT 0`);
+    console.log('[存储] users 表已补 avatar_custom 列');
+  }
   ensureReplayEnabledColumn(db);
 }
 
@@ -502,6 +510,9 @@ export function loadAccounts() {
       chatBanned: Number(row.chat_banned) === 1,
       funloomUserId: row.funloom_user_id || '',
       externalUserId: row.external_user_id || '',
+      nameCustom: Number(row.name_custom) === 1,
+      avatarCustom: Number(row.avatar_custom) === 1,
+      replayEnabled: Number(row.replay_enabled) === 1,
     };
   }
 
@@ -524,8 +535,12 @@ export function saveAccounts(accounts) {
     db.exec('DELETE FROM tokens');
 
     const insertUser = db.prepare(`
-      INSERT INTO users (username_key, uid, id, name, username, color, created_at, last_seen, last_ip, premium, star_disks, avatar, password_hash, login_banned, chat_banned, funloom_user_id, external_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (
+        username_key, uid, id, name, username, color, created_at, last_seen, last_ip,
+        premium, star_disks, avatar, password_hash, login_banned, chat_banned,
+        funloom_user_id, external_user_id, name_custom, avatar_custom, replay_enabled
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -546,6 +561,9 @@ export function saveAccounts(accounts) {
         user.chatBanned ? 1 : 0,
         String(user.funloomUserId || ''),
         String(user.externalUserId || ''),
+        user.nameCustom ? 1 : 0,
+        user.avatarCustom ? 1 : 0,
+        user.replayEnabled ? 1 : 0,
       );
     }
 

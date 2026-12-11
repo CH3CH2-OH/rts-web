@@ -65,14 +65,40 @@ async function deleteFile(matchId) {
   });
 }
 
+function replayRecordingOn() {
+  const toggle = el('replayRecordToggle');
+  return !!(toggle && toggle.checked);
+}
+
 function paintList() {
   const list = el('replayLocalList');
-  if (!list) return;
+  const block = el('replayLibrary');
+  if (!list || !block) return;
+  const on = replayRecordingOn();
+  block.hidden = !on;
   list.replaceChildren();
-  for (const row of listSaved(library)) {
+  if (!on) return;
+  const rows = listSaved(library);
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.className = 'replay-list-empty';
+    empty.textContent = '还没有保存的回放';
+    list.append(empty);
+    return;
+  }
+  for (const row of rows) {
     const item = document.createElement('li');
+    item.className = 'replay-list-item';
+    const name = document.createElement('strong');
+    name.className = 'replay-list-name';
+    name.textContent = row.roomName || '对局';
+    const meta = document.createElement('span');
+    meta.className = 'replay-list-meta';
     const when = row.startedAt ? new Date(row.startedAt).toLocaleString() : '';
-    item.textContent = `${row.roomName || '对局'} ${when} `;
+    const players = ((row.file && row.file.players) || []).map((player) => player && player.name).filter(Boolean);
+    meta.textContent = [when, players.join('、')].filter(Boolean).join(' · ');
+    const actions = document.createElement('div');
+    actions.className = 'replay-list-actions';
     const watch = document.createElement('button');
     watch.type = 'button';
     watch.textContent = '观看';
@@ -89,7 +115,8 @@ function paintList() {
     share.type = 'button';
     share.textContent = '分享';
     share.addEventListener('click', () => shareFile(row, item));
-    item.append(watch, remove, share);
+    actions.append(watch, remove, share);
+    item.append(name, actions, meta);
     list.append(item);
   }
 }
@@ -314,6 +341,7 @@ async function loadSetting() {
   const data = await res.json().catch(() => ({}));
   const toggle = el('replayRecordToggle');
   if (toggle && data && data.ok) toggle.checked = !!data.enabled;
+  paintList();
 }
 
 export function initReplay() {
@@ -332,6 +360,7 @@ export function initReplay() {
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error('没保存成功');
         toggle.checked = !!data.enabled;
+        paintList();
       } catch {
         toggle.checked = previous;
         if (error) error.textContent = '没保存成功';

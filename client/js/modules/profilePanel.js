@@ -34,6 +34,8 @@ function syncFields(preserveName = false) {
   if (username) username.textContent = me.username ? `账号：${me.username}` : '';
   const funloom = el('profileFunloom');
   if (funloom) funloom.textContent = me.funloomLinked ? 'Funloom 已绑定' : '未绑定 Funloom';
+  const funloomNote = el('profileFunloomNote');
+  if (funloomNote) funloomNote.hidden = !me.funloomLinked;
   if (nameInput && !preserveName) nameInput.value = me.name || '';
 }
 

@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-2",
-  "roomName": "123的房间",
+  "roomName": "345的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-10T07:56:01.781Z",
+  "generatedAt": "2026-12-11T08:22:05.755Z",
   "shogunateSkills": [
     {
       "key": "fire",

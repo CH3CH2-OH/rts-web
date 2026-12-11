@@ -142,6 +142,62 @@ function sendProviderSwitches(res) {
   });
 }
 
+function publicImageUrl(raw, base) {
+  let url;
+  try {
+    url = new URL(String(raw || ''), base);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+  if (url.username || url.password) return '';
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return '';
+  if (isPrivateAddress(host)) return '';
+  return url.href;
+}
+
+function isPrivateAddress(host) {
+  const zone = host.split('%')[0];
+  if (zone.includes(':')) {
+    return zone === '::1' || zone.startsWith('fc') || zone.startsWith('fd') || zone.startsWith('fe80');
+  }
+  const parts = zone.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!parts) return false;
+  const nums = parts.slice(1).map(Number);
+  if (nums.some((num) => num > 255)) return true;
+  const [a, b] = nums;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127);
+}
+
+function resolveAvatarUrl(raw, apiBaseUrl) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const root = String(apiBaseUrl || '').trim();
+  const apiRoot = root ? (root.endsWith('/') ? root : `${root}/`) : undefined;
+  return publicImageUrl(value, apiRoot);
+}
+
+async function applyReturnedProfile(funloom, user, binding) {
+  const token = String(binding && binding.profileAccessToken || '').trim();
+  if (!token || typeof funloom.auth.getUserProfile !== 'function' || typeof api.applyFunloomProfile !== 'function') return;
+  try {
+    const profile = await funloom.auth.getUserProfile(token);
+    const avatar = resolveAvatarUrl(profile && profile.avatarUrl, configuredEnv() && configuredEnv().apiBaseUrl);
+    if (profile && profile.avatarUrl && !avatar) {
+      console.warn('[Funloom] 平台头像地址无法用于展示');
+    }
+    api.applyFunloomProfile(user.uid, {
+      nickname: profile && profile.nickname,
+      avatar,
+    });
+  } catch (err) {
+    console.warn(`[Funloom] 读取平台昵称和头像失败：${err && err.message ? err.message : err}`);
+  }
+}
+
 async function prepare(req, res) {
   if (typeof api.allowLogin === 'function' && !api.allowLogin()) {
     return sendJson(res, 429, { ok: false, error: '操作过于频繁，请稍后再试' });
@@ -216,6 +272,7 @@ async function exchange(req, res) {
       }
     }
     api.bindFunloomIdentity(user.uid, { funloomUserId, externalUserId: stable });
+    await applyReturnedProfile(funloom, user, binding);
 
     const ip = typeof api.normalizeIp === 'function' ? api.normalizeIp(req) : '';
     const payload = api.openAccountSession(user, ip);

@@ -147,6 +147,7 @@ import * as cityIcons from './features/cityIcons.js';
 import * as troopIcons from './features/troopIcons.js';
 import * as avatarFrames from './features/avatarFrames.js';
 import * as admin from './features/admin.js';
+import * as versionFeature from './features/version.js';
 import {
   api, state, rooms, roomDrafts, ruleSets, sessions, roomContext, gate,
   currentRoom, currentRoomId, inRoom, forEachRoom, send, broadcast, sendJson, readJsonBody,
@@ -175,6 +176,7 @@ export const httpClaims = mergeHttpClaims([
   troopIcons.httpClaims,
   avatarFrames.httpClaims,
   shop.httpClaims,
+  versionFeature.httpClaims,
   admin.httpClaims,
   [{ method: 'GET', pathname: '/api/health' }],
 ]);
@@ -536,7 +538,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
 /** 把房间当前状态压成后台用的一行摘要（必须在房间上下文里调用） */
 
 
-// 启动时恢复房间列表；一个都没有就创建一个默认房间
+// 启动时只恢复已保存的房间。没有房间就保持空列表，等玩家或后台再创建。
 {
   const stored = dbLoadRooms();
   if (Array.isArray(stored) && stored.length) {
@@ -576,13 +578,10 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
       if (m) gate.nextRoomSeq = Math.max(gate.nextRoomSeq, Number(m[1]) + 1);
     }
     api.saveRoomsConfig();
-  } else {
-    api.addRoom(api.config.applied.roomName || '默认房间', { id: 'room-1' });
-    api.saveRoomsConfig();
-    gate.nextRoomSeq = 2;
   }
   for (const room of rooms.values()) api.writeRoomSchemeProfile(room);
-  gate.fallbackState = rooms.values().next().value.state;
+  const firstRoom = rooms.values().next().value;
+  gate.fallbackState = firstRoom ? firstRoom.state : null;
 }
 
 // 启动时恢复「已保存的房间配置」草稿；它们只存在后台，不生成房间
@@ -2667,6 +2666,7 @@ const server = http.createServer((req, res) => {
   if (troopIcons.handleHttp(req, res, url)) return;
   if (avatarFrames.handleHttp(req, res, url)) return;
   if (shop.handleHttp(req, res, url)) return;
+  if (versionFeature.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
 
   if (url.pathname === '/api/health') {
