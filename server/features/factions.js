@@ -1428,10 +1428,38 @@ function raidClearBuildTimer(pending) {
   state.buildTimerByKey.delete(pending.key);
 }
 
-function raidRemovedText(names) {
-  if (!names.length) return '，这座城没有建筑';
+function raidRemovedText(names, scope) {
+  const label = scope === 'inner' ? '城内建筑' : scope === 'outer' ? '城外建筑' : '建筑';
+  if (!names.length) return `，这座城没有${label}`;
   if (names.length <= 6) return `，拆除${names.join('、')}`;
-  return `，拆除这座城的 ${names.length} 座建筑`;
+  return `，拆除这座城的 ${names.length} 座${label}`;
+}
+
+function raidDemolishChoice() {
+  const innerFn = typeof api.raidDemolishInnerBuildings === 'function';
+  const outerFn = typeof api.raidDemolishOuterBuildings === 'function';
+  if (innerFn || outerFn) {
+    return {
+      inner: innerFn && api.raidDemolishInnerBuildings() === true,
+      outer: outerFn && api.raidDemolishOuterBuildings() === true,
+    };
+  }
+  const legacy = typeof api.raidDemolishBuildings === 'function' && api.raidDemolishBuildings() === true;
+  return { inner: legacy, outer: legacy };
+}
+
+function raidKeptPrefix(choice) {
+  if (choice.inner && choice.outer) return '';
+  if (choice.inner) return '城外建筑、';
+  if (choice.outer) return '城内建筑、';
+  return '建筑、';
+}
+
+function raidDefenderTail(choice, names) {
+  if (choice.inner && choice.outer) return `，其余钱粮留下${raidRemovedText(names, 'all')}`;
+  if (choice.inner) return `，其余钱粮和城外建筑留下${raidRemovedText(names, 'inner')}`;
+  if (choice.outer) return `，其余钱粮和城内建筑留下${raidRemovedText(names, 'outer')}`;
+  return '，其余钱粮和建筑保留';
 }
 
 function raidRatesFor(uid) {
@@ -1441,20 +1469,22 @@ function raidRatesFor(uid) {
   return { money, food };
 }
 
-/** 拆除被劫掠这座城的城内建筑、在建工程和城外农庄、市场、堡垒。不退费，不动城防。 */
-function raidStripCityBuildings(cityId) {
+/** 按开关拆除被劫掠这座城的城内建筑、在建工程，以及城外农庄、市场、堡垒。不退费，不动城防。 */
+function raidStripCityBuildings(cityId, options = {}) {
   const id = String(cityId || '');
   const names = [];
   let outdoor = 0;
-  if (!id) return { names, outdoor };
+  const inner = options.inner === true;
+  const outer = options.outer === true;
+  if (!id || (!inner && !outer)) return { names, outdoor };
   const ownerUid = state.cityOwners.get(id) || null;
-  if (!ownerUid) {
+  if (inner && !ownerUid) {
     const neutral = state.neutralCities.get(id);
     if (neutral && Array.isArray(neutral.buildings)) {
       for (const entry of neutral.buildings) names.push(raidBuildingName(entry));
       neutral.buildings = [];
     }
-  } else {
+  } else if (inner) {
     const profile = relationProfile(ownerUid) || state.players.get(ownerUid);
     const primary = profile
       ? String((api.playerCity(profile) && api.playerCity(profile).id) || api.designatedMainCityId(profile) || '')
@@ -1491,7 +1521,7 @@ function raidStripCityBuildings(cityId) {
       }
     }
   }
-  if (state.estates instanceof Map) {
+  if (outer && state.estates instanceof Map) {
     for (const [key, row] of [...state.estates]) {
       if (!row || String(row.cityId || '') !== id) continue;
       names.push(row.kind === 'market' ? '市场' : '农庄');
@@ -1499,7 +1529,7 @@ function raidStripCityBuildings(cityId) {
       outdoor += 1;
     }
   }
-  if (state.fortresses instanceof Map) {
+  if (outer && state.fortresses instanceof Map) {
     for (const [key, row] of [...state.fortresses]) {
       if (!row || String(row.cityId || '') !== id) continue;
       names.push('堡垒');
@@ -1601,8 +1631,10 @@ function resolveVassalChoice(p, msg) {
     const takenFood = offer.neutral
       ? api.lootNeutralStock(offer.cityId, 'food', foodRate)
       : api.lootCityStock(offer.cityId, 'food', foodRate);
-    const demolish = typeof api.raidDemolishBuildings === 'function' && api.raidDemolishBuildings();
-    const removed = demolish ? raidStripCityBuildings(offer.cityId) : { names: [], outdoor: 0 };
+    const demolish = raidDemolishChoice();
+    const removed = demolish.inner || demolish.outer
+      ? raidStripCityBuildings(offer.cityId, demolish)
+      : { names: [], outdoor: 0 };
     api.applyCityStockDelta(p.uid, 'money', takenMoney);
     api.applyCityStockDelta(p.uid, 'food', takenFood);
     const captured = [];
@@ -1641,17 +1673,19 @@ function resolveVassalChoice(p, msg) {
     ].filter(Boolean).join('，');
     const honorText = honorCost > 0 ? `消耗 ${honorCost} 荣誉，` : '';
     const rateText = moneyRate === foodRate ? `${moneyRate}%` : `钱 ${moneyRate}%、粮 ${foodRate}%`;
-    const removedText = demolish ? raidRemovedText(removed.names) : '';
-    const keptBuildings = demolish ? '' : '建筑、';
+    const removedScope = demolish.inner && demolish.outer ? 'all' : demolish.inner ? 'inner' : 'outer';
+    const removedText = demolish.inner || demolish.outer ? raidRemovedText(removed.names, removedScope) : '';
+    const keptBuildings = raidKeptPrefix(demolish);
+    const neutralKept = demolish.inner && !demolish.outer ? '，城外建筑保留' : demolish.outer && !demolish.inner ? '，城内建筑保留' : '';
     const text = offer.neutral
-      ? `${p.name} 劫掠无主城「${offer.cityName}」：${honorText}按 ${rateText} 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城，城仍无主${removedText}${npcText ? `；${npcText}` : ''}`
+      ? `${p.name} 劫掠无主城「${offer.cityName}」：${honorText}按 ${rateText} 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城，城仍无主${removedText}${neutralKept}${npcText ? `；${npcText}` : ''}`
       : `${p.name} 劫掠「${offer.cityName}」：${honorText}按 ${rateText} 夺取这座城的钱粮（钱 ${takenMoney}、粮 ${takenFood}），其余留在这座城${removedText}；${keptBuildings}副城和附庸的城不受影响${npcText ? `；${npcText}` : ''}`;
     api.sendTo(api.roundPlayerList(), { t: 'sys', text });
     const defenderOnline = state.players.get(offer.defenderUid);
     if (defenderOnline) {
       send(defenderOnline.ws, {
         t: 'toast',
-        text: `你的城池「${offer.cityName}」被 ${p.name} 按 ${rateText} 劫掠：这座城失去钱 ${takenMoney}、粮 ${takenFood}${demolish ? `，其余钱粮留下${raidRemovedText(removed.names)}` : '，其余钱粮和建筑保留'}；副城与附庸的城不受影响`,
+        text: `你的城池「${offer.cityName}」被 ${p.name} 按 ${rateText} 劫掠：这座城失去钱 ${takenMoney}、粮 ${takenFood}${raidDefenderTail(demolish, removed.names)}；副城与附庸的城不受影响`,
       });
     }
     send(p.ws, { t: 'vassal-result', ok: true, action: 'raid', text });
@@ -1859,13 +1893,6 @@ function cancelTasksOfCity(cityId, reason) {
   const city = api.mapCities().find((item) => item && item.id === id);
   const cityName = (city && city.name) || '城池';
   const touched = new Set();
-
-  for (const [taskId, task] of [...state.transportTasks]) {
-    if (!task || (task.sourceCityId !== id && task.targetCityId !== id)) continue;
-    touched.add(task.uid);
-    if (typeof api.refundTransportHeld === 'function') api.refundTransportHeld(task);
-    state.transportTasks.delete(taskId);
-  }
 
   for (const [key, job] of [...state.recruitJobs]) {
     if (!job || job.cityId !== id) continue;
@@ -2247,11 +2274,14 @@ function vassalOfferPayload(offer) {
     npcs: api.publicLootNpcs(api.lootNpcsAt(offer.cityId, offer.attackerUid)),
     ...(() => {
       const rates = raidRatesFor(offer.attackerUid);
+      const choice = raidDemolishChoice();
       return {
         raidPercent: rates.money,
         raidMoneyPercent: rates.money,
         raidFoodPercent: rates.food,
-        raidDemolishBuildings: typeof api.raidDemolishBuildings === 'function' && api.raidDemolishBuildings(),
+        raidDemolishInnerBuildings: choice.inner,
+        raidDemolishOuterBuildings: choice.outer,
+        raidDemolishBuildings: choice.inner && choice.outer,
       };
     })(),
     raidHonorCost: typeof api.lordRaidHonorCost === 'function' ? api.lordRaidHonorCost(offer.attackerUid) : api.raidHonorCost(),
@@ -2493,6 +2523,8 @@ function openVassalOffer(battle, attackerUid) {
         raidPercent: 40,
         raidMoneyPercent: 40,
         raidFoodPercent: 40,
+        raidDemolishInnerBuildings: false,
+        raidDemolishOuterBuildings: false,
         raidDemolishBuildings: false,
         raidHonorCost: 10,
         attackerTroops: 0,

@@ -328,8 +328,8 @@ export const vassalCosts = {
   lordCabinetCount: 0,
 };
 
-/** 服务端统一对局时钟（由 game-start / resources 下发）：第几天、这一天开始时刻、一天多少秒 */
-export const roundClock = { day: 0, dayStartedAt: 0, daySeconds: 0, serverOffsetMs: 0 };
+/** 服务端统一对局时钟（由 game-start / resources 下发）：第几天、这一天开始时刻、一天多少秒、本局开局时刻 */
+export const roundClock = { day: 0, dayStartedAt: 0, daySeconds: 0, serverOffsetMs: 0, roundStartedAt: 0 };
 
 /** 刚占领城池的保护：{ cityId, until }，until 是服务端时间戳 */
 export const occupationShields = { list: [] };
@@ -584,6 +584,7 @@ export function exitGame() {
   roundClock.day = 0;
   roundClock.dayStartedAt = 0;
   roundClock.daySeconds = 0;
+  roundClock.roundStartedAt = 0;
   myDailyOutput.money = 0;
   myDailyOutput.food = 0;
   myDailyOutput.troops = 0;

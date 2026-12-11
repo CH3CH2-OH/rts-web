@@ -3,7 +3,7 @@
   "roomId": "room-6",
   "roomName": "123的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-11-24T10:01:17.195Z",
+  "generatedAt": "2026-12-10T11:08:45.157Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -24,6 +24,10 @@
     {
       "key": "block",
       "name": "阻断"
+    },
+    {
+      "key": "publicity",
+      "name": "宣传"
     }
   ],
   "schemes": [
@@ -31,28 +35,30 @@
       "key": "fire",
       "name": "放火",
       "cost": {
+        "money": 50,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownMs": 30000,
+      "durationMs": 0,
+      "successRate": 60
+    },
+    {
+      "key": "incite",
+      "name": "策反",
+      "cost": {
         "money": 40,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
-      "successRate": 100
-    },
-    {
-      "key": "incite",
-      "name": "策反",
-      "cost": {
-        "money": 30,
-        "food": 0,
-        "troops": 0,
-        "premium": 0,
-        "honor": 0
-      },
-      "cooldownDays": 2,
-      "successRate": 100,
-      "amount": 2
+      "cooldownMs": 30000,
+      "durationMs": 0,
+      "successRate": 50,
+      "amount": 5
     },
     {
       "key": "steal",
@@ -64,9 +70,10 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
-      "successRate": 100,
-      "percent": 10,
+      "cooldownMs": 20000,
+      "durationMs": 0,
+      "successRate": 65,
+      "percent": 20,
       "kinds": [
         "money",
         "food"
@@ -82,18 +89,34 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2
+      "cooldownMs": 20000,
+      "durationMs": 0
     },
     {
       "key": "block",
       "name": "阻断",
       "cost": {
-        "money": 30,
+        "money": 20,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
-      }
+      },
+      "cooldownMs": 10000,
+      "durationMs": 30000
+    },
+    {
+      "key": "publicity",
+      "name": "宣传",
+      "cost": {
+        "money": 0,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownMs": 20000,
+      "honor": 5
     }
   ]
 }

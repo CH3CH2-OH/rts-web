@@ -640,7 +640,7 @@ test('守军打光但城防还在时，新招的兵加入交战', () => {
     const next = api.battleCountsAt(battle, now + 1000);
     assert.equal(next.defenseLeft, 4);
     assert.equal(next.defender, 1);
-    assert.equal(next.attacker, 9);
+    assert.equal(next.attacker, 10);
     assert.equal(next.done, false);
   });
 });
@@ -1189,4 +1189,97 @@ test('城防升级和修复只扣对应城池的账本', () => {
     api.broadcastResources = prev.broadcastResources;
     api.saveRoundSnapshotNow = prev.saveRoundSnapshotNow;
   }
+});
+
+test('城池被攻破、占领或成为附庸后，已创建的运输任务继续送达', async () => {
+  await import('./features/factions.js');
+  const state = createRoomState();
+  state.phase = 'playing';
+  state.nextTransportTaskId = 1;
+  gate.fallbackState = state;
+  const owner = {
+    uid: 7,
+    name: '甲',
+    ws: { readyState: 1, send() {} },
+  };
+  const occupier = {
+    uid: 8,
+    name: '乙',
+    ws: { readyState: 1, send() {} },
+  };
+  roomContext.run(state, () => {
+    state.roundPlayers.add(7);
+    state.roundPlayers.add(8);
+    state.players.set(7, owner);
+    state.players.set(8, occupier);
+    const cities = [{ id: 'c1', name: '甲城' }, { id: 'c2', name: '乙城' }];
+    api.mapCities = () => cities;
+    api.playerCities = () => cities;
+    api.cityOwnerOf = () => owner;
+    api.factionRootUid = () => 7;
+    api.cfg = () => ({ transportCooldownMs: 5000 });
+    api.syncPlayerResources = () => {};
+    api.queueResourceFlush = () => {};
+    api.participantObject = (uid) => (Number(uid) === 8 ? occupier : owner);
+    api.broadcastResources = () => {};
+    state.cityResources.set('c1', { money: 80, food: 0, troops: 0 });
+    state.cityResources.set('c2', { money: 0, food: 0, troops: 0 });
+    api.createTransportTask(owner, {
+      sourceCityId: 'c1',
+      targetCityId: 'c2',
+      loads: [{ kind: 'money', amount: 30 }],
+    });
+    const task = [...state.transportTasks.values()][0];
+    assert.equal(task.status, 'running');
+    assert.equal(api.cityStockOf('c1').money, 50);
+
+    api.playerCities = () => [];
+    api.cityOwnerOf = (cityId) => (cityId === 'c2' ? occupier : occupier);
+    api.factionRootUid = (uid) => uid;
+    api.cancelTasksOfCity('c1', '「甲城」被攻破，该城的任务已取消');
+    api.cancelTasksOfCity('c2', '「乙城」被占领，该城的任务已取消');
+    assert.equal(state.transportTasks.has(task.id), true);
+    assert.deepEqual(task.held, [{ kind: 'money', amount: 30 }]);
+    assert.equal(api.cityStockOf('c1').money, 50);
+
+    task.finishAt = Date.now() - 1;
+    api.settleTransportTasks();
+    assert.equal(state.transportTasks.has(task.id), false);
+    assert.equal(api.cityStockOf('c2').money, 30);
+    assert.equal(api.cityStockOf('c1').money, 50);
+
+    api.playerCities = () => cities;
+    api.cityOwnerOf = () => owner;
+    api.factionRootUid = () => 7;
+    api.createTransportTask(owner, {
+      sourceCityId: 'c1',
+      targetCityId: 'c2',
+      periodic: true,
+      loads: [{ kind: 'money', amount: 10 }],
+    });
+    const periodic = [...state.transportTasks.values()][0];
+    assert.equal(periodic.periodic, true);
+    assert.equal(api.cityStockOf('c1').money, 40);
+    api.playerCities = () => [];
+    api.cityOwnerOf = (cityId) => (cityId === 'c1' ? occupier : owner);
+    api.factionRootUid = (uid) => uid;
+    api.settleTransportTasks();
+    assert.equal(state.transportTasks.has(periodic.id), true);
+    assert.equal(periodic.status, 'running');
+    periodic.finishAt = Date.now() - 1;
+    api.settleTransportTasks();
+    assert.equal(state.transportTasks.has(periodic.id), true);
+    assert.equal(periodic.status, 'running');
+    assert.equal(api.cityStockOf('c2').money, 40);
+    assert.equal(api.cityStockOf('c1').money, 30);
+    assert.deepEqual(periodic.held, [{ kind: 'money', amount: 10 }]);
+
+    api.createTransportTask(owner, {
+      sourceCityId: 'c1',
+      targetCityId: 'c2',
+      loads: [{ kind: 'money', amount: 10 }],
+    });
+    const created = [...state.transportTasks.values()].find((item) => item.id !== periodic.id);
+    assert.equal(created, undefined);
+  });
 });

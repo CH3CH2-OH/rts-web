@@ -1265,13 +1265,20 @@ function openChoice(msg) {
   };
   const moneyRate = raidShare(msg.raidMoneyPercent ?? msg.raidPercent, 40);
   const foodRate = raidShare(msg.raidFoodPercent ?? msg.raidPercent, moneyRate);
-  const demolish = msg.raidDemolishBuildings === true;
+  const legacyDemolish = msg.raidDemolishBuildings === true;
+  const raidFlag = (value) => (value === undefined || value === null ? legacyDemolish : value === true);
+  const demolishInner = raidFlag(msg.raidDemolishInnerBuildings);
+  const demolishOuter = raidFlag(msg.raidDemolishOuterBuildings);
   const takeText = moneyRate === foodRate
     ? `只按 ${moneyRate}% 扣这座城的钱和粮`
     : `按钱 ${moneyRate}%、粮 ${foodRate}% 扣这座城的钱粮`;
-  const buildingText = demolish
-    ? '并拆除这座城的全部建筑，包括在建和城外的农庄、市场、堡垒，不退还建造费用'
-    : '不拆建筑';
+  const buildingText = demolishInner && demolishOuter
+    ? '并拆除这座城的全部城内建筑和城外建筑，包括在建和城外的农庄、市场、堡垒，不退还建造费用'
+    : demolishInner
+      ? '并拆除这座城的全部城内建筑，包括在建，不退还建造费用；城外的农庄、市场、堡垒保留'
+      : demolishOuter
+        ? '并拆除这座城城外的全部农庄、市场、堡垒，不退还建造费用；城内建筑保留'
+        : '不拆建筑';
   const raidLine = `劫掠：${takeText}，其余留下，${buildingText}。`;
   const honorCost = Math.max(0, Math.min(9999, Math.round(Number(msg.raidHonorCost))));
   const raidHonor = Number.isFinite(honorCost) ? honorCost : 10;

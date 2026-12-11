@@ -70,7 +70,7 @@ test('局外建筑交战不形成克制，弓兵打步兵只造成加成后的 1
     ],
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.deepEqual(byId, { arch: 7, foot: 0 });
+  assert.deepEqual(byId, { arch: 8, foot: 0 });
   assert.deepEqual(trace[0].countered, []);
 });
 
@@ -129,7 +129,7 @@ test('被克制方有 10 倍加成时，克制方受到 10，被克制方受到 
   assert.deepEqual(byId, { arch: 0, horse: 0, other: 8 });
 });
 
-test('伤害超过兵力时多出的丢掉，被打光的一方这一拍仍然还手', () => {
+test('伤害溢出时这支部队归零，对方这一拍不再掉人', () => {
   const result = resolveExchange({
     ticks: 2,
     wall: 0,
@@ -139,7 +139,18 @@ test('伤害超过兵力时多出的丢掉，被打光的一方这一拍仍然�
     ],
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
-  assert.deepEqual(byId, { horse: 1, arch: 0 });
+  assert.deepEqual(byId, { horse: 2, arch: 0 });
+  const oneShot = resolveExchange({
+    ticks: 1,
+    wall: 0,
+    damageOf: (army) => (army.side === 'attacker' ? 5 : 1),
+    armies: [
+      { id: 'foot', side: 'attacker', unitType: 'infantry', troops: 6, joinedAt: 0 },
+      { id: 'hold', side: 'defender', unitType: 'infantry', troops: 2, joinedAt: 0 },
+    ],
+  });
+  const shot = Object.fromEntries(oneShot.armies.map((row) => [row.id, row.troops]));
+  assert.deepEqual(shot, { foot: 6, hold: 0 });
 });
 
 test('同兵种 1 对 1 双方都没', () => {
@@ -243,14 +254,17 @@ test('城防按攻方入场顺序吸收普通伤害，克制不会多扣城防',
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
   assert.equal(byId.foot, 10);
   assert.equal(byId.arch, 10);
-  assert.equal(byId.first, 9);
+  assert.equal(byId.first, 10);
   assert.equal(byId.second, 10);
+  assert.equal(result.attackerFocusId, 'second');
+  assert.equal(result.defenderFocusId, '');
   assert.deepEqual(trace[0].countered, []);
+  assert.deepEqual(trace[0].changes, []);
   assert.equal(trace[0].wallFrom, 2);
   assert.equal(trace[0].wallTo, 1);
 });
 
-test('城防不吃人数倍伤，倍伤打在守军上', () => {
+test('城防还在时只扣城防，人数倍伤不打到守军', () => {
   const result = resolveExchange({
     ticks: 1,
     wall: 10,
@@ -263,8 +277,8 @@ test('城防不吃人数倍伤，倍伤打在守军上', () => {
   });
   const byId = Object.fromEntries(result.armies.map((row) => [row.id, row.troops]));
   assert.equal(result.wall, 9);
-  assert.equal(byId.hold, 11);
-  assert.equal(byId.foot, 19);
+  assert.equal(byId.hold, 20);
+  assert.equal(byId.foot, 20);
 });
 
 test('只剩城防时不按人数倍伤扣城防', () => {
@@ -293,8 +307,21 @@ test('城防还在时这一击不把克制漏给守军，城防没了才按克�
   });
   const blockedById = Object.fromEntries(blocked.armies.map((row) => [row.id, row.troops]));
   assert.equal(blocked.wall, 0);
-  assert.equal(blockedById.foot, 8);
-  assert.equal(blockedById.arch, 9);
+  assert.equal(blockedById.foot, 10);
+  assert.equal(blockedById.arch, 10);
+  const followed = resolveExchange({
+    ticks: 2,
+    wall: 1,
+    damageOf: (army) => (army.side === 'attacker' ? 3 : 1),
+    armies: [
+      { id: 'arch', side: 'attacker', unitType: 'archer', troops: 10, joinedAt: 0 },
+      { id: 'foot', side: 'defender', unitType: 'infantry', troops: 10, joinedAt: 0 },
+    ],
+  });
+  const followedById = Object.fromEntries(followed.armies.map((row) => [row.id, row.troops]));
+  assert.equal(followed.wall, 0);
+  assert.equal(followedById.foot, 4);
+  assert.equal(followedById.arch, 9);
 
   const open = resolveExchange({
     ticks: 1,

@@ -359,6 +359,11 @@ body {
   margin-left: auto;
 }
 
+#attackPanel .ap-target-section .pp-section-head .pp-help-tip {
+  max-height: min(68vh, 440px);
+  overflow: auto;
+}
+
 .pp-section h2 {
   margin: 0;
   color: var(--text);
@@ -12511,6 +12516,15 @@ button.tiny {
 .latency-chip[data-tone="ok"] b { color: #7dcea0; }
 .latency-chip[data-tone="mid"] b { color: #f5d785; }
 .latency-chip[data-tone="bad"] b { color: #ff6b5e; }
+.melee-start-chip {
+  min-width: 0;
+}
+.melee-start-chip[hidden] { display: none; }
+.melee-start-chip b {
+  color: #f0a36a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 /* 操作区：窄屏放不下「按钮 + 全部资源 + 每日总产出」时折成两行 */
 @media (max-width: 1240px) {

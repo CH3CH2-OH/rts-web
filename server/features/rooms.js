@@ -1341,6 +1341,8 @@ function publicConfig() {
       modeName: victoryLabel(cfg().victoryMode),
       honor: cfg().victoryHonor,
     },
+    // 从本局开局起的真实时间。到点后不再开胜利倒计时。0 表示不显示鏖战倒计时
+    victoryCountdownCutoffMs: victoryCountdownCutoffMs(),
     // 幕府五技能：成本 / 冷却 / 成功率 / 数量 / 盗窃种类；客户端计谋面板直接读取
     scheme: runtimeOf() ? runtimeOf().scheme : cfg().scheme,
     mapId: m ? m.id : '',

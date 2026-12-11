@@ -303,7 +303,8 @@ const refs = {
   },
   fRaidMoneyPercent: el('fRaidMoneyPercent'),
   fRaidFoodPercent: el('fRaidFoodPercent'),
-  fRaidDemolishBuildings: el('fRaidDemolishBuildings'),
+  fRaidDemolishInnerBuildings: el('fRaidDemolishInnerBuildings'),
+  fRaidDemolishOuterBuildings: el('fRaidDemolishOuterBuildings'),
   fRaidHonorCost: el('fRaidHonorCost'),
   fSeizeGarrisonSeconds: el('fSeizeGarrisonSeconds'),
   fOccupationShieldDays: el('fOccupationShieldDays'),
@@ -388,6 +389,8 @@ const refs = {
   saveRuleSetBtn: el('saveRuleSetBtn'),
   cancelRuleSetBtn: el('cancelRuleSetBtn'),
   createRuleSetBtn: el('createRuleSetBtn'),
+  importRuleSetBtn: el('importRuleSetBtn'),
+  importRuleSetFile: el('importRuleSetFile'),
   ruleBackBtn: el('ruleBackBtn'),
   rulesForm: el('rulesForm'),
   ruleViewPanel: el('ruleViewPanel'),
@@ -2912,11 +2915,29 @@ function victoryCountdownCutoffText(ms) {
   return `${Math.round(n / 60000)} 分钟`;
 }
 
+function raidDemolishFlags(source) {
+  const rule = source && typeof source === 'object' ? source : {};
+  const legacy = rule.raidDemolishBuildings === true;
+  const known = (key) => rule[key] !== undefined && rule[key] !== null;
+  const split = known('raidDemolishInnerBuildings') || known('raidDemolishOuterBuildings');
+  return {
+    inner: known('raidDemolishInnerBuildings') ? rule.raidDemolishInnerBuildings === true : !split && legacy,
+    outer: known('raidDemolishOuterBuildings') ? rule.raidDemolishOuterBuildings === true : !split && legacy,
+  };
+}
+
 function raidRuleSummary(rule) {
   const source = rule && typeof rule === 'object' ? rule : {};
   const money = source.raidMoneyPercent ?? source.raidPercent ?? 40;
   const food = source.raidFoodPercent ?? source.raidPercent ?? 40;
-  const demolish = source.raidDemolishBuildings === true ? '，拆除这座城的全部建筑' : '';
+  const flags = raidDemolishFlags(source);
+  const demolish = flags.inner && flags.outer
+    ? '，拆除全部城内和城外建筑'
+    : flags.inner
+      ? '，拆除全部城内建筑'
+      : flags.outer
+        ? '，拆除全部城外建筑'
+        : '';
   return `钱 ${money}%、粮 ${food}%${demolish}`;
 }
 
@@ -3870,7 +3891,9 @@ function fillRulesValues(d) {
   const raidFood = d.raidFoodPercent ?? d.raidPercent;
   refs.fRaidMoneyPercent.value = raidMoney === undefined || raidMoney === null ? 40 : raidMoney;
   refs.fRaidFoodPercent.value = raidFood === undefined || raidFood === null ? 40 : raidFood;
-  refs.fRaidDemolishBuildings.checked = d.raidDemolishBuildings === true;
+  const raidDemolish = raidDemolishFlags(d);
+  refs.fRaidDemolishInnerBuildings.checked = raidDemolish.inner;
+  refs.fRaidDemolishOuterBuildings.checked = raidDemolish.outer;
   refs.fRaidHonorCost.value = d.raidHonorCost === undefined || d.raidHonorCost === null ? 10 : d.raidHonorCost;
   refs.fSeizeGarrisonSeconds.value = d.seizeGarrisonSeconds === undefined || d.seizeGarrisonSeconds === null ? 30 : d.seizeGarrisonSeconds;
   refs.fOccupationShieldDays.value = d.occupationShieldDays === undefined || d.occupationShieldDays === null ? 1 : d.occupationShieldDays;
@@ -4447,7 +4470,10 @@ function readRulesForm() {
     raidMoneyPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidMoneyPercent.value) || 0))),
     raidFoodPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidFoodPercent.value) || 0))),
     raidPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fRaidMoneyPercent.value) || 0))),
-    raidDemolishBuildings: refs.fRaidDemolishBuildings.checked === true,
+    raidDemolishInnerBuildings: refs.fRaidDemolishInnerBuildings.checked === true,
+    raidDemolishOuterBuildings: refs.fRaidDemolishOuterBuildings.checked === true,
+    raidDemolishBuildings: refs.fRaidDemolishInnerBuildings.checked === true
+      && refs.fRaidDemolishOuterBuildings.checked === true,
     raidHonorCost: Math.max(0, Math.min(9999, Math.round(Number(refs.fRaidHonorCost.value) || 0))),
     seizeGarrisonSeconds: Math.max(1, Math.min(600, Math.round(Number(refs.fSeizeGarrisonSeconds.value) || 30))),
     occupationShieldDays: Math.max(0, Math.min(30, Math.round(Number(refs.fOccupationShieldDays.value) || 0))),
@@ -4548,12 +4574,17 @@ function renderRuleSets(state) {
     copy.type = 'button';
     copy.textContent = '复制';
     copy.addEventListener('click', () => copyRuleSet(rule).catch((e) => toast(e.message, 'error')));
+    const exp = document.createElement('button');
+    exp.className = 'btn ghost small';
+    exp.type = 'button';
+    exp.textContent = '导出规则';
+    exp.addEventListener('click', () => exportRuleSet(rule));
     const del = document.createElement('button');
     del.className = 'btn danger small';
     del.type = 'button';
     del.textContent = '删除';
     del.addEventListener('click', () => deleteRuleSet(rule));
-    actions.append(view, edit, copy, del);
+    actions.append(view, edit, copy, exp, del);
     card.append(name, actions);
     refs.ruleSetsList.append(card);
   }
@@ -4945,6 +4976,92 @@ async function copyRuleSet(rule) {
   } finally {
     copyingRuleId = '';
   }
+}
+
+function exportRuleSet(rule) {
+  if (!rule) return;
+  const payload = {
+    kind: 'rts-rule-set',
+    name: rule.name || '',
+    mapId: rule.mapId || '',
+    config: rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {},
+    cityLevels: rule.cityLevels || [],
+    buildings: rule.buildings || [],
+    match: rule.match && typeof rule.match === 'object' ? rule.match : null,
+  };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  const safeName = String(rule.name || '规则').replace(/[\\/:*?"<>|]/g, '_');
+  link.href = url;
+  link.download = `${safeName}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  toast(`已导出规则：${rule.name || safeName}`);
+}
+
+function importedRuleSource(data) {
+  const source = data && data.rule && typeof data.rule === 'object' && !Array.isArray(data.rule) ? data.rule : data;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const config = source.config && typeof source.config === 'object' && !Array.isArray(source.config)
+    ? source.config
+    : (source.fixed && typeof source.fixed === 'object' && !Array.isArray(source.fixed) ? source.fixed : null);
+  if (!config) return null;
+  return {
+    name: source.name,
+    mapId: String(source.mapId || ''),
+    config,
+    cityLevels: source.cityLevels || [],
+    buildings: source.buildings || [],
+    match: source.match && typeof source.match === 'object' ? source.match : null,
+  };
+}
+
+function nextImportedRuleName(raw) {
+  const taken = new Set((Array.isArray(snapshot && snapshot.ruleSets) ? snapshot.ruleSets : []).map((item) => item.name));
+  const base = String(raw || '').trim().slice(0, 12) || '导入规则';
+  if (!taken.has(base)) return base;
+  const suffixes = ['副本'];
+  for (let n = 2; n <= 99; n += 1) suffixes.push(`副本${n}`);
+  for (const suffix of suffixes) {
+    if (suffix.length >= 12) continue;
+    const candidate = `${base.slice(0, 12 - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  throw new Error('已有规则太多，无法再生成不重复的名称');
+}
+
+async function importRuleFile(file) {
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('规则文件不是合法 JSON');
+  }
+  const source = importedRuleSource(data);
+  if (!source) throw new Error('这不是可导入的规则文件');
+  if (!source.mapId) throw new Error('规则文件里没有地图，无法导入');
+  const maps = Array.isArray(snapshot && snapshot.maps) ? snapshot.maps : [];
+  if (!maps.some((item) => item && item.id === source.mapId)) {
+    throw new Error('这台服务器没有规则里的地图，无法导入');
+  }
+  const name = nextImportedRuleName(source.name);
+  const saved = await api('/rule-sets', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      config: source.config,
+      mapId: source.mapId,
+      cityLevels: source.cityLevels,
+      buildings: source.buildings,
+      match: source.match,
+    }),
+  });
+  snapshot = saved;
+  renderRuleSets(saved);
+  const renamed = name !== String(source.name || '').trim().slice(0, 12);
+  toast(renamed ? `已导入规则：${name}（原名称已存在，已改名）` : `已导入规则：${name}`);
 }
 
 async function deleteRuleSet(rule) {
@@ -9747,6 +9864,16 @@ if (refs.cancelRuleSetBtn) {
 if (refs.createRuleSetBtn) {
   refs.createRuleSetBtn.addEventListener('click', () => showRuleEdit(null));
 }
+if (refs.importRuleSetBtn && refs.importRuleSetFile) {
+  refs.importRuleSetBtn.addEventListener('click', () => refs.importRuleSetFile.click());
+  refs.importRuleSetFile.addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    importRuleFile(file).catch((e) => toast(e.message, 'error'));
+  });
+}
 if (refs.ruleBackBtn) {
   refs.ruleBackBtn.addEventListener('click', () => cancelEditRuleSet());
 }
@@ -9926,7 +10053,8 @@ for (const id of [
 ]) {
   el(id).addEventListener('input', markRuleDirty);
 }
-el('fRaidDemolishBuildings').addEventListener('change', markRuleDirty);
+el('fRaidDemolishInnerBuildings').addEventListener('change', markRuleDirty);
+el('fRaidDemolishOuterBuildings').addEventListener('change', markRuleDirty);
 for (const id of ['fPublicityPayKind', 'fPublicityCostAmount', 'fCooldownPublicity', 'fPublicityHonor']) {
   el(id).addEventListener('input', markRuleDirty);
   el(id).addEventListener('change', markRuleDirty);

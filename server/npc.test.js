@@ -75,6 +75,8 @@ test('劫掠钱粮百分比和拆建筑开关随游戏规则保存', () => {
   const fresh = normalizeConfig({}, {});
   assert.equal(fresh.raidMoneyPercent, 40);
   assert.equal(fresh.raidFoodPercent, 40);
+  assert.equal(fresh.raidDemolishInnerBuildings, false);
+  assert.equal(fresh.raidDemolishOuterBuildings, false);
   assert.equal(fresh.raidDemolishBuildings, false);
   const legacy = normalizeConfig({ raidPercent: 15 }, {});
   assert.equal(legacy.raidMoneyPercent, 15);
@@ -84,11 +86,26 @@ test('劫掠钱粮百分比和拆建筑开关随游戏规则保存', () => {
   assert.equal(split.raidMoneyPercent, 10);
   assert.equal(split.raidFoodPercent, 25);
   assert.equal(split.raidPercent, 10);
+  assert.equal(split.raidDemolishInnerBuildings, true);
+  assert.equal(split.raidDemolishOuterBuildings, true);
   assert.equal(split.raidDemolishBuildings, true);
   const kept = normalizeConfig({}, { raidPercent: 0, raidDemolishBuildings: true });
   assert.equal(kept.raidMoneyPercent, 0);
   assert.equal(kept.raidFoodPercent, 0);
+  assert.equal(kept.raidDemolishInnerBuildings, true);
+  assert.equal(kept.raidDemolishOuterBuildings, true);
   assert.equal(kept.raidDemolishBuildings, true);
+  const innerOnly = normalizeConfig({ raidDemolishInnerBuildings: true, raidDemolishOuterBuildings: false }, {});
+  assert.equal(innerOnly.raidDemolishInnerBuildings, true);
+  assert.equal(innerOnly.raidDemolishOuterBuildings, false);
+  assert.equal(innerOnly.raidDemolishBuildings, false);
+  const outerOnly = normalizeConfig(
+    { raidDemolishOuterBuildings: true },
+    { raidDemolishBuildings: true },
+  );
+  assert.equal(outerOnly.raidDemolishInnerBuildings, false);
+  assert.equal(outerOnly.raidDemolishOuterBuildings, true);
+  assert.equal(outerOnly.raidDemolishBuildings, false);
   assert.equal(normalizeConfig({ raidFoodPercent: 0, raidPercent: 15 }, {}).raidFoodPercent, 0);
   assert.equal(normalizeConfig({ raidMoneyPercent: 140, raidFoodPercent: -3 }, {}).raidMoneyPercent, 100);
   assert.equal(normalizeConfig({ raidMoneyPercent: 140, raidFoodPercent: -3 }, {}).raidFoodPercent, 0);

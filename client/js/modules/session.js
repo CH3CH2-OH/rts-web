@@ -48,6 +48,7 @@ import {
   tradeKinds,
 } from './state.js';
 import { net } from '../net.js';
+import { meleeStartRemainMinutes } from '../meleeStart.js';
 import { schedulePaint } from './panelBus.js';
 import { focusCameraOnCity, invalidateStaticMap, pulseCity } from './view.js';
 import { isMatchLoading, startMatchLoad } from './matchLoad.js';
@@ -364,6 +365,29 @@ function paintDayCountdown(degrees) {
 
 function renderDayCountdown() {
   paintDayCountdown(inGameView() ? dayRemainingDegrees() : 0);
+  paintMeleeStart();
+}
+
+/** 胜利倒计时设了定时关闭时，操作栏在延迟后面显示还剩几分钟开始鏖战。到点后收起。 */
+function paintMeleeStart() {
+  const el = document.getElementById('meleeStartChip');
+  const text = document.getElementById('meleeStartText');
+  if (!el || !text) return;
+  const minutes = inGameView()
+    ? meleeStartRemainMinutes(
+      lobby.config && lobby.config.victoryCountdownCutoffMs,
+      roundClock.roundStartedAt,
+      Date.now() + (Number(roundClock.serverOffsetMs) || 0),
+    )
+    : null;
+  if (minutes == null) {
+    el.hidden = true;
+    if (text.textContent) text.textContent = '';
+    return;
+  }
+  const label = `${minutes}分后开始鏖战`;
+  if (text.textContent !== label) text.textContent = label;
+  el.hidden = false;
 }
 
 let dayCountdownTimer = null;
@@ -1174,6 +1198,7 @@ export function initSession() {
     roundClock.day = Number(msg.day) || 1;
     roundClock.dayStartedAt = Number(msg.dayStartedAt) || Date.now();
     roundClock.daySeconds = Number(msg.daySeconds) || 0;
+    roundClock.roundStartedAt = Number(msg.startedAt) || 0;
     roundClock.serverOffsetMs = Number(msg.serverNow)
       ? Number(msg.serverNow) - Date.now()
       : 0;

@@ -283,6 +283,99 @@ test('守军连续招兵时，攻方仍按折损间隔减兵', () => {
   });
 });
 
+test('城池交战中加入攻方或守方后，下一拍按新的人数倍伤计算', () => {
+  withRoom((state) => {
+    api.cfg = () => ({
+      battleLossMs: 1000,
+      battleDamageLevels: [{ times: 1, multiplier: 5 }],
+    });
+    api.setCityTroops = () => {};
+    api.addCityTroopKind = () => {};
+    api.troopsOfCity = () => 0;
+    const start = 3_000_000;
+    const levels = [{ times: 1, multiplier: 5 }];
+    const battle = {
+      id: 'B-ratio-join',
+      cityId: 'c1',
+      cityName: '测试',
+      field: false,
+      attacker: { uid: 1, id: 'p1', name: '攻' },
+      defender: { uid: 2, id: 'p2', name: '守' },
+      attackerMarchId: 'atk',
+      attackerTroops: 10,
+      defenderTroops: 10,
+      initialAttacker: 10,
+      initialDefender: 10,
+      attackerArmies: [{ marchId: 'atk', initial: 10, unitType: 'infantry', joinedAt: start }],
+      defenderArmies: [{ marchId: '', garrison: true, initial: 10, unitType: 'infantry', joinedAt: start }],
+      attackerCursor: 0,
+      defenderCursor: 0,
+      startedAt: start,
+      lossIntervalMs: 1000,
+      damageLevels: levels,
+      supportMarchIds: [],
+      attackerSupportMarchIds: [],
+    };
+    state.battles.set(battle.id, battle);
+    state.cityOwners.set('c1', 2);
+    state.marches.set('atk', march('atk', {
+      uid: 1,
+      status: 'fighting',
+      battleId: battle.id,
+      troops: 10,
+      initialTroops: 10,
+      unitType: 'infantry',
+    }));
+    state.marches.set('aid', march('aid', {
+      uid: 1,
+      playerName: '攻援',
+      status: 'marching',
+      role: 'support',
+      supportSide: 'attacker',
+      troops: 20,
+      initialTroops: 20,
+      unitType: 'infantry',
+    }));
+    const mid = api.battleCountsAt(battle, start + 1000);
+    assert.equal(mid.attacker, 9);
+    assert.equal(mid.defender, 9);
+    api.addAttackerSupportToBattle(state.marches.get('aid'), battle, start + 1000);
+    const attackJoined = api.battleCountsAt(battle, start + 2000);
+    assert.equal(attackJoined.attacker, 28);
+    assert.equal(attackJoined.defender, 4);
+
+    const defend = {
+      ...battle,
+      id: 'B-ratio-defend',
+      startedAt: start,
+      attackerTroops: 10,
+      defenderTroops: 10,
+      initialAttacker: 10,
+      initialDefender: 10,
+      attackerArmies: [{ marchId: 'atk2', initial: 10, unitType: 'infantry', joinedAt: start }],
+      defenderArmies: [{ marchId: '', garrison: true, initial: 10, unitType: 'infantry', joinedAt: start }],
+      attackerSupportMarchIds: [],
+      supportMarchIds: [],
+      damageLevels: levels,
+      lossIntervalMs: 1000,
+    };
+    state.battles.set(defend.id, defend);
+    state.marches.set('atk2', march('atk2', {
+      uid: 1,
+      status: 'fighting',
+      battleId: defend.id,
+      troops: 10,
+      initialTroops: 10,
+      unitType: 'infantry',
+    }));
+    api.battleCountsAt(defend, start + 1000);
+    api.reinforceDefenderGarrison(defend, 20, start + 1000, { unitType: 'infantry' });
+    const defendJoined = api.battleCountsAt(defend, start + 2000);
+    assert.equal(defendJoined.attacker, 4);
+    assert.equal(defendJoined.defender, 28);
+  });
+});
+
 test('守军人数超过攻方并跨过梯度后，双方按较快的间隔掉兵', () => {
   withRoom((state) => {
     api.cfg = () => ({

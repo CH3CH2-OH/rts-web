@@ -256,6 +256,8 @@
           <p class="hint">每保存一套规则就生成一份独立规则配置，玩家建房时选择使用；已有房间使用创建时的规则快照，不会随后续修改变化。</p>
         </div>
         <div class="head-actions">
+          <button class="btn ghost small" type="button" id="importRuleSetBtn">导入规则</button>
+          <input id="importRuleSetFile" type="file" accept="application/json,.json" hidden />
           <button class="btn primary small" id="createRuleSetBtn">创建新规则</button>
         </div>
       </div>
@@ -751,8 +753,9 @@
             <span class="cost-cell"><em>钱 %</em><input id="fRaidMoneyPercent" type="number" min="0" max="100" step="1" /></span>
             <span class="cost-cell"><em>粮 %</em><input id="fRaidFoodPercent" type="number" min="0" max="100" step="1" /></span>
           </div>
-          <label class="check-line"><input id="fRaidDemolishBuildings" type="checkbox" /> 劫掠时拆除这座城的全部建筑</label>
-          <p class="field-tip">攻方战胜后点「劫掠」，按这里的百分比分别扣被攻打那一座城的钱、粮，其余留在这座城。守方的副城和附庸的城不受影响。勾选后，这次劫掠同时拆除这座城已经建成和正在建造的建筑，以及这座城城外的农庄、市场、堡垒，不退还建造费用；城防保留。不勾选则不拆建筑。钱、粮填 0 表示不夺取该项，100 表示夺取该项全部。默认钱、粮各 40，不拆除。随本套规则保存，创建房间时写入快照。</p>
+          <label class="check-line"><input id="fRaidDemolishInnerBuildings" type="checkbox" /> 拆除全部城内建筑</label>
+          <label class="check-line"><input id="fRaidDemolishOuterBuildings" type="checkbox" /> 拆除全部城外建筑</label>
+          <p class="field-tip">攻方战胜后点「劫掠」，按这里的百分比分别扣被攻打那一座城的钱、粮，其余留在这座城。守方的副城和附庸的城不受影响。勾选「拆除全部城内建筑」后，这次劫掠拆除这座城已经建成和正在建造的建筑，不退还建造费用。勾选「拆除全部城外建筑」后，拆除这座城城外的农庄、市场、堡垒，不退还建造费用。没勾选的那一类保留。城防保留。钱、粮填 0 表示不夺取该项，100 表示夺取该项全部。默认钱、粮各 40，两类都不拆除。以前只保存了「拆除这座城的全部建筑」的规则，会同时勾选城内和城外。随本套规则保存，创建房间时写入快照。</p>
         </div>
 
         <div class="field">

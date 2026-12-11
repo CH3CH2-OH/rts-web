@@ -129,14 +129,21 @@ function landPlans(plans, shieldStart, plain) {
       countered: !plain && COUNTER[plan.army.unitType] === plan.target.unitType,
     });
   }
+  const hits = [];
   for (const hit of landed) {
     if (hit.damage <= 0 || hit.plan.target.unitType === 'wall') continue;
+    hits.push({
+      sourceId: hit.plan.army.id,
+      targetId: hit.plan.target.id,
+      damage: hit.damage,
+      countered: hit.countered,
+    });
     incoming.set(hit.plan.target.id, (incoming.get(hit.plan.target.id) || 0) + hit.damage);
     if (hit.countered) {
       counterHit.set(hit.plan.target.id, (counterHit.get(hit.plan.target.id) || 0) + hit.damage);
     }
   }
-  return { shield, incoming, counterHit };
+  return { shield, incoming, counterHit, hits };
 }
 
 function livingTypes(rows, side) {
@@ -234,13 +241,38 @@ function keepLoneCounterTroop(plans, rows, attacker, defender) {
   else outgoing.damage = 0;
 }
 
+/** 伤害加上已积的零头，超过这支部队现有人数，才算溢出。刚好打光不算溢出。 */
+function damageOverflows(army, damage) {
+  if (!army || army.troops <= 0 || damage <= 0) return false;
+  const bank = Math.max(0, Number(army.damageBank) || 0);
+  return damage + bank > army.troops + 1e-9;
+}
+
 function settlePlans(plans, rows, shield, plain) {
   // 两边的伤害按开打前的兵力同时算好。超过这支部队人数的部分丢掉，不转给其他部队。
+  // 某一支被打出溢出时直接归零，它这一拍打出的伤害不再落到对方身上。两边都溢出时仍然对扣。
   const landed = landPlans(plans, shield, plain);
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const overflow = new Set();
+  for (const [id, damage] of landed.incoming) {
+    if (damageOverflows(byId.get(id), damage)) overflow.add(id);
+  }
+  const spared = new Map();
+  const sparedCounter = new Map();
+  for (const hit of landed.hits) {
+    if (!overflow.has(hit.sourceId) || overflow.has(hit.targetId)) continue;
+    spared.set(hit.targetId, (spared.get(hit.targetId) || 0) + hit.damage);
+    if (hit.countered) sparedCounter.set(hit.targetId, (sparedCounter.get(hit.targetId) || 0) + hit.damage);
+  }
   for (const [id, damage] of landed.incoming) {
     const army = byId.get(id);
-    if (army) absorbDamage(army, damage);
+    if (!army) continue;
+    absorbDamage(army, Math.max(0, damage - (spared.get(id) || 0)));
+  }
+  for (const [id, amount] of sparedCounter) {
+    const left = (landed.counterHit.get(id) || 0) - amount;
+    if (left <= 1e-9) landed.counterHit.delete(id);
+    else landed.counterHit.set(id, left);
   }
   return { shield: landed.shield, counterHit: landed.counterHit };
 }
@@ -280,18 +312,19 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     }));
     const built = buildAlternatePlans(rows, scaleOf, defenderLossOrder, attackerOrder, attackerCursor, wallScaleOf, plain);
     attackerCursor = built.nextCursor;
-    // 没有守军时，攻方这一拍的伤害只打在城防上，不看兵种克制，也不乘人数倍伤。
-    if (!built.plans.length && built.focus && shield > 0) {
+    // 城防还没归零时，这一拍只扣城防。守军先不进交战，也不还手。
+    // 城防归零后的下一拍，才按本场抽好的顺序打一支守军部队。
+    if (!plain && wholeShield(shield) > 0 && built.focus) {
       const scale = wallScaleOf
         ? positiveScale(wallScaleOf(built.focus, rows))
         : positiveScale(scaleOf(built.focus, rows));
-      built.plans.push({
+      built.plans = [{
         army: built.focus,
         target: { id: '__wall__', side: 'wall', unitType: 'wall', troops: shield },
         scale,
         wallScale: scale,
         damage: scale,
-      });
+      }];
     }
     if (!built.plans.length) {
       remainderMs = timeLeft;
@@ -350,7 +383,7 @@ export function resolveExchange({ armies, wall, ticks, elapsedMs, intervalOf, da
     armies: rows,
     wall: wholeShield(shield),
     attackerFocusId: focus.attackerFocusId,
-    defenderFocusId: focus.defenderFocusId,
+    defenderFocusId: wholeShield(shield) > 0 ? '' : focus.defenderFocusId,
     structurePrize,
     remainderMs,
   };

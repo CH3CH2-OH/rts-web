@@ -242,7 +242,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   raidPercent: 40, // 与劫掠钱百分比相同，留给仍读取单一百分比的旧逻辑
   raidMoneyPercent: 40, // 战胜后劫掠：扣被攻打那一座城钱的百分比（0-100，默认 40）
   raidFoodPercent: 40, // 战胜后劫掠：扣被攻打那一座城粮的百分比（0-100，默认 40）
-  raidDemolishBuildings: false, // 劫掠时是否拆除这座城的全部建筑。默认不拆，副城和附庸的城不动
+  raidDemolishInnerBuildings: false, // 劫掠时是否拆除这座城已经建成和正在建造的城内建筑。默认不拆
+  raidDemolishOuterBuildings: false, // 劫掠时是否拆除这座城城外的农庄、市场、堡垒。默认不拆
+  raidDemolishBuildings: false, // 旧开关：城内和城外一起拆。只有这份旧值、没有两个新开关时，两边都沿用它
   raidHonorCost: 10, // 劫掠消耗攻方荣誉（0-9999，默认 10）。0 表示不消耗荣誉
   seizeGarrisonSeconds: 30, // 城破提示弹出后的处置倒计时（1-600 秒，默认 30）。到时未选择则占领且不驻军，并关闭城破提示和留守兵数窗口
   occupationShieldDays: 1, // 占领空城、占领玩家副城，或打下玩家主城并收为附庸后的保护，按游戏日计算（0-30，默认 1）。0 表示不保护
@@ -1039,14 +1041,32 @@ export function normalizeConfig(input, base) {
       };
       const raidMoneyPercent = clampInt(pickRaidPercent('raidMoneyPercent'), 0, 100, DEFAULT_CONFIG.raidMoneyPercent);
       const raidFoodPercent = clampInt(pickRaidPercent('raidFoodPercent'), 0, 100, DEFAULT_CONFIG.raidFoodPercent);
-      const raidDemolishBuildings = src.raidDemolishBuildings === undefined
-        ? fallback.raidDemolishBuildings === true
-        : Boolean(src.raidDemolishBuildings);
+      const raidFlagDefined = (obj, key) => obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== '';
+      const raidSplitDefined = (obj) => raidFlagDefined(obj, 'raidDemolishInnerBuildings')
+        || raidFlagDefined(obj, 'raidDemolishOuterBuildings');
+      const pickRaidDemolish = (key) => {
+        if (raidFlagDefined(src, key)) return Boolean(src[key]);
+        if (raidSplitDefined(src)) {
+          if (raidFlagDefined(baseConfig, key)) return Boolean(baseConfig[key]);
+          return false;
+        }
+        if (raidFlagDefined(src, 'raidDemolishBuildings')) return Boolean(src.raidDemolishBuildings);
+        if (raidFlagDefined(baseConfig, key)) return Boolean(baseConfig[key]);
+        if (!raidSplitDefined(baseConfig) && raidFlagDefined(baseConfig, 'raidDemolishBuildings')) {
+          return Boolean(baseConfig.raidDemolishBuildings);
+        }
+        if (raidFlagDefined(fallback, key)) return fallback[key] === true;
+        return fallback.raidDemolishBuildings === true;
+      };
+      const raidDemolishInnerBuildings = pickRaidDemolish('raidDemolishInnerBuildings');
+      const raidDemolishOuterBuildings = pickRaidDemolish('raidDemolishOuterBuildings');
       return {
         raidPercent: raidMoneyPercent,
         raidMoneyPercent,
         raidFoodPercent,
-        raidDemolishBuildings,
+        raidDemolishInnerBuildings,
+        raidDemolishOuterBuildings,
+        raidDemolishBuildings: raidDemolishInnerBuildings && raidDemolishOuterBuildings,
       };
     })(),
     raidHonorCost: clampInt(src.raidHonorCost ?? fallback.raidHonorCost, 0, 9999, DEFAULT_CONFIG.raidHonorCost),

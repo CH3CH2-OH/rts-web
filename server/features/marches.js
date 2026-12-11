@@ -1846,8 +1846,26 @@ function raidFoodPercent() {
   return raidMoneyPercent();
 }
 
+function raidDemolishFlag(key) {
+  const cfg = api.cfg() || {};
+  const value = cfg[key];
+  if (value !== undefined && value !== null && value !== '') return value === true;
+  const splitKnown = raidConfigValue('raidDemolishInnerBuildings') !== undefined
+    || raidConfigValue('raidDemolishOuterBuildings') !== undefined;
+  if (splitKnown) return false;
+  return cfg.raidDemolishBuildings === true;
+}
+
+function raidDemolishInnerBuildings() {
+  return raidDemolishFlag('raidDemolishInnerBuildings');
+}
+
+function raidDemolishOuterBuildings() {
+  return raidDemolishFlag('raidDemolishOuterBuildings');
+}
+
 function raidDemolishBuildings() {
-  return (api.cfg() || {}).raidDemolishBuildings === true;
+  return raidDemolishInnerBuildings() && raidDemolishOuterBuildings();
 }
 
 function raidLootPercent() {
@@ -8551,6 +8569,8 @@ Object.assign(api, {
   raidLootPercent,
   raidMoneyPercent,
   raidFoodPercent,
+  raidDemolishInnerBuildings,
+  raidDemolishOuterBuildings,
   raidDemolishBuildings,
   raidHonorCost,
   lootCityStock,

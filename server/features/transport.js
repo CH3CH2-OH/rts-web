@@ -371,6 +371,16 @@ function transportTaskRoute(p, sourceCityId, targetCityId) {
   return { sourceCity, targetCity, targetOwner };
 }
 
+/** 已经创建的任务按城池编号继续走。城池易主或势力变化不再让任务停掉。 */
+function transportTaskCities(task) {
+  const sourceCity = api.mapCities().find((city) => city && city.id === task.sourceCityId);
+  if (!sourceCity) return { error: '出发地城池不存在' };
+  const targetCity = api.mapCities().find((city) => city && city.id === task.targetCityId);
+  if (!targetCity) return { error: '目的地城池不存在' };
+  const targetOwner = api.cityOwnerOf(targetCity.id);
+  return { sourceCity, targetCity, targetOwner, ownerUid: task.uid };
+}
+
 function takeTransportLoad(route, load) {
   if (load.kind === 'troops') {
     return api.addCityTroopKind(route.sourceCity.id, load.unitType, -load.amount) === -load.amount;
@@ -426,20 +436,22 @@ function refundTransportHeld(task) {
 }
 
 function deliverTransportHeld(task) {
-  const owner = api.participantObject(task.uid);
-  const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
+  const route = transportTaskCities(task);
   if (route.error) return { ok: false, stop: true, text: route.error };
+  const receiverUid = route.targetOwner && route.targetOwner.uid ? route.targetOwner.uid : task.uid;
+  const sameFaction = typeof api.factionRootUid === 'function'
+    && api.factionRootUid(receiverUid) === api.factionRootUid(task.uid);
   for (const load of task.held || []) {
-    giveTransportLoad(route.targetCity.id, route.targetOwner.uid, load);
-    if (load.kind !== 'decoys' && route.targetOwner.uid !== task.uid && typeof api.noteVassalFactionGift === 'function') {
+    giveTransportLoad(route.targetCity.id, receiverUid, load);
+    if (load.kind !== 'decoys' && receiverUid !== task.uid && sameFaction && typeof api.noteVassalFactionGift === 'function') {
       api.noteVassalFactionGift(task.uid, load.kind, load.amount);
     }
   }
   api.syncPlayerResources(task.uid);
-  api.syncPlayerResources(route.targetOwner.uid);
-  if (route.targetOwner.uid !== task.uid) {
+  if (route.targetOwner && route.targetOwner.uid) api.syncPlayerResources(route.targetOwner.uid);
+  if (receiverUid !== task.uid) {
     const from = api.participantObject(task.uid);
-    sendResourceNotice(from && from.name, route.targetOwner.uid, route.sourceCity.name, route.targetCity.name, task.held || []);
+    sendResourceNotice(from && from.name, receiverUid, route.sourceCity.name, route.targetCity.name, task.held || []);
   }
   api.queueResourceFlush();
   const moved = (task.held || []).map((load) => `${transportLoadName(load)} ${load.amount}`).join('、');
@@ -457,7 +469,7 @@ function shipTransportTask(task) {
 function transportAvailability(task) {
   const owner = api.participantObject(task.uid);
   if (!owner) return { ok: false, stop: true, text: '任务所有者已不在本局' };
-  const route = transportTaskRoute(owner, task.sourceCityId, task.targetCityId);
+  const route = transportTaskCities(task);
   if (route.error) return { ok: false, stop: true, text: route.error };
   // 这一轮已经扣下的货物记在任务上。正常倒计时不再用扣完后的库存重判，
   // 否则刚创建成功的任务会被当成资源不足。

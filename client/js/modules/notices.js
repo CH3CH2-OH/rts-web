@@ -276,6 +276,7 @@ function rememberBattleLog(payload) {
     prev.nBase = base;
   }
   if (epoch) prev.epoch = epoch;
+  let revised = false;
   if (incoming.length) {
     const byN = new Map((prev.ticks || []).map((tick) => [Number(tick.n), tick]));
     for (const tick of incoming) {
@@ -284,15 +285,19 @@ function rememberBattleLog(payload) {
       const shown = base + n;
       if (byN.has(shown)) {
         const stored = byN.get(shown);
-        if (stored && stored.accelPercent === undefined && tick.accelPercent !== undefined) {
-          stored.accelPercent = tick.accelPercent;
-          stored.attackMultiplier = tick.attackMultiplier;
-          stored.defendMultiplier = tick.defendMultiplier;
+        if (!stored) continue;
+        // 中途有部队加入后，同一拍的兵数差和伤害加成会变。已经记下的那一拍也要换成新的。
+        for (const key of ['accelPercent', 'attackMultiplier', 'defendMultiplier', 'troopRatio', 'attackTroops', 'defendTroops']) {
+          if (tick[key] === undefined || stored[key] === tick[key]) continue;
+          stored[key] = tick[key];
+          revised = true;
         }
-        if (stored && stored.troopRatio === undefined && tick.troopRatio !== undefined) {
-          stored.troopRatio = tick.troopRatio;
-          stored.attackTroops = tick.attackTroops;
-          stored.defendTroops = tick.defendTroops;
+        if (tickSignature(stored) !== tickSignature(tick)) {
+          stored.changes = tick.changes;
+          stored.countered = tick.countered;
+          stored.wallFrom = tick.wallFrom;
+          stored.wallTo = tick.wallTo;
+          revised = true;
         }
         continue;
       }
@@ -300,6 +305,7 @@ function rememberBattleLog(payload) {
     }
     prev.ticks = [...byN.values()].sort((a, b) => Number(b.n) - Number(a.n));
   }
+  prev.revised = revised;
   prev.grew = prev.ticks.length > before;
   prev.id = id || prev.id;
   prev.cityName = cityName || prev.cityName;
@@ -918,7 +924,7 @@ export function initNotices() {
     };
     const log = rememberBattleLog(payload);
     if (log.ended) stopDetailTimer();
-    if (log.grew || log.justEnded || !document.querySelector('#noticeBattleBody .notice-tick-card')) renderBattleLog(log);
+    if (log.grew || log.revised || log.justEnded || !document.querySelector('#noticeBattleBody .notice-tick-card')) renderBattleLog(log);
   });
   net.on('player-notice', (msg) => {
     if (!msg || !msg.text) return;
