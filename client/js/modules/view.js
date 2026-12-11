@@ -1704,6 +1704,17 @@ function routeCellExists(map, cell) {
   return code === EMPTY_CODE || code === '.' || tileIndexOfCode(code) >= 0;
 }
 
+/** 同一颜色、同一格子顺序是同一条路线。方向相反或颜色不同仍各算一条。 */
+function routeUseKey(path, color) {
+  const cells = Array.isArray(path) ? path : [];
+  let key = `${color}|${cells.length}`;
+  for (let i = 0; i < cells.length; i += 1) {
+    const cell = cells[i];
+    key += cell ? `|${cell.x},${cell.y}` : '|';
+  }
+  return key;
+}
+
 /** 按相邻格子拆路线。不存在的格子断开，空地和城池格都保留。 */
 function eachRouteRun(path, points, draw) {
   if (!path || !points || points.length < 2) return;
@@ -1726,27 +1737,6 @@ function eachRouteRun(path, points, draw) {
     run.push(points[i]);
   }
   flush();
-}
-
-/** 按相邻格子画路线。不存在的格子断开，空地和城池格都画。 */
-function strokeCityRoute(path, points, color, width, dash) {
-  eachRouteRun(path, points, (run) => strokePolyline(run, color, width, dash));
-}
-
-/** 行军路线画成一串三角箭头，尖头顺着点列指向前进方向。 */
-function strokeArrowRoute(path, points, color, alpha = 1) {
-  eachRouteRun(path, points, (run) => drawArrowRun(run, color, alpha));
-}
-
-/** 相同格子顺序、颜色和透明度只画一次。方向相反或颜色不同仍各画一条。 */
-function routeDrawKey(path, color, alpha) {
-  const cells = Array.isArray(path) ? path : [];
-  let key = `${alpha}|${color}|${cells.length}`;
-  for (let i = 0; i < cells.length; i += 1) {
-    const cell = cells[i];
-    key += cell ? `|${cell.x},${cell.y}` : '|';
-  }
-  return key;
 }
 
 function drawArrowRun(points, color, alpha) {
@@ -2100,20 +2090,14 @@ function marchMoveProgress(march, path, now) {
 /**
  * 行军路线单独一层：箭头、选中高亮和终点圈。不画部队标志。
  * 调用处放在部队标志之前，箭头留在标志下面。
+ * 格子顺序和颜色都相同的路线只画一次。至少还有一支行军或返程部队走这条路时保留，最后一支离开后不再画。
  */
 function drawMarchRouteLayer(layout, gameMap, now) {
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
   if (!marches.length) return;
   const baseWidth = 2.4 / camera.scale;
-  const drawnRoutes = new Set();
   const drawnEnds = new Set();
-  const strokeSharedArrow = (path, points, color, alpha) => {
-    if (!points || points.length < 2) return;
-    const key = routeDrawKey(path, color, alpha);
-    if (drawnRoutes.has(key)) return;
-    drawnRoutes.add(key);
-    strokeArrowRoute(path, points, color, alpha);
-  };
+  const routes = new Map();
   for (const march of marches) {
     if (!march || Math.max(0, Number(march.troops) || 0) <= 0) continue;
     if (decoyArmyHeldInCity(march, gameMap)) continue;
@@ -2129,27 +2113,36 @@ function drawMarchRouteLayer(layout, gameMap, now) {
     const blink = highlighted
       ? 0.5 - 0.5 * Math.cos((highlightAge / MARCH_HIGHLIGHT_MS) * Math.PI * 6)
       : 0;
-    const trailPath = Array.isArray(march.trail) ? march.trail : [];
-    const trailGeom = trailPath.length ? marchPathGeom(trailPath, layout) : null;
-    const trail = trailGeom ? trailGeom.points : [];
-    if (trail.length > 1) strokeSharedArrow(trailPath, trail, color, 0.55);
-    if (blink > 0.05 && trail.length > 1) {
-      strokeCityRoute(trailPath, trail, `rgba(255, 214, 90, ${0.55 * blink})`, baseWidth + 2.8, null);
+    const key = routeUseKey(path, color);
+    const existing = routes.get(key);
+    if (existing) {
+      if (blink > existing.blink) existing.blink = blink;
+      continue;
     }
-    strokeSharedArrow(path, points, color, 1);
-    if (blink > 0.05) {
-      strokeCityRoute(path, points, `rgba(255, 226, 120, ${0.85 * blink})`, baseWidth + 5.5, null);
+    routes.set(key, {
+      path,
+      points,
+      color,
+      blink,
+      endCell: path[path.length - 1],
+    });
+  }
+  for (const row of routes.values()) {
+    eachRouteRun(row.path, row.points, (run) => drawArrowRun(run, row.color, 1));
+    if (row.blink > 0.05) {
+      eachRouteRun(row.path, row.points, (run) => {
+        strokePolyline(run, `rgba(255, 226, 120, ${0.85 * row.blink})`, baseWidth + 5.5, null);
+      });
     }
-    const endCell = path[path.length - 1];
-    const endKey = `${color}|${endCell ? endCell.x : ''},${endCell ? endCell.y : ''}`;
-    if (!drawnEnds.has(endKey)) {
-      drawnEnds.add(endKey);
-      const end = points[points.length - 1];
-      hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
-      g.strokeStyle = `${color}bb`;
-      g.lineWidth = 2 / camera.scale;
-      g.stroke();
-    }
+    const endCell = row.endCell;
+    const endKey = `${row.color}|${endCell ? endCell.x : ''},${endCell ? endCell.y : ''}`;
+    if (drawnEnds.has(endKey)) continue;
+    drawnEnds.add(endKey);
+    const end = row.points[row.points.length - 1];
+    hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
+    g.strokeStyle = `${row.color}bb`;
+    g.lineWidth = 2 / camera.scale;
+    g.stroke();
   }
 }
 
