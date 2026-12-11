@@ -1233,7 +1233,7 @@ function pathPaceMs(path, pace) {
 }
 
 /**
- * 行军耗时。mode 为 inside 时整段都用城内速度（返程、召回）。
+ * 行军耗时。mode 为 inside 时整段都用城内速度。返程不用这个模式，和出征一样只在己方城里加快。
  * attack / occupied 在自己的主城、副城，自己内阁成员的主城、副城，以及内阁成员所在领主的主城、副城内用城内速度。
  */
 function marchPace(map, uid, cityId, mode) {
@@ -8080,7 +8080,7 @@ function recallMarch(p, id, options = {}) {
   }
   if (!home) home = march.home;
   let returnPath = map && here && home
-    ? pacedPath(map, here, home, march.uid, origin, 'inside')
+    ? pacedPath(map, here, home, march.uid, origin, 'attack')
     : null;
   if (!returnPath || returnPath.length < 2) {
     returnPath = path.slice(0, currentIndex + 1).reverse();
@@ -8103,7 +8103,7 @@ function recallMarch(p, id, options = {}) {
     march.chaseTargetId = '';
   }
   march.returnReason = 'recall';
-  api.stampMarchTiming(march, returnPath, now, speedMs, { mode: 'inside' });
+  api.stampMarchTiming(march, returnPath, now, speedMs, { mode: 'attack' });
 
   send(p.ws, {
     t: 'march-recalled',

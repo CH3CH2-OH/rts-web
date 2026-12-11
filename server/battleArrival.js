@@ -323,12 +323,11 @@ export function creditGarrisonArmy(armies, add, unitType = 'infantry') {
   return list;
 }
 
-export function returnSpeedMode(reason) {
-  if (reason === 'capture' || reason === 'battle' || reason === 'recall') return 'inside';
+export function returnSpeedMode() {
   return 'attack';
 }
 
-/** 这一步是否用城内速度。返程和召回整段都用；进攻在自己的城、内阁成员的城，或内阁成员所在领主的城里用。 */
+/** 这一步是否用城内速度。进攻和返程都只在自己的城、内阁成员的城，或内阁成员所在领主的城里用。 */
 export function hopUsesInsideSpeed(mode, inZone) {
   if (mode === 'inside') return true;
   if (mode === 'attack' || mode === 'occupied') return inZone === true;

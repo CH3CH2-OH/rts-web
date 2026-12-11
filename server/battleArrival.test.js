@@ -314,10 +314,11 @@ test('交战中补进守军的兵留在守军本体，不计入援军', () => {
   assert.deepEqual(reinforceCityGarrison(4, 2, 0), { supportBase: 4, supportTotal: 2, defender: 6 });
 });
 
-test('交战后返程和召回整段用城内速度，进攻只在城内用城内速度', () => {
-  assert.equal(returnSpeedMode('capture'), 'inside');
-  assert.equal(returnSpeedMode('battle'), 'inside');
-  assert.equal(returnSpeedMode('recall'), 'inside');
+test('返程和进攻一样，只在己方城里用城内速度', () => {
+  assert.equal(returnSpeedMode('capture'), 'attack');
+  assert.equal(returnSpeedMode('battle'), 'attack');
+  assert.equal(returnSpeedMode('recall'), 'attack');
+  assert.equal(returnSpeedMode('allegiance'), 'attack');
   assert.equal(returnSpeedMode(''), 'attack');
   assert.equal(hopUsesInsideSpeed('inside', false), true);
   assert.equal(hopUsesInsideSpeed('attack', true), true);
