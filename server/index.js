@@ -118,6 +118,7 @@ import {
 import { buildingProduction, cityOutputAfterDecay, scaleCountByFactor, withCityDailyFloor } from './production.js';
 import { mergeHttpClaims, mergeWsHandlers } from './registry.js';
 import * as accounts from './features/accounts.js';
+import * as replay from './features/replay.js';
 import * as funloom from './features/funloom.js';
 import * as chat from './features/chat.js';
 import * as shop from './features/shop.js';
@@ -153,13 +154,14 @@ import {
 } from './runtime.js';
 
 export const wsHandlers = mergeWsHandlers([
-  accounts.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
+  accounts.wsHandlers, replay.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
   marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
   accounts.httpClaims,
+  replay.httpClaims,
   funloom.httpClaims,
   roomsFeature.httpClaims,
   leaderboard.httpClaims,
@@ -2652,6 +2654,7 @@ const server = http.createServer((req, res) => {
 
   if (funloom.handleHttp(req, res, url)) return;
   if (accounts.handleHttp(req, res, url)) return;
+  if (replay.handleHttp(req, res, url)) return;
   if (roomsFeature.handleHttp(req, res, url)) return;
   if (leaderboard.handleHttp(req, res, url)) return;
   if (rank.handleHttp(req, res, url)) return;

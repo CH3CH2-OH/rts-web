@@ -373,6 +373,31 @@ db.exec(`
     db.exec(`ALTER TABLE users ADD COLUMN external_user_id TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] users 表已补 external_user_id 列');
   }
+  ensureReplayEnabledColumn(db);
+}
+
+export function ensureReplayEnabledColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
+  if (!columns.includes('replay_enabled')) {
+    database.exec('ALTER TABLE users ADD COLUMN replay_enabled INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+export function readReplayFlag(database, uid) {
+  const row = database.prepare('SELECT replay_enabled FROM users WHERE uid = ?').get(Number(uid));
+  return !!(row && Number(row.replay_enabled) === 1);
+}
+
+export function writeReplayFlag(database, uid, enabled) {
+  database.prepare('UPDATE users SET replay_enabled = ? WHERE uid = ?').run(enabled ? 1 : 0, Number(uid));
+}
+
+export function getReplayEnabled(uid) {
+  return readReplayFlag(db, uid);
+}
+
+export function setReplayEnabled(uid, enabled) {
+  writeReplayFlag(db, uid, enabled);
 }
 
 function readJson(file) {
