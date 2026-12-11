@@ -13,6 +13,7 @@ import { abandonMatchPartyView, resumeMatchParty } from './matchmaking.js';
 import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRechargeOrder } from './shopPanel.js';
 import { avatarElement, avatarOf } from './avatar.js';
 import { enforceNicknameLock, enforcePasswordLock } from './profilePanel.js';
+import { claimReplay } from './replay.js';
 import { loadTerrainImages } from '../terrain.js';
 import { loadDecorImages } from '../decor.js';
 import {
@@ -1416,6 +1417,10 @@ export function initSession() {
     closeHegemonySolo();
     hideSettleCountdown();
     showRoundResult(msg || {});
+  });
+
+  net.on('replay-ready', (msg) => {
+    claimReplay(msg && msg.matchId);
   });
 
   net.on('hall-return', (msg) => {

@@ -429,6 +429,8 @@ export const marchView = {
   estates: [],
 };
 
+export const replayWatch = { on: false, returnTo: '', serverNow: 0 };
+
 /**
  * 用服务端时间校正行军时钟。
  * 每个包的时间戳都比真实服务器时间晚一个传输延迟。延迟一变就把 offset 改掉的话，
@@ -617,6 +619,7 @@ export function exitGame() {
 
 /** 只有收到进入游戏推送、且房间仍在对局中（或结算中）时才铺开对局画面 */
 export function inGameView() {
+  if (replayWatch.on) return true;
   return enteredGame && (lobby.phase === 'playing' || lobby.phase === 'result');
 }
 

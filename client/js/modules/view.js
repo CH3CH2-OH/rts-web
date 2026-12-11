@@ -41,6 +41,7 @@ import {
   retargetPick,
   roundRoster,
   territoryOutline,
+  replayWatch,
 } from './state.js';
 
 loadTerrainImages().catch(() => {});
@@ -486,6 +487,10 @@ let focusCityRequest = null;
 /** 游戏开始时把镜头移到自己的城，并放大到能看清这座城和附近格子。 */
 export function focusCameraOnCity(city) {
   focusCityRequest = city || null;
+  sceneDirty = true;
+}
+
+export function markReplayFrame() {
   sceneDirty = true;
 }
 
@@ -944,6 +949,7 @@ export function pulseCity(city) {
 }
 
 function serverNow() {
+  if (replayWatch.on && replayWatch.serverNow) return replayWatch.serverNow;
   return marchServerNow();
 }
 

@@ -35,6 +35,7 @@ import { initVassal } from './modules/vassal.js';
 import { net } from './net.js';
 import { accountUid, readStoredToken, readUrlAuth, writeHallQuery } from './accountUrl.js';
 import { initHallSmoke, syncHallBackground } from './modules/hallSmoke.js';
+import { initReplay } from './modules/replay.js';
 import { initAchievements } from './modules/achievements.js';
 import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
@@ -48,6 +49,7 @@ document.addEventListener('selectstart', (event) => {
 initView();
 initRoomBroadcast();
 initHallSmoke();
+initReplay();
 initChat();
 initLobbyActions();
 initPlayerPanel();
