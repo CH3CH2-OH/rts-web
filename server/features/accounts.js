@@ -613,6 +613,7 @@ async function handleLoginApi(req, res, url) {
       avatar: acc.avatar || '',
       passwordSet: hasPassword(acc),
       funloomLinked: !!acc.funloomUserId,
+      loginBanned: !!acc.loginBanned,
       premium: premiumOfUser(acc),
       starDisks: starDisksOfUser(acc),
       rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,

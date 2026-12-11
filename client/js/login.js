@@ -5,9 +5,11 @@
  *   3) 注册：账号名 + 昵称 + 密码 → POST /api/register
  *   4) /login?switch=1 → 清掉本机账号，用另一个账号登录
  *   5) Funloom 按钮：Browser SDK 打开授权页，回调后把授权码交给 /api/funloom/exchange
+ *   6) /login?funloom=1 → 已绑定且未封禁的 Funloom 账号进大厅，否则清掉当前登录并直接拉起 Funloom
  */
 
 import { accountUid, hallPath, readStoredToken } from './accountUrl.js';
+import { decideFunloomEntry } from './funloomEntry.js';
 
 const MODE = {
   login: {
@@ -75,6 +77,7 @@ const params = new URLSearchParams(location.search);
 const forceSwitch = params.get('switch') === '1';
 const wasRevoked = params.get('revoked') === '1';
 const passwordReady = params.get('password') === '1';
+const forceFunloom = params.get('funloom') === '1';
 
 function passwordError(value) {
   const password = String(value ?? '');
@@ -379,6 +382,28 @@ function revealLogin() {
   document.documentElement.classList.remove('checking-login');
 }
 
+async function startFunloomLogin() {
+  busy(true);
+  setError('');
+  try {
+    const cfg = await loadFunloomConfig();
+    const funloom = await funloomBrowser(cfg);
+    const state = randomState();
+    const externalUserId = await prepareFunloomLogin();
+    sessionStorage.setItem('funloom.oauth.state', state);
+    sessionStorage.setItem('funloom.oauth.externalUserId', externalUserId);
+    funloom.auth.openAuthorize({
+      redirectUri: cfg.redirectUri,
+      state,
+      externalUserId,
+    });
+  } catch (err) {
+    clearFunloomState();
+    busy(false);
+    throw err;
+  }
+}
+
 async function boot() {
   await refreshOauthSwitches();
   setMode('login');
@@ -386,7 +411,7 @@ async function boot() {
     revealLogin();
     return;
   }
-  if (passwordReady || wasRevoked || forceSwitch) {
+  if (!forceFunloom && (passwordReady || wasRevoked || forceSwitch)) {
     clearToken();
     revealLogin();
     refs.account.focus();
@@ -394,18 +419,31 @@ async function boot() {
   }
 
   const token = readStoredToken();
-  if (!token) {
-    revealLogin();
-    return;
-  }
-
-  const acc = await fetchAccount(token);
-  if (acc) {
+  const acc = token ? await fetchAccount(token) : null;
+  const next = decideFunloomEntry({ forceFunloom, account: acc });
+  if (next === 'hall') {
     location.replace(hallPath(accountUid(acc), token));
     return;
   }
+  if (next === 'blocked') {
+    clearToken();
+    history.replaceState(null, '', '/login');
+    revealLogin();
+    setError('该账号已被禁止登录');
+    return;
+  }
+  if (next === 'funloom') {
+    clearToken();
+    try {
+      await startFunloomLogin();
+    } catch (err) {
+      revealLogin();
+      setError(err.message || 'Funloom 登录失败，请重试');
+    }
+    return;
+  }
 
-  clearToken();
+  if (token && !acc) clearToken();
   revealLogin();
 }
 
@@ -544,24 +582,10 @@ for (const [button, name] of [
 
 refs.funloomBtn.addEventListener('click', async () => {
   if (loginBusy) return;
-  busy(true);
-  setError('');
   try {
-    const cfg = await loadFunloomConfig();
-    const funloom = await funloomBrowser(cfg);
-    const state = randomState();
-    const externalUserId = await prepareFunloomLogin();
-    sessionStorage.setItem('funloom.oauth.state', state);
-    sessionStorage.setItem('funloom.oauth.externalUserId', externalUserId);
-    funloom.auth.openAuthorize({
-      redirectUri: cfg.redirectUri,
-      state,
-      externalUserId,
-    });
+    await startFunloomLogin();
   } catch (err) {
-    clearFunloomState();
     setError(err.message || 'Funloom 登录失败，请重试');
-    busy(false);
   }
 });
 

@@ -8,10 +8,11 @@
     try {
       const params = new URLSearchParams(location.search);
       const clearing = params.get('switch') === '1' || params.get('revoked') === '1' || params.get('password') === '1';
+      const forceFunloom = params.get('funloom') === '1';
       const token = localStorage.getItem('rts.account.token') || '';
       const loggedIn = !clearing && token.length >= 16;
       const nav = performance.getEntriesByType('navigation')[0];
-      if (loggedIn) {
+      if (loggedIn || forceFunloom) {
         document.documentElement.classList.add('checking-login');
       } else if (nav && nav.type === 'reload') {
         sessionStorage.setItem('rts.boot.next', location.pathname + location.search + location.hash);

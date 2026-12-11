@@ -143,6 +143,35 @@ test('改过的昵称和头像在下次 Funloom 登录时保留，没改过的�
   assert.equal(stored.avatar, avatar);
 });
 
+test('查询账号会带上 Funloom 绑定和禁止登录状态', async () => {
+  const { api } = await import('./runtime.js');
+  await import('./features/accounts.js');
+  const user = api.createFunloomUser({ funloomUserId: 'fu_status_1' });
+  user.loginBanned = true;
+  const session = api.openAccountSession(user, '127.0.0.1');
+
+  const req = new EventEmitter();
+  req.method = 'GET';
+  req.headers = {};
+  req.socket = { remoteAddress: '127.0.0.1' };
+  req.destroy = () => {};
+  const sent = [];
+  const res = {
+    writeHead(status, headers) {
+      sent.push({ status, headers });
+    },
+    end(body) {
+      sent.push({ body });
+    },
+  };
+  await api.handleLoginApi(req, res, new URL(`http://localhost/api/account?token=${session.token}`));
+  const payload = JSON.parse(sent.at(-1).body);
+  assert.equal(sent[0].status, 200);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.funloomLinked, true);
+  assert.equal(payload.loginBanned, true);
+});
+
 test('没有房间时 Funloom 账号仍能拿到登录凭证', async () => {
   const { api, gate } = await import('./runtime.js');
   await import('./features/accounts.js');
