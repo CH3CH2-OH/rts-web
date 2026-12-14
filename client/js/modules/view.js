@@ -1305,6 +1305,52 @@ function geomHitsClip(geom, clip) {
   return geom.maxX >= clip.x0 && geom.minX <= clip.x1 && geom.maxY >= clip.y0 && geom.minY <= clip.y1;
 }
 
+/** 按服务器记下的这一跳画标记。没有服务器位置时才退回整段路程插值。 */
+function pointAtHop(geom, hopIndex, hopLocal, traveledOut) {
+  if (!geom || !geom.points.length) return null;
+  const { points, lengths, total } = geom;
+  if (points.length === 1 || total <= 0) return pointOnPath(points, lengths, total, 0, traveledOut);
+  const index = Math.max(0, Math.min(points.length - 2, Math.round(Number(hopIndex) || 0)));
+  const local = Math.max(0, Math.min(1, Number(hopLocal) || 0));
+  let geo = 0;
+  for (let i = 0; i < index; i += 1) geo += lengths[i] || 0;
+  geo += (lengths[index] || 0) * local;
+  return pointOnPath(points, lengths, total, geo / total, traveledOut);
+}
+
+function marchServerHop(march, path, now) {
+  if (!march || !march.cell || !Number.isFinite(Number(march.placeAt))) return null;
+  if (!Number.isInteger(march.cell.x) || !Number.isInteger(march.cell.y)) return null;
+  let hopIndex = Math.max(0, Math.round(Number(march.hopIndex) || 0));
+  let hopLocal = Math.max(0, Math.min(1, Number(march.hopLocal) || 0));
+  const moving = march.status === 'marching' || march.status === 'returning';
+  const step = Array.isArray(march.stepMs) ? Number(march.stepMs[hopIndex]) : 0;
+  if (moving && step > 0 && !marchBridgeHeld(march, path)) {
+    hopLocal = Math.min(1, hopLocal + Math.max(0, now - Number(march.placeAt)) / step);
+  }
+  return { hopIndex, hopLocal };
+}
+
+function marchBridgeHeld(march, path) {
+  const windows = mergeBridgeWindows(march && march.bridgeHolds, marchView.bridges);
+  if (!windows.length) return false;
+  const gameMap = getGameMap();
+  return bridgeTouches(
+    path,
+    windows,
+    (cell) => mapCityIdAt(gameMap, cell),
+    factionGroupKey(march && march.playerId),
+  );
+}
+
+function marchMarkerAlong(march, geom, path, now, traveledOut) {
+  if (!(forceGameView && replayClock)) {
+    const hop = marchServerHop(march, path, now);
+    if (hop) return pointAtHop(geom, hop.hopIndex, hop.hopLocal, traveledOut);
+  }
+  return pointAlongGeom(geom, march.stepMs, marchMoveProgress(march, path, now), traveledOut);
+}
+
 function pointAlongGeom(geom, stepMs, t, traveledOut) {
   if (!geom) return null;
   const { points, lengths, total } = geom;
@@ -2255,13 +2301,7 @@ function drawMarchLayer(layout, gameMap, now, clip = null) {
 
     if (clip && !geomHitsClip(movingGeom, clip)) continue;
 
-    const progress = parked ? 0 : marchMoveProgress(march, path, srvNow);
-    const along = parked ? null : pointAlongGeom(
-      movingGeom,
-      march.stepMs,
-      progress,
-      traveledScratch,
-    );
+    const along = parked ? null : marchMarkerAlong(march, movingGeom, path, srvNow, traveledScratch);
     const marker = placeMarchMarker(layout, getGameMap(), march, movingGeom, along, parked);
     if (marker && !(parked && march.battleId && battles.some((battle) => battle && battle.id === march.battleId))) {
       pendingMarkers.push({
@@ -3260,8 +3300,7 @@ function marchHoverAtPointer(clientX, clientY) {
     if (march.status === 'garrison') {
       marker = placeMarchMarker(layout, gameMap, march, geom, null, true);
     } else {
-      const progress = marchMoveProgress(march, marchRoute(march), srvNow);
-      const along = pointAlongGeom(geom, march.stepMs, progress);
+      const along = marchMarkerAlong(march, geom, marchRoute(march), srvNow);
       marker = troopMarkerPoint(layout, gameMap, marchRoute(march), geom, along, false);
     }
     if (!marker) continue;
@@ -3351,8 +3390,7 @@ function drawMarchHoverOverlay(now = performance.now()) {
   if (march.status === 'garrison') {
     marker = placeMarchMarker(layout, gameMap, march, geom, null, true);
   } else {
-    const progress = marchMoveProgress(march, route, srvNow);
-    const along = pointAlongGeom(geom, march.stepMs, progress);
+    const along = marchMarkerAlong(march, geom, route, srvNow);
     marker = troopMarkerPoint(layout, gameMap, route, geom, along, false);
   }
   if (!marker) return;
@@ -4306,8 +4344,7 @@ function marchMarkerAtPointer(clientX, clientY) {
     const geom = marchPathGeom(route, layout);
     const points = geom ? geom.points : [];
     if (!points.length) continue;
-    const progress = marchMoveProgress(march, route, srvNow);
-    const along = pointAlongGeom(geom, march.stepMs, progress);
+    const along = marchMarkerAlong(march, geom, route, srvNow);
     const marker = placeMarchMarker(layout, gameMap, march, geom, along, march.status === 'garrison');
     if (!marker) continue;
     const sx = marker.x * camera.scale + camera.panX;

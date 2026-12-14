@@ -148,7 +148,7 @@ export class Net {
         this.roomGone = true;
         const reason = (event && event.reason) || 'no-room';
         // 匹配房取消时，hall-return 已经把真实原因带回大厅，不再当成管理员删房
-        if (reason === 'match-cancelled') return;
+        if (reason === 'match-cancelled' || reason === 'idle-ended') return;
         this.emit('roomgone', { reason });
         return;
       }

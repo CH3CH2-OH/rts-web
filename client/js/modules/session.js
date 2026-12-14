@@ -5,7 +5,7 @@
 
 import { addChat, renderPmTargets } from './chat.js';
 import { cardOf, renderLobby, roleLabel, setStatus } from './lobby.js';
-import { closeCityAssignment, closeHegemonySolo, closeRoomFull, closeRoundModals, hideRoundResultPanel, showCityAssignment, showGameToast, showHegemonySolo, showRoomDestroyed, showRoomFull } from './modals.js';
+import { closeCityAssignment, closeHegemonySolo, closeRoomFull, closeRoundModals, hideRoundResultPanel, showCityAssignment, showGameToast, showHegemonySolo, showIdleRoomClosed, showRoomDestroyed, showRoomFull } from './modals.js';
 import { clearRoundTasks, paintOpenCityPanels, refreshTaskAlerts, renderPlayerPanel, shownCityOutput } from './playerPanel.js';
 import { refreshGameNotices } from './notices.js';
 import { revealGameRoom, renderMatchLordPlayers, holdMatchPartyPage, showRoomPicker } from './roomPicker.js';
@@ -1431,14 +1431,17 @@ export function initSession() {
     exitGame();
     renderLobby();
     if (msg && msg.text) addChat({ sys: true, text: msg.text });
+    const idleClosed = !!(msg && msg.text === '房间内长时间无玩家操作，房间已关闭');
     if (msg && msg.resumeParty) {
       holdMatchPartyPage();
       net.leaveRoom();
       lobby.origin = '';
       resumeMatchParty(msg.origin);
+      if (idleClosed) showIdleRoomClosed(msg.text);
       return;
     }
     showRoomPicker((msg && msg.text) || '已回到游戏大厅');
+    if (idleClosed) showIdleRoomClosed(msg.text);
   });
 
   // 主动退出本局：房间按胜利条件保留，客户端直接回到最外层游戏大厅

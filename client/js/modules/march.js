@@ -440,9 +440,10 @@ function marchClockNow() {
   return Date.now();
 }
 
-/** 部队当前所在格。驻军用驻扎点，行军按路程进度取格。 */
+/** 部队当前所在格。优先用服务器记下的格子；旧快照没有格子时才按路程进度估算。 */
 function marchStandCell(march) {
   if (!march) return null;
+  if (march.cell && Number.isInteger(march.cell.x) && Number.isInteger(march.cell.y)) return march.cell;
   if (march.status === 'garrison') return march.target || march.from || null;
   const path = march.status === 'returning'
     ? (Array.isArray(march.returnPath) && march.returnPath.length
@@ -4188,6 +4189,22 @@ export function initMarch() {
     if (chasePanelState.open) renderChasePanel(false);
     if (attackPanelState.open) schedulePaint(paintAttackResources);
     notifyTroopTone();
+    window.dispatchEvent(new Event('rts:redraw'));
+  });
+
+  net.on('march-place', (msg) => {
+    if (!msg) return;
+    const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
+    const byId = new Map(marches.map((row) => [row && row.id, row]));
+    for (const row of Array.isArray(msg.places) ? msg.places : []) {
+      const march = row && byId.get(row.id);
+      if (!march || !Number.isInteger(row.x) || !Number.isInteger(row.y)) continue;
+      march.cell = { x: row.x, y: row.y };
+      march.hopIndex = Math.max(0, Math.round(Number(row.hopIndex) || 0));
+      march.hopLocal = Math.max(0, Math.min(1, Number(row.hopLocal) || 0));
+      march.placeAt = Number(row.placeAt) || 0;
+    }
+    if (Number(msg.serverNow)) syncMarchClock(msg.serverNow);
     window.dispatchEvent(new Event('rts:redraw'));
   });
 

@@ -97,6 +97,18 @@
       </div>
 
       <div class="panel">
+        <h3>对局空闲解散</h3>
+        <p class="hint">对局进行中，房间内超过这个时间没有任何玩家操作，房间解散，玩家回到游戏大厅。已经开始的对局会按新时间重新计算。</p>
+        <div class="create-room-form">
+          <label class="shop-admin-field">无操作时间（分钟）
+            <input id="roomIdleMinutesInput" type="number" min="1" max="180" step="1" value="15" />
+          </label>
+        </div>
+        <p class="status-line" id="roomIdleStatus"></p>
+        <button class="btn primary" id="saveRoomIdleBtn" type="button">保存无操作时间</button>
+      </div>
+
+      <div class="panel">
         <h3>房间列表</h3>
         <div class="rooms-grid" id="roomsGrid"></div>
       </div>

@@ -322,6 +322,10 @@ test('创建规则的匹配标签页和地图、资源、条件并列', () => {
   assert.match(rooms, /id="matchRoomRuleSelect"/);
   assert.match(rooms, /id="rankedRoomRuleSelect"/);
   assert.match(rooms, /服务器创建房间/);
+  assert.match(rooms, /id="roomIdleMinutesInput"/);
+  assert.match(rooms, /对局空闲解散/);
+  assert.match(admin, /\/room-idle-minutes/);
+  assert.match(server, /\/room-idle-minutes/);
   assert.doesNotMatch(rooms, /id="matchDraftSelect"/);
   assert.doesNotMatch(ruleList, /id="matchRoomRuleSelect"/);
   assert.match(ruleEdit, /data-rule-tab="map"/);

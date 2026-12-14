@@ -588,6 +588,7 @@ const CHASE_CONTACT_DISTANCE = 1;
 
 function marchRow(march) {
   if (march && !String(march.name || '').trim() && (Number(march.troops) || 0) > 0) nameUnnamedArmies();
+  if (march) retainMarchPlace(march, Date.now());
   const startAt = Number(march.startAt) || 0;
   const arriveAt = Number(march.arriveAt) || 0;
   return {
@@ -619,6 +620,11 @@ function marchRow(march) {
     startAt,
     arriveAt,
     travelMs: Math.max(0, arriveAt - startAt),
+    // 地图上的所在格由服务器记下。客户端只按这个位置画，不再自己沿路线推算。
+    cell: march.cell ? { x: march.cell.x, y: march.cell.y } : null,
+    hopIndex: Number.isInteger(march.hopIndex) ? march.hopIndex : 0,
+    hopLocal: Number(march.hopLocal) || 0,
+    placeAt: Number(march.placeAt) || 0,
     troops: Math.max(0, Number(march.troops) || 0),
     initialTroops: Math.max(0, Number(march.initialTroops ?? march.troops) || 0),
     unitType: unitTypeOf(march.unitType) || 'infantry',
@@ -1095,6 +1101,7 @@ let marchBroadcastCache = {
   battles: new Map(),
   playerTroops: new Map(),
   cityTroops: new Map(),
+  places: new Map(),
 };
 
 const NEIGHBOR_DX = [
@@ -1795,6 +1802,56 @@ function marchHopState(march, now) {
     remain -= hops[i];
   }
   return { path, index: path.length - 1, local: 1 };
+}
+
+/** 把这支部队当前落在哪一格记到部队自己身上。行军按路径进度，驻军和交战停在目标格。 */
+function retainMarchPlace(march, now) {
+  if (!march) return null;
+  let hopIndex = 0;
+  let hopLocal = 0;
+  let cell = null;
+  if (march.status === 'garrison' || march.status === 'fighting') {
+    cell = march.target || march.from || null;
+  } else if (march.status === 'marching' || march.status === 'returning') {
+    const hop = marchHopState(march, now);
+    hopIndex = hop.index;
+    hopLocal = hop.local;
+    cell = hop.path[hopIndex] || hop.path[0] || null;
+  } else {
+    cell = march.cell || march.from || march.target || null;
+  }
+  if (!cell || !Number.isInteger(cell.x) || !Number.isInteger(cell.y)) return null;
+  march.cell = { x: cell.x, y: cell.y };
+  march.hopIndex = hopIndex;
+  march.hopLocal = hopLocal;
+  march.placeAt = now;
+  return `${cell.x},${cell.y}|${hopIndex}|${hopLocal.toFixed(4)}|${march.status || ''}`;
+}
+
+/** 位置变了才下发。整包 march-state 里也会带上同一份格子。 */
+function broadcastMarchPlaces(now) {
+  const places = [];
+  const seen = new Set();
+  for (const march of state.marches.values()) {
+    if (!march || !march.id) continue;
+    seen.add(march.id);
+    const stamp = retainMarchPlace(march, now);
+    if (!stamp || marchBroadcastCache.places.get(march.id) === stamp) continue;
+    marchBroadcastCache.places.set(march.id, stamp);
+    places.push({
+      id: march.id,
+      x: march.cell.x,
+      y: march.cell.y,
+      hopIndex: march.hopIndex,
+      hopLocal: march.hopLocal,
+      placeAt: march.placeAt,
+    });
+  }
+  for (const id of marchBroadcastCache.places.keys()) {
+    if (!seen.has(id)) marchBroadcastCache.places.delete(id);
+  }
+  if (!places.length) return;
+  broadcast({ t: 'march-place', serverNow: now, places });
 }
 
 function hexDistance(a, b) {
@@ -5507,6 +5564,7 @@ function tickMarchEngine() {
     // 守军库存变了、但路线也变了：小包不会发出，补一次资源，城池兵力才不会停在旧数字
     if (garrisonChanged && !economyChanged && sentFullMarch) api.queueResourceFlush();
   }
+  broadcastMarchPlaces(now);
   lastMarchTickAt = now;
 }
 
@@ -7334,7 +7392,7 @@ function marchToTileOrder(p, msg) {
     return send(p.ws, { t: 'toast', text: '城池核心格请使用「攻打」' });
   }
   if (blocksMarch(cellAttrAt(map.cellAttrs, tx, ty))) {
-    return send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
+    return send(p.ws, { t: 'toast', text: '该位置禁止驻军' });
   }
   const defender = cityOwnerOf(city.id);
   if (!fieldActionAllowed({
@@ -7504,7 +7562,7 @@ function arriveMarchAtTile(march, now) {
     beginReturn(march, march.troops, now);
     const ws = sessions.get(String(march.uid))?.ws;
     if (ws && ws.readyState === 1) {
-      send(ws, { t: 'toast', text: '禁行军的格子不能驻军，部队返程' });
+      send(ws, { t: 'toast', text: '该位置禁止驻军，部队返程' });
     }
     api.saveRoundSnapshotNow();
     return;
@@ -7562,7 +7620,7 @@ function stationMarch(p, id) {
     return;
   }
   if (map && blocksMarch(cellAttrAt(map.cellAttrs, cell.x, cell.y))) {
-    send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
+    send(p.ws, { t: 'toast', text: '该位置禁止驻军' });
     return;
   }
   march.status = 'garrison';
@@ -7732,7 +7790,7 @@ function changeMarchCellTarget(p, msg) {
     return send(p.ws, { t: 'toast', text: '城池核心格不能驻军' });
   }
   if (blocksMarch(cellAttrAt(map.cellAttrs, tx, ty))) {
-    return send(p.ws, { t: 'toast', text: '禁行军的格子不能驻军' });
+    return send(p.ws, { t: 'toast', text: '该位置禁止驻军' });
   }
   const cellOwner = city ? cityOwnerOf(city.id) : null;
   if (!fieldActionAllowed({

@@ -43,6 +43,7 @@ import {
   saveRoundSnapshot,
   clearRoundSnapshot,
   getMatchSettings,
+  getRoomIdleMinutes,
   loadNpcs as dbLoadNpcs,
   saveNpcs as dbSaveNpcs,
   storageSummary,
@@ -775,6 +776,7 @@ function removeRoomById(id, options = {}) {
     stopCountdownTimer();
     stopRoundTimer();
     api.stopGameClock();
+    if (typeof api.stopMarchTimer === 'function') api.stopMarchTimer();
     api.clearCityAssignments();
     clearRoundSnapshot(room.id);
     room.state.resultReturnAt = 0;
@@ -791,6 +793,7 @@ function removeRoomById(id, options = {}) {
   }
   clearHostOfflineTimer(room);
   clearOfflineQuitTimers(room);
+  clearIdleRoomTimer(room);
   room.state.players.clear();
   rooms.delete(room.id);
   if (gate.fallbackState === room.state) gate.fallbackState = rooms.values().next().value?.state || null;
@@ -799,6 +802,12 @@ function removeRoomById(id, options = {}) {
 
 const HOST_OFFLINE_MS = 60 * 1000;
 const OFFLINE_QUIT_MS = 10 * 60 * 1000;
+const IDLE_ACTION_TEXT = '房间内长时间无玩家操作，房间已关闭';
+
+function idleActionMs() {
+  return getRoomIdleMinutes() * 60 * 1000;
+}
+const IDLE_IGNORE = new Set(['ping', 'battle-detail', 'vassal-refresh']);
 
 function clearOfflineQuitTimers(room) {
   if (!room || !room.offlineQuitTimers) return;
@@ -938,6 +947,106 @@ function notePlayerOffline(room, uid, since) {
   armOfflineQuit(room, id);
 }
 
+function clearIdleRoomTimer(room) {
+  if (!room || !room.idleRoomTimer) return;
+  clearTimeout(room.idleRoomTimer);
+  room.idleRoomTimer = null;
+}
+
+function latestActionStamp(values) {
+  let latest = 0;
+  for (const value of values) {
+    const n = Number(value) || 0;
+    if (n > latest) latest = n;
+  }
+  return latest;
+}
+
+/** 旧快照没有操作时间时，用开局、出征、建造、招兵、运输里最晚的一个。 */
+function inferredLastPlayerAction(snap) {
+  const stamps = [Number(snap && snap.roundStartedAt) || 0];
+  for (const march of (snap && snap.marches) || []) {
+    stamps.push(march && march.startAt, march && march.recalledAt);
+  }
+  for (const pair of (snap && snap.roundBuildQueue) || []) {
+    const list = Array.isArray(pair) ? pair[1] : pair;
+    for (const item of Array.isArray(list) ? list : []) stamps.push(item && item.startedAt);
+  }
+  for (const pair of (snap && snap.roundBuildings) || []) {
+    const list = Array.isArray(pair) ? pair[1] : pair;
+    for (const item of Array.isArray(list) ? list : []) {
+      stamps.push(item && item.completedAt, item && item.builtAt, item && item.startedAt);
+    }
+  }
+  for (const pair of (snap && snap.recruitJobs) || []) {
+    const job = pair && pair[1] ? pair[1] : pair;
+    stamps.push(job && job.startedAt);
+  }
+  for (const task of (snap && snap.transportTasks) || []) {
+    stamps.push(task && task.createdAt, task && task.startedAt);
+  }
+  return latestActionStamp(stamps);
+}
+
+function notePlayerAction(room, at = Date.now()) {
+  if (!room) return;
+  room.lastPlayerActionAt = at;
+  armIdleRoomEnd(room);
+}
+
+function armIdleRoomEnd(room) {
+  if (!room || !rooms.has(room.id)) return;
+  clearIdleRoomTimer(room);
+  if (state.phase !== 'playing') return;
+  const since = Number(room.lastPlayerActionAt) || 0;
+  if (!since) return;
+  const wait = idleActionMs() - (Date.now() - since);
+  if (wait <= 0) {
+    endIdleRoom(room);
+    return;
+  }
+  const roomId = room.id;
+  room.idleRoomTimer = setTimeout(() => {
+    const current = rooms.get(roomId);
+    if (!current) return;
+    inRoom(current, () => {
+      current.idleRoomTimer = null;
+      if (state.phase !== 'playing') return;
+      const elapsed = Date.now() - (Number(current.lastPlayerActionAt) || 0);
+      if (elapsed < idleActionMs()) {
+        armIdleRoomEnd(current);
+        return;
+      }
+      endIdleRoom(current);
+    });
+  }, wait);
+}
+
+function endIdleRoom(room) {
+  if (!room || !rooms.has(room.id) || state.phase !== 'playing') return;
+  clearIdleRoomTimer(room);
+  console.log(`[房间] ${room.name}（${room.id}）超过${getRoomIdleMinutes()}分钟没有任何玩家操作，对局结束`);
+  if (isMatchOrigin(room)) {
+    dissolveMatchRoom(room, IDLE_ACTION_TEXT);
+    return;
+  }
+  for (const player of [...state.players.values()]) {
+    if (player && player.ws && player.ws.readyState === 1) {
+      send(player.ws, { t: 'hall-return', text: IDLE_ACTION_TEXT, origin: room.origin || '', resumeParty: false });
+    }
+  }
+  removeRoomById(room.id, { notify: false, closeReason: 'idle-ended' });
+  saveRoomsConfig();
+}
+
+function rearmIdleRooms() {
+  for (const room of [...rooms.values()]) {
+    inRoom(room, () => {
+      if (state.phase === 'playing') armIdleRoomEnd(room);
+    });
+  }
+}
+
 function sweepOfflinePlayers() {
   const room = currentRoom();
   if (!room) return;
@@ -959,6 +1068,7 @@ function sweepOfflinePlayers() {
       const since = Date.now();
       notePlayerOffline(room, uid, since);
     }
+    if (state.phase === 'playing') armIdleRoomEnd(room);
     if (rooms.has(room.id)) destroyRoomIfEmpty(room);
     return;
   }
@@ -1025,11 +1135,13 @@ function dissolvePlayerRoom(room, reason = '房主已离开，房间已解散', 
   const notice = options.notice || '';
   clearHostOfflineTimer(room);
   clearOfflineQuitTimers(room);
+  clearIdleRoomTimer(room);
   // 解散后不会再有下一局：先停掉这个房间的倒计时/结算/对局计时器，避免定时器继续引用已删除的房间
   stopResultTimer();
   stopCountdownTimer();
   stopRoundTimer();
   api.stopGameClock();
+  if (typeof api.stopMarchTimer === 'function') api.stopMarchTimer();
   api.clearCityAssignments();
   clearRoundSnapshot(room.id);
   room.state.resultReturnAt = 0;
@@ -1720,6 +1832,7 @@ function beginGame() {
 
   // 单局时长按「本局开始时刻」算，后台改了 roundSeconds 也能立刻按新值重排
   scheduleRoundTimer();
+  notePlayerAction(currentRoom());
   saveRoundSnapshotNow();
 
   console.log(`[房间] 第 ${state.round} 局开始，玩家 ${participants.length} 人，地图 ${map ? map.name : '无'}`);
@@ -2243,6 +2356,7 @@ function buildRoundSnapshot() {
   return {
     version: 1,
     savedAt: Date.now(),
+    lastPlayerActionAt: Number(currentRoom() && currentRoom().lastPlayerActionAt) || 0,
     offlineSince: [...((currentRoom() && currentRoom().offlineSince) || [])],
     phase: state.phase,
     round: state.round,
@@ -2588,6 +2702,11 @@ function restoreRoundSnapshotFromDisk() {
       `[快照] 已恢复第 ${state.round} 局（${snap.phase}），参与者 ${state.roundPlayers.size} 人，离线补算 ${days} 天`,
     );
     if (assignedTraits || assignedGenders || days > 0) saveRoundSnapshotNow();
+    const restoredRoom = currentRoom();
+    if (restoredRoom && state.phase === 'playing') {
+      const savedAction = Number(snap.lastPlayerActionAt) || 0;
+      restoredRoom.lastPlayerActionAt = savedAction > 0 ? savedAction : inferredLastPlayerAction(snap);
+    }
     return true;
   } catch (err) {
     console.warn(`[快照] 恢复失败：${err.message}`);
@@ -3382,6 +3501,7 @@ function handleRoomConnection(ws, req) {
     }
     if (!msg || typeof msg.t !== 'string') return;
     inRoom(room, () => {
+      if (state.phase === 'playing' && !IDLE_IGNORE.has(msg.t)) notePlayerAction(room);
       dispatchMessage(api.wsHandlers, client, msg, {
         state,
         send,
@@ -3943,6 +4063,9 @@ Object.assign(api, {
   removeRoomById,
   dissolvePlayerRoom,
   sweepOfflinePlayers,
+  notePlayerAction,
+  armIdleRoomEnd,
+  rearmIdleRooms,
   handPlayerRoomToSystem,
   claimRoomForResultWinner,
   ownedPlayerRoomOf,

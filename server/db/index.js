@@ -695,6 +695,29 @@ function saveRulePayload(scope, payload) {
   );
 }
 
+const DEFAULT_ROOM_IDLE_MINUTES = 15;
+
+export function normalizeRoomIdleMinutes(value) {
+  const minutes = Math.round(Number(value));
+  if (!Number.isInteger(minutes)) return null;
+  if (minutes < 1 || minutes > 180) return null;
+  return minutes;
+}
+
+export function getRoomIdleMinutes() {
+  const data = loadRulePayload('room_admin');
+  const saved = data && data.idleMinutes;
+  return normalizeRoomIdleMinutes(saved) || DEFAULT_ROOM_IDLE_MINUTES;
+}
+
+export function saveRoomIdleMinutes(minutes) {
+  const idleMinutes = normalizeRoomIdleMinutes(minutes);
+  if (!idleMinutes) throw new Error('无操作解散时间请填写 1 到 180 的整数分钟');
+  const data = loadRulePayload('room_admin');
+  saveRulePayload('room_admin', { ...(data && typeof data === 'object' ? data : {}), idleMinutes });
+  return idleMinutes;
+}
+
 export function loadAchievements() {
   const data = loadRulePayload('achievements');
   return Array.isArray(data) ? data : null;

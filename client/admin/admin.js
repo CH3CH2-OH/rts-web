@@ -1776,6 +1776,7 @@ function readMatchForm() {
 }
 
 let serverRoomRulesDirty = false;
+let roomIdleDirty = false;
 
 function fillServerRoomRuleSelect(select, rules, selected) {
   if (!select) return;
@@ -2412,8 +2413,16 @@ function renderServerRoomRules(state) {
   fillServerRoomRuleSelect(el('rankedRoomRuleSelect'), rules, settings.rankedRuleId || '');
 }
 
+function renderRoomIdle(state) {
+  const input = el('roomIdleMinutesInput');
+  if (!input || roomIdleDirty) return;
+  const minutes = Number(state && state.roomIdleMinutes) || 15;
+  input.value = String(minutes);
+}
+
 function renderRooms(state) {
   renderServerRoomRules(state);
+  renderRoomIdle(state);
   const applied = state.config.applied || {};
   const rooms = Array.isArray(state.rooms) ? state.rooms : [];
 
@@ -10502,6 +10511,42 @@ if (el('rankSettingEditor')) {
 }
 if (el('saveMatchQueueBtn')) {
   el('saveMatchQueueBtn').addEventListener('click', () => saveQueueSize('match'));
+}
+if (el('roomIdleMinutesInput')) {
+  el('roomIdleMinutesInput').addEventListener('input', () => { roomIdleDirty = true; });
+}
+if (el('saveRoomIdleBtn')) {
+  el('saveRoomIdleBtn').addEventListener('click', async () => {
+    const status = el('roomIdleStatus');
+    const minutes = Math.round(Number(el('roomIdleMinutesInput') && el('roomIdleMinutesInput').value));
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+      if (status) {
+        status.className = 'status-line';
+        status.textContent = '无操作解散时间请填写 1 到 180 的整数分钟';
+      }
+      toast('无操作解散时间请填写 1 到 180 的整数分钟', 'error');
+      return;
+    }
+    try {
+      const data = await api('/room-idle-minutes', {
+        method: 'PUT',
+        body: JSON.stringify({ minutes }),
+      });
+      roomIdleDirty = false;
+      renderRoomIdle(data);
+      if (status) {
+        status.className = 'status-line ok';
+        status.textContent = `已保存。对局超过 ${minutes} 分钟没有任何玩家操作，房间解散。`;
+      }
+      toast('已保存无操作时间');
+    } catch (err) {
+      if (status) {
+        status.className = 'status-line';
+        status.textContent = err.message || '保存失败';
+      }
+      toast(err.message || '保存失败', 'error');
+    }
+  });
 }
 if (el('saveServerRoomRulesBtn')) {
   el('saveServerRoomRulesBtn').addEventListener('click', async () => {

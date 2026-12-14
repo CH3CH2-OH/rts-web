@@ -188,6 +188,48 @@ export function closeRoomDestroyed() {
   roomDestroyedAction = null;
 }
 
+const IDLE_ROOM_CLOSED_TEXT = '房间内长时间无玩家操作，房间已关闭';
+
+/** 长时间无操作被送回游戏大厅时，用弹窗把原因留在画面上，点确定后才收起。 */
+export function showIdleRoomClosed(message = '') {
+  document.getElementById('idleRoomClosedMask')?.remove();
+  const mask = document.createElement('div');
+  mask.id = 'idleRoomClosedMask';
+  mask.className = 'modal-mask';
+  mask.setAttribute('role', 'dialog');
+  mask.setAttribute('aria-modal', 'true');
+  mask.setAttribute('aria-labelledby', 'idleRoomClosedTitle');
+
+  const card = document.createElement('div');
+  card.className = 'modal-card';
+
+  const title = document.createElement('h2');
+  title.id = 'idleRoomClosedTitle';
+  title.textContent = '房间已关闭';
+
+  const desc = document.createElement('p');
+  desc.textContent = message || IDLE_ROOM_CLOSED_TEXT;
+
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'primary';
+  ok.textContent = '确定';
+  ok.addEventListener('click', () => mask.remove());
+
+  actions.append(ok);
+  card.append(title, desc, actions);
+  mask.append(card);
+  document.body.append(mask);
+  ok.focus();
+}
+
+document.addEventListener('hall-dismiss-popups', () => {
+  document.getElementById('idleRoomClosedMask')?.remove();
+});
+
 export function showRoomFull(overflow = false, onClose = null) {
   if (onClose) roomFullAction = onClose;
   const existing = document.getElementById('roomFullMask');

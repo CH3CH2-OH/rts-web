@@ -45,6 +45,8 @@ import {
   clearRoundSnapshot,
   getMatchSettings,
   saveMatchSettings,
+  getRoomIdleMinutes,
+  saveRoomIdleMinutes,
   loadNpcs as dbLoadNpcs,
   saveNpcs as dbSaveNpcs,
   saveLords as dbSaveLords,
@@ -300,6 +302,7 @@ function adminState(roomId = '') {
       // 已保存到后台、尚未创建房间的新房间；客户端完全不可见
       roomDrafts: roomDrafts.map((draft) => api.roomDraftRow(draft)),
       matchSettings: getMatchSettings(),
+      roomIdleMinutes: getRoomIdleMinutes(),
       // 已保存的游戏规则：创建新房间时选择规则 + 地图，不再复制已有房间
       ruleSets: ruleSets.map((ruleSet) => api.ruleSetRow(ruleSet)),
       // 统计分析：当前选中房间的对局账本汇总，随后台 2 秒轮询一起下发
@@ -973,6 +976,23 @@ async function handleAdminApi(req, res, url) {
         rankedRuleId: String(body.rankedRuleId),
       });
       console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId}，排位房间使用规则 ${body.rankedRuleId}`);
+      return sendJson(res, 200, adminState());
+    }
+
+    if (method === 'PUT' && p === '/room-idle-minutes') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const minutes = Math.round(Number(body && body.minutes));
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180) {
+        return sendJson(res, 400, { error: '无操作解散时间请填写 1 到 180 的整数分钟' });
+      }
+      let saved = minutes;
+      try {
+        saved = saveRoomIdleMinutes(minutes);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message || '保存失败' });
+      }
+      if (typeof api.rearmIdleRooms === 'function') api.rearmIdleRooms();
+      console.log(`[后台] 对局无操作解散时间改为 ${saved} 分钟`);
       return sendJson(res, 200, adminState());
     }
 
