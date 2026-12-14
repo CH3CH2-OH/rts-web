@@ -415,6 +415,7 @@ function seizeGarrisonRows(offer) {
   for (const id of seizeMarchIds(offer)) {
     const march = state.marches.get(id);
     if (!march || march.seizeOfferId !== offer.id) continue;
+    if (conscriptedMarch(march)) continue;
     const origin = marchOriginCityId(march);
     rows.push({
       marchId: march.id,
@@ -3679,7 +3680,7 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
       return;
     }
     if (holdForChoice) {
-      const fromOwn = marchFromOwnCity(march, claimUid);
+      const fromOwn = marchFromOwnCity(march, claimUid) && !conscriptedMarch(march);
       holdAttackerForSeize(march, count, battle.target);
       if (fromOwn) garrisonMarchIds.push(march.id);
       else {
@@ -4588,7 +4589,7 @@ function startBattle(march, now) {
     if (pending.canVassal === false) {
       holdAttackerForSeize(march, march.troops, march.target);
       march.seizeOfferId = pending.id;
-      if (api.marchFromOwnCity(march, pending.attackerUid)) {
+      if (api.marchFromOwnCity(march, pending.attackerUid) && !conscriptedMarch(march)) {
         api.attachMarchToSeizeOffer(pending, march, march.target);
       } else {
         if (!Array.isArray(pending.waitingReturnMarchIds)) pending.waitingReturnMarchIds = [];
@@ -4667,7 +4668,7 @@ function startBattle(march, now) {
   const defenseHp = wallHp + extraHp;
   if (!defender && defenderTroops <= 0 && defenseHp <= 0) {
     const claimUid = march.claimUid || march.uid;
-    const ownCity = marchFromOwnCity(march, claimUid);
+    const ownCity = marchFromOwnCity(march, claimUid) && !conscriptedMarch(march);
     holdAttackerForSeize(march, march.troops, march.target);
     let opened = false;
     try {
@@ -6688,6 +6689,13 @@ function foldStockGarrison(march) {
   state.marches.delete(march.id);
 }
 
+/** 已经替宗主出发的征召部队。取消征召时不能收回指挥权，兵仍不算附庸自己的。 */
+function conscriptMarchDispatched(march) {
+  if (!march || march.forLord !== true) return false;
+  if (march.battleId) return true;
+  return march.status === 'marching' || march.status === 'fighting';
+}
+
 function releaseConscriptHold(order) {
   if (!order) return;
   const liftedIds = new Set();
@@ -6697,6 +6705,7 @@ function releaseConscriptHold(order) {
   const folding = [];
   for (const march of state.marches.values()) {
     if (!march || String(march.vassalOrderId || '') !== String(order.id)) continue;
+    if (conscriptMarchDispatched(march)) continue;
     if (march.status !== 'garrison') {
       endConscriptCommand(march);
       continue;
@@ -6710,6 +6719,7 @@ function releaseConscriptHold(order) {
   for (const src of order.sources || []) {
     const linked = src && src.marchId ? state.marches.get(String(src.marchId)) : null;
     if (!linked || folding.includes(linked)) continue;
+    if (conscriptMarchDispatched(linked)) continue;
     if (linked.stockGarrison === true || liftedIds.has(String(linked.id))) continue;
     endConscriptCommand(linked);
   }

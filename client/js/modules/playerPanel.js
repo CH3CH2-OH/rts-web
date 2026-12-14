@@ -2188,9 +2188,23 @@ function closeRecruitModal() {
 }
 
 function cityHasCompletedBuilding(cityId, buildingId) {
+  const wanted = String(cityId || '');
   return (myBuildings.completed || []).some((entry) => (
-    entry && entry.id === buildingId && String(entry.cityId || '') === String(cityId)
+    entry && entry.id === buildingId && buildingCityId(entry) === wanted
   ));
+}
+
+/** 步兵默认可招。弓兵、骑兵要这座城的对应兵营已经建成。 */
+function recruitKindUnlocked(cityId, unitType) {
+  if (unitType === 'archer') return cityHasCompletedBuilding(cityId, 'archerBarracks');
+  if (unitType === 'cavalry') return cityHasCompletedBuilding(cityId, 'cavalryBarracks');
+  return true;
+}
+
+function recruitCostText(product) {
+  if (!product || product.enabled === false) return '';
+  const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '资源';
+  return `${product.price}${payLabel}/${product.amount}兵`;
 }
 
 function openRecruitModal() {
@@ -2278,6 +2292,14 @@ function openRecruitModal() {
     lock.className = 'recruit-kind-lock';
     lock.hidden = enabled;
     lock.textContent = lockText;
+    const cost = document.createElement('span');
+    cost.className = 'recruit-kind-cost';
+    if (enabled && product && product.enabled !== false) {
+      const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '资源';
+      cost.textContent = `${product.price}${payLabel}/${product.amount}兵`;
+    } else {
+      cost.hidden = true;
+    }
     const amountLabel = document.createElement('label');
     amountLabel.className = 'recruit-amount';
     const amount = document.createElement('input');
@@ -2289,7 +2311,7 @@ function openRecruitModal() {
     amount.setAttribute('aria-label', `${label}招兵数量`);
     amount.disabled = !enabled;
     amountLabel.append(amount);
-    kindHead.append(name, lock, amountLabel, ok);
+    kindHead.append(name, lock, cost, amountLabel, ok);
     amount.addEventListener('input', () => clampAmount(amount, true));
     amount.addEventListener('blur', () => clampAmount(amount, false));
     const progressBox = document.createElement('div');
@@ -2950,17 +2972,27 @@ function paintRecruitProgress(city) {
     const button = card.querySelector('[data-recruit-kind]');
     const product = recruitRule();
     const open = !!(product && product.enabled !== false);
+    const unlocked = recruitKindUnlocked(fresh && fresh.id, unitType);
+    card.classList.toggle('is-locked', !unlocked);
+    const lock = card.querySelector('.recruit-kind-lock');
+    if (lock) lock.hidden = unlocked;
+    const cost = card.querySelector('.recruit-kind-cost');
+    if (cost) {
+      const text = unlocked ? recruitCostText(product) : '';
+      cost.hidden = !text;
+      if (text && cost.textContent !== text) cost.textContent = text;
+    }
     if (amount) amount.hidden = !oneShot;
     if (input) {
-      input.disabled = card.classList.contains('is-locked') || !!job || !open;
+      input.disabled = !unlocked || !!job || !open;
       const rule = recruitRule();
       const max = rule ? maxAffordableRecruits(fresh, rule) : 0;
       input.max = String(max);
       const digits = input.value.replace(/[^\d]/g, '');
       if (digits !== '' && Number(digits) > max) input.value = String(max);
     }
-    if (button && !card.classList.contains('is-locked')) {
-      button.disabled = !open && !job;
+    if (button) {
+      button.disabled = !job && (!unlocked || !open);
       button.textContent = job ? (job.continuous ? '取消持续招兵' : '取消招兵') : '确定';
     }
     if (!box) continue;
@@ -3343,6 +3375,7 @@ export function renderPlayerPanel() {
 
   syncCityView(selected);
   ensureDefaultManagePane(selected);
+  paintRecruitProgress(selected);
 }
 
 function setPanelOpen(open) {
@@ -4079,16 +4112,25 @@ export function bindCardBonusTip(card, text) {
   tip.append(title, line);
   const place = () => {
     const rect = card.getBoundingClientRect();
-    const width = Math.min(220, window.innerWidth - 16);
+    const width = Math.min(240, Math.max(160, rect.left - 16));
     tip.style.width = `${width}px`;
-    tip.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-    const height = tip.offsetHeight || 56;
-    const below = rect.bottom + 6;
-    tip.style.top = below + height > window.innerHeight - 8
-      ? `${Math.max(8, rect.top - height - 6)}px`
-      : `${below}px`;
+    const height = tip.offsetHeight || 72;
+    let left = rect.left - width - 8;
+    if (left < 8) left = Math.min(window.innerWidth - width - 8, rect.right + 8);
+    let top = rect.top;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${top}px`;
   };
-  card.addEventListener('mouseenter', place);
+  card.addEventListener('mouseenter', () => {
+    document.body.append(tip);
+    tip.classList.add('is-open');
+    place();
+  });
+  card.addEventListener('mouseleave', () => {
+    tip.classList.remove('is-open');
+    card.append(tip);
+  });
   card.append(tip);
 }
 
@@ -4396,8 +4438,10 @@ function outdoorBuildRow(kind) {
   const top = document.createElement('div');
   top.className = 'defense-fort-top';
   top.append(name, quota);
-  const meta = document.createElement('p');
-  meta.className = 'outdoor-build-meta';
+  const cost = document.createElement('p');
+  cost.className = 'outdoor-build-meta is-cost';
+  const detail = document.createElement('p');
+  detail.className = 'outdoor-build-meta is-detail';
   const go = document.createElement('button');
   go.type = 'button';
   go.className = 'outdoor-build-go';
@@ -4406,7 +4450,7 @@ function outdoorBuildRow(kind) {
   actions.append(go);
   const offer = outdoorOffer(kind, selectedCity());
   name.textContent = offer.label;
-  card.append(top, meta, actions);
+  card.append(top, cost, detail, actions);
   card.addEventListener('click', () => {
     const current = selectedCity();
     if (!current || current.isVassal === true) return;
@@ -4441,9 +4485,11 @@ function refreshOutdoorBuildCards(city) {
     const offer = outdoorOffer(kind, city);
     const quota = row.querySelector('.defense-fort-stat');
     if (quota) quota.textContent = `已建 ${offer.count}`;
-    const meta = row.querySelector('.outdoor-build-meta');
-    const metaText = `${offer.cost} · ${offer.detail}`;
-    if (meta && meta.textContent !== metaText) meta.textContent = metaText;
+    const cost = row.querySelector('.outdoor-build-meta.is-cost');
+    const costText = `消耗 ${offer.cost}`;
+    if (cost && cost.textContent !== costText) cost.textContent = costText;
+    const detail = row.querySelector('.outdoor-build-meta.is-detail');
+    if (detail && detail.textContent !== offer.detail) detail.textContent = offer.detail;
     let picking = !noLand && fortressPick.active === true && fortressPick.kind === kind && String(fortressPick.cityId) === String(city.id);
     const full = offer.enabled && noLand;
     const poor = offer.enabled && !full && cityLedgerMoney(city) < offer.money;
@@ -4467,7 +4513,7 @@ function refreshOutdoorBuildCards(city) {
 function renderOutdoorBuildCards(city) {
   const pane = document.getElementById('ppOutdoorBuildPane');
   if (!pane || !city) return;
-  const stamp = `${city.id}|${outdoorBuildStamp()}`;
+  const stamp = `${city.id}|${outdoorBuildStamp()}|card`;
   if (pane.dataset.stamp !== stamp || !document.getElementById('ppOutdoorBuildList')) {
     pane.dataset.stamp = stamp;
     const board = document.createElement('div');

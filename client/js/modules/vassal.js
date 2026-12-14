@@ -1487,21 +1487,35 @@ function openSeizeGarrison(current) {
   const card = document.createElement('div');
   card.className = 'modal-card attack-card seize-garrison-card';
 
+  const titleRow = document.createElement('div');
+  titleRow.className = 'choice-title-row';
   const title = document.createElement('h2');
   title.textContent = '设置留守兵数';
-
-  const clockLine = document.createElement('p');
-  clockLine.className = 'conscript-clock-line';
-  clockLine.append('剩余 ');
-  const clock = document.createElement('strong');
-  clock.dataset.choiceWait = '1';
+  const help = document.createElement('span');
+  help.className = 'pp-help';
+  const helpBtn = document.createElement('button');
+  helpBtn.type = 'button';
+  helpBtn.className = 'pp-help-btn';
+  helpBtn.setAttribute('aria-label', '留守兵数说明');
+  helpBtn.textContent = '?';
+  const tip = document.createElement('span');
+  tip.className = 'pp-help-tip';
+  tip.setAttribute('role', 'tooltip');
+  const explainRule = document.createElement('span');
+  explainRule.textContent = '与城破提示同一倒计时，结束时关闭本窗口，默认占领且不驻军。';
+  const explainHow = document.createElement('span');
+  explainHow.textContent = `占领「${current.cityName || '目标城池'}」后，下面列出还能留守的部队。每支部队单独填写留下的兵力，转入这座城的库存。确定后，各部队剩下的兵力才开始回自己的出发城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。`;
+  const explainCount = document.createElement('span');
+  tip.append(explainRule, explainHow, explainCount);
+  help.append(helpBtn, tip);
+  const clock = document.createElement('span');
+  clock.className = 'choice-title-clock';
+  const clockNum = document.createElement('strong');
+  clockNum.dataset.choiceWait = '1';
   const garrisonLeft = offerSecondsLeft(current.expiresAt);
-  clock.textContent = String(garrisonLeft === null ? 0 : garrisonLeft);
-  clockLine.append(clock, ' 秒。与城破提示同一倒计时，结束时关闭本窗口，默认占领且不驻军');
-
-  const desc = document.createElement('p');
-  desc.className = 'attack-desc';
-  desc.textContent = `占领「${current.cityName || '目标城池'}」后，下面列出还能留守的部队。每支部队单独填写留下的兵力，转入这座城的库存。确定后，各部队剩下的兵力才开始回自己的出发城。占领窗口关闭前，胜利方部队不返程。还在路上的部队继续前进，不能用来留守，窗口关闭后才返程。`;
+  clockNum.textContent = String(garrisonLeft === null ? 0 : garrisonLeft);
+  clock.append('剩余 ', clockNum, ' 秒');
+  titleRow.append(title, clock, help);
 
   const list = document.createElement('div');
   list.className = 'attack-fields';
@@ -1521,8 +1535,6 @@ function openSeizeGarrison(current) {
   nextPage.className = 'ap-page-btn';
   nextPage.textContent = '下一页';
   pager.append(prevPage, pageLabel, nextPage);
-  const hint = document.createElement('p');
-  hint.className = 'attack-hint';
   const error = document.createElement('p');
   error.className = 'attack-error hidden';
 
@@ -1685,7 +1697,7 @@ function openSeizeGarrison(current) {
     }
     fields.length = 0;
     fields.push(...ordered);
-    hint.textContent = rows.length
+    explainCount.textContent = rows.length
       ? `可留守部队 ${rows.length} 支，每支默认 0。倒计时结束前没有确定，按不驻军，兵力回出发城。`
       : '没有来自你主城或副城的出征兵力，留守只能为 0。';
     showPage();
@@ -1705,7 +1717,7 @@ function openSeizeGarrison(current) {
   });
 
   actions.append(back, confirm);
-  card.append(title, clockLine, desc, list, pager, hint, error, actions);
+  card.append(titleRow, list, pager, error, actions);
   el.append(card);
   document.body.append(el);
   appendModal(el, card, 'seize-garrison', error);
