@@ -133,7 +133,7 @@ function paintLordFrame(code) {
   box.style.setProperty('--open-w', `${opening.w * 100}%`);
   box.style.setProperty('--open-h', `${opening.h * 100}%`);
   frame.hidden = false;
-  frame.src = `/img/frames/${item.file}?v=2`;
+  frame.src = `/assets/frames/${item.file}?v=2`;
 }
 
 function lordSkillKind(skill) {
@@ -932,9 +932,14 @@ function progressBar(label, start, total) {
   return wrap;
 }
 
+function npcPortraitSrc(raw) {
+  const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
+  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+}
+
 function npcPortrait(entry, className) {
-  const src = String(entry && entry.portrait || '');
-  if (!src.startsWith('/img/npc/')) return null;
+  const src = npcPortraitSrc(entry && entry.portrait);
+  if (!src) return null;
   const img = document.createElement('img');
   img.className = className;
   img.alt = '';

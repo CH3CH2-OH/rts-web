@@ -3517,6 +3517,11 @@ function officeHolder(cityId, office) {
   }) || null;
 }
 
+function npcPortraitSrc(raw) {
+  const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
+  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+}
+
 function renderNpcView() {
   const city = selectedCity();
   if (refs.ppNpcCityName) refs.ppNpcCityName.textContent = (city && city.name) || '城池';
@@ -3530,11 +3535,12 @@ function renderNpcView() {
     card.className = holder ? 'pp-office-card' : 'pp-office-card is-empty';
     const portrait = document.createElement('div');
     portrait.className = 'pp-office-portrait';
-    const avatar = document.createElement(holder && String(holder.portrait || '').startsWith('/img/npc/') ? 'img' : 'span');
+    const portraitSrc = holder ? npcPortraitSrc(holder.portrait) : '';
+    const avatar = document.createElement(portraitSrc ? 'img' : 'span');
     avatar.className = 'pp-office-avatar';
     if (avatar.tagName === 'IMG') {
       avatar.alt = '';
-      avatar.src = holder.portrait;
+      avatar.src = portraitSrc;
     } else if (holder) {
       avatar.textContent = String(holder.name || 'NPC').slice(0, 1);
     }
@@ -3731,8 +3737,8 @@ function paintOfficeModal(office, city) {
     if (entry.id === officeModalPickId) button.classList.add('is-picked');
     const captive = npcIsCaptive(entry);
     if (captive) button.classList.add('is-captive');
-    const portrait = String(entry.portrait || '');
-    if (portrait.startsWith('/img/npc/')) {
+    const portrait = npcPortraitSrc(entry.portrait);
+    if (portrait) {
       const img = document.createElement('img');
       img.alt = '';
       img.src = portrait;
@@ -3823,8 +3829,8 @@ function fillOfficeInfo(panel, entry, office) {
   const captive = npcIsCaptive(entry);
   const portrait = document.createElement('span');
   portrait.className = captive ? 'office-modal-portrait is-captive' : 'office-modal-portrait';
-  const picture = String(entry.portrait || '');
-  if (picture.startsWith('/img/npc/')) {
+  const picture = npcPortraitSrc(entry.portrait);
+  if (picture) {
     const img = document.createElement('img');
     img.alt = '';
     img.src = picture;

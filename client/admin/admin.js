@@ -6623,11 +6623,11 @@ let pendingAsset = null;
 let pendingAssetData = '';
 
 function terrainAssetSrc(code) {
-  return `/img/terrain-civ6/thumbs/${code}.png?v=${assetStamp}`;
+  return `/assets/map/terrain-civ6/thumbs/${code}.png?v=${assetStamp}`;
 }
 
 function decorAssetSrc(file) {
-  return `/img/decor/${file}?v=${assetStamp}`;
+  return `/assets/map/decor/${file}?v=${assetStamp}`;
 }
 
 function selectedTerrainTile() {
@@ -6986,7 +6986,7 @@ function renderTerrainPalette() {
     btn.setAttribute('aria-label', tile.name);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
+    img.src = `/assets/map/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
     const name = document.createElement('span');
     name.className = 'terrain-name';
     name.textContent = tile.name;
@@ -7041,7 +7041,7 @@ function renderWildTerrainPalette() {
     btn.setAttribute('aria-label', `非城池区${tile.name}`);
     const img = document.createElement('img');
     img.alt = tile.name;
-    img.src = `/img/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
+    img.src = `/assets/map/terrain-civ6/thumbs/${tile.code}.png?v=${assetStamp}`;
     const name = document.createElement('span');
     name.className = 'terrain-name';
     name.textContent = tile.name;

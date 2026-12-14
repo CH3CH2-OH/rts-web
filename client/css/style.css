@@ -7866,7 +7866,7 @@ span.pp-office-avatar {
   position: absolute;
   inset: 0;
   z-index: 3;
-  background: #1c1814 url("/img/hall-home-bg.jpg") left center / cover no-repeat;
+  background: #1c1814 url("/assets/ui/hall/hall-home-bg.jpg") left center / cover no-repeat;
   color: #f4ead8;
 }
 .hall-home[hidden] { display: none; }
@@ -7898,7 +7898,7 @@ span.pp-office-avatar {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: url("/img/hall-avatar-frame.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/hall-avatar-frame.png") center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .hall-home .lobby-head-profile:hover,
@@ -7940,7 +7940,7 @@ span.pp-office-avatar {
   width: 30px;
   height: 30px;
   border-radius: 0;
-  background: url("/img/hall-avatar-edit.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/hall-avatar-edit.png") center / 100% 100% no-repeat;
   border: 0;
 }
 
@@ -7965,7 +7965,7 @@ span.pp-office-avatar {
   height: 83px;
   padding: 0;
   border: 0;
-  background: transparent url("/img/hall-tool-a.png") center / 100% 100% no-repeat;
+  background: transparent url("/assets/ui/hall/hall-tool-a.png") center / 100% 100% no-repeat;
   color: #f2e6cb;
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
   font-size: 22px;
@@ -7980,7 +7980,7 @@ span.pp-office-avatar {
 .hall-home-tool-b {
   --label-x: 49.4%;
   --label-y: 47.4%;
-  background-image: url("/img/hall-tool-b.png");
+  background-image: url("/assets/ui/hall/hall-tool-b.png");
 }
 .hall-home-tool span {
   position: absolute;
@@ -8037,7 +8037,7 @@ span.pp-office-avatar {
   --label-x: 43%;
   --label-y: 60%;
   aspect-ratio: 344 / 245;
-  background-image: url("/img/hall-tile-shop.png");
+  background-image: url("/assets/ui/hall/hall-tile-shop.png");
   font-size: 6.26cqw;
 }
 .hall-diamond-friend {
@@ -8046,7 +8046,7 @@ span.pp-office-avatar {
   width: 25.74cqw;
   --label-y: 78%;
   aspect-ratio: 246 / 167;
-  background-image: url("/img/hall-tile-friend.png");
+  background-image: url("/assets/ui/hall/hall-tile-friend.png");
   font-size: 5.74cqw;
 }
 .hall-diamond-campaign {
@@ -8059,7 +8059,7 @@ span.pp-office-avatar {
   overflow: visible;
   cursor: pointer;
   background-color: transparent;
-  background-image: url("/img/hall-tile-campaign.png");
+  background-image: url("/assets/ui/hall/hall-tile-campaign.png");
   box-shadow: none;
 }
 .hall-diamond-campaign > span {
@@ -8116,7 +8116,7 @@ span.pp-office-avatar {
   place-items: center;
   border: 0;
   border-radius: 0;
-  background: url("/img/hall-ink-mode.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/hall-ink-mode.png") center / 100% 100% no-repeat;
   box-shadow: none;
   color: #f8ecd6;
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
@@ -8144,7 +8144,7 @@ span.pp-office-avatar {
   --label-x: 54%;
   --label-y: 40%;
   aspect-ratio: 382 / 251;
-  background-image: url("/img/hall-tile-gaze.png");
+  background-image: url("/assets/ui/hall/hall-tile-gaze.png");
   font-size: 5.74cqw;
 }
 .hall-diamond-lord {
@@ -8154,7 +8154,7 @@ span.pp-office-avatar {
   --label-x: 50%;
   --label-y: 82%;
   aspect-ratio: 246 / 187;
-  background-image: url("/img/hall-tile-lord.png");
+  background-image: url("/assets/ui/hall/hall-tile-lord.png");
   font-size: 5.74cqw;
 }
 .hall-diamond span {
@@ -8276,7 +8276,7 @@ span.pp-office-avatar {
 .lobby-card.is-room-lord #hallPageBack:hover,
 .lobby-card.is-room-catalog #hallPageBack:hover,
 .ranked-hall-back.hall-return-icon:hover {
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28)) brightness(1.12);
 }
@@ -8338,7 +8338,7 @@ span.pp-office-avatar {
   top: 0;
   width: min(760px, 68%);
   height: 64px;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-head > *,
@@ -8817,7 +8817,7 @@ button.small {
   top: 0;
   width: min(760px, 68%);
   height: 64px;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .lobby-card.is-game-room > .lobby-head > *,
@@ -9010,7 +9010,7 @@ button.small {
   padding: 0 14px;
   border: 0;
   border-radius: 0;
-  background: url("/img/btn-invite.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-invite.png") center / 100% 100% no-repeat;
   color: #f6ead2;
   font-size: 14px;
   font-weight: 700;
@@ -9140,7 +9140,7 @@ button.small {
   top: 0;
   width: min(760px, 68%);
   height: 64px;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .lobby-card.is-room-lord > .lobby-head > * { position: relative; z-index: 1; }
@@ -9176,7 +9176,7 @@ button.small {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   font-size: 0;
   line-height: 0;
@@ -9185,7 +9185,7 @@ button.small {
   cursor: pointer;
 }
 .lobby-card.is-room-lord #hallPageBack:hover {
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28)) brightness(1.12);
 }
@@ -9267,7 +9267,7 @@ button.room-seat-invite,
 button.room-seat-invite:disabled {
   border: 0;
   border-radius: 0;
-  background: url("/img/btn-invite.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-invite.png") center / 100% 100% no-repeat;
   color: #f6ead2;
   opacity: 1;
   filter: none;
@@ -9301,16 +9301,16 @@ button.room-seat-invite:disabled {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 .hall-menu-btn.room-btn-lord {
-  background: url("/img/btn-pick-lord.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-pick-lord.png") center / 100% 100% no-repeat;
 }
 .hall-menu-btn.room-btn-ready {
-  background: url("/img/btn-ready.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-ready.png") center / 100% 100% no-repeat;
 }
 .hall-menu-btn.room-btn-start {
-  background: url("/img/btn-start.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-start.png") center / 100% 100% no-repeat;
 }
 .hall-menu-btn.room-btn-settings {
-  background: url("/img/btn-settings.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-settings.png") center / 100% 100% no-repeat;
   font-size: 16px;
   letter-spacing: 0.08em;
 }
@@ -9328,7 +9328,7 @@ button.room-seat-invite:disabled {
 }
 .hall-menu-btn.room-btn-start:disabled {
   opacity: 1;
-  background-image: url("/img/btn-start-muted.png");
+  background-image: url("/assets/ui/room/btn-start-muted.png");
   color: #d7d2c8;
   text-shadow: 0 1px 1px rgba(20, 20, 20, 0.75);
   filter: none;
@@ -9691,7 +9691,7 @@ button.goal-victory-owner.is-open {
 #chatDock {
   height: 56px;
   padding: 0 18px 0 10px;
-  background: transparent url("/img/hall-chat-peek.png") center / 100% 100% no-repeat;
+  background: transparent url("/assets/ui/hall/hall-chat-peek.png") center / 100% 100% no-repeat;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -13309,7 +13309,7 @@ button.tiny {
 .lobby-card:has(#rankedPage:not([hidden])) {
   padding: 0;
   border-top: 0;
-  background: #1c1814 url("/img/ranked-hall-bg.jpg") center / cover no-repeat;
+  background: #1c1814 url("/assets/ui/ranked/ranked-hall-bg.jpg") center / cover no-repeat;
 }
 .lobby-card:has(#rankedPage:not([hidden])) > .lobby-head {
   display: none;
@@ -13343,7 +13343,7 @@ button.tiny {
   width: min(760px, 68%);
   height: 64px;
   padding: 0 18px 0 16px;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
 }
 .ranked-hall-nav > .nav-ribbon {
   min-height: 0;
@@ -13527,7 +13527,7 @@ button.tiny {
   width: 176px;
   height: 176px;
   border-radius: 50%;
-  background: url("/img/ranked-seal-bg.jpg") center / cover no-repeat;
+  background: url("/assets/ui/ranked/ranked-seal-bg.jpg") center / cover no-repeat;
   box-shadow: 0 12px 32px rgba(20, 12, 6, 0.35);
   color: #f8e7b8;
   font-family: "KaiTi", "STKaiti", "KaiTi_GB2312", "Songti SC", serif;
@@ -14170,7 +14170,7 @@ button.tiny {
 }
 /* 元宝商品：格子里的字符换成图集里的金元宝 */
 .shop-hall-mark-premium {
-  background: rgba(232, 180, 90, 0.12) url("/img/hall-coin-ingot.png") center / 58px auto no-repeat;
+  background: rgba(232, 180, 90, 0.12) url("/assets/ui/hall/hall-coin-ingot.png") center / 58px auto no-repeat;
 }
 .shop-hall-card strong {
   font-size: 15px;
@@ -14194,12 +14194,12 @@ button.tiny {
   border: 0;
   border-radius: 0;
   clip-path: none;
-  background: url("/img/own-tab.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/own-tab.png") center / 100% 100% no-repeat;
   filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.35));
   color: #f4f1ea;
 }
 .general-own-tab.nav-ribbon.is-on {
-  background: url("/img/own-tab-on.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/own-tab-on.png") center / 100% 100% no-repeat;
   color: #fff;
 }
 .general-own-tab.nav-ribbon:hover {
@@ -14593,7 +14593,7 @@ button.tiny {
   padding: 0 22px;
   border: 0;
   border-radius: 0;
-  background: url("/img/btn-pick-lord.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/room/btn-pick-lord.png") center / 100% 100% no-repeat;
   color: #f6ead2;
   font-size: 18px;
   font-weight: 700;
@@ -14867,7 +14867,7 @@ button.tiny {
   top: 0;
   width: min(760px, 68%);
   height: 100%;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .gaze-top > * {
@@ -14909,7 +14909,7 @@ button.tiny {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   font-size: 0;
   line-height: 0;
@@ -14922,7 +14922,7 @@ button.tiny {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageBack:hover,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBack:hover,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageBack:hover {
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28)) brightness(1.12);
 }
@@ -14976,11 +14976,11 @@ button.tiny {
 }
 .gaze-currency-premium {
   padding: 0 12px 0 52px;
-  background-image: url("/img/hall-coin-bar.png");
+  background-image: url("/assets/ui/hall/hall-coin-bar.png");
 }
 .gaze-currency-disk {
   padding: 0 12px 0 44px;
-  background-image: url("/img/hall-star-bar.png");
+  background-image: url("/assets/ui/hall/hall-star-bar.png");
 }
 .gaze-currency-bar b {
   color: #fff4d6;
@@ -14993,7 +14993,7 @@ button.tiny {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
-  background: transparent url("/img/hall-star-token.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/hall/hall-star-token.png") center / contain no-repeat;
 }
 /* 商城顶栏的元宝数量：同一条墨条的小号版本，加号用图集里的金色十字、压在墨条尾部 */
 .shop-premium-nav {
@@ -15016,7 +15016,7 @@ button.tiny {
   height: 26px;
   padding: 0;
   border: 0;
-  background: transparent url("/img/hall-plus.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/hall/hall-plus.png") center / contain no-repeat;
   transform: translateY(-50%);
   cursor: pointer;
 }
@@ -15027,7 +15027,7 @@ button.tiny {
   flex: 0 0 auto;
   width: 22px;
   height: 16px;
-  background: transparent url("/img/hall-coin-ingot.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/hall/hall-coin-ingot.png") center / contain no-repeat;
 }
 .gaze-spots {
   position: absolute;
@@ -15621,7 +15621,7 @@ button.tiny {
   top: 0;
   width: min(760px, 68%);
   height: 64px;
-  background: url("/img/nav-ribbon.png") left center / 100% 100% no-repeat;
+  background: url("/assets/ui/nav/nav-ribbon.png") left center / 100% 100% no-repeat;
   pointer-events: none;
 }
 .lobby-card.is-room-catalog > .lobby-head > * {
@@ -15664,7 +15664,7 @@ button.tiny {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   font-size: 0;
   line-height: 0;
@@ -15673,7 +15673,7 @@ button.tiny {
   cursor: pointer;
 }
 .lobby-card.is-room-catalog #hallPageBack:hover {
-  background: transparent url("/img/nav-back.png") center / contain no-repeat;
+  background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
   color: transparent;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.28)) brightness(1.12);
 }

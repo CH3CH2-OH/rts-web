@@ -7,7 +7,7 @@ import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexE
 import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
-import { drawGroundBase, drawNaturalFeature } from '../mapGround.js';
+import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
@@ -43,8 +43,8 @@ import {
   territoryOutline,
 } from './state.js';
 
-loadTerrainImages().catch(() => {});
-loadDecorImages().catch(() => {});
+loadTerrainImages().then(() => { sceneDirty = true; }).catch(() => {});
+loadDecorImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadTroopMarkerImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadAvatarFrameImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadFortressArt().then(() => { sceneDirty = true; }).catch(() => {});
@@ -193,7 +193,7 @@ const MARCH_HOVER_MS = 3000;
 let marchHoverStartedAt = 0;
 let marchHoverExpired = false;
 const cityCastleImage = new Image();
-cityCastleImage.src = '/assets/castle.png';
+cityCastleImage.src = '/assets/map/castle.png';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
@@ -3025,8 +3025,8 @@ function loadImage(src) {
 
 function loadFortressArt() {
   return Promise.all([
-    loadImage(`/img/decor/fortress.png?v=${Date.now()}`),
-    loadImage(`/img/decor/fortress-flag.png?v=${Date.now()}`),
+    loadImage(`/assets/map/decor/fortress.png?v=${Date.now()}`),
+    loadImage(`/assets/map/decor/fortress-flag.png?v=${Date.now()}`),
   ]).then(([base, flag]) => {
     fortressArt.base = base;
     fortressArt.flag = flag;
@@ -3752,14 +3752,15 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
     }
   }
 
-  const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
   const feature = wildBounds || { minX: 0, minY: 0, maxX: gameMap.width - 1, maxY: gameMap.height - 1 };
-  for (let y = feature.minY; y <= feature.maxY; y++) {
-    for (let x = feature.minX; x <= feature.maxX; x++) {
-      const cx = ox + hex.centerX(x, y);
-      const cy = oy + hex.centerY(y);
-      if (!cellVisible(cx, cy, radius, clip)) continue;
-      drawNaturalFeature(g, terrainCodeForCell(gameMap, x, y), cx, cy, radius, x, y);
+  if (!drawFeatureCover(g, gameMap, layout, (x, y) => terrainCodeForCell(gameMap, x, y), feature)) {
+    for (let y = feature.minY; y <= feature.maxY; y++) {
+      for (let x = feature.minX; x <= feature.maxX; x++) {
+        const cx = ox + hex.centerX(x, y);
+        const cy = oy + hex.centerY(y);
+        if (!cellVisible(cx, cy, radius, clip)) continue;
+        drawNaturalFeature(g, terrainCodeForCell(gameMap, x, y), cx, cy, radius, x, y);
+      }
     }
   }
 
@@ -3767,17 +3768,20 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawTerritoryOutlines(gameMap, radius, hex, ox, oy);
   drawBridgeOutlines(gameMap, radius, hex, ox, oy, now);
 
-  for (let y = feature.minY; y <= feature.maxY; y++) {
-    const decorRow = y >= 0 && y < gameMap.height ? (decorRows[y] || '') : '';
-    for (let x = feature.minX; x <= feature.maxX; x++) {
-      if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) continue;
-      const cx = ox + hex.centerX(x, y);
-      const cy = oy + hex.centerY(y);
-      if (!cellVisible(cx, cy, radius, clip)) continue;
-      const decorCode = decorCodeAt(decorRow, x);
-      const img = decorImage(decorCode);
-      if (!img) continue;
-      drawDecorSprite(g, img, cx, cy, radius, decorCode);
+  if (!drawDecorCover(g, gameMap, layout, feature)) {
+    const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
+    for (let y = feature.minY; y <= feature.maxY; y++) {
+      const decorRow = y >= 0 && y < gameMap.height ? (decorRows[y] || '') : '';
+      for (let x = feature.minX; x <= feature.maxX; x++) {
+        if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) continue;
+        const cx = ox + hex.centerX(x, y);
+        const cy = oy + hex.centerY(y);
+        if (!cellVisible(cx, cy, radius, clip)) continue;
+        const decorCode = decorCodeAt(decorRow, x);
+        const img = decorImage(decorCode);
+        if (!img) continue;
+        drawDecorSprite(g, img, cx, cy, radius, decorCode);
+      }
     }
   }
 

@@ -335,7 +335,7 @@ export function importedMapId(raw) {
   return /^map-[a-z0-9]{1,40}$/.test(id) ? id : null;
 }
 
-const CLIENT_IMG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/img');
+const MAP_ASSET_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/assets/map');
 
 function replaceMapAsset(kind, file, dataUrl, code) {
   const list = kind === 'terrain' ? TERRAIN_LIST : kind === 'decor' ? DECOR_LIST : null;
@@ -354,7 +354,7 @@ function replaceMapAsset(kind, file, dataUrl, code) {
   if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
     return { error: '请上传 PNG 图片' };
   }
-  const root = path.resolve(CLIENT_IMG_DIR);
+  const root = path.resolve(MAP_ASSET_DIR);
   const dests = targets.map((rel) => path.resolve(root, rel));
   if (dests.some((dest) => dest !== root && !dest.startsWith(root + path.sep))) {
     return { error: '素材路径不正确' };

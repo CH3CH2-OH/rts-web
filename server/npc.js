@@ -23,7 +23,7 @@ const LEGACY_NAMES = new Set([
   '施艳', '张丽华', '孔慈', '曹令女', '马秀英',
 ]);
 
-/** 抽卡立绘与 NPC 头像。slug 对应 client/img/npc/<slug>.png */
+/** 抽卡立绘与 NPC 头像。slug 对应 client/assets/npc/<slug>.png */
 const PORTRAITS = [
   ['yueshanshan', '岳山山', 'female', 'R'],
   ['shenjizi', '沈继子', 'male', 'SR'],
@@ -80,11 +80,11 @@ const PORTRAITS = [
   ['qiaoxiaotian', '乔小天', 'male', 'N'],
 ];
 
-const PORTRAIT_BY_NAME = new Map(PORTRAITS.map(([slug, name]) => [name, `/img/npc/${slug}.png`]));
+const PORTRAIT_BY_NAME = new Map(PORTRAITS.map(([slug, name]) => [name, `/assets/npc/${slug}.png`]));
 
 function safePortrait(raw) {
-  const text = String(raw || '');
-  return /^\/img\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+  const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
+  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
 }
 
 /** 后台可选的立绘。src 是抽卡卡片和 NPC 头像用的图片地址 */
@@ -92,7 +92,7 @@ export function portraitChoices() {
   return PORTRAITS.map(([slug, name]) => ({
     id: slug,
     name,
-    src: `/img/npc/${slug}.png`,
+    src: `/assets/npc/${slug}.png`,
   }));
 }
 
@@ -149,7 +149,7 @@ export function defaultNpcCatalog() {
     politics: bandStat(index, quality, 0),
     commerce: bandStat(index, quality, 1),
     military: bandStat(index, quality, 2),
-    portrait: `/img/npc/${slug}.png`,
+    portrait: `/assets/npc/${slug}.png`,
   }));
 }
 

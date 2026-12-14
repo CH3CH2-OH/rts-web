@@ -1,4 +1,4 @@
-/** 商城「头像框」货品。立绘在 client/img/frames。 */
+/** 商城「头像框」货品。立绘在 client/assets/frames。 */
 
 export const AVATAR_FRAMES = Object.freeze([
   { code: 'dragon', name: '金龙', file: 'dragon.png', opening: { x: 0.121, y: 0.137, w: 0.762, h: 0.75 } },
@@ -22,7 +22,7 @@ export function loadAvatarFrameImages() {
         resolve();
       };
       img.onerror = () => resolve();
-      img.src = `/img/frames/${item.file}?v=2`;
+      img.src = `/assets/frames/${item.file}?v=2`;
     })));
   }
   return loading;

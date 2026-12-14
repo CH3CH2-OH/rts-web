@@ -1658,6 +1658,11 @@ const byCode = new Map(DECOR_LIST.map((item) => [item.code, item]));
 const images = new Map();
 const imageTokens = new Map();
 let loading = null;
+let imageVersion = 0;
+
+export function decorImageVersion() {
+  return imageVersion;
+}
 
 function putDecorImage(code, file) {
   const token = (imageTokens.get(code) || 0) + 1;
@@ -1670,7 +1675,7 @@ function putDecorImage(code, file) {
       resolve(true);
     };
     img.onerror = () => resolve(false);
-    img.src = `/img/decor/${file}?v=${Date.now()}`;
+    img.src = `/assets/map/decor/${file}?v=${Date.now()}`;
   });
 }
 
@@ -1776,7 +1781,10 @@ export function normalizeDecorGrid(raw, width, height) {
 export function loadDecorImages() {
   if (typeof Image === 'undefined') return Promise.resolve();
   if (!loading) {
-    loading = Promise.all(DECOR_LIST.map((item) => putDecorImage(item.code, item.file)));
+    loading = Promise.all(DECOR_LIST.map((item) => putDecorImage(item.code, item.file))).then((results) => {
+      imageVersion += 1;
+      return results;
+    });
   }
   return loading;
 }
@@ -1785,7 +1793,10 @@ export function loadDecorImages() {
 export function reloadDecorImage(code) {
   const item = byCode.get(code);
   if (!item || typeof Image === 'undefined') return Promise.resolve(false);
-  return putDecorImage(item.code, item.file);
+  return putDecorImage(item.code, item.file).then((ok) => {
+    if (ok) imageVersion += 1;
+    return ok;
+  });
 }
 
 export function decorImage(code) {

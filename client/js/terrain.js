@@ -150,13 +150,13 @@ export function loadTerrainImages() {
   const token = imageToken;
   const jobs = [];
   for (const ground of GROUND_LIST) {
-    jobs.push(loadImage(`/img/terrain-civ6/ground/${ground.file}`).then((img) => {
+    jobs.push(loadImage(`/assets/map/terrain-civ6/ground/${ground.file}`).then((img) => {
       if (token !== imageToken || !img) return;
       groundImages.set(ground.id, img);
     }));
   }
   for (const feature of FEATURE_LIST) {
-    jobs.push(loadImage(`/img/terrain-civ6/features/${feature.file}`).then((img) => {
+    jobs.push(loadImage(`/assets/map/terrain-civ6/features/${feature.file}`).then((img) => {
       if (token !== imageToken || !img) return;
       featureImages.set(feature.id, img);
     }));
@@ -165,7 +165,7 @@ export function loadTerrainImages() {
     const list = [];
     hillImages.set(ground, list);
     for (let i = 1; i <= count; i += 1) {
-      jobs.push(loadImage(`/img/terrain-civ6/hills/hills-${ground}-${i}.png`).then((img) => {
+      jobs.push(loadImage(`/assets/map/terrain-civ6/hills/hills-${ground}-${i}.png`).then((img) => {
         if (token !== imageToken || !img) return;
         list.push(img);
       }));
@@ -175,7 +175,7 @@ export function loadTerrainImages() {
     const list = [];
     mountainImages.set(ground, list);
     for (let i = 1; i <= count; i += 1) {
-      jobs.push(loadImage(`/img/terrain-civ6/mountains/mountain-${ground}-${i}.png`).then((img) => {
+      jobs.push(loadImage(`/assets/map/terrain-civ6/mountains/mountain-${ground}-${i}.png`).then((img) => {
         if (token !== imageToken || !img) return;
         list.push(img);
       }));

@@ -2778,7 +2778,7 @@ function paintUnitKindIcon(name, src) {
     icon.className = 'ap-unit-icon';
     name.after(icon);
   }
-  const url = `/img/troops/${file}`;
+  const url = `/assets/troops/${file}`;
   if (icon.getAttribute('src') !== url) icon.src = url;
   icon.alt = label;
   icon.title = label;

@@ -91,7 +91,7 @@ function startHallSmoke() {
 
   const img = new Image();
   img.decoding = 'async';
-  img.src = '/img/hall-bg-city-smoke.jpg';
+  img.src = '/assets/ui/hall/hall-bg-city-smoke.jpg';
   img.onload = () => start(canvas, lobby, img);
 }
 

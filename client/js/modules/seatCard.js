@@ -192,7 +192,7 @@ function roomSeatAvatar(seat, src, alt) {
   wrap.style.setProperty('--open-h', `${opening.h * 100}%`);
   const frame = document.createElement('img');
   frame.className = 'room-seat-frame';
-  frame.src = `/img/frames/${item.file}?v=2`;
+  frame.src = `/assets/frames/${item.file}?v=2`;
   frame.alt = '';
   frame.draggable = false;
   wrap.append(avatar, frame);

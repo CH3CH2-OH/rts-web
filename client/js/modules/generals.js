@@ -291,9 +291,9 @@ function isMapCosmetic(token) {
 
 function cosmeticImageUrl(token) {
   if (!token || !token.file) return '';
-  if (token.kind === 'city-icon') return `/img/decor/${token.file}`;
-  if (token.kind === 'troop-icon') return `/img/troops/${token.file}`;
-  if (token.kind === 'avatar-frame') return `/img/frames/${token.file}?v=2`;
+  if (token.kind === 'city-icon') return `/assets/map/decor/${token.file}`;
+  if (token.kind === 'troop-icon') return `/assets/troops/${token.file}`;
+  if (token.kind === 'avatar-frame') return `/assets/frames/${token.file}?v=2`;
   return '';
 }
 
@@ -727,7 +727,7 @@ function appendCityIconCards(board, data) {
     const img = document.createElement('img');
     img.className = 'shop-hall-icon';
     img.alt = '';
-    img.src = `/img/decor/${item.file}`;
+    img.src = `/assets/map/decor/${item.file}`;
     const name = document.createElement('strong');
     name.textContent = item.name;
     const kind = document.createElement('span');
@@ -793,7 +793,7 @@ function appendAvatarFrameCards(board, data) {
     const img = document.createElement('img');
     img.className = 'shop-hall-icon is-frame';
     img.alt = '';
-    img.src = `/img/frames/${item.file}?v=2`;
+    img.src = `/assets/frames/${item.file}?v=2`;
     const name = document.createElement('strong');
     name.textContent = item.name;
     const kind = document.createElement('span');
@@ -841,7 +841,7 @@ function appendTroopIconCards(board, data) {
     const img = document.createElement('img');
     img.className = 'shop-hall-icon';
     img.alt = '';
-    img.src = `/img/troops/${item.file}`;
+    img.src = `/assets/troops/${item.file}`;
     const name = document.createElement('strong');
     name.textContent = item.name;
     const kind = document.createElement('span');

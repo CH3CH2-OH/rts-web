@@ -67,7 +67,7 @@ export function loadTroopMarkerImages() {
         resolve();
       };
       img.onerror = () => resolve();
-      img.src = `/img/troops/${item.file}`;
+      img.src = `/assets/troops/${item.file}`;
     })));
   }
   return loading;

@@ -2,6 +2,7 @@
  * 新地面层绘制：地面材质按同类格子合并后连续平铺，自然特征再按行叠在上面。
  * 游戏前端和管理后台共用这里的实现。
  */
+import { DECOR_EMPTY, decorCodeAt, decorImage, decorImageVersion, drawDecorSprite } from './decor.js';
 import { SQRT3, traceHex } from './hex.js';
 import {
   featureImage,
@@ -175,6 +176,151 @@ export function drawGroundBase(ctx, map, layout, terrainAt, bounds) {
     cache.width,
     cache.height,
   );
+}
+
+function coverFrame(hex, bounds, radius) {
+  const base = layerFrame(hex, bounds);
+  const padX = hex.hexW * 0.45;
+  const padTop = radius * 1.2;
+  const padBottom = radius * 0.25;
+  return {
+    originX: base.originX - padX,
+    originY: base.originY - padTop,
+    width: base.width + padX * 2,
+    height: base.height + padTop + padBottom,
+  };
+}
+
+function createLayerSlot() {
+  return { cache: null, canvas: null };
+}
+
+const featureSlot = createLayerSlot();
+const decorSlot = createLayerSlot();
+
+function takeLayerCanvas(slot, width, height) {
+  if (!slot.canvas) slot.canvas = document.createElement('canvas');
+  if (slot.canvas.width !== width) slot.canvas.width = width;
+  if (slot.canvas.height !== height) slot.canvas.height = height;
+  const ctx = slot.canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  return { canvas: slot.canvas, ctx };
+}
+
+function buildScaledLayer(slot, hex, radius, bounds, paint) {
+  const frame = coverFrame(hex, bounds, radius);
+  let scale = CACHE_SCALE;
+  let width = Math.ceil(frame.width * scale);
+  let height = Math.ceil(frame.height * scale);
+  while (scale > 0.2 && (width * height > MAX_CACHE_PIXELS || width > 8192 || height > 8192)) {
+    scale /= 2;
+    width = Math.ceil(frame.width * scale);
+    height = Math.ceil(frame.height * scale);
+  }
+  if (width < 1 || height < 1 || width * height > MAX_CACHE_PIXELS) return null;
+  const taken = takeLayerCanvas(slot, width, height);
+  if (!taken.ctx) return null;
+  taken.ctx.setTransform(scale, 0, 0, scale, -frame.originX * scale, -frame.originY * scale);
+  paint(taken.ctx);
+  taken.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return {
+    canvas: taken.canvas,
+    width: frame.width,
+    height: frame.height,
+    originX: frame.originX,
+    originY: frame.originY,
+  };
+}
+
+function drawScaledLayer(slot, ctx, layout, area, key, paint) {
+  if (!ctx || !layout || !layout.hex || !layout.radius || !area) return false;
+  if (!slot.cache || slot.cache.key !== key) {
+    const built = buildScaledLayer(slot, layout.hex, layout.radius, area, paint);
+    slot.cache = built ? { ...built, key } : { key, canvas: null };
+  }
+  const layer = slot.cache;
+  if (!layer || !layer.canvas) return false;
+  ctx.drawImage(
+    layer.canvas,
+    layout.ox + layer.originX,
+    layout.oy + layer.originY,
+    layer.width,
+    layer.height,
+  );
+  return true;
+}
+
+function areaKey(map, radius, area, version, rows) {
+  return [
+    map.id || map.name || '',
+    map.width,
+    map.height,
+    radius,
+    version,
+    area.minX,
+    area.minY,
+    area.maxX,
+    area.maxY,
+    rows,
+  ].join(';');
+}
+
+/** 自然特征整张缓存。山和树高出格子，画布比地面多留一圈，避免顶行被切掉。 */
+export function drawFeatureCover(ctx, map, layout, terrainAt, bounds) {
+  if (!map || !layout) return false;
+  const area = bounds || mapBounds(map);
+  const key = areaKey(
+    map,
+    layout.radius,
+    area,
+    terrainAssetVersion(),
+    `${(map.terrain || []).join('|')};${(map.grid || []).join('|')};${map.wildTerrain || ''}`,
+  );
+  return drawScaledLayer(featureSlot, ctx, layout, area, key, (layer) => {
+    for (let y = area.minY; y <= area.maxY; y += 1) {
+      for (let x = area.minX; x <= area.maxX; x += 1) {
+        drawNaturalFeature(
+          layer,
+          terrainAt(x, y),
+          layout.hex.centerX(x, y),
+          layout.hex.centerY(y),
+          layout.radius,
+          x,
+          y,
+        );
+      }
+    }
+  });
+}
+
+/** 地图装饰整张缓存。等级标志和封地图标不在这里，它们会随城池或损毁变化。 */
+export function drawDecorCover(ctx, map, layout, bounds) {
+  if (!map || !layout) return false;
+  const area = bounds || mapBounds(map);
+  const rows = map.decor || [];
+  const key = areaKey(map, layout.radius, area, decorImageVersion(), rows.join('|'));
+  return drawScaledLayer(decorSlot, ctx, layout, area, key, (layer) => {
+    for (let y = area.minY; y <= area.maxY; y += 1) {
+      if (y < 0 || y >= map.height) continue;
+      const row = rows[y] || '';
+      for (let x = area.minX; x <= area.maxX; x += 1) {
+        if (x < 0 || x >= map.width) continue;
+        const code = decorCodeAt(row, x);
+        if (code === DECOR_EMPTY) continue;
+        const img = decorImage(code);
+        if (!img) continue;
+        drawDecorSprite(
+          layer,
+          img,
+          layout.hex.centerX(x, y),
+          layout.hex.centerY(y),
+          layout.radius,
+          code,
+        );
+      }
+    }
+  });
 }
 
 function pickVariant(list, x, y, seed, fallback) {
