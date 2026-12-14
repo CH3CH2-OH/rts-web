@@ -6,7 +6,7 @@
  * - 本模块同时接收 march-state，供 view.js 绘制所有玩家的行军路线
  */
 
-import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
+import { bridgeHopState, bridgeTouches, hopFromSchedule, hopsAgree, mergeBridgeWindows, scheduleBias } from '../bridgeMarch.js';
 import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../cellAttrs.js';
 import { net } from '../net.js';
 import { garrisonSendRows, marchKindLabel } from '../unitKinds.js';
@@ -244,8 +244,28 @@ function marchRouteSignature(rows) {
   return hash;
 }
 
+function marchScheduleKey(march) {
+  const path = march && march.status === 'returning' && Array.isArray(march.returnPath) && march.returnPath.length
+    ? march.returnPath
+    : (march && march.path);
+  const steps = march && Array.isArray(march.stepMs) ? march.stepMs : [];
+  return [
+    march && march.status,
+    Number(march && march.startAt) || 0,
+    Number(march && march.arriveAt) || 0,
+    Array.isArray(path) ? path.length : 0,
+    steps.length,
+  ].join('|');
+}
+
 function replaceMarchSnapshot(rows) {
+  const previous = new Map((marchView.marches || []).map((march) => [march && march.id, march]));
   const next = liveMarches(rows);
+  for (const march of next) {
+    const prior = previous.get(march.id);
+    if (!prior || marchScheduleKey(prior) !== marchScheduleKey(march)) continue;
+    march.timeBias = Number(prior.timeBias) || 0;
+  }
   const signature = marchRouteSignature(next);
   if (signature !== marchView.routeSignature) {
     marchView.routeSignature = signature;
@@ -4200,9 +4220,20 @@ export function initMarch() {
       const march = row && byId.get(row.id);
       if (!march || !Number.isInteger(row.x) || !Number.isInteger(row.y)) continue;
       march.cell = { x: row.x, y: row.y };
-      march.hopIndex = Math.max(0, Math.round(Number(row.hopIndex) || 0));
-      march.hopLocal = Math.max(0, Math.min(1, Number(row.hopLocal) || 0));
-      march.placeAt = Number(row.placeAt) || 0;
+      const hopIndex = Math.max(0, Math.round(Number(row.hopIndex) || 0));
+      const hopLocal = Math.max(0, Math.min(1, Number(row.hopLocal) || 0));
+      const placeAt = Number(row.placeAt) || 0;
+      const moving = march.status === 'marching' || march.status === 'returning';
+      const predicted = moving
+        ? hopFromSchedule(march.stepMs, march.startAt, march.arriveAt, placeAt + (Number(march.timeBias) || 0))
+        : null;
+      if (predicted && hopsAgree(predicted, { hopIndex, hopLocal })) continue;
+      if (moving && Array.isArray(march.stepMs) && march.stepMs.length) {
+        march.timeBias = scheduleBias(march.stepMs, march.startAt, march.arriveAt, placeAt, hopIndex, hopLocal);
+      }
+      march.hopIndex = hopIndex;
+      march.hopLocal = hopLocal;
+      march.placeAt = placeAt;
     }
     if (Number(msg.serverNow)) syncMarchClock(msg.serverNow);
     window.dispatchEvent(new Event('rts:redraw'));

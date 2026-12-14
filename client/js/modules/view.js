@@ -4,7 +4,7 @@
  */
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
-import { bridgeHopState, bridgeTouches, mergeBridgeWindows } from '../bridgeMarch.js';
+import { advanceHop, bridgeHopState, bridgeTouches, hopFromSchedule, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature } from '../mapGround.js';
@@ -1324,9 +1324,10 @@ function marchServerHop(march, path, now) {
   let hopIndex = Math.max(0, Math.round(Number(march.hopIndex) || 0));
   let hopLocal = Math.max(0, Math.min(1, Number(march.hopLocal) || 0));
   const moving = march.status === 'marching' || march.status === 'returning';
-  const step = Array.isArray(march.stepMs) ? Number(march.stepMs[hopIndex]) : 0;
-  if (moving && step > 0 && !marchBridgeHeld(march, path)) {
-    hopLocal = Math.min(1, hopLocal + Math.max(0, now - Number(march.placeAt)) / step);
+  if (moving && !marchBridgeHeld(march, path)) {
+    const advanced = advanceHop(hopIndex, hopLocal, march.stepMs, now - Number(march.placeAt));
+    hopIndex = advanced.hopIndex;
+    hopLocal = advanced.hopLocal;
   }
   return { hopIndex, hopLocal };
 }
@@ -1344,6 +1345,15 @@ function marchBridgeHeld(march, path) {
 }
 
 function marchMarkerAlong(march, geom, path, now, traveledOut) {
+  if (!(forceGameView && replayClock) && !marchBridgeHeld(march, path)) {
+    const hop = hopFromSchedule(
+      march.stepMs,
+      march.startAt,
+      march.arriveAt,
+      now + (Number(march.timeBias) || 0),
+    );
+    if (hop) return pointAtHop(geom, hop.hopIndex, hop.hopLocal, traveledOut);
+  }
   if (!(forceGameView && replayClock)) {
     const hop = marchServerHop(march, path, now);
     if (hop) return pointAtHop(geom, hop.hopIndex, hop.hopLocal, traveledOut);

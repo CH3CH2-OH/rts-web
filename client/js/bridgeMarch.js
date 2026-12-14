@@ -26,6 +26,87 @@ export function mergeBridgeWindows(holds, globals) {
   return rows;
 }
 
+/**
+ * 路线定下来之后，按出发时间和每格耗时推算走到哪一跳。
+ * 和服务器 marchHopState 同一套：整段路程按 arriveAt - startAt 均到各格耗时上。
+ */
+export function hopFromSchedule(stepMs, startAt, arriveAt, now) {
+  const steps = Array.isArray(stepMs) ? stepMs : [];
+  if (!steps.length) return null;
+  const weights = steps.map((ms) => Math.max(1, Number(ms) || 1));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (total <= 0) return null;
+  const start = Number(startAt) || 0;
+  const end = Number(arriveAt);
+  const duration = Math.max(1, (Number.isFinite(end) ? end : start) - start);
+  const progress = Math.max(0, Math.min(1, ((Number(now) || 0) - start) / duration));
+  let remain = progress * total;
+  for (let i = 0; i < weights.length; i += 1) {
+    if (remain < weights[i]) {
+      return { hopIndex: i, hopLocal: remain / weights[i] };
+    }
+    remain -= weights[i];
+  }
+  return { hopIndex: weights.length, hopLocal: 1 };
+}
+
+/** 把服务器这一跳换算成时间偏移。偏移为 0 时，推算正好落在 placeAt 的服务器位置。 */
+export function scheduleBias(stepMs, startAt, arriveAt, placeAt, hopIndex, hopLocal) {
+  const steps = Array.isArray(stepMs) ? stepMs : [];
+  const weights = steps.map((ms) => Math.max(1, Number(ms) || 1));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const index = Math.max(0, Math.round(Number(hopIndex) || 0));
+  const local = Math.max(0, Math.min(1, Number(hopLocal) || 0));
+  let done = 0;
+  if (index >= weights.length) done = total;
+  else {
+    for (let i = 0; i < weights.length; i += 1) {
+      if (i < index) done += weights[i];
+      else if (i === index) done += weights[i] * local;
+    }
+  }
+  const progress = total > 0 ? done / total : 0;
+  const start = Number(startAt) || 0;
+  const end = Number(arriveAt);
+  const duration = Math.max(1, (Number.isFinite(end) ? end : start) - start);
+  return (start + progress * duration) - (Number(placeAt) || 0);
+}
+
+/** 同一格上的进度差得很小，或正好停在两格交界，都算同一个位置。 */
+export function hopsAgree(left, right) {
+  if (!left || !right) return false;
+  const ai = Math.round(Number(left.hopIndex) || 0);
+  const bi = Math.round(Number(right.hopIndex) || 0);
+  const al = Number(left.hopLocal) || 0;
+  const bl = Number(right.hopLocal) || 0;
+  if (ai === bi) return Math.abs(al - bl) <= 0.001;
+  if (ai + 1 === bi && al >= 0.999 && bl <= 0.001) return true;
+  if (bi + 1 === ai && bl >= 0.999 && al <= 0.001) return true;
+  return false;
+}
+
+export function advanceHop(hopIndex, hopLocal, stepMs, elapsedMs) {
+  const steps = Array.isArray(stepMs) ? stepMs : [];
+  const last = Math.max(0, steps.length - 1);
+  let index = Math.max(0, Math.min(last, Math.round(Number(hopIndex) || 0)));
+  let local = Math.max(0, Math.min(1, Number(hopLocal) || 0));
+  let elapsed = Math.max(0, Number(elapsedMs) || 0);
+  if (!steps.length || elapsed <= 0) return { hopIndex: index, hopLocal: local };
+  while (elapsed > 0) {
+    const step = Math.max(1, Number(steps[index]) || 1);
+    const remain = (1 - local) * step;
+    if (elapsed < remain || index >= last) {
+      local = Math.min(1, local + elapsed / step);
+      break;
+    }
+    elapsed -= remain;
+    if (elapsed < 1e-6) elapsed = 0;
+    index += 1;
+    local = 0;
+  }
+  return { hopIndex: index, hopLocal: local };
+}
+
 export function bridgeTouches(path, windows, cityIdOf, factionKey) {
   const mine = String(factionKey || '');
   const cities = new Set();
