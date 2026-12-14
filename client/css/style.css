@@ -10638,6 +10638,50 @@ button.tiny {
   width: min(380px, 100%);
 }
 
+/* 占领设置留守兵数：一页 6 支，底部返回 / 确定始终留在窗口里 */
+.modal-card.seize-garrison-card {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+}
+
+.seize-garrison-card > h2,
+.seize-garrison-card > .conscript-clock-line,
+.seize-garrison-card > .seize-garrison-pager,
+.seize-garrison-card > .attack-hint,
+.seize-garrison-card > .attack-error,
+.seize-garrison-card > .modal-actions {
+  flex: 0 0 auto;
+}
+
+.seize-garrison-card > .attack-desc {
+  flex: 0 1 auto;
+  min-height: 2.6em;
+  overflow: auto;
+}
+
+.seize-garrison-card > .attack-fields {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.seize-garrison-card > .seize-garrison-pager {
+  margin: 2px 0 10px;
+}
+
+.seize-garrison-pager .ap-page-btn {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.seize-garrison-pager span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 /* 攻打面板：覆盖位置、宽高与城池面板一致；选目标 + 选出兵来源都在面板内完成 */
 .attack-panel {
   gap: 10px;

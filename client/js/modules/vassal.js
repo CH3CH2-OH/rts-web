@@ -1485,7 +1485,7 @@ function openSeizeGarrison(current) {
     : [];
   const el = buildMask();
   const card = document.createElement('div');
-  card.className = 'modal-card attack-card';
+  card.className = 'modal-card attack-card seize-garrison-card';
 
   const title = document.createElement('h2');
   title.textContent = '设置留守兵数';
@@ -1506,6 +1506,21 @@ function openSeizeGarrison(current) {
   const list = document.createElement('div');
   list.className = 'attack-fields';
   const fields = [];
+  const SEIZE_GARRISON_PAGE = 6;
+  let page = 0;
+  const pager = document.createElement('div');
+  pager.className = 'ap-source-pager seize-garrison-pager hidden';
+  const prevPage = document.createElement('button');
+  prevPage.type = 'button';
+  prevPage.className = 'ap-page-btn';
+  prevPage.textContent = '上一页';
+  const pageLabel = document.createElement('span');
+  pageLabel.textContent = '1 / 1';
+  const nextPage = document.createElement('button');
+  nextPage.type = 'button';
+  nextPage.className = 'ap-page-btn';
+  nextPage.textContent = '下一页';
+  pager.append(prevPage, pageLabel, nextPage);
   const hint = document.createElement('p');
   hint.className = 'attack-hint';
   const error = document.createElement('p');
@@ -1529,6 +1544,47 @@ function openSeizeGarrison(current) {
     fail() {},
   };
 
+  function pageCount() {
+    return Math.max(1, Math.ceil(fields.length / SEIZE_GARRISON_PAGE));
+  }
+
+  /** 列表里只放当前页。其它页的输入框仍留在内存里，翻页时再挂回来。 */
+  function showPage() {
+    const pages = pageCount();
+    if (page > pages - 1) page = pages - 1;
+    if (page < 0) page = 0;
+    const start = page * SEIZE_GARRISON_PAGE;
+    const slice = fields.slice(start, start + SEIZE_GARRISON_PAGE);
+    const current = [...list.children];
+    const same = current.length === slice.length && slice.every((slot, index) => slot.field === current[index]);
+    if (!same) {
+      list.replaceChildren();
+      for (const slot of slice) list.append(slot.field);
+    }
+    pager.classList.toggle('hidden', fields.length <= SEIZE_GARRISON_PAGE);
+    pageLabel.textContent = `${page + 1} / ${pages}`;
+    prevPage.disabled = page <= 0;
+    nextPage.disabled = page >= pages - 1;
+  }
+
+  function revealField(slot) {
+    const index = fields.indexOf(slot);
+    if (index < 0) return;
+    page = Math.floor(index / SEIZE_GARRISON_PAGE);
+    showPage();
+  }
+
+  prevPage.addEventListener('click', () => {
+    if (page <= 0) return;
+    page -= 1;
+    showPage();
+  });
+  nextPage.addEventListener('click', () => {
+    if (page >= pageCount() - 1) return;
+    page += 1;
+    showPage();
+  });
+
   function submit(forceZero) {
     if (seizeSent) return;
     if (!forceZero) ui.pauseAuto = false;
@@ -1539,6 +1595,7 @@ function openSeizeGarrison(current) {
       if (!Number.isInteger(garrison) || garrison < 0 || garrison > row.have) {
         error.textContent = `「${row.cityName}」的留守兵数须为 0 到 ${row.have} 的整数。`;
         error.classList.remove('hidden');
+        revealField(row);
         row.input.focus();
         row.input.select();
         return;
@@ -1576,6 +1633,8 @@ function openSeizeGarrison(current) {
     });
     const nameUsed = new Map();
     const seen = new Set();
+    const byId = new Map(fields.map((item) => [item.marchId, item]));
+    const ordered = [];
     rows.forEach((row) => {
       const marchId = String(row.marchId);
       seen.add(marchId);
@@ -1587,7 +1646,7 @@ function openSeizeGarrison(current) {
       nameUsed.set(key, used);
       const suffix = nameCounts.get(key) > 1 ? ` · 第${used}支` : '';
       const labelText = `${kind} · ${cityName}${suffix}（${have} 兵）`;
-      let slot = fields.find((item) => item.marchId === marchId);
+      let slot = byId.get(marchId);
       if (!slot) {
         const field = document.createElement('div');
         field.className = 'attack-field';
@@ -1609,7 +1668,6 @@ function openSeizeGarrison(current) {
         });
         field.append(label, input);
         slot = { field, input, label, have, marchId, cityName };
-        fields.push(slot);
       } else {
         slot.have = have;
         slot.cityName = cityName;
@@ -1619,16 +1677,18 @@ function openSeizeGarrison(current) {
         const typed = Number(slot.input.value);
         if (slot.input.value.trim() !== '' && Number.isFinite(typed) && typed > have) slot.input.value = String(have);
       }
-      list.append(slot.field);
+      ordered.push(slot);
     });
-    for (let index = fields.length - 1; index >= 0; index -= 1) {
-      if (seen.has(fields[index].marchId)) continue;
-      fields[index].field.remove();
-      fields.splice(index, 1);
+    for (const slot of fields) {
+      if (seen.has(slot.marchId)) continue;
+      slot.field.remove();
     }
+    fields.length = 0;
+    fields.push(...ordered);
     hint.textContent = rows.length
-      ? `可留守部队：${fields.map((row) => `${row.cityName} ${row.have} 兵`).join('，')}。每支默认 0。倒计时结束前没有确定，按不驻军，兵力回出发城。`
+      ? `可留守部队 ${rows.length} 支，每支默认 0。倒计时结束前没有确定，按不驻军，兵力回出发城。`
       : '没有来自你主城或副城的出征兵力，留守只能为 0。';
+    showPage();
   };
 
   back.addEventListener('click', () => {
@@ -1645,7 +1705,7 @@ function openSeizeGarrison(current) {
   });
 
   actions.append(back, confirm);
-  card.append(title, clockLine, desc, list, hint, error, actions);
+  card.append(title, clockLine, desc, list, pager, hint, error, actions);
   el.append(card);
   document.body.append(el);
   appendModal(el, card, 'seize-garrison', error);
@@ -1654,7 +1714,9 @@ function openSeizeGarrison(current) {
   net.send({ t: 'vassal-garrison-start', offerId: current.offerId });
   setTimeout(() => {
     const first = fields.find((row) => !row.input.readOnly);
-    if (first && document.activeElement === document.body) first.input.focus();
+    if (!first || document.activeElement !== document.body) return;
+    revealField(first);
+    first.input.focus();
   }, 0);
 }
 
