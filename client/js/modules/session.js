@@ -44,6 +44,7 @@ import {
   roundClock,
   occupationShields,
   roundRoster,
+  getGameMap,
   setGameMap,
   setVassalCosts,
   tradeKinds,
@@ -51,7 +52,7 @@ import {
 import { net } from '../net.js';
 import { meleeStartRemainMinutes } from '../meleeStart.js';
 import { schedulePaint } from './panelBus.js';
-import { focusCameraOnCity, invalidateStaticMap, pulseCity } from './view.js';
+import { invalidateStaticMap, playOpeningTour, pulseCity, refreshCityInfoTag } from './view.js';
 import { isMatchLoading, startMatchLoad } from './matchLoad.js';
 import { renderBuildPanel } from './buildPanel.js';
 import { renderTroopPanel } from './troopPanel.js';
@@ -118,8 +119,56 @@ function renderGameResources() {
   set('shopPremium', rewardShown('premium', myPremium.value));
   set('resDailyMoney', myTotalDailyOutput.money);
   set('resDailyFood', myTotalDailyOutput.food);
+  const cap = document.getElementById('resCityCap');
+  const capText = cityCapLabel();
+  if (cap && capText) cap.textContent = capText;
   renderDayCountdown();
   paintStockTip();
+}
+
+/** 收益系数还大于 0 的城。和城池面板标题上的「有收益」同一口径。 */
+function cityEarnsIncome(city) {
+  if (!city || city.isVassal === true) return false;
+  const factor = Number(city.incomeMultiplier);
+  if (Number.isFinite(factor)) return factor > 0;
+  const decay = city.daily && city.daily.detail ? Number(city.daily.detail.decayPercent) : NaN;
+  if (Number.isFinite(decay)) return decay < 100;
+  return true;
+}
+
+/** 按本局城池衰减，算出最多能有几座城的钱粮还没被衰减打成 0。不超过地图上的城池数。 */
+function incomeCityCap() {
+  const cfg = lobby.config || {};
+  const percent = Math.max(0, Math.min(100, Math.round(Number(cfg.cityDecayPercent) || 0)));
+  const rawFrom = Number(cfg.cityDecayFrom);
+  const from = Math.max(2, Math.min(99, Number.isFinite(rawFrom) ? Math.floor(rawFrom) : 4));
+  const map = getGameMap();
+  const mapCount = map && Array.isArray(map.cities)
+    ? map.cities.filter((city) => city && city.id).length
+    : 0;
+  if (percent <= 0) return mapCount;
+  const limit = mapCount > 0 ? mapCount : 99;
+  let cap = 0;
+  for (let count = 1; count <= limit; count += 1) {
+    const steps = Math.max(0, count - from + 1);
+    const multiplier = Math.max(0, 1 - (steps * percent) / 100);
+    if (multiplier <= 0) break;
+    cap = count;
+  }
+  return cap;
+}
+
+function ownCapCities() {
+  return (myCities.list || []).filter((city) => city && city.isVassal !== true);
+}
+
+function cityCapLabel() {
+  const cities = ownCapCities();
+  const earning = cities.filter(cityEarnsIncome).length;
+  const silent = cities.length - earning;
+  const cap = incomeCityCap();
+  if (cap <= 0) return '';
+  return `${earning}/${cap}+${silent}`;
 }
 
 const RES_TIP_MARGIN = 8;
@@ -279,8 +328,48 @@ function bindResKindTips() {
     tip.hidden = false;
     placeResKindTip(tip, anchor);
   };
+  const showCityCap = (anchor) => {
+    current = anchor;
+    tip.classList.add('is-stock');
+    tip.replaceChildren();
+    const cities = ownCapCities();
+    const groups = [
+      ['有收益', cities.filter(cityEarnsIncome)],
+      ['无收益', cities.filter((city) => !cityEarnsIncome(city))],
+    ];
+    for (const [title, rows] of groups) {
+      const head = document.createElement('div');
+      head.className = 'res-stock-head';
+      head.textContent = title;
+      tip.append(head);
+      if (!rows.length) {
+        const empty = document.createElement('div');
+        empty.className = 'res-stock-row';
+        empty.textContent = '无';
+        tip.append(empty);
+        continue;
+      }
+      for (const city of rows) {
+        const line = document.createElement('div');
+        line.className = 'res-stock-row';
+        const name = document.createElement('span');
+        name.textContent = city.name || '城池';
+        const role = document.createElement('em');
+        role.textContent = city.isMain === true ? '主城' : '副城';
+        const factor = Number(city.incomeMultiplier);
+        const amount = document.createElement('b');
+        amount.textContent = Number.isFinite(factor) ? `${Math.round(factor * 100)}%` : '';
+        line.append(name, role, amount);
+        tip.append(line);
+      }
+    }
+    tip.hidden = false;
+    placeResKindTip(tip, anchor);
+  };
   paintStockTip = () => {
-    if (current && current.dataset && current.dataset.stock) showStock(current);
+    if (!current || !current.dataset) return;
+    if (current.dataset.stock) showStock(current);
+    else if (current.dataset.cityCap != null) showCityCap(current);
   };
   const hide = () => {
     current = null;
@@ -300,8 +389,16 @@ function bindResKindTips() {
       return;
     }
     const stock = target.closest('[data-stock]');
-    if (stock) showStock(stock);
-    else if (current && !current.contains(target) && !tip.contains(target)) hide();
+    if (stock) {
+      showStock(stock);
+      return;
+    }
+    const cap = target.closest('[data-city-cap]');
+    if (cap) {
+      showCityCap(cap);
+      return;
+    }
+    if (current && !current.contains(target) && !tip.contains(target)) hide();
   });
   document.addEventListener('pointerout', (event) => {
     if (!current) return;
@@ -641,7 +738,7 @@ function leaveMatch() {
   location.replace('/login?switch=1');
 }
 
-/** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的建造 / 攻打 / 计谋 / 附属 / 部队 / 商店 / 城池 */
+/** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的建造 / 攻打 / 计谋 / 附属 / 部队 / 城池 */
 function applyDeprivedLock() {
   const noCity = me.hasCity === false;
   const locked = Boolean(me.deprived || noCity);
@@ -699,7 +796,7 @@ function rosterVisualKey() {
     if (!player) return '';
     const ids = Array.isArray(player.cities) ? player.cities.map((city) => (city && city.id) || '').join(',') : '';
     const lord = player.lord || {};
-    return `${player.id}:${player.avatar || ''}:${player.avatarFrame || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
+    return `${player.id}:${player.avatar || ''}:${player.avatarFrame || ''}:${player.badge || ''}:${player.badgeColor || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
   }).join('|');
 }
 
@@ -754,6 +851,9 @@ function applyMyResources(players, patch = false) {
     if ('avatarFrame' in p) row.avatarFrame = p.avatarFrame || '';
     if (p.name) row.name = p.name;
     if (p.color) row.color = p.color;
+    if ('badge' in p) row.badge = p.badge || '';
+    if ('badgeColor' in p) row.badgeColor = p.badgeColor || '';
+    if ('badgeKey' in p) row.badgeKey = p.badgeKey || '';
     if (typeof p.online === 'boolean') row.online = p.online;
     if (typeof p.outOfRound === 'boolean') row.outOfRound = p.outOfRound;
     if (p.factionName) row.factionName = p.factionName;
@@ -1228,17 +1328,30 @@ export function initSession() {
         || myCities.list[0]
         || null;
       rejoinIntoRound = false;
+      const myCity = roundRoster.players.find((p) => p.id === me.id && p.city)?.city || null;
       if (rejoining) {
         closeCityAssignment();
         const cityName = assignedCity && (assignedCity.name || assignedCity.id);
         showGameToast(cityName ? `已回到对局，你的主城是「${cityName}」` : '已回到对局');
+        pulseCity(myCity);
       } else {
         showCityAssignment(assignedCity ? [assignedCity] : []);
+        // 分配弹窗盖住地图。关掉之后再推近自己的城、拉回全图，并闪高级城池。
+        const startTour = () => {
+          pulseCity(myCity);
+          playOpeningTour(myCity);
+        };
+        if (document.getElementById('cityAssignmentMask')) {
+          const onClosed = () => {
+            document.removeEventListener('rts-city-assignment-closed', onClosed);
+            if (!inGameView()) return;
+            startTour();
+          };
+          document.addEventListener('rts-city-assignment-closed', onClosed);
+        } else {
+          startTour();
+        }
       }
-      // 按服务端下发的玩家 city 字段，把自己分到的城池做一次开局呼吸灯
-      const myCity = roundRoster.players.find((p) => p.id === me.id && p.city)?.city || null;
-      pulseCity(myCity);
-      if (!rejoining) focusCameraOnCity(myCity);
       const map = msg.map;
       addChat({ sys: true, text: `对局开始${map ? ` · 地图 ${map.name}` : ''}` });
       const pairs = roundRoster.players.filter((p) => p.city).map((p) => `${p.name}→${p.city.name}`);
@@ -1266,7 +1379,10 @@ export function initSession() {
     relations.list = Array.isArray(msg && msg.relations) ? msg.relations : [];
     if (msg && msg.vassalCosts) setVassalCosts(msg.vassalCosts);
     renderPlayerPanel();
-    if (inGameView()) invalidateStaticMap();
+    if (inGameView()) {
+      invalidateStaticMap();
+      refreshCityInfoTag();
+    }
   });
 
   // 争霸模式只剩一人：选择继续争霸或登基
@@ -1343,6 +1459,7 @@ export function initSession() {
     applyMyResources(msg.players, msg.patch === true);
     if (msg.patch === true && msg.self) applySelfResources(msg.self);
     if (Array.isArray(msg.neutralCities)) neutralCities.list = msg.neutralCities;
+    refreshCityInfoTag();
     schedulePaint(paintResourceChrome);
     schedulePaint(paintOpenCityPanels);
   });

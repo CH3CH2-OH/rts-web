@@ -608,6 +608,8 @@ function roundProfileOf(uid) {
       seat: online.seat,
       color: online.color || '',
       avatar: online.avatar || '',
+      badgeText: online.badgeText != null ? String(online.badgeText) : String((saved && saved.badgeText) || ''),
+      badgeColor: online.badgeColor != null ? String(online.badgeColor) : String((saved && saved.badgeColor) || ''),
       lordId: Number(online.lordId) || Number(saved && saved.lordId) || 0,
       online: true,
       cityId: api.playerCity(online)?.id || state.cityAssignments.get(uid) || online.cityId || '',
@@ -681,15 +683,44 @@ function cityIncomeMultiplierForCount(count) {
   return multiplierForDecaySteps(cityDecaySteps(count));
 }
 
+function cityLevelValue(city) {
+  if (typeof api.cityLevelOf === 'function') return api.cityLevelOf(city);
+  const level = Math.round(Number(city && city.level) || 1);
+  return level >= 1 ? level : 1;
+}
+
+function mapTopCityLevel() {
+  const listed = typeof api.mapCities === 'function' ? api.mapCities() : [];
+  let top = 1;
+  for (const city of listed) {
+    const level = cityLevelValue(city);
+    if (level > top) top = level;
+  }
+  return top;
+}
+
+/** 地图最高等级大于 1 时，这一档城是高级城池。和城池卡片上的「高级城池」是同一档。 */
+function cityIsAdvanced(city) {
+  const top = mapTopCityLevel();
+  if (top <= 1 || !city) return false;
+  const listed = typeof api.mapCities === 'function' ? api.mapCities() : [];
+  const record = listed.find((item) => item && city && item.id === city.id) || city;
+  return cityLevelValue(record) >= top;
+}
+
 function cityMultiplierFor(p, city) {
   const cities = playerCities(p);
   const mainId = api.designatedMainCityId(p);
   if (mainId && city && city.id === mainId) return 1;
   const index = cities.findIndex((item) => item && city && item.id === city.id);
   const position = index >= 0 ? index + 1 : 0;
-  // 主城排在第 1 座，其后按获得顺序。起点之前的城不衰减；起点及之后的城共用同一档。
-  if (position <= 0 || position < cityDecayFrom()) return 1;
-  return multiplierForDecaySteps(cityDecaySteps(cities.length));
+  if (position <= 0) return 1;
+  const steps = cityDecaySteps(cities.length);
+  // 主城不衰减。起点之前的普通城不衰减；起点及之后的城共用同一档。
+  // 高级城池也计入城池总数，并且不受起点保护：还没到起点时按 1 档衰减。
+  if (cityIsAdvanced(city)) return multiplierForDecaySteps(Math.max(steps, 1));
+  if (position < cityDecayFrom()) return 1;
+  return multiplierForDecaySteps(steps);
 }
 
 function cityDailyOutputOf(p, city) {
@@ -742,7 +773,8 @@ function cityDailyOutputOf(p, city) {
   const beforeEstate = { money: out.money, food: out.food };
   if (estateMoneyPercent > 0) out.money = applyPercentBonus(out.money, estateMoneyPercent);
   if (estateFoodPercent > 0) out.food = applyPercentBonus(out.food, estateFoodPercent);
-  out.foodUpkeep = cityTroopFoodOf(p, city.id);
+  out.foodByType = cityTroopFoodByType(p, city.id);
+  out.foodUpkeep = out.foodByType.infantry + out.foodByType.archer + out.foodByType.cavalry;
   // 告诉客户端：钱粮已经含每座城的每日最低系统产出，详情不要再加一次，也不要当成 0
   out.systemFloor = true;
   const produceLabel = { money: '钱', food: '粮', troops: '兵', stratagem: '计谋' };
@@ -1386,16 +1418,21 @@ function troopsEatingAt(p, cityId) {
   return FOOD_TYPES.reduce((sum, type) => sum + counts[type], 0);
 }
 
-function cityTroopFoodOf(p, cityId) {
+function cityTroopFoodByType(p, cityId) {
   const military = militaryFoodFactor(p, cityId);
   const npc = typeof api.npcUpkeepFactor === 'function' ? api.npcUpkeepFactor(cityId) : 1;
   const counts = eatingByType(p, cityId, marchesEatingAt(p, cityId));
-  let total = 0;
+  const out = { infantry: 0, archer: 0, cavalry: 0 };
   for (const type of FOOD_TYPES) {
     const rate = playerTroopFoodRate(p, cityId, type) * military;
-    total += typeFoodCost(counts[type], rate, npc);
+    out[type] = typeFoodCost(counts[type], rate, npc);
   }
-  return total;
+  return out;
+}
+
+function cityTroopFoodOf(p, cityId) {
+  const byType = cityTroopFoodByType(p, cityId);
+  return byType.infantry + byType.archer + byType.cavalry;
 }
 function marchesEatingAt(p, cityId) {
   const wanted = String(cityId || '');

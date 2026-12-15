@@ -141,10 +141,67 @@ function factionRootUid(uid) {
   return factionRootFrom(uid, vassalLordOf) || uid;
 }
 
+function normalizeFactionBadgeText(raw) {
+  return Array.from(String(raw || '').replace(/\s+/g, '')).slice(0, 2).join('');
+}
+
+function normalizeFactionBadgeColor(raw) {
+  const text = String(raw || '').trim();
+  return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : '';
+}
+
 function effectiveFactionBadgeOf(uid) {
   const rootUid = factionRootUid(uid);
   const root = relationProfile(rootUid) || relationProfile(uid);
-  return factionBadgeForColor(root ? root.color : '');
+  const base = factionBadgeForColor(root ? root.color : '');
+  const text = root ? normalizeFactionBadgeText(root.badgeText) : '';
+  const color = root ? normalizeFactionBadgeColor(root.badgeColor) : '';
+  if (!text && !color) return base;
+  return {
+    key: text ? 'custom' : base.key,
+    glyph: text || base.glyph,
+    color: color || base.color,
+  };
+}
+
+function onFactionBadgeSet(p, msg) {
+  if (!p) return;
+  if (state.phase !== 'playing') {
+    send(p.ws, { t: 'toast', text: '对局中才能设置势力标签' });
+    return;
+  }
+  if (factionRootUid(p.uid) !== p.uid) {
+    send(p.ws, { t: 'toast', text: '只有领主，或未加入附庸和内阁的玩家，可以设置势力标签' });
+    return;
+  }
+  const rawText = String((msg && msg.text) || '').replace(/\s+/g, '');
+  if (Array.from(rawText).length > 2) {
+    send(p.ws, { t: 'toast', text: '标签文字最多两个字' });
+    return;
+  }
+  const colorInput = String((msg && msg.color) || '').trim();
+  if (colorInput && !/^#[0-9a-f]{6}$/i.test(colorInput)) {
+    send(p.ws, { t: 'toast', text: '标签颜色无效' });
+    return;
+  }
+  p.badgeText = normalizeFactionBadgeText(rawText);
+  p.badgeColor = normalizeFactionBadgeColor(colorInput);
+  const profile = relationProfile(p.uid);
+  if (profile) {
+    profile.badgeText = p.badgeText;
+    profile.badgeColor = p.badgeColor;
+  }
+  if (typeof api.noteDirtyShell === 'function') {
+    api.noteDirtyShell(p.uid);
+    if (state.vassalInfo) {
+      for (const vassalUid of state.vassalInfo.keys()) {
+        if (factionRootUid(vassalUid) === p.uid) api.noteDirtyShell(vassalUid);
+      }
+    }
+  }
+  broadcastRelations();
+  if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
+  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor ? '势力标签已更新' : '势力标签已恢复默认' });
 }
 
 function detachDirectVassals(uid) {
@@ -4488,6 +4545,7 @@ export const wsHandlers = {
   'vassal-order-reply': onVassalOrderReply,
   'vassal-order-cancel': onVassalOrderCancel,
   'conscript-target-change': onConscriptTargetChange,
+  'faction-badge-set': onFactionBadgeSet,
 };
 export const httpClaims = [];
 export function handleHttp(_req, _res, _url) {

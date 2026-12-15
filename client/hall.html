@@ -53,18 +53,8 @@
           <button type="button" class="chat-tab" data-channel="system" hidden>系统</button>
         </div>
         <div class="chat-tools pm-tools" id="pmTools" hidden>
-          <span class="pm-list-label" id="pmListLabel">房间玩家</span>
-          <button type="button" id="pmMembersBtn" class="pm-members-btn" hidden aria-pressed="false" aria-label="房间成员" title="房间成员">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="9" cy="8" r="2.4"/>
-              <path d="M4.2 17.2c.5-2.5 2.3-3.8 4.8-3.8s4.3 1.3 4.8 3.8"/>
-              <circle cx="16.2" cy="8.6" r="1.9"/>
-              <path d="M14.4 13.6c1.5-.4 2.9-.1 3.8.8.7.7 1.1 1.6 1.4 2.8"/>
-            </svg>
-          </button>
-          <button type="button" id="pmBackBtn" class="ghost tiny pm-back-btn" hidden>← 返回房间玩家</button>
+          <button type="button" id="pmBackBtn" class="ghost tiny pm-back-btn" hidden>← 返回房间</button>
         </div>
-        <ul id="pmPlayerList" class="pm-player-list" hidden></ul>
         <ul id="inChatLog" class="chat-log"></ul>
         <div class="chat-input-row" id="inChatInputRow">
           <input id="inChatInput" maxlength="120" placeholder="选择一位房间玩家开始私聊" autocomplete="off" />
@@ -129,9 +119,9 @@
           </button>
           <span class="res-chip daily-output-chip">
             <em title="总库存：各城钱、粮、兵之和，以及荣誉">总库存</em>
-            <span class="daily-output-item" data-stock="money"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b id="resMoney">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买钱">+</button></span>
+            <span class="daily-output-item" data-stock="money"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b id="resMoney">--</b></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item" data-stock="food"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b id="resFood">--</b><button class="res-shop-plus" type="button" data-open-shop title="打开商店" aria-label="购买粮">+</button></span>
+            <span class="daily-output-item" data-stock="food"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b id="resFood">--</b></span>
             <i class="daily-output-sep">，</i>
             <span class="daily-output-item" data-stock="troops"><span class="res-kind" data-label="兵"><svg class="res-kind-icon troops" viewBox="0 0 24 24" role="img" aria-label="兵"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M12 7v10M8.5 10.5h7"/></svg></span><b id="resTroops">--</b></span>
             <i class="daily-output-sep">，</i>
@@ -142,6 +132,10 @@
             <span class="daily-output-item"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b><span id="resDailyMoney">--</span><i>/天</i></b></span>
             <i class="daily-output-sep">，</i>
             <span class="daily-output-item"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b><span id="resDailyFood">--</span><i>/天</i></b></span>
+          </span>
+          <span id="resCityCapChip" class="res-chip daily-output-chip city-cap-chip" data-city-cap="1">
+            <em title="当前还有钱粮收益的城池 / 按城池衰减算出的最多座数 + 钱粮已被衰减打成 0 的城池">城池上限</em>
+            <b id="resCityCap">--</b>
           </span>
           <span class="res-chip latency-chip" title="到服务器的往返延迟。沿用已有心跳，大约每 2 秒刷新一次">
             <em>延迟</em>
@@ -155,14 +149,9 @@
         <div id="liveOps" class="ops-actions" role="group" aria-label="游戏操作">
           <button class="ghost small" type="button" data-action="me" title="快捷键 1" aria-keyshortcuts="1">城池<span class="pp-tab-dot" hidden></span></button>
           <button class="ghost small" type="button" data-action="attack" title="快捷键 2" aria-keyshortcuts="2">攻打</button>
-          <button class="ghost small" type="button" data-action="subordinate" title="快捷键 3" aria-keyshortcuts="3">附属</button>
-          <button class="ghost small" type="button" data-action="shop" title="快捷键 4" aria-keyshortcuts="4">商店</button>
-          <button class="ghost small" type="button" data-action="tasks" title="快捷键 5" aria-keyshortcuts="5">任务<span class="ops-task-badge" hidden>0</span></button>
-          <button class="ghost small" type="button" data-action="notice" title="快捷键 6" aria-keyshortcuts="6">通知<span class="ops-task-badge" hidden>0</span></button>
-          <button id="opsProfile" class="ops-profile" type="button" aria-label="人物" title="人物">
-            <img id="opsAvatar" class="ops-avatar" alt="" />
-            <strong id="opsName">—</strong>
-          </button>
+          <button class="ghost small" type="button" data-action="subordinate" title="快捷键 3" aria-keyshortcuts="3">势力</button>
+          <button class="ghost small" type="button" data-action="tasks" title="快捷键 4" aria-keyshortcuts="4">任务<span class="ops-task-badge" hidden>0</span></button>
+          <button class="ghost small" type="button" data-action="notice" title="快捷键 5" aria-keyshortcuts="5">通知<span class="ops-task-badge" hidden>0</span></button>
         </div>
       </div>
       <div class="game-viewport">
@@ -172,11 +161,50 @@
           <span id="estatePlunderMeta"></span>
           <button id="estatePlunderBtn" type="button">劫掠</button>
         </div>
+        <div id="cityInfoTag" class="city-info-tag" hidden>
+          <div id="cityInfoHead" class="city-info-head">
+            <div id="cityInfoTools" class="city-info-tools">
+              <button type="button" data-city-view="detail">管理</button>
+              <button type="button" data-city-view="transport">运输</button>
+              <button type="button" data-city-view="build">建筑</button>
+              <button type="button" data-city-view="scheme">计谋</button>
+            </div>
+          </div>
+          <div class="city-info-body">
+            <div id="cityInfoBadge" class="faction-badge city-info-badge" aria-hidden="true"></div>
+            <div class="city-info-card">
+              <div class="city-info-main">
+                <div class="city-info-title">
+                  <em id="cityInfoRole" class="city-info-role">主城</em>
+                  <strong id="cityInfoName"></strong>
+                </div>
+                <span id="cityInfoDefense"></span>
+              </div>
+              <div id="cityInfoStock" class="city-info-stock">
+                <span id="cityInfoLord" hidden></span>
+                <div class="city-info-yields">
+                  <div class="city-info-yield city-info-yield-money"><em>钱</em><b id="cityInfoMoney">0</b><i id="cityInfoMoneyDaily">+0/天</i></div>
+                  <div class="city-info-yield city-info-yield-food"><em>粮</em><b id="cityInfoFood">0</b><i id="cityInfoFoodDaily">+0/天</i></div>
+                </div>
+                <button id="cityInfoAction" type="button">攻打</button>
+                <div class="city-info-troops">
+                  <span><span class="city-info-troop-line"><em>步兵</em><b id="cityInfoInfantry">0</b></span><i id="cityInfoInfantryFood">-0粮</i></span>
+                  <span><span class="city-info-troop-line"><em>弓兵</em><b id="cityInfoArcher">0</b></span><i id="cityInfoArcherFood">-0粮</i></span>
+                  <span><span class="city-info-troop-line"><em>骑兵</em><b id="cityInfoCavalry">0</b></span><i id="cityInfoCavalryFood">-0粮</i></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
         <div id="roomBroadcast" class="room-broadcast" hidden aria-live="polite">
           <span id="roomBroadcastText" class="room-broadcast-text"></span>
         </div>
         <div id="settleCountdown" class="settle-countdown hidden" aria-live="polite">
           <strong id="settleCountdownNum">胜利倒计时 30 秒</strong>
+        </div>
+        <div id="highCityBanner" class="high-city-banner hidden" aria-live="polite">
+          <strong>占领所有高级城池</strong>
+          <span>金色闪烁的就是高级城池</span>
         </div>
         <div id="cityAlertGlow" class="city-alert-glow" aria-hidden="true"></div>
         <div id="npcDrawStage" class="npc-draw-stage hidden" aria-hidden="true">
@@ -192,180 +220,131 @@
           <div id="npcChildBoard" class="npc-child-board"></div>
         </div>
 
-        <!--
-          城池：上面是我的城池。城池详情一节始终显示，默认是主城；点卡片切换当前城。管理 / 运输 / 建筑 / 幕府都只作用于这座城。
-        -->
         <aside id="playerPanel" class="player-panel hidden" aria-label="城池信息" aria-hidden="true">
-          <div id="ppCityListView" class="pp-city-list-view">
-            <section class="pp-section pp-city-picker">
-              <div class="pp-city-head">
-                <h2>我的城池 <span id="ppCityCount" class="pp-city-count">0</span></h2>
-                <div class="pp-city-tools">
-                  <div id="ppCityPager" class="pp-city-pager hidden">
-                    <button id="ppCityPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
-                    <span id="ppCityPage" class="pp-city-page-label">1/1</span>
-                    <button id="ppCityNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
-                  </div>
-                  <span class="pp-help">
-                    <button type="button" class="pp-help-btn" aria-label="城池占领归属说明">?</button>
-                    <span class="pp-help-tip" role="tooltip">
-                      <b>主城</b>
-                      <span>主城战败不能占领，只能劫掠或附庸。攻方没有领主时，对方成为攻方的附庸；攻方是内阁或附庸时，对方成为攻方领主的附庸。主城和副城都仍归对方，对方名下的附庸一并改投这位领主。选劫掠则城仍归对方。</span>
-                      <b>副城</b>
-                      <span>副城战败不能附庸，只能劫掠或占领。选占领只划走这一座，其余城池不变，对方也不因此成为附庸；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城，设置后剩余兵力才回城。征召部队和援军在城破时返回，不能用来留守。选劫掠则这座城仍归对方。</span>
-                      <b>无主城</b>
-                      <span>攻下无主城后选择劫掠或占领。占领取得这座城，并按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城，设置后剩余兵力才回城。征召部队和援军在城破时返回，不能用来留守。劫掠只按比例扣钱粮，城仍无主。</span>
-                      <b>附庸的城</b>
-                      <span>打下附庸的副城只占领这一座，不改附庸关系。打下附庸的主城只能劫掠或附庸。附庸自己打下的城归附庸；领主征调打下的城归领主。</span>
-                    </span>
-                  </span>
-                </div>
-              </div>
-              <div id="ppCityCards" class="pp-city-cards">
-                <div class="pp-empty">暂无城池</div>
-              </div>
-            </section>
+          <div id="ppViewTabs" class="pp-view-tabs pp-city-tabs hidden" role="tablist" aria-label="城池操作">
+          <button type="button" class="pp-view-tab active" data-view="detail" role="tab" aria-selected="true" aria-controls="ppCityDetail">管理</button>
+          <button type="button" class="pp-view-tab" data-view="transport" role="tab" aria-selected="false" aria-controls="ppViewTransport">运输</button>
+          <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑<span class="pp-tab-dot" hidden></span></button>
+          <button type="button" class="pp-view-tab" data-view="scheme" role="tab" aria-selected="false" aria-controls="ppViewScheme">计谋</button>
           </div>
-
-          <section id="ppCityDetailView" class="pp-section pp-city-detail-view">
-            <div class="pp-city-head pp-city-detail-head">
-              <h2>城池详情</h2>
-            </div>
-            <div id="ppCityContext" class="pp-city-context hidden">
-              <div class="pp-city-context-main">
-                <span id="ppCtxSwatch" class="pp-city-swatch"></span>
-                <strong id="ppCtxName">—</strong>
-                <em id="ppCtxRole" class="pp-ctx-role">主城</em>
-                <span class="pp-help pp-ctx-detail">
-                  <button type="button" class="pp-help-btn" aria-label="这座城的产出详情">?</button>
-                  <span id="ppCtxDetailTip" class="pp-help-tip" role="tooltip"></span>
-                </span>
-              </div>
-              <div class="pp-ctx-res">
-                <span id="ppCtxUpkeep" class="pp-ctx-stat">粮耗：0/天</span>
-                <span id="ppCtxDefenseLevel" class="pp-ctx-stat">0级城防：0/0</span>
-                <span id="ppCtxExtraDefense" class="pp-ctx-stat pp-ctx-extra hidden">额外城防：0/0</span>
-                <span id="ppCtxDecay" class="pp-ctx-decay hidden">副城衰减 0%</span>
-              </div>
-            </div>
-
-            <div id="ppViewTabs" class="pp-view-tabs pp-city-tabs hidden" role="tablist" aria-label="城池操作">
-              <button type="button" class="pp-view-tab active" data-view="detail" role="tab" aria-selected="true" aria-controls="ppCityDetail">管理</button>
-              <button type="button" class="pp-view-tab" data-view="transport" role="tab" aria-selected="false" aria-controls="ppViewTransport">运输</button>
-              <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑<span class="pp-tab-dot" hidden></span></button>
-              <button type="button" class="pp-view-tab" data-view="scheme" role="tab" aria-selected="false" aria-controls="ppViewScheme">幕府</button>
-              <button type="button" class="pp-view-tab" data-view="npc" role="tab" aria-selected="false" aria-controls="ppViewNpc">官员</button>
-            </div>
-
+          
           <section id="ppCityDetail" class="pp-view pp-city-detail" aria-label="城池管理">
-            <div class="pp-manage-layout">
-              <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
-                <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
-                <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
-                <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">弃城</button>
-              </div>
-              <div id="ppManagePane" class="pp-manage-pane">
-                <p id="ppManageEmpty" class="pp-empty">选择左侧操作</p>
-              </div>
-            </div>
+          <div class="pp-manage-layout">
+          <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
+          <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
+          <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
+          <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">弃城</button>
+          <button id="ppOfficeTab" class="pp-transport-btn" type="button" role="tab" aria-selected="false">官员</button>
+          </div>
+          <div id="ppManagePane" class="pp-manage-pane">
+          <p id="ppManageEmpty" class="pp-empty">选择左侧操作</p>
+          </div>
+          <div id="ppManageOfficePane" class="pp-manage-pane hidden">
+          <section id="ppViewNpc" class="pp-section" aria-label="城池官职">
+          <div class="pp-city-head">
+          <h2>官职「<span id="ppNpcCityName" class="pp-view-city">—</span>」</h2>
+          </div>
+          <div id="ppNpcList" class="pp-office-grid"></div>
           </section>
-
+          <section id="ppOfficeAppointSection" class="pp-section office-appoint-section" aria-label="官员">
+          <div class="pp-city-head">
+          <h2>官员</h2>
+          </div>
+          <div id="ppOfficeRoster" class="office-roster"></div>
+          <div class="office-appoint-actions">
+          <button id="ppOfficeAppointBtn" type="button" disabled>任职</button>
+          <button id="ppOfficeDismissBtn" type="button" disabled>免职</button>
+          </div>
+          </section>
+          </div>
+          </div>
+          </section>
+          
           <section id="ppViewTransport" class="pp-view hidden" aria-label="运输">
-            <div class="pp-manage-layout">
-              <div class="pp-manage-tabs" role="tablist" aria-label="运输">
-                <button id="ppTransportTabOut" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">运出</button>
-                <button id="ppTransportTabIn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运入</button>
-              </div>
-              <div id="ppTransportOutPane" class="pp-manage-pane">
-                <ul id="ppTransportOutList" class="pp-task-list"></ul>
-              </div>
-              <div id="ppTransportInPane" class="pp-manage-pane hidden">
-                <ul id="ppTransportInList" class="pp-task-list">
-                  <li class="pp-empty">暂无运入</li>
-                </ul>
-              </div>
-            </div>
+          <div class="pp-manage-layout">
+          <div class="pp-manage-tabs" role="tablist" aria-label="运输">
+          <button id="ppTransportTabOut" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">运出</button>
+          <button id="ppTransportTabIn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运入</button>
+          </div>
+          <div id="ppTransportOutPane" class="pp-manage-pane">
+          <ul id="ppTransportOutList" class="pp-task-list"></ul>
+          </div>
+          <div id="ppTransportInPane" class="pp-manage-pane hidden">
+          <ul id="ppTransportInList" class="pp-task-list">
+          <li class="pp-empty">暂无运入</li>
+          </ul>
+          </div>
+          </div>
           </section>
-
+          
           <!-- 建筑只有一层子标签：城内建造、城外建造、城内已建、城外已建、城防。 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
-            <div class="pp-manage-layout">
-              <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
-                <button id="ppBuildTabConstruct" class="pp-transport-btn pp-build-branch-btn is-active" type="button" role="tab" aria-selected="true">城内建造</button>
-                <button id="ppOutdoorTabBuild" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外建造</button>
-                <button id="ppBuildTabBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城内已建</button>
-                <button id="ppBuildTabOutdoorBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外已建</button>
-                <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防<span class="pp-tab-dot" hidden></span></button>
-              </div>
-              <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
-              <div id="ppOutdoorBuildPane" class="pp-manage-pane hidden"></div>
-              <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
-              <div id="ppBuildBuiltPane" class="pp-build-built hidden">
-                <section class="pp-section">
-                  <div class="build-section-head">
-                    <h2>「<span id="builtCityName" class="pp-view-city">—</span>」城内已建</h2>
-                    <div id="builtPager" class="build-pager hidden">
-                      <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-                      <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-                    </div>
-                  </div>
-                  <ul id="ppBuildings" class="defense-fort-list">
-                    <li class="pp-empty">暂无建筑</li>
-                  </ul>
-                </section>
-
-                <section id="buildQueueSection" class="pp-section hidden">
-                  <div class="build-section-head">
-                    <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
-                    <div id="queuePager" class="build-pager hidden">
-                      <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-                      <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-                    </div>
-                  </div>
-                  <ul id="buildQueue" class="build-list"></ul>
-                </section>
-              </div>
-              <div id="ppBuildOutdoorBuiltPane" class="pp-manage-pane pp-outdoor-built hidden">
-                <div id="ppBuildFortressPane" class="pp-outdoor-built-slot"></div>
-                <div id="ppBuildFarmPane" class="pp-outdoor-built-slot"></div>
-                <div id="ppBuildMarketPane" class="pp-outdoor-built-slot"></div>
-              </div>
-            </div>
+          <div class="pp-manage-layout">
+          <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
+          <button id="ppBuildTabConstruct" class="pp-transport-btn pp-build-branch-btn is-active" type="button" role="tab" aria-selected="true">城内建造</button>
+          <button id="ppOutdoorTabBuild" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外建造</button>
+          <button id="ppBuildTabBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城内已建</button>
+          <button id="ppBuildTabOutdoorBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外已建</button>
+          <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防<span class="pp-tab-dot" hidden></span></button>
+          </div>
+          <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
+          <div id="ppOutdoorBuildPane" class="pp-manage-pane hidden"></div>
+          <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
+          <div id="ppBuildBuiltPane" class="pp-build-built hidden">
+          <section class="pp-section">
+          <div class="build-section-head">
+          <h2>「<span id="builtCityName" class="pp-view-city">—</span>」城内已建</h2>
+          <div id="builtPager" class="build-pager hidden">
+          <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
+          <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
+          </div>
+          </div>
+          <ul id="ppBuildings" class="defense-fort-list">
+          <li class="pp-empty">暂无建筑</li>
+          </ul>
           </section>
-
-          <!-- 计谋：只保留幕府技能。没建成幕府时仍提示去建造。 -->
-          <section id="ppViewScheme" class="pp-view scheme-panel hidden" aria-label="幕府">
-            <div class="pp-manage-layout">
-            <div id="schemeOfficeSwitch" class="pp-manage-tabs scheme-office-switch" role="tablist" aria-label="幕府"></div>
-            <div class="pp-manage-pane">
-            <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
-              <h2>尚未建成幕府</h2>
-              <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」的城内建造中建造幕府。</p>
-              <button id="schemeBuildBtn" class="pp-exit-btn scheme-build-btn" type="button">在本城建造幕府</button>
-            </section>
-
-            <section id="schemeSkillsSection" class="pp-section">
-              <div class="pp-city-head">
-                <h2>幕府技能 <span id="schemeSkillCount" class="pp-city-count">0</span></h2>
-              </div>
-              <div id="schemeBlockBanner" class="scheme-block-banner hidden">阻断已开启，其他玩家的计谋无法命中你的城池</div>
-              <div id="schemeSkills" class="scheme-skills">
-                <div class="pp-empty">暂无可用的幕府技能</div>
-              </div>
-            </section>
-            </div>
-            </div>
+          
+          <section id="buildQueueSection" class="pp-section hidden">
+          <div class="build-section-head">
+          <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
+          <div id="queuePager" class="build-pager hidden">
+          <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
+          <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
+          </div>
+          </div>
+          <ul id="buildQueue" class="build-list"></ul>
           </section>
-
-          <section id="ppViewNpc" class="pp-view hidden" aria-label="城池官员">
-            <section class="pp-section">
-              <div class="pp-city-head">
-                <h2>「<span id="ppNpcCityName" class="pp-view-city">—</span>」官员</h2>
-              </div>
-              <div id="ppNpcList" class="pp-office-grid"></div>
-            </section>
+          </div>
+          <div id="ppBuildOutdoorBuiltPane" class="pp-manage-pane pp-outdoor-built hidden">
+          <div id="ppBuildFortressPane" class="pp-outdoor-built-slot"></div>
+          <div id="ppBuildFarmPane" class="pp-outdoor-built-slot"></div>
+          <div id="ppBuildMarketPane" class="pp-outdoor-built-slot"></div>
+          </div>
+          </div>
           </section>
-
+          
+          <!-- 计谋：这座城的幕府计谋。没建成幕府时仍提示去建造。 -->
+          <section id="ppViewScheme" class="pp-view scheme-panel hidden" aria-label="计谋">
+          <div class="pp-manage-layout">
+          <div id="schemeOfficeSwitch" class="pp-manage-tabs scheme-office-switch" role="tablist" aria-label="幕府"></div>
+          <div class="pp-manage-pane">
+          <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
+          <h2>尚未建成幕府</h2>
+          <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」的城内建造中建造幕府。</p>
+          <button id="schemeBuildBtn" class="pp-exit-btn scheme-build-btn" type="button">在本城建造幕府</button>
+          </section>
+          
+          <section id="schemeSkillsSection" class="pp-section">
+          <div class="pp-city-head">
+          <h2>幕府计谋 <span id="schemeSkillCount" class="pp-city-count">0</span></h2>
+          </div>
+          <div id="schemeBlockBanner" class="scheme-block-banner hidden">阻断已开启，其他玩家的计谋无法命中你的城池</div>
+          <div id="schemeSkills" class="scheme-skills">
+          <div class="pp-empty">暂无可用的幕府技能</div>
+          </div>
+          </section>
+          </div>
+          </div>
           </section>
         </aside>
 
@@ -421,8 +400,8 @@
           </section>
         </aside>
 
-        <!-- 附属：领主查看、管理名下附庸 -->
-        <aside id="vassalPanel" class="player-panel vassal-panel hidden" aria-label="附属" aria-hidden="true">
+        <!-- 势力：外交、附庸、内阁、自己、标签 -->
+        <aside id="vassalPanel" class="player-panel vassal-panel hidden" aria-label="势力" aria-hidden="true">
           <div class="vassal-scroll">
             <section id="vassalLordSection" class="pp-section vassal-lord-section hidden">
               <h2>领主</h2>
@@ -433,17 +412,23 @@
               <p id="vassalLordPayHint" class="vassal-hint">你每天按当日产出的税率向领主缴纳税钱与税粮。叛乱后可脱离领主，不再缴税。</p>
             </section>
 
-            <section id="vassalMemberSection" class="pp-section hidden">
-              <h2>领主与成员</h2>
-              <ul id="vassalMemberList" class="vassal-list"></ul>
-            </section>
-
-            <div id="vassalTabs" class="pp-view-tabs vassal-tabs" role="tablist" aria-label="附属">
+            <div id="vassalTabs" class="pp-view-tabs vassal-tabs" role="tablist" aria-label="势力">
+              <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy">外交</button>
               <button id="vassalTabVassalsBtn" class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-vassal-tab="vassals">附庸</button>
               <button id="vassalTabCabinetBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="cabinet">内阁</button>
+              <button id="vassalTabSelfBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="self">自己</button>
+              <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge">标签</button>
             </div>
 
+            <section id="vassalTabDiplomacy" class="pp-section hidden">
+              <h2 id="pmListLabel">房间玩家</h2>
+              <ul id="pmPlayerList" class="pm-player-list"></ul>
+            </section>
+
             <section id="vassalTabVassals" class="pp-section">
+              <div class="vassal-tab-actions">
+                <button id="raiseVassalRebelBtn" class="vassal-raise-btn" type="button">提升附庸叛乱代价</button>
+              </div>
               <h2>附庸列表</h2>
               <ul id="vassalList" class="vassal-list">
                 <li id="vassalEmpty" class="pp-empty">暂无附庸，攻城胜利后可将守方收为附庸</li>
@@ -451,28 +436,39 @@
             </section>
 
             <section id="vassalTabCabinet" class="pp-section hidden">
+              <div class="vassal-tab-actions">
+                <button id="disbandCabinetBtn" class="vassal-raise-btn" type="button" hidden>解散内阁</button>
+                <button id="raiseCabinetRebelBtn" class="vassal-raise-btn" type="button" hidden>提升内阁叛乱代价</button>
+              </div>
               <h2>内阁</h2>
               <ul id="vassalCabinetList" class="vassal-list vassal-cabinet-cards">
                 <li class="pp-empty">还没有内阁。在附庸页点「设置内阁」。上限由游戏规则决定，税收为 0。</li>
               </ul>
             </section>
 
-            <section id="vassalCostSection" class="pp-section vassal-cost-section">
-              <h2>操作消耗</h2>
-              <p id="vassalHint" class="vassal-hint">剥夺：— · 抗命：—</p>
+            <section id="vassalTabBadge" class="pp-section hidden" aria-label="势力标签">
+              <h2>势力标签</h2>
+              <div class="faction-badge-form">
+                <span id="factionBadgePreview" class="faction-badge" aria-hidden="true">★</span>
+                <label>颜色<input id="factionBadgeColor" type="color" value="#3fe0c8"></label>
+                <label>文字<input id="factionBadgeText" type="text" maxlength="2" placeholder="最多两个字" autocomplete="off"></label>
+                <div class="faction-badge-actions">
+                  <button id="factionBadgeSave" class="vassal-raise-btn" type="button">保存</button>
+                  <button id="factionBadgeReset" class="vassal-raise-btn" type="button">恢复默认</button>
+                </div>
+              </div>
+              <p id="factionBadgeHint" class="vassal-hint" hidden>你是附庸或内阁成员，不能修改势力标签。</p>
             </section>
-          </div>
-          <div id="vassalDock" class="vassal-dock">
-            <button id="vassalApplyCabinetBtn" class="vassal-raise-btn" type="button" data-cabinet-apply="1" hidden>申请内阁</button>
-            <button id="vassalRebelBtn" class="pp-exit-btn vassal-rebel-btn" type="button" hidden>叛乱</button>
-            <button id="raiseVassalRebelBtn" class="vassal-raise-btn" type="button">提升附庸叛乱代价</button>
-            <button id="disbandCabinetBtn" class="vassal-raise-btn" type="button" hidden>解散内阁</button>
-            <button id="raiseCabinetRebelBtn" class="vassal-raise-btn" type="button" hidden>提升内阁叛乱代价</button>
-          </div>
-        </aside>
 
-        <!-- 人物：操作区头像和昵称打开。显示人物属性、主公技能、获取NPC、家族、俘虏 -->
-        <aside id="minePanel" class="player-panel mine-panel hidden" aria-label="人物" aria-hidden="true">
+            <section id="vassalMemberSection" class="pp-section hidden">
+              <div class="vassal-tab-actions">
+                <button id="vassalRebelBtn" class="pp-exit-btn vassal-rebel-btn" type="button" hidden>叛乱</button>
+              </div>
+              <h2>领主与成员</h2>
+              <ul id="vassalMemberList" class="vassal-list"></ul>
+            </section>
+
+            <section id="minePanel" class="mine-panel hidden" aria-label="自己">
           <section class="pp-section">
             <div class="pp-city-head mine-trait-head">
               <h2>主公<span class="pp-help">
@@ -501,66 +497,83 @@
             <h2>技能</h2>
             <div id="mineSkillList" class="mine-skill-list"></div>
           </section>
-          <section class="pp-section" id="mineDrawSection">
-            <div class="pp-section-head">
-              <h2>人才</h2>
-              <span id="mineFamilyHelp"></span>
-            </div>
-            <button id="mineDrawBtn" class="mine-draw-btn" type="button">招募人才</button>
-          </section>
           <section class="pp-section" id="mineRosterSection">
-            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="人才和俘虏">
+            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="人才、俘虏和城池">
               <button id="mineTabFamily" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="family">人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
               <button id="mineTabCaptive" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="captive">俘虏 <span id="mineCaptiveCount" class="pp-city-count">0/12</span></button>
+              <button id="mineTabCity" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="city">城池</button>
             </div>
             <div id="mineFamilySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabFamily">
-              <div class="pp-city-head">
-                <div id="mineFamilyPager" class="pp-city-pager hidden">
-                  <button id="mineFamilyPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
-                  <span id="mineFamilyPage" class="pp-city-page-label">1/1</span>
-                  <button id="mineFamilyNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
-                </div>
+              <div class="mine-family-bar">
+                <button id="mineDrawBtn" class="mine-draw-btn" type="button">招募人才</button>
+                <span id="mineFamilyHelp"></span>
               </div>
               <div id="mineFamilyList" class="npc-grid">
                 <div class="pp-empty">暂无人才</div>
               </div>
+              <div id="mineFamilyPager" class="pp-city-pager mine-roster-pager hidden">
+                <button id="mineFamilyPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
+                <span id="mineFamilyPage" class="pp-city-page-label">1/1</span>
+                <button id="mineFamilyNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+              </div>
             </div>
             <div id="mineCaptiveSection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCaptive" hidden>
-              <div class="pp-city-head">
-                <div id="mineCaptivePager" class="pp-city-pager hidden">
-                  <button id="mineCaptivePrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
-                  <span id="mineCaptivePage" class="pp-city-page-label">1/1</span>
-                  <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
-                </div>
-              </div>
               <div id="mineCaptiveList" class="npc-grid">
                 <div class="pp-empty">暂无俘虏</div>
               </div>
+              <div id="mineCaptivePager" class="pp-city-pager mine-roster-pager hidden">
+                <button id="mineCaptivePrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
+                <span id="mineCaptivePage" class="pp-city-page-label">1/1</span>
+                <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+              </div>
             </div>
-          </section>
-        </aside>
+            <div id="mineCitySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCity" hidden>
+                        <div id="ppCityListView" class="pp-city-list-view">
+              <section class="pp-section pp-city-picker">
+                <div class="pp-city-head">
+                  <h2>我的城池 <span id="ppCityCount" class="pp-city-count" title="有收益的城池 / 全部城池">0/0</span></h2>
+                  <div class="pp-city-tools">
+                    <span class="pp-help">
+                      <button type="button" class="pp-help-btn" aria-label="城池占领归属说明">?</button>
+                      <span class="pp-help-tip" role="tooltip">
+                        <b>主城</b>
+                        <span>主城战败不能占领，只能劫掠或附庸。攻方没有领主时，对方成为攻方的附庸；攻方是内阁或附庸时，对方成为攻方领主的附庸。主城和副城都仍归对方，对方名下的附庸一并改投这位领主。选劫掠则城仍归对方。</span>
+                        <b>副城</b>
+                        <span>副城战败不能附庸，只能劫掠或占领。选占领只划走这一座，其余城池不变，对方也不因此成为附庸；确定后按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城，设置后剩余兵力才回城。征召部队和援军在城破时返回，不能用来留守。选劫掠则这座城仍归对方。</span>
+                        <b>无主城</b>
+                        <span>攻下无主城后选择劫掠或占领。占领取得这座城，并按每支可留守部队分别设置留守兵数。留守只能从你的主城和副城出征兵力里留，转入这座城，设置后剩余兵力才回城。征召部队和援军在城破时返回，不能用来留守。劫掠只按比例扣钱粮，城仍无主。</span>
+                        <b>附庸的城</b>
+                        <span>打下附庸的副城只占领这一座，不改附庸关系。打下附庸的主城只能劫掠或附庸。附庸自己打下的城归附庸；领主征调打下的城归领主。</span>
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                <div id="ppCityCards" class="pp-city-cards">
+                  <div class="pp-empty">暂无城池</div>
+                </div>
+              </section>
+            </div>
+              <div id="ppCityPager" class="pp-city-pager mine-roster-pager hidden">
+                <button id="ppCityPrev" class="pp-city-page-btn" type="button" title="上一页">‹</button>
+                <span id="ppCityPage" class="pp-city-page-label">1/1</span>
+                <button id="ppCityNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
+              </div>
+            </div>
+            </section>
+            </section>
 
-        <!-- 商店：覆盖位置、显示方式与「我的」一致 -->
-        <aside id="shopPanel" class="player-panel shop-panel hidden" aria-label="商店" aria-hidden="true">
-          <section class="pp-section">
-            <h2>商品</h2>
-            <div class="shop-balance">
-              <span class="shop-state" id="shopStateHint">未开启</span>
-            </div>
-            <div class="shop-grid" id="shopProducts"></div>
-          </section>
-
-          <section class="pp-section">
-            <h2>充值</h2>
-            <div class="shop-balance">
-              <span>元宝余额 <b id="shopPremium">0</b></span>
-            </div>
-            <div class="shop-grid" id="shopRechargeGrid"></div>
-          </section>
+            <section id="vassalCostSection" class="pp-section vassal-cost-section">
+              <h2>操作消耗</h2>
+              <p id="vassalHint" class="vassal-hint">剥夺：— · 抗命：—</p>
+            </section>
+          </div>
+          <div id="vassalDock" class="vassal-dock">
+            <button id="vassalApplyCabinetBtn" class="vassal-raise-btn" type="button" data-cabinet-apply="1" hidden>申请内阁</button>
+          </div>
         </aside>
 
         <!--
-          攻打：覆盖位置、宽度与「城池 / 部队 / 商店」完全一致的右侧面板。
+          攻打：覆盖位置、宽度与城池面板完全一致的右侧面板。
           面板里选目标、选出兵来源并逐项填数量；不再用弹窗。
         -->
         <aside id="attackPanel" class="player-panel attack-panel hidden" aria-label="攻打" aria-hidden="true">
@@ -597,6 +610,8 @@
                   </span>
                 </span>
               </div>
+              <button id="apActionBtn" class="ap-confirm-btn" type="button">选择目标</button>
+              <p id="apError" class="ap-error hidden"></p>
               <div class="ap-target-cards">
                 <div id="apHoverBox" class="ap-target-box ap-target-hover is-empty">
                   <span class="ap-target-kicker">当前目标</span>
@@ -637,8 +652,6 @@
                 <span data-ap-page="label">1 / 1</span>
                 <button type="button" class="ap-page-btn" data-ap-page="next">下一页</button>
               </div>
-              <p id="apError" class="ap-error hidden"></p>
-              <button id="apConfirmBtn" class="ap-confirm-btn" type="button" disabled>出征</button>
             </div>
             <div id="apVassalPane" class="ap-pane hidden">
               <div id="apVassalDetail" class="ap-player-detail hidden">
@@ -657,7 +670,6 @@
                 <button type="button" class="ap-page-btn" data-ap-page="next">下一页</button>
               </div>
               <p id="apVassalHint" class="pp-view-sub">对方先弹出征召窗，领命后在己方页选择守军或驻军。</p>
-              <button id="apVassalConfirmBtn" class="ap-confirm-btn" type="button" disabled>出征</button>
             </div>
             <div id="apCabinetPane" class="ap-pane hidden">
               <div id="apCabinetDetail" class="ap-player-detail hidden">
@@ -676,7 +688,6 @@
                 <button type="button" class="ap-page-btn" data-ap-page="next">下一页</button>
               </div>
               <p id="apCabinetHint" class="pp-view-sub">对方先弹出征召窗，领命后在己方页选择守军或驻军。</p>
-              <button id="apCabinetConfirmBtn" class="ap-confirm-btn" type="button" disabled>出征</button>
             </div>
             <div id="apOtherPane" class="ap-pane hidden">
               <div id="apOtherDetail" class="ap-player-detail hidden">

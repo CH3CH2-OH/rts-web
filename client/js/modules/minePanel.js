@@ -1,13 +1,13 @@
 /**
  * 「人物」面板：点击操作区头像和昵称打开。
- * 显示人物属性、主公技能、获取NPC。人才和俘虏分两个标签页，不显示城池。
+ * 显示人物属性、主公技能、获取NPC。人才、俘虏和城池分三个标签页。
  */
 
 import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
 import { avatarOf } from './avatar.js';
 import { net } from '../net.js';
-import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
-import { isSlitOpen, motionReduced, runSlit, syncSlit } from './panelMotion.js';
+import { onPanelOpen, openFactionTab, schedulePaint } from './panelBus.js';
+import { motionReduced, runSlit } from './panelMotion.js';
 import { mountMapModal, showGameToast } from './modals.js';
 import { getGameMap, hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
 
@@ -17,8 +17,9 @@ const TRAITS = [
   { key: 'military', name: '军事', effect: '粮耗 / 招兵时间', configKey: 'traitMilitaryPercent' },
 ];
 
-const NPC_PAGE_SIZE = 4;
-const CAPTIVE_PAGE_SIZE = 4;
+/** 人才、俘虏都是两列，一页三行 */
+const NPC_PAGE_SIZE = 6;
+const CAPTIVE_PAGE_SIZE = 6;
 const GENDER_LABEL = { male: '男', female: '女' };
 
 let npcState = { poolLeft: 0, pending: [], owned: [], maxOwned: 12 };
@@ -1700,7 +1701,7 @@ function npcHelp() {
   const show = () => {
     place();
     if (scrollEl) return;
-    scrollEl = btn.closest('.player-panel') || wrap;
+    scrollEl = btn.closest('.vassal-scroll') || btn.closest('.player-panel') || wrap;
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
   };
@@ -1719,7 +1720,7 @@ function npcHelp() {
   const lines = [
     ['结婚', '按钮始终可以点。消耗由游戏规则统一配置，所有人才相同。资源足够并确定后结为夫妻。'],
     ['离婚', '解除夫妻关系，进行中的繁衍也会中止。消耗由游戏规则统一配置，资源足够并确定后才会离婚。'],
-    ['任免', '在城池面板的官员页任命。太守政、商、军都生效，司农只生效政，司商只生效商，校尉只生效军。'],
+    ['任免', '在城池面板的管理页、官员子标签任命。太守政、商、军都生效，司农只生效政，司商只生效商，校尉只生效军。'],
     ['召回', '取消驻城，该城不再享受这名人才的加成，位置变为未派遣。'],
     ['赎回', '人才在非己方城池时出现。可选副城、钱、粮、兵或附庸，对方同意后位置变为未派遣。'],
     ['放弃', '放回卡池，本局还可以再被抽到。'],
@@ -1814,21 +1815,25 @@ function interactPanel(entry) {
 }
 
 function setMineRosterTab(tab) {
-  const family = tab !== 'captive';
-  const familyPane = document.getElementById('mineFamilySection');
-  const captivePane = document.getElementById('mineCaptiveSection');
-  const familyTab = document.getElementById('mineTabFamily');
-  const captiveTab = document.getElementById('mineTabCaptive');
-  if (familyPane) familyPane.hidden = !family;
-  if (captivePane) captivePane.hidden = family;
-  if (familyTab) {
-    familyTab.classList.toggle('is-active', family);
-    familyTab.setAttribute('aria-selected', String(family));
+  const name = tab === 'captive' || tab === 'city' ? tab : 'family';
+  const panes = {
+    family: document.getElementById('mineFamilySection'),
+    captive: document.getElementById('mineCaptiveSection'),
+    city: document.getElementById('mineCitySection'),
+  };
+  const tabs = {
+    family: document.getElementById('mineTabFamily'),
+    captive: document.getElementById('mineTabCaptive'),
+    city: document.getElementById('mineTabCity'),
+  };
+  for (const key of Object.keys(panes)) {
+    if (panes[key]) panes[key].hidden = key !== name;
+    if (tabs[key]) {
+      tabs[key].classList.toggle('is-active', key === name);
+      tabs[key].setAttribute('aria-selected', String(key === name));
+    }
   }
-  if (captiveTab) {
-    captiveTab.classList.toggle('is-active', !family);
-    captiveTab.setAttribute('aria-selected', String(!family));
-  }
+  document.dispatchEvent(new CustomEvent(name === 'city' ? 'rts-city-tab' : 'rts-city-tab-hide'));
 }
 
 function renderFamily() {
@@ -1986,7 +1991,7 @@ function finishResolve(slot, id) {
 
 function ensureMinePanel() {
   if (!refs.minePanel || !refs.minePanel.classList.contains('hidden')) return;
-  setPanelOpen(true);
+  openFactionTab('self');
 }
 
 function focusLandingPage(id) {
@@ -2408,7 +2413,6 @@ function setNpcState(msg) {
     children: Array.isArray(msg && msg.children) ? msg.children : [],
     gender: msg && (msg.gender === 'male' || msg.gender === 'female') ? msg.gender : '',
     maxOwned: Number.isFinite(Number(msg && msg.maxOwned)) ? Math.max(1, Math.round(Number(msg.maxOwned))) : 12,
-    postLimit: Number.isFinite(Number(msg && msg.postLimit)) ? Math.max(0, Math.round(Number(msg.postLimit))) : 3,
     maxCaptives: Number.isFinite(Number(msg && msg.maxCaptives)) ? Math.max(0, Math.round(Number(msg.maxCaptives))) : 12,
     familyUsed: Number(msg && msg.familyUsed) || 0,
     breedDays: Number(msg && msg.breedDays) || 3,
@@ -2467,19 +2471,8 @@ function setNpcState(msg) {
 }
 
 function setPanelOpen(open) {
-  if (!refs.minePanel) return;
   if (!open) document.getElementById('lordSkillMask')?.remove();
-  if (open) notifyPanelOpen('mine');
-  syncSlit(refs.minePanel, open);
-  if (refs.opsProfile) {
-    refs.opsProfile.classList.toggle('active', open);
-    refs.opsProfile.setAttribute('aria-expanded', String(open));
-  }
-  if (open) {
-    renderMinePanel();
-    renderFamily();
-    renderCaptives();
-  }
+  if (!open) openFactionTab('');
 }
 
 export function heldCaptives() {
@@ -2528,20 +2521,15 @@ export function closeMinePanel() {
   setPanelOpen(false);
 }
 
-function toggleMinePanel() {
-  if (!refs.minePanel) return;
-  if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
-  setPanelOpen(!isSlitOpen(refs.minePanel));
-}
-
 export function initMinePanel() {
   onPanelOpen((source) => {
-    if (source !== 'mine') setPanelOpen(false);
+    if (source !== 'mine' && source !== 'vassal') setPanelOpen(false);
   });
-  if (refs.opsProfile && refs.opsProfile.dataset.mineBound !== '1') {
-    refs.opsProfile.dataset.mineBound = '1';
-    refs.opsProfile.addEventListener('click', toggleMinePanel);
-  }
+  document.addEventListener('rts-self-tab', () => {
+    renderMinePanel();
+    renderFamily();
+    renderCaptives();
+  });
   net.on('resources', () => {
     if (refs.minePanel && !refs.minePanel.classList.contains('hidden')) schedulePaint(renderMinePanel);
   });

@@ -38,8 +38,13 @@ function cardOf(id) {
   return null;
 }
 
+function pinCard(li, row) {
+  li.classList.toggle('is-pinned', !!(row && row.showCollapsed));
+}
+
 function fillCard(li, row) {
   li.className = 'goal-card';
+  pinCard(li, row);
   li.dataset.goalId = row.id;
   const main = document.createElement('span');
   main.className = 'goal-card-main';
@@ -64,7 +69,7 @@ function renderList() {
   if (!list) return;
   const keep = new Set();
   for (const row of rows) {
-    if (!row || (row.done && !celebrating.has(row.id))) continue;
+    if (!row || row.condition === 'victory' || (row.done && !celebrating.has(row.id))) continue;
     keep.add(row.id);
     let li = cardOf(row.id);
     if (!li) {
@@ -72,6 +77,7 @@ function renderList() {
       list.append(li);
       fillCard(li, row);
     } else if (!celebrating.has(row.id)) {
+      pinCard(li, row);
       const name = li.querySelector('.goal-card-main strong');
       const cond = li.querySelector('.goal-card-cond');
       const reward = li.querySelector('.goal-card-reward');
@@ -209,7 +215,10 @@ function renderVictoryTask() {
   }
   const level = Math.max(...cities.map((city) => Math.round(Number(city.level) || 1)));
   const factionCities = openLordId ? citiesOfLord(openLordId) : [];
-  const key = `${level}|${openLordId}|${factionCities.map((city) => city.id).join(',')}|${cities.map((city) => {
+  const victoryRow = rows.find((row) => row && row.condition === 'victory');
+  const pinned = !!(victoryRow && victoryRow.showCollapsed);
+  const victoryName = (victoryRow && victoryRow.name) || '取得胜利';
+  const key = `${pinned}|${victoryName}|${level}|${openLordId}|${factionCities.map((city) => city.id).join(',')}|${cities.map((city) => {
     const owner = ownerOfCity(city.id);
     const lord = lordOfOwner(owner);
     const side = victorySide(owner);
@@ -223,10 +232,11 @@ function renderVictoryTask() {
   victoryKey = key;
   if (!li) li = document.createElement('li');
   li.className = 'goal-card goal-victory';
+  li.classList.toggle('is-pinned', pinned);
   li.dataset.victoryCity = '1';
   const title = document.createElement('strong');
   title.className = 'goal-victory-title';
-  title.textContent = '取得胜利';
+  title.textContent = victoryName;
   const wrap = document.createElement('div');
   wrap.className = 'goal-victory-cities';
   for (const city of cities) {
@@ -281,8 +291,10 @@ function syncGoalPanel() {
   const node = el('goalPanel');
   if (!node) return;
   const victory = renderVictoryTask();
-  const pending = rows.some((row) => row && !row.done) || celebrating.size > 0;
-  const show = inGameView() && ((rows.length > 0 && pending) || victory);
+  renderList();
+  const playable = rows.some((row) => row && row.condition !== 'victory');
+  const pending = rows.some((row) => row && row.condition !== 'victory' && !row.done) || celebrating.size > 0;
+  const show = inGameView() && ((playable && pending) || victory);
   node.hidden = !show;
   node.classList.toggle('is-collapsed', collapsed);
   document.dispatchEvent(new CustomEvent('rts-goal-layout'));
@@ -292,7 +304,6 @@ function syncGoalPanel() {
     toggle.textContent = collapsed ? '展开' : '收起';
     toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
   }
-  renderList();
 }
 
 function holdReward(row, rollback) {
@@ -319,7 +330,7 @@ function flyOrigin(id) {
   const hidden = !panel || panel.hidden;
   const card = cardOf(id);
   const reward = card?.querySelector('.goal-card-reward');
-  if (!hidden && !collapsed && reward && reward.getClientRects().length) return reward;
+  if (!hidden && reward && reward.getClientRects().length && (!collapsed || card.classList.contains('is-pinned'))) return reward;
   const toggle = el('goalPanelToggle');
   if (!hidden && toggle) return toggle;
   return el('inChatToggleBtn') || panel;

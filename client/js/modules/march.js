@@ -1026,9 +1026,10 @@ export function setAttackMode(open) {
   }
   const btn = refs.gameOps && refs.gameOps.querySelector('[data-action="attack"]');
   if (btn) btn.classList.toggle('active', next);
+  if (!next) attackPanelState.picking = false;
   if (refs.canvas) {
     refs.canvas.dataset.attack = next ? '1' : '0';
-    refs.canvas.style.cursor = next ? 'crosshair' : '';
+    refs.canvas.style.cursor = attackTargetPicking() ? 'crosshair' : '';
   }
   if (next) {
     // 面板互斥：先通知其它面板收起，再显示攻打面板
@@ -1243,7 +1244,11 @@ export function toggleAttackMode() {
     return;
   }
   setAttackMode(true);
-  if (refs.opsHint) refs.opsHint.textContent = '攻打：悬停非己方核心为出征，悬停空格子为驻军';
+  if (refs.opsHint) {
+    refs.opsHint.textContent = attackPanelState.picking
+      ? '攻打：悬停非己方核心为出征，悬停空格子为驻军'
+      : '攻打：点「选择目标」后在地图上点城池';
+  }
 }
 
 function closeAttackDialog() {
@@ -1284,6 +1289,8 @@ const attackPanelState = {
   open: false,
   // 出兵来源标签页：'own' 己方 | 'vassal' 附庸 | 'cabinet' 内阁
   tab: 'own',
+  // 点过「选择目标」后，地图点击才写入目标。已有目标时地图仍可改选。
+  picking: false,
   // { hit:{x,y}, city, owner, mode:'attack'|'move' }
   target: null,
   // [{ src, checkbox, input, minus, plus, row }]
@@ -1520,9 +1527,9 @@ export function previewAttackTarget(x, y) {
 /* 出兵来源标签页：己方（城池 / 野外驻军）、附庸（征调）、内阁（征调） */
 
 const ATTACK_TAB_PANES = {
-  own: { tab: 'apTabOwn', pane: 'apOwnPane', confirm: 'apConfirmBtn' },
-  vassal: { tab: 'apTabVassal', pane: 'apVassalPane', confirm: 'apVassalConfirmBtn' },
-  cabinet: { tab: 'apTabCabinet', pane: 'apCabinetPane', confirm: 'apCabinetConfirmBtn' },
+  own: { tab: 'apTabOwn', pane: 'apOwnPane' },
+  vassal: { tab: 'apTabVassal', pane: 'apVassalPane' },
+  cabinet: { tab: 'apTabCabinet', pane: 'apCabinetPane' },
   other: { tab: 'apTabOther', pane: 'apOtherPane' },
 };
 
@@ -1562,8 +1569,6 @@ function syncAttackRoleTabs() {
         : '同一领主下的全部附庸。点「查看」进入该玩家的部队。')
       : '点「查看」进入该内阁的全部部队。领命后在己方页选择守军或驻军。';
   }
-  if (refs.apVassalConfirmBtn) refs.apVassalConfirmBtn.classList.toggle('hidden', member);
-  if (refs.apCabinetConfirmBtn) refs.apCabinetConfirmBtn.classList.toggle('hidden', member);
 }
 
 export function refreshAttackRoleTabs() {
@@ -1587,10 +1592,6 @@ function syncAttackTabUI() {
     }
     const pane = refs[item.pane];
     if (pane) pane.classList.toggle('hidden', !active);
-  }
-  const confirm = refs[ATTACK_TAB_PANES[tab].confirm];
-  if (refs.apError && confirm && confirm.parentElement) {
-    confirm.parentElement.insertBefore(refs.apError, confirm);
   }
 }
 
@@ -2056,7 +2057,7 @@ function renderAttackGroup(kind) {
       : kind === 'cabinet'
       ? (member
         ? (lord && lord.cabinet === true ? '没有内阁成员' : '没有附庸')
-        : '还没有内阁。在附属面板把附庸设为内阁')
+        : '还没有内阁。在势力面板把附庸设为内阁')
       : (member ? '没有领主' : '暂无附庸：攻城胜利后可把守方收为附庸');
     const existingEmpty = list.querySelector('.pp-empty');
     if (existingEmpty && list.children.length === 1 && existingEmpty.textContent === text) {
@@ -2325,31 +2326,90 @@ function updateAttackConfirmButton() {
     attackPanelState.conscriptClaim = null;
     showNotice('征召已超时');
   }
+  const btn = refs.apActionBtn;
   const activeClaim = attackPanelState.conscriptClaim;
   const t = attackPanelState.target;
   const selected = !!t && !selectedAttackBlock(t);
   renderAttackTargetBox();
-  if (activeClaim) {
+  if (!btn) return;
+  if (!t) {
+    btn.disabled = false;
+    btn.textContent = attackPanelState.picking ? '取消攻打' : '选择目标';
+    return;
+  }
+  const tab = normalizeAttackTab(attackPanelState.tab);
+  if (tab === 'other') {
+    paintAttackConfirmButton(btn, false, 0);
+    return;
+  }
+  if (tab === 'own' && activeClaim) {
     paintAttackConfirmButton(
-      refs.apConfirmBtn,
+      btn,
       attackOwnSelectedTroops() > 0,
       0,
       `就绪 ${conscriptSecondsLeft(activeClaim.decideBy)}s`,
     );
-  } else {
-    paintAttackConfirmButton(refs.apConfirmBtn, selected && attackOwnSelectedTroops() > 0, 0);
+    return;
   }
-  const cityId = t && t.mode === 'attack' && t.city ? t.city.id : '';
-  for (const kind of ['vassal', 'cabinet']) {
-    const btn = kind === 'vassal' ? refs.apVassalConfirmBtn : refs.apCabinetConfirmBtn;
-    const pledged = cityId ? pledgedConscriptForTarget(cityId, kind) : null;
+  if (tab === 'vassal' || tab === 'cabinet') {
+    if (memberAttackView()) {
+      paintAttackConfirmButton(btn, false, 0);
+      return;
+    }
+    const cityId = t.mode === 'attack' && t.city ? t.city.id : '';
+    const pledged = cityId ? pledgedConscriptForTarget(cityId, tab) : null;
     const ready = pledged && pledged.ready;
     paintAttackConfirmButton(
       btn,
-      !!(selected && pledged && !(t && t.mode === 'chase')),
+      !!(selected && pledged && t.mode !== 'chase'),
       ready ? conscriptSecondsLeft(ready.marchBy) : 0,
     );
+    return;
   }
+  paintAttackConfirmButton(btn, selected && attackOwnSelectedTroops() > 0, 0);
+}
+
+function onAttackActionClick() {
+  if (!attackPanelState.target) {
+    attackPanelState.picking = !attackPanelState.picking;
+    if (refs.canvas) refs.canvas.style.cursor = attackTargetPicking() ? 'crosshair' : '';
+    if (refs.opsHint) {
+      refs.opsHint.textContent = attackPanelState.picking
+        ? '攻打：悬停非己方核心为出征，悬停空格子为驻军'
+        : '攻打：点「选择目标」后在地图上点城池';
+    }
+    updateAttackConfirmButton();
+    window.dispatchEvent(new Event('rts:redraw'));
+    return;
+  }
+  const tab = normalizeAttackTab(attackPanelState.tab);
+  if (tab === 'vassal' || tab === 'cabinet') submitGroupMarch(tab);
+  else if (tab === 'own') submitAttackPanel();
+}
+
+/** 地图点击可以写入攻打目标：正在选目标，或已经选中一座城。 */
+export function attackTargetPicking() {
+  return !!(attackState.active && (attackPanelState.picking || attackPanelState.target));
+}
+
+/** 城池信息标签上的按钮：己方城被攻打时左上角是助战，已在攻打的城是助战，其余非己方城是攻打。 */
+export function cityMapActionLabel(city) {
+  if (!city) return '';
+  const owner = ownerOfCity(city.id);
+  if (owner && factionPlayerIds().has(owner.id)) return cityInBattle(city.id) ? '助战' : '';
+  if (ownFactionAttacking(city)) return '助战';
+  return '攻打';
+}
+
+/** 从城池信息标签进入攻打，并把这座城写成已选目标。 */
+export function beginCityMapAction(city) {
+  if (!inGameView() || !city || !Number.isInteger(city.x) || !Number.isInteger(city.y)) return;
+  attackPanelState.picking = true;
+  if (!attackState.active) setAttackMode(true);
+  else if (refs.canvas) refs.canvas.style.cursor = 'crosshair';
+  setAttackPanelTab('own');
+  handleAttackClick({ x: city.x, y: city.y });
+  if (refs.opsHint) refs.opsHint.textContent = '攻打：悬停非己方核心为出征，悬停空格子为驻军';
 }
 
 function attackOwnSelectedTroops() {
@@ -3467,6 +3527,7 @@ function setAttackTarget(hit, city, owner, mode) {
   if (prevId !== nextId) net.send({ t: 'conscript-target-change', cityId: nextId });
   attackPanelState.target = next;
   setAttackPickFlash(hit);
+  if (refs.canvas && attackTargetPicking()) refs.canvas.style.cursor = 'crosshair';
   if (!attackState.active) {
     setAttackMode(true);
   } else if (!attackPanelState.open) {
@@ -3561,9 +3622,13 @@ function submitGroupMarch(kind) {
 function initAttackPanel() {
   if (!refs.attackPanel || refs.attackPanel.dataset.bound === '1') return;
   refs.attackPanel.dataset.bound = '1';
-  if (refs.apConfirmBtn) refs.apConfirmBtn.addEventListener('click', submitAttackPanel);
-  if (refs.apVassalConfirmBtn) refs.apVassalConfirmBtn.addEventListener('click', () => submitGroupMarch('vassal'));
-  if (refs.apCabinetConfirmBtn) refs.apCabinetConfirmBtn.addEventListener('click', () => submitGroupMarch('cabinet'));
+  if (refs.apActionBtn) refs.apActionBtn.addEventListener('click', onAttackActionClick);
+  if (refs.attackPanel.dataset.focusCityBound !== '1') {
+    refs.attackPanel.dataset.focusCityBound = '1';
+    window.addEventListener('rts:focus-city', (event) => {
+      focusAttackPanelFromMap(event.detail);
+    });
+  }
   if (!attackPanelState.conscriptClock) {
     attackPanelState.conscriptClock = setInterval(() => {
       if (!attackPanelState.open) return;
@@ -3654,6 +3719,16 @@ export function beginEstatePlunder(row) {
   setAttackPanelTab('own');
   setAttackTarget({ x: row.x, y: row.y }, city, owner, 'plunder');
   if (attackPanelState.target) attackPanelState.target.estate = row;
+}
+
+/** 地图点中城池后，已打开的攻打面板把这座城写成当前目标。 */
+function focusAttackPanelFromMap(detail) {
+  if (!detail || detail.attackHandled) return;
+  if (!attackPanelState.open || !attackState.active) return;
+  const x = Number(detail.x);
+  const y = Number(detail.y);
+  if (!Number.isInteger(x) || !Number.isInteger(y)) return;
+  handleAttackClick({ x, y });
 }
 
 export function handleAttackClick(hit) {

@@ -15,6 +15,18 @@ export function onPanelOpen(fn) {
   return () => listeners.delete(fn);
 }
 
+let factionOpener = null;
+
+/** 势力面板登记打开入口，避免人物页和聊天直接互相引用。 */
+export function registerFactionOpener(fn) {
+  factionOpener = typeof fn === 'function' ? fn : null;
+}
+
+/** 打开势力面板并切到 diplomacy / vassals / cabinet / self。传空字符串则关闭。 */
+export function openFactionTab(tab) {
+  if (factionOpener) factionOpener(tab || '');
+}
+
 const paintJobs = new Set();
 let paintScheduled = false;
 

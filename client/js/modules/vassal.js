@@ -8,9 +8,10 @@
 import { net } from '../net.js';
 import { avatarElement } from './avatar.js';
 import { collectMobilizeSources, openConscriptClaim, refreshAttackRoleTabs, showNotice } from './march.js';
-import { notifyPanelOpen, onPanelOpen, schedulePaint } from './panelBus.js';
+import { notifyPanelOpen, onPanelOpen, registerFactionOpener, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
 import { marchView, me, myCities, myDecoys, myPremium, myResources, refs, relations, roundClock, roundRoster, territoryOutline, vassalCosts, getGameMap, tileCodeAt, tileIndexOfCode } from './state.js';
+import { badgeForPlayer } from './factionBadge.js';
 import { invalidateStaticMap, setGiftCityFlash } from './view.js';
 
 let mask = null;
@@ -743,7 +744,7 @@ function paintRaiseButtons(memberView) {
         ? `已经是 ${table.max} 级`
         : `当前 ${table.level} 级，最高 ${table.max} 级`;
   };
-  paint(vassalBtn, 'vassal', !memberView && vassalTab !== 'cabinet');
+  paint(vassalBtn, 'vassal', !memberView && vassalTab === 'vassals');
   paint(cabinetBtn, 'cabinet', !memberView && vassalTab === 'cabinet');
   paintDisbandCabinet(memberView);
 }
@@ -771,9 +772,87 @@ function buildOwnCabinetCard(row) {
   return li;
 }
 
-/** 附属面板打开时，地图只留这一组玩家的城池内轮廓，并改成领主主城颜色。关上后面板恢复该玩家主城颜色。 */
+function normalizeVassalTab(tab) {
+  if (tab === 'diplomacy' || tab === 'cabinet' || tab === 'self' || tab === 'badge') return tab;
+  return 'vassals';
+}
+
+function myRosterRow() {
+  const players = Array.isArray(roundRoster.players) ? roundRoster.players : [];
+  return players.find((row) => row && String(row.id) === String(me.id)) || null;
+}
+
+function canEditFactionBadge() {
+  const row = (relations.list || []).find((item) => item && String(item.vassalId) === String(me.id));
+  return !row;
+}
+
+let factionBadgeHold = null;
+
+function cleanFactionBadgeText(raw) {
+  return Array.from(String(raw || '').replace(/\s+/g, '')).slice(0, 2).join('');
+}
+
+function factionBadgeEchoed(row, current, hold) {
+  if (!row || !hold) return false;
+  const textOk = hold.text
+    ? row.badgeKey === 'custom' && String(row.badge || '') === hold.text
+    : row.badgeKey !== 'custom';
+  const colorOk = !hold.color || String(current.color || '').toLowerCase() === hold.color;
+  return textOk && colorOk;
+}
+
+function paintFactionBadgeForm() {
+  const preview = document.getElementById('factionBadgePreview');
+  const colorInput = document.getElementById('factionBadgeColor');
+  const textInput = document.getElementById('factionBadgeText');
+  const save = document.getElementById('factionBadgeSave');
+  const reset = document.getElementById('factionBadgeReset');
+  const hint = document.getElementById('factionBadgeHint');
+  if (!preview) return;
+  const allowed = canEditFactionBadge();
+  const row = myRosterRow();
+  const current = badgeForPlayer(row || { id: me.id, color: me.color, badge: me.badge, badgeColor: me.badgeColor });
+  if (factionBadgeHold && factionBadgeEchoed(row, current, factionBadgeHold)) factionBadgeHold = null;
+  const hold = factionBadgeHold;
+  const editing = document.activeElement === textInput || document.activeElement === colorInput;
+  if (!editing && !hold) {
+    if (colorInput && /^#[0-9a-f]{6}$/i.test(current.color || '')) colorInput.value = current.color;
+    if (textInput) textInput.value = row && row.badgeKey === 'custom' ? String(row.badge || '') : '';
+  } else if (!editing && hold) {
+    if (textInput) textInput.value = hold.text;
+    if (colorInput && hold.color) colorInput.value = hold.color;
+  }
+  const typed = textInput ? cleanFactionBadgeText(textInput.value) : '';
+  preview.textContent = typed || current.glyph || '★';
+  preview.style.setProperty('--badge-color', (colorInput && colorInput.value) || current.color || '#7f8b93');
+  preview.style.fontSize = preview.textContent.length > 1 ? '16px' : '22px';
+  for (const el of [colorInput, textInput, save, reset]) {
+    if (el) el.disabled = !allowed;
+  }
+  if (hint) hint.hidden = allowed;
+}
+
+function sendFactionBadge(text, color) {
+  if (!canEditFactionBadge()) return;
+  const clean = cleanFactionBadgeText(text);
+  const hex = /^#[0-9a-f]{6}$/i.test(String(color || '').trim()) ? String(color).trim().toLowerCase() : '';
+  factionBadgeHold = { text: clean, color: hex };
+  net.send({ t: 'faction-badge-set', text: clean, color: hex });
+  paintFactionBadgeForm();
+}
+
+function syncProfileButton() {
+  const on = panelOpen && vassalTab === 'self';
+  if (!refs.opsProfile) return;
+  refs.opsProfile.classList.toggle('active', on);
+  refs.opsProfile.setAttribute('aria-expanded', String(on));
+}
+
+/** 势力面板打开且停在附庸或内阁时，地图只留这一组玩家的城池内轮廓，并改成领主主城颜色。 */
 function syncTerritoryOutline() {
-  if (!panelOpen) {
+  const relationTab = vassalTab === 'vassals' || vassalTab === 'cabinet';
+  if (!panelOpen || !relationTab) {
     if (!territoryOutline.active) return;
     territoryOutline.active = false;
     territoryOutline.lordId = '';
@@ -807,20 +886,53 @@ function syncTerritoryOutline() {
 }
 
 function showVassalTab(tab) {
-  vassalTab = tab === 'cabinet' ? 'cabinet' : 'vassals';
-  const cabinet = vassalTab === 'cabinet';
-  if (refs.vassalTabVassals) refs.vassalTabVassals.classList.toggle('hidden', cabinet);
-  if (refs.vassalTabCabinet) refs.vassalTabCabinet.classList.toggle('hidden', !cabinet);
-  if (refs.vassalTabVassalsBtn) {
-    refs.vassalTabVassalsBtn.classList.toggle('active', !cabinet);
-    refs.vassalTabVassalsBtn.setAttribute('aria-selected', String(!cabinet));
+  vassalTab = normalizeVassalTab(tab);
+  const lordRow = (relations.list || []).find((row) => row && row.vassalId === me.id) || null;
+  const memberView = !!lordRow;
+  const showMembers = !!lordRow && (
+    (vassalTab === 'vassals' && lordRow.cabinet !== true)
+    || (vassalTab === 'cabinet' && lordRow.cabinet === true)
+  );
+  const buttons = [
+    ['diplomacy', refs.vassalTabDiplomacyBtn],
+    ['vassals', refs.vassalTabVassalsBtn],
+    ['cabinet', refs.vassalTabCabinetBtn],
+    ['self', refs.vassalTabSelfBtn],
+    ['badge', refs.vassalTabBadgeBtn],
+  ];
+  for (const [name, btn] of buttons) {
+    if (!btn) continue;
+    const on = vassalTab === name;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
   }
-  if (refs.vassalTabCabinetBtn) {
-    refs.vassalTabCabinetBtn.classList.toggle('active', cabinet);
-    refs.vassalTabCabinetBtn.setAttribute('aria-selected', String(cabinet));
-  }
-  paintRaiseButtons(false);
+  const cityPane = document.getElementById('mineCitySection');
+  const mineWasHidden = !refs.minePanel || refs.minePanel.classList.contains('hidden');
+  const cityWasOpen = vassalTab !== 'self'
+    && cityPane
+    && !cityPane.hidden
+    && refs.minePanel
+    && !refs.minePanel.classList.contains('hidden');
+  if (cityWasOpen) document.dispatchEvent(new CustomEvent('rts-city-tab-hide'));
+  if (refs.vassalTabs) refs.vassalTabs.classList.remove('hidden');
+  if (refs.vassalTabDiplomacy) refs.vassalTabDiplomacy.classList.toggle('hidden', vassalTab !== 'diplomacy');
+  if (refs.vassalTabVassals) refs.vassalTabVassals.classList.toggle('hidden', vassalTab !== 'vassals' || showMembers);
+  if (refs.vassalTabCabinet) refs.vassalTabCabinet.classList.toggle('hidden', vassalTab !== 'cabinet' || showMembers);
+  if (refs.minePanel) refs.minePanel.classList.toggle('hidden', vassalTab !== 'self');
+  if (refs.vassalTabBadge) refs.vassalTabBadge.classList.toggle('hidden', vassalTab !== 'badge');
+  if (vassalTab === 'badge') paintFactionBadgeForm();
+  if (refs.vassalMemberSection) refs.vassalMemberSection.classList.toggle('hidden', !showMembers);
+  const relationTab = vassalTab === 'vassals' || vassalTab === 'cabinet';
+  if (refs.vassalCostSection) refs.vassalCostSection.classList.toggle('hidden', !memberView || !relationTab);
+  if (refs.vassalDock) refs.vassalDock.classList.toggle('hidden', !memberView || !relationTab);
+  paintRaiseButtons(memberView);
+  syncProfileButton();
   syncTerritoryOutline();
+  if (vassalTab === 'diplomacy') document.dispatchEvent(new CustomEvent('rts-diplomacy-tab'));
+  if (vassalTab === 'self') {
+    document.dispatchEvent(new CustomEvent('rts-self-tab'));
+    if (mineWasHidden && cityPane && !cityPane.hidden) document.dispatchEvent(new CustomEvent('rts-city-tab'));
+  }
 }
 
 export function renderVassalPanel() {
@@ -834,12 +946,6 @@ export function renderVassalPanel() {
   const allRows = relations.list || [];
   const lordRow = allRows.find((r) => r && r.vassalId === me.id) || null;
   const memberView = !!lordRow;
-  paintRaiseButtons(memberView);
-  if (refs.vassalCostSection) refs.vassalCostSection.classList.toggle('hidden', !memberView);
-  if (refs.vassalTabs) refs.vassalTabs.classList.toggle('hidden', memberView);
-  if (refs.vassalMemberSection) refs.vassalMemberSection.classList.toggle('hidden', !memberView);
-  if (refs.vassalTabVassals) refs.vassalTabVassals.classList.toggle('hidden', memberView);
-  if (refs.vassalTabCabinet) refs.vassalTabCabinet.classList.toggle('hidden', memberView);
   if (memberView && refs.vassalMemberList) {
     const peers = allRows.filter((row) => row && row.lordId === lordRow.lordId && !!row.cabinet === !!lordRow.cabinet);
     refs.vassalMemberList.replaceChildren(buildMemberLordCard(lordRow), ...peers.map((row) => buildPeerCard(row, row.vassalId === me.id)));
@@ -902,7 +1008,7 @@ export function renderVassalPanel() {
       for (const row of cabinetRows) refs.vassalCabinetList.append(buildCabinetCard(row));
     }
   }
-  if (!memberView) showVassalTab(vassalTab);
+  showVassalTab(vassalTab);
   refreshAttackRoleTabs();
 }
 
@@ -1128,19 +1234,29 @@ function setPanelOpen(open) {
   if (open) notifyPanelOpen('vassal');
   panelOpen = open;
   syncSlit(refs.vassalPanel, open);
+  if (!open && refs.minePanel) refs.minePanel.classList.add('hidden');
   const btn = refs.gameOps && refs.gameOps.querySelector('[data-action="subordinate"]');
   if (btn) btn.classList.toggle('active', open);
+  syncProfileButton();
   if (open) {
     renderVassalPanel();
     requestVassalRefresh();
   }
   syncTerritoryOutline();
+  document.dispatchEvent(new CustomEvent(open ? 'rts-faction-opened' : 'rts-faction-closed'));
 }
 
 export function toggleVassalPanel() {
   if (!refs.vassalPanel) return;
   if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
-  setPanelOpen(!isSlitOpen(refs.vassalPanel));
+  const open = isSlitOpen(refs.vassalPanel);
+  if (!open) {
+    const lordRow = (relations.list || []).find((row) => row && row.vassalId === me.id) || null;
+    if (lordRow && (vassalTab === 'vassals' || vassalTab === 'cabinet')) {
+      vassalTab = lordRow.cabinet === true ? 'cabinet' : 'vassals';
+    }
+  }
+  setPanelOpen(!open);
 }
 
 /* --------------------------- 战后附庸 / 劫掠 --------------------------- */
@@ -3183,13 +3299,48 @@ export function initVassal() {
     refs.rfDispatchBtn.addEventListener('click', () => submitRelief());
   }
   if (!reliefButtonClock) reliefButtonClock = setInterval(tickReliefUi, 250);
-  for (const btn of [refs.vassalTabVassalsBtn, refs.vassalTabCabinetBtn]) {
+  for (const btn of [refs.vassalTabDiplomacyBtn, refs.vassalTabVassalsBtn, refs.vassalTabCabinetBtn, refs.vassalTabSelfBtn, refs.vassalTabBadgeBtn]) {
     if (!btn || btn.dataset.bound === '1') continue;
     btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
       showVassalTab(btn.dataset.vassalTab);
     });
   }
+  const badgeColor = document.getElementById('factionBadgeColor');
+  const badgeText = document.getElementById('factionBadgeText');
+  const badgeSave = document.getElementById('factionBadgeSave');
+  const badgeReset = document.getElementById('factionBadgeReset');
+  if (badgeColor && badgeColor.dataset.bound !== '1') {
+    badgeColor.dataset.bound = '1';
+    badgeColor.addEventListener('input', paintFactionBadgeForm);
+  }
+  if (badgeText && badgeText.dataset.bound !== '1') {
+    badgeText.dataset.bound = '1';
+    badgeText.addEventListener('input', paintFactionBadgeForm);
+  }
+  if (badgeSave && badgeSave.dataset.bound !== '1') {
+    badgeSave.dataset.bound = '1';
+    badgeSave.addEventListener('click', () => {
+      if (badgeSave.disabled) return;
+      sendFactionBadge(badgeText ? badgeText.value : '', badgeColor ? badgeColor.value : '');
+    });
+  }
+  if (badgeReset && badgeReset.dataset.bound !== '1') {
+    badgeReset.dataset.bound = '1';
+    badgeReset.addEventListener('click', () => {
+      if (badgeReset.disabled) return;
+      if (badgeText) badgeText.value = '';
+      sendFactionBadge('', '');
+    });
+  }
+  registerFactionOpener((tab) => {
+    if (!tab) {
+      setPanelOpen(false);
+      return;
+    }
+    vassalTab = normalizeVassalTab(tab);
+    setPanelOpen(true);
+  });
   if (refs.vassalApplyBtn && refs.vassalApplyBtn.dataset.bound !== '1') {
     refs.vassalApplyBtn.dataset.bound = '1';
     refs.vassalApplyBtn.addEventListener('click', () => {
@@ -3277,10 +3428,12 @@ export function initVassal() {
 
   net.on('relations', () => {
     if (panelOpen) setTimeout(renderVassalPanel, 0);
+    if (vassalTab === 'badge') paintFactionBadgeForm();
     syncTerritoryOutline();
   });
   net.on('resources', () => {
     requestVassalRefresh();
+    if (vassalTab === 'badge') paintFactionBadgeForm();
     if (conscriptPopup) schedulePaint(renderConscriptActions);
     if (reliefOpen) schedulePaint(renderReliefSources);
   });

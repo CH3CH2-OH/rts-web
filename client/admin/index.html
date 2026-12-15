@@ -300,26 +300,84 @@
         <div class="head-actions">
           <button class="btn primary small" type="button" id="saveRuleSetBtn">保存规则</button>
         </div>
-      </div>
-
-      <div class="panel" id="ruleViewPanel" hidden>
-        <div class="rule-view-list" id="ruleViewBody"></div>
-      </div>
-
-      <form class="panel form" id="rulesForm">
+        <div class="rule-edit-sticky">
         <div class="rules-save-row">
           <label class="rules-save-name">规则名称
             <input id="ruleSetNameInput" maxlength="12" placeholder="最多 12 字" />
           </label>
           <button class="btn ghost small" type="button" id="cancelRuleSetBtn" hidden>取消编辑</button>
         </div>
-        <div class="rule-tabs" role="tablist" aria-label="规则配置分组">
-          <button type="button" class="rule-tab is-active" data-rule-tab="map" role="tab" aria-selected="true">地图</button>
-          <button type="button" class="rule-tab" data-rule-tab="resource" role="tab" aria-selected="false">资源</button>
-          <button type="button" class="rule-tab" data-rule-tab="condition" role="tab" aria-selected="false">条件</button>
-          <button type="button" class="rule-tab" data-rule-tab="match" role="tab" aria-selected="false">匹配</button>
         </div>
-        <div class="rule-tab-pane" data-rule-tab-pane="map">
+      </div>
+
+      <div class="panel" id="ruleViewPanel" hidden>
+        <div class="rule-view-list" id="ruleViewBody"></div>
+      </div>
+
+      <div class="rule-workbench">
+      <nav class="rule-entry-nav" id="ruleEntryNav" aria-label="规则配置条目">
+        <div class="rule-cat-row">
+          <button type="button" class="rule-entry-cat is-active" data-rule-tab="economy" data-rule-cat="economy" aria-selected="true">基础</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="city" data-rule-cat="city">城池</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="building" data-rule-cat="building">建筑</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="battle" data-rule-cat="battle">战斗</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="scheme" data-rule-entry="scheme-main">计谋</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="faction" data-rule-cat="faction">势力</button>
+          <button type="button" class="rule-entry-cat" data-rule-tab="people" data-rule-cat="people">人物</button>
+        </div>
+        <div class="rule-entry-group" data-rule-group="economy">
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="economy">资源</button>
+            <button type="button" class="rule-entry-btn is-active" data-rule-entry="map" aria-selected="true">地图</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="opening">开局</button>
+          </div>
+        </div>
+        <div class="rule-entry-group" data-rule-group="city" hidden>
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="city-recruit">招兵</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="city-transport">运输</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="city-defense">城防</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="battle-speed">移动</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="economy-decay">衰减</button>
+          </div>
+        </div>
+        <div class="rule-entry-group" data-rule-group="building" hidden>
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="building-limit">数量上限</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="building-inner">城内建筑</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="building-outer">城外建造</button>
+          </div>
+        </div>
+        <div class="rule-entry-group" data-rule-group="battle" hidden>
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="battle-loss">折损速度</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="battle-damage">伤害配置</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="battle-raid">破城</button>
+          </div>
+        </div>
+        <div class="rule-entry-group" data-rule-group="faction" hidden>
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-conscript">征召</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-relief">驰援与求援</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-cabinet">内阁</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-tax">税率</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-cost">消耗与奖励</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-rebel">附庸叛乱</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="faction-cabinet-rebel">内阁叛乱</button>
+          </div>
+        </div>
+        <div class="rule-entry-group" data-rule-group="people" hidden>
+          <div class="rule-entry-items">
+            <button type="button" class="rule-entry-btn" data-rule-entry="people-count">人数</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="people-family">婚育</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="people-draw">抽卡</button>
+          </div>
+        </div>
+      </nav>
+      <form class="panel form" id="rulesForm">
+        <p class="rule-entry-crumb" id="ruleEntryCrumb">地图</p>
+        <div class="rule-tab-pane" data-rule-tab-pane="economy">
+        <div data-rule-entry="map">
         <div class="field rule-map-field">
           <label for="ruleMapSelect">游戏地图</label>
           <select id="ruleMapSelect"></select>
@@ -337,19 +395,10 @@
           </div>
           <div class="rule-neutral-city" id="ruleNeutralCity"></div>
         </div>
+          <div class="scheme-pager" id="ruleMapPager" hidden></div>
         </div>
-        <div class="rule-tab-pane" data-rule-tab-pane="resource" hidden>
-        <div class="field">
-          <label for="fCityDecay">副城收益衰减</label>
-          <input id="fCityDecay" type="number" min="0" max="100" step="1" />
-          <span class="unit">％ / 座</span>
-          <label for="fCityDecayFrom" class="decay-from-label">从第几座城开始衰减</label>
-          <input id="fCityDecayFrom" type="number" min="2" max="99" step="1" value="4" />
-          <span class="unit">座</span>
-          <p class="field-tip">主城算第 1 座，其后的副城按获得顺序排列。默认从第 4 座开始：主城和前 2 座副城不衰减，第 4 座及之后的城统一衰减。每多 1 座城，这些城的衰减再加上面的百分比。填 10、从第 4 座开始：持有 3 座时全部 100%；持有 4 座时第 4 座衰减 10%；持有 5 座时第 4、5 座都衰减 20%。城池减少后自动回落。主城始终 100%；衰减填 0 表示不衰减。</p>
-          <span class="rule-decay-preview" id="ruleIncomeDecayStatus">从第 4 座城开始衰减，主城和前 2 座副城按 100% 计算。</span>
-        </div>
-        <div class="field field-wide">
+        <section class="rule-cluster" data-rule-entry="economy" hidden>
+        <div class="field span-row field-wide">
           <label>初始资源</label>
           <div class="res-row">
             <span class="res"><em>钱</em><input id="fMoney" type="number" min="0" max="9999" step="1" /></span>
@@ -359,15 +408,13 @@
           </div>
           <p class="field-tip">开局下发给每位玩家的四种资源（钱 / 粮 / 兵 / 荣誉），随 game-start 广播。</p>
         </div>
-
         <div class="field">
           <label for="fDay">产出周期</label>
           <input id="fDay" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">游戏内「一天」等于多少秒，服务端对局时钟按它推进、每过一天结算一次系统产出并广播资源；改完应用中立刻按新值走。</p>
         </div>
-
-        <div class="field field-wide">
+        <div class="field span-row field-wide">
           <label>每日最低系统产出</label>
           <div class="res-row">
             <span class="res"><em>钱</em><input id="fMinMoney" type="number" min="0" max="9999" step="1" /></span>
@@ -375,15 +422,7 @@
           </div>
           <p class="field-tip">有主城池每天的钱粮底数：没有建筑也照发。城池建了建筑后，建筑产出加在这份底数上。无主城池没有这份底数，只按城里的建筑产出。玩家看到的总产出是自己各城之和。0 表示有主城也不发底数。随 game-start 的 config.minDailyOutput 下发。</p>
         </div>
-
-        <div class="field">
-          <label for="fTroopFood">每兵每日粮耗</label>
-          <input id="fTroopFood" type="number" min="0" max="9999" step="1" />
-          <span class="unit">粮 / 兵 / 天</span>
-          <p class="field-tip">每天结算时按当前兵数消耗粮：每名兵消耗这么多粮；粮不足时按剩余粮能供养的兵数保留兵员，多余兵被裁减并通过 toast 提示。0 表示不消耗。</p>
-        </div>
-
-        <div class="field field-wide">
+        <div class="field span-row field-wide">
           <label>人物属性每点影响</label>
           <div class="res-row">
             <span class="res"><em>政治</em><input id="fTraitPolitics" type="number" min="0" max="100" step="1" /><span class="cooldown-unit">%</span></span>
@@ -392,85 +431,8 @@
           </div>
           <p class="field-tip">开局随机的政治、商业、军事以 10 为基准，每相差 1 点按这里的百分比加成或减益。政治影响粮产出，商业影响钱产出，军事影响粮耗和招兵时间（高于 10 减少粮耗、缩短招兵间隔）。0 表示该属性不影响。默认每点 1%。随本套规则保存，创建房间或下一局更新规则时生效。</p>
         </div>
-
-        <div class="field">
-          <label>招兵配置</label>
-          <div class="res-row">
-            <label class="check-line"><input id="fRecruitEnabled" type="checkbox" /> 开放</label>
-            <span class="res"><em>结算货币</em>
-              <select id="fRecruitPayKind">
-                <option value="premium">元宝</option>
-                <option value="money" selected>钱</option>
-                <option value="food">粮</option>
-                <option value="troops">兵</option>
-                <option value="honor">荣誉</option>
-              </select>
-            </span>
-            <span class="res"><em>单位价格</em><input id="fRecruitPrice" type="number" min="1" max="99999" step="1" /></span>
-            <span class="res"><em>单位数量</em><input id="fRecruitAmount" type="number" min="1" max="99999" step="1" /></span>
-            <span class="res"><em>每个兵</em><input id="fRecruitCooldown" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-          </div>
-          <p class="field-tip">城池面板「招兵」按个倒计时：玩家填写兵数，每个兵走这段毫秒，走完 +1 兵，并按「单位价格 ÷ 单位数量」扣费（凑满 1 单位货币再扣）。时间按真实毫秒计算，不跟游戏内天数走。0 表示马上逐个入账。按钮上的扇形是当前这一个兵的进度。军事能力仍会缩短或拉长这段时间。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
-        </div>
-
-        <div class="field">
-          <label for="fTransportCooldown">运输冷却</label>
-          <input id="fTransportCooldown" type="number" min="0" max="219000000" step="1" />
-          <span class="unit">毫秒</span>
-          <p class="field-tip">城池之间运输钱 / 粮 / 兵的冷却：按源城计算，同一座城两次运输之间至少间隔这么多真实毫秒，不跟游戏内天数走。0 表示不冷却。按钮上的扇形按这段毫秒走完。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
-        </div>
-
-        <div class="field">
-          <label for="fCapitalMoveCooldown">迁都冷却</label>
-          <input id="fCapitalMoveCooldown" type="number" min="0" max="219000000" step="1" />
-          <span class="unit">毫秒</span>
-          <p class="field-tip">把副城迁成主城需要的真实毫秒。发起后倒计时走完才完成迁都；完成前其他城不能再发起。0 表示马上完成。随本套规则保存，创建房间时写入快照。</p>
-        </div>
-
-        <div class="field">
-          <label for="fBuildingLimit">建筑上限</label>
-          <input id="fBuildingLimit" type="number" min="0" max="50" step="1" />
-          <span class="unit">座</span>
-          <p class="field-tip">每位玩家的建筑总数上限，0 表示不限；和建筑卡片里的「每方上限」是两层限制。</p>
-        </div>
-
-        <div class="field">
-          <label for="fFamilyMax">家族上限</label>
-          <input id="fFamilyMax" type="number" min="1" max="99" step="1" />
-          <span class="unit">人</span>
-          <p class="field-tip">每位玩家本局最多持有的家族成员，抽卡和抚养合计。达到上限后不能再抽卡或抚养。</p>
-        </div>
-
-        <div class="field">
-          <label for="fNpcPostLimit">城池派遣上限</label>
-          <input id="fNpcPostLimit" type="number" min="0" max="99" step="1" />
-          <span class="unit">人</span>
-          <p class="field-tip">每座城最多同时派遣的 NPC 数量，家族成员和俘虏都算。达到上限后不能再派新人到这座城，已经派在这里的可以留着。0 表示不能派遣。默认 3。正在进行的对局若快照里还没有这项，按 3。</p>
-        </div>
-
-        <div class="field">
-          <label for="fCaptiveMax">俘虏上限</label>
-          <input id="fCaptiveMax" type="number" min="0" max="99" step="1" />
-          <span class="unit">人</span>
-          <p class="field-tip">每位玩家同时关押的俘虏数量。0 表示不能俘虏。已关押的不因改小上限被释放，只是不能再新俘虏。</p>
-        </div>
-
-        <div class="field">
-          <label for="fMaxBuilds">最大施工量</label>
-          <input id="fMaxBuilds" type="number" min="1" max="20" step="1" />
-          <span class="unit">座</span>
-          <p class="field-tip">每位玩家最多同时施工的建筑数量，达到上限后建造按钮会置灰；施工完成后腾出施工量才能继续建造。</p>
-        </div>
-        <div class="rule-sub-section">
-          <div class="rule-sub-head">
-            <h3>城内建筑配置</h3>
-            <span class="hint">田地产粮、坊市产钱、步兵营、弓兵营和骑兵营降低对应兵种的粮耗、加快移动并缩短招兵时间、幕府出计谋。每张卡片可改建造消耗（钱/粮/兵/荣誉）、建造耗时、取消折损、产出、每方上限与幕府技能；随本套规则保存，创建房间时写入房间快照，之后不再单独按房间调整。</span>
-          </div>
-          <div class="building-grid" id="ruleBuildingGrid"></div>
-        </div>
-        </div>
-        <div class="rule-tab-pane" data-rule-tab-pane="condition" hidden>
-        <div class="condition-lead-row">
+        </section>
+        <section class="rule-cluster" data-rule-entry="opening" hidden>
         <div class="field">
           <label for="fCountdown">开局倒计时</label>
           <div class="countdown-line">
@@ -479,76 +441,143 @@
           </div>
           <p class="field-tip">满员且全员准备后的倒计时长度。</p>
         </div>
-
         <div class="field">
-          <label>移动速度</label>
-          <div class="battle-loss-base march-speed-pair">
-            <span class="res">
-              <em>城外移动速度</em>
-              <input id="fMarchSeconds" type="number" min="1" max="60000" step="1" />
-              <span class="unit">毫秒/格</span>
-            </span>
-            <span class="res">
-              <em>城内移动速度</em>
-              <input id="fMarchInsideMs" type="number" min="1" max="60000" step="1" />
-              <span class="unit">毫秒/格</span>
-            </span>
-          </div>
-          <p class="field-tip">城外速度用于进攻时不在出发城领地内的格子。城内速度用于进攻时在自己的城、内阁成员的城，以及自己作为内阁时领主的城里；交战后返程和召回整段也用城内速度。数字越小越快。旧规则里的「秒/格」会乘 1000 换算。已经出发的部队仍按出发时记下的每步耗时走。</p>
+          <label for="matchLordSeconds">匹配主公倒计时</label>
+          <input id="matchLordSeconds" type="number" min="5" max="180" step="1" value="30" />
+          <span class="unit">秒</span>
+          <p class="field-tip">服务器创建匹配房间时，使用房间管理里指定的这套规则，并读取这里的秒数。5–180 秒，默认 30。</p>
         </div>
-
         <div class="field">
-          <label for="fBattleSeconds">折损速度</label>
-          <div class="battle-loss-base">
-            <span class="res">
-              <em>基础折损速度</em>
-              <input id="fBattleSeconds" type="number" min="1" max="60000" step="1" />
-              <span class="unit">毫秒/人</span>
-            </span>
+          <label for="rankedLordSeconds">排位主公倒计时</label>
+          <input id="rankedLordSeconds" type="number" min="5" max="180" step="1" value="30" />
+          <span class="unit">秒</span>
+          <p class="field-tip">服务器创建排位房间时读取这里的秒数。段位奖励不在规则里，到「排位管理」修改。5–180 秒，默认 30。</p>
+        </div>
+        </section>
+        </div>
+        <div class="rule-tab-pane" data-rule-tab-pane="city" hidden>
+        <section class="rule-cluster" data-rule-entry="city-recruit">
+        <div class="battle-loss-tier recruit-card battle-speed-card">
+          <div class="battle-speed-head">
+            <strong class="battle-damage-title">招兵配置</strong>
           </div>
+          <label class="battle-damage-field">
+            <span>结算货币</span>
+            <select id="fRecruitPayKind">
+              <option value="premium">元宝</option>
+              <option value="money" selected>钱</option>
+              <option value="food">粮</option>
+              <option value="troops">兵</option>
+              <option value="honor">荣誉</option>
+            </select>
+          </label>
+          <label class="battle-damage-field">
+            <span>每人</span>
+            <input id="fRecruitPrice" type="number" min="1" max="99999" step="1" />
+            <span class="unit" id="fRecruitPriceUnit">钱/人</span>
+          </label>
+          <label class="battle-damage-field">
+            <span>招兵时长</span>
+            <input id="fRecruitCooldown" type="number" min="0" max="219000000" step="1" />
+            <span class="unit">毫秒</span>
+          </label>
+          <p class="field-tip">城池面板「招兵」按个倒计时：每个兵先扣这里的每人价格，再走招兵时长，走完 +1 兵。时间按真实毫秒计算，不跟游戏内天数走。0 表示马上逐个入账。按钮上的扇形是当前这一个兵的进度。军事能力仍会缩短或拉长这段时间。随本套规则保存，创建房间时写入快照。旧规则里的「单位价格 ÷ 单位数量」会折成每人价格，「天」会按当时一天多少秒换算成毫秒。</p>
+        </div>
+        <div class="battle-loss-tier recruit-card battle-speed-card">
+          <div class="battle-speed-head">
+            <strong class="battle-damage-title">每兵每日粮耗</strong>
+          </div>
+          <label class="battle-damage-field">
+            <input id="fTroopFood" type="number" min="0" max="9999" step="1" />
+            <span class="unit">粮/兵/天</span>
+          </label>
+          <p class="field-tip">每天结算时按当前兵数消耗粮：每名兵消耗这么多粮；粮不足时按剩余粮能供养的兵数保留兵员，多余兵被裁减并通过 toast 提示。0 表示不消耗。</p>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="city-transport">
+        <div class="field">
+          <label for="fTransportCooldown">运输冷却</label>
+          <input id="fTransportCooldown" type="number" min="0" max="219000000" step="1" />
+          <span class="unit">毫秒</span>
+          <p class="field-tip">城池之间运输钱 / 粮 / 兵的冷却：按源城计算，同一座城两次运输之间至少间隔这么多真实毫秒，不跟游戏内天数走。0 表示不冷却。按钮上的扇形按这段毫秒走完。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
+        </div>
+        <div class="field">
+          <label for="fCapitalMoveCooldown">迁都冷却</label>
+          <input id="fCapitalMoveCooldown" type="number" min="0" max="219000000" step="1" />
+          <span class="unit">毫秒</span>
+          <p class="field-tip">把副城迁成主城需要的真实毫秒。发起后倒计时走完才完成迁都；完成前其他城不能再发起。0 表示马上完成。随本套规则保存，创建房间时写入快照。</p>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="city-defense">
+        <div class="field span-row field-wide defense-field">
           <div class="battle-loss-head">
-            <label class="field-subhead">加速梯度</label>
+            <label class="field-subhead">城防等级</label>
             <span class="battle-loss-head-actions">
-              <button type="button" class="btn ghost tiny" id="battleLossTierAdd">增加梯度</button>
-              <button type="button" class="btn ghost tiny" id="battleLossTierRemove" hidden>删除</button>
+              <button type="button" class="btn ghost tiny" id="defenseAddLevel">增加等级</button>
+              <button type="button" class="btn ghost tiny" id="defenseRemoveLevel">删除等级</button>
             </span>
-          </div>
-          <div id="battleLossTiers"></div>
-          <div class="level-pager" id="battleLossTierPager" hidden></div>
-          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过加速梯度时，就用上面的速度。加速梯度填的是在这个速度上加快的比例。例如超过 10 人填 20，表示攻守双方里人数较多的一方超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。取攻方和守方当前兵力的较大值，不用双方相加，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。增加梯度不会改已填的档。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
-        </div>
-
-        <div class="field">
-          <label>伤害配置</label>
-          <div class="battle-loss-head">
-            <label class="field-subhead">伤害梯度</label>
-            <span class="battle-loss-head-actions">
-              <button type="button" class="btn ghost tiny" id="battleDamageLevelAdd">增加等级</button>
-              <button type="button" class="btn ghost tiny" id="battleDamageLevelRemove" hidden>删除</button>
-            </span>
-          </div>
-          <div id="battleDamageLevels"></div>
-          <div class="level-pager" id="battleDamageLevelPager" hidden></div>
-          <p class="field-tip">超过倍数和伤害倍数都按百分比填。超过倍数可以填 50%、150% 这种小数档。伤害倍数只能填 100% 的整数倍，因为原伤害是 1 个兵，结果也必须是整数个兵。100% 是 1 个兵，200% 是 2 个兵，300% 是 3 个兵。150% 会变成 1.5 个兵，50% 会变成 0.5 个兵，都不能保存。伤害倍数填 0% 表示这一档不加倍。人数较多的一方超过这一档时，人数较多的一方按该档伤害百分比造成伤害。超过多档时用超过倍数最高的那一档，不叠加。刚好等于超过倍数、双方兵力相同，或有一方没有兵时，不加倍。人数倍伤只在部队和部队交战时计算。守方是城防时，这一击不乘人数倍伤。堡垒、市场、农庄的交战不乘人数倍伤，也不吃兵种克制。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
-        </div>
-
-        <div class="field field-wide defense-field">
-          <label>城防</label>
-          <div class="level-actions">
-            <div class="level-pager" id="defensePager"></div>
-            <button type="button" class="btn ghost tiny" id="defenseAddLevel">增加等级</button>
-            <button type="button" class="btn ghost tiny" id="defenseRemoveLevel">删除等级</button>
           </div>
           <div id="fDefenseLevels"></div>
-          <p class="field-tip">默认 1 级，点「增加等级」往后加，最多 10 级，一页只显示一级。每一级各自填写升级消耗和修复消耗。修复消耗是把这一级城防从 0 补满要支付的资源，实际按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。对局里从 0 级开始，0 级没有城防。交战中不能升级，也不能修复。</p>
+          <div class="level-pager" id="defensePager" hidden></div>
+          <p class="field-tip">默认 1 级，点「增加等级」往后加，最多 10 级。一行四个，一页两行，超过再翻页。防御力是这一级城防满值时能抵消的攻方兵力。每一级各自填写升级消耗和修复消耗。升级消耗是从低一级升到这一级要支付的资源。修复消耗是把这一级城防从 0 补满要支付的资源，实际按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。对局里从 0 级开始，0 级没有城防。交战中不能升级，也不能修复。</p>
         </div>
-        </div>
-
-        <div class="rule-sub-section">
-          <div class="rule-sub-head">
-            <h3>城外建造配置</h3>
-            <span class="hint">堡垒、农庄、市场建在自己城池的非核心空地上。参数随本套规则保存，创建房间时写入房间快照。</span>
+        </section>
+        <section class="rule-cluster" data-rule-entry="battle-speed">
+        <div class="battle-loss-tier battle-speed-card">
+          <div class="battle-speed-head">
+            <strong class="battle-damage-title">城外移动速度</strong>
           </div>
+          <label class="battle-damage-field">
+            <input id="fMarchSeconds" type="number" min="1" max="60000" step="1" />
+            <span class="unit">毫秒/格</span>
+          </label>
+          <p class="field-tip">城外速度用于进攻时不在出发城领地内的格子。城内速度用于进攻时在自己的城、内阁成员的城，以及自己作为内阁时领主的城里；交战后返程和召回整段也用城内速度。数字越小越快。旧规则里的「秒/格」会乘 1000 换算。已经出发的部队仍按出发时记下的每步耗时走。</p>
+        </div>
+        <div class="battle-loss-tier battle-speed-card">
+          <div class="battle-speed-head">
+            <strong class="battle-damage-title">城内移动速度</strong>
+          </div>
+          <label class="battle-damage-field">
+            <input id="fMarchInsideMs" type="number" min="1" max="60000" step="1" />
+            <span class="unit">毫秒/格</span>
+          </label>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="economy-decay">
+        <div class="field">
+          <label for="fCityDecay">副城收益衰减</label>
+          <input id="fCityDecay" type="number" min="0" max="100" step="1" />
+          <span class="unit">％ / 座</span>
+          <p class="field-tip">主城算第 1 座，其后的城按获得顺序排列。默认从第 4 座开始：主城和前 2 座普通城不衰减，第 4 座及之后的城统一衰减。高级城池也计入城池总数，并且不受起点保护：还没到起点时也按 1 档衰减，到了起点后和衰减区用同一档。每多 1 座城，衰减区再加上面的百分比。填 10、从第 4 座开始：持有 3 座普通城时全部 100%；持有 4 座时第 4 座衰减 10%；持有 5 座时第 4、5 座都衰减 20%。城池减少后自动回落。主城始终 100%；衰减填 0 表示不衰减。</p>
+        </div>
+        <div class="field">
+          <label for="fCityDecayFrom">从第几座城开始衰减</label>
+          <input id="fCityDecayFrom" type="number" min="2" max="99" step="1" value="4" />
+          <span class="unit">座</span>
+        </div>
+        <span class="rule-decay-preview" id="ruleIncomeDecayStatus">从第 4 座城开始衰减，主城和前 2 座副城按 100% 计算。</span>
+        </section>
+        </div>
+        <div class="rule-tab-pane" data-rule-tab-pane="building" hidden>
+        <section class="rule-cluster" data-rule-entry="building-limit">
+        <div class="field">
+          <label for="fBuildingLimit">建筑上限</label>
+          <input id="fBuildingLimit" type="number" min="0" max="50" step="1" />
+          <span class="unit">座</span>
+          <p class="field-tip">每位玩家的建筑总数上限，0 表示不限；和建筑卡片里的「每方上限」是两层限制。</p>
+        </div>
+        <div class="field">
+          <label for="fMaxBuilds">最大施工量</label>
+          <input id="fMaxBuilds" type="number" min="1" max="20" step="1" />
+          <span class="unit">座</span>
+          <p class="field-tip">每位玩家最多同时施工的建筑数量，达到上限后建造按钮会置灰；施工完成后腾出施工量才能继续建造。</p>
+        </div>
+        </section>
+        <div class="rule-sub-section" data-rule-entry="building-inner">
+          <p class="field-tip">田地产粮、坊市产钱、步兵营、弓兵营和骑兵营降低对应兵种的粮耗、加快移动并缩短招兵时间、幕府出计谋。每张卡片可改建造消耗（钱/粮/兵/荣誉）、建造耗时、取消折损、产出、每方上限与幕府技能；随本套规则保存，创建房间时写入房间快照，之后不再单独按房间调整。</p>
+          <div class="building-grid" id="ruleBuildingGrid"></div>
+        </div>
+        <div class="rule-sub-section" data-rule-entry="building-outer">
         <div class="field field-wide">
           <label>堡垒</label>
           <div class="res-row">
@@ -590,102 +619,176 @@
           <p class="field-tip">规则和农庄相同。钱加成是这座城每座完好市场增加的钱产量百分比，多座相加。市场损毁后不再加成，修好后恢复。劫掠钱从持有市场的城池扣钱，可以扣成负数。修复时间按每座市场单独计算，单位是真实毫秒，默认 0，表示付钱后立即修复完成。</p>
         </div>
         </div>
-
-        <div class="rule-sub-section">
-          <div class="rule-sub-head">
-            <h3>计谋参数</h3>
-            <span class="hint">每张卡是一种计谋：消耗按钱 / 粮 / 兵 / 元宝 / 荣誉分别填写，0 = 不消耗。冷却和持续时间都写在各自卡片上，按真实毫秒计算。冷却 0 表示不冷却。持续时间 0 表示没有持续时间；大于 0 时，这段时间内计谋保持生效。阻断默认冷却 0、持续时间 0，开启后一直有效，直到手动关闭或资源不足。默认情报、盗窃冷却 20000 毫秒，策反、放火冷却 30000 毫秒。参数随本套规则保存，创建房间时写入房间快照；幕府建筑的「幕府技能」从这里勾选可用计谋。</span>
-          </div>
-          <div id="ruleSchemeFields" class="scheme-config-fields"></div>
         </div>
-
-        <div class="field field-wide">
-          <label>宣传</label>
-          <div class="res-row">
-            <span class="res"><em>消耗类型</em>
-              <select id="fPublicityPayKind">
-                <option value="money" selected>钱</option>
-                <option value="food">粮</option>
-                <option value="troops">兵</option>
-                <option value="honor">荣誉</option>
-                <option value="premium">元宝</option>
-              </select>
+        <div class="rule-tab-pane" data-rule-tab-pane="battle" hidden>
+        <section class="rule-cluster" data-rule-entry="battle-loss">
+        <div class="field span-row">
+          <label for="fBattleSeconds">折损速度</label>
+          <div class="battle-loss-base">
+            <div class="battle-loss-tier">
+              <strong class="battle-damage-title">基础折损速度</strong>
+              <label class="battle-damage-field">
+                <input id="fBattleSeconds" type="number" min="1" max="60000" step="1" />
+                <span class="unit">毫秒/人</span>
+              </label>
+            </div>
+          </div>
+          <div class="battle-loss-head">
+            <label class="field-subhead">加速梯度</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="battleLossTierAdd">增加梯度</button>
+              <button type="button" class="btn ghost tiny" id="battleLossTierRemove" hidden>删除</button>
             </span>
-            <span class="res"><em>消耗数量</em><input id="fPublicityCostAmount" type="number" min="0" max="9999" step="1" /></span>
-            <span class="res"><em>冷却时间</em><input id="fCooldownPublicity" type="number" min="0" max="219000000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-            <span class="res"><em>获得荣誉</em><input id="fPublicityHonor" type="number" min="0" max="9999" step="1" /></span>
           </div>
-          <p class="field-tip">幕府技能「宣传」使用时只扣所选的这一种资源。消耗数量填 0 表示这次不消耗。冷却按真实毫秒计算，不跟游戏内天数走，0 表示不冷却，并且按每座幕府单独计算。荣誉在使用时立即获得，「获得荣誉」填 0 表示不给荣誉。冷却只决定何时能再次使用。默认不消耗、冷却 20000 毫秒、获得荣誉 5。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
+          <div id="battleLossTiers"></div>
+          <div class="level-pager" id="battleLossTierPager" hidden></div>
+          <p class="field-tip">交战期间双方每隔这么多毫秒各损失 1 兵，直到一方归零。例如 500 表示每 500 毫秒双方各减 1 人。双方同时归零时守方守住。旧规则里的秒数会乘 1000 换算成毫秒。城池战先扣城防，城防抵消完才扣守军。人数没超过加速梯度时，就用上面的速度。加速梯度填的是在这个速度上加快的比例。例如超过 10 人填 20，表示攻守双方里人数较多的一方超过 10 时加快 20%；再加一档超过 20 人填 50，表示超过 20 时加快 50%。取攻方和守方当前兵力的较大值，不用双方相加，超过多档时用人数最高的那一档，不叠加。兵力降到较低一档后，下一拍按当时人数重新加速。增加梯度不会改已填的档。一行四个，一页两行，超过再翻页。最多 8 档。已创建的房间仍用创建时的快照。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="battle-damage">
+        <div class="field span-row">
+          <div class="battle-loss-head">
+            <label class="field-subhead">伤害梯度</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="battleDamageLevelAdd">增加等级</button>
+              <button type="button" class="btn ghost tiny" id="battleDamageLevelRemove" hidden>删除</button>
+            </span>
+          </div>
+          <div id="battleDamageLevels"></div>
+          <div class="level-pager" id="battleDamageLevelPager" hidden></div>
+          <p class="field-tip">超过倍数和伤害倍数都按百分比填。超过倍数可以填 50%、150% 这种小数档。伤害倍数只能填 100% 的整数倍，因为原伤害是 1 个兵，结果也必须是整数个兵。100% 是 1 个兵，200% 是 2 个兵，300% 是 3 个兵。150% 会变成 1.5 个兵，50% 会变成 0.5 个兵，都不能保存。伤害倍数填 0% 表示这一档不加倍。人数较多的一方超过这一档时，人数较多的一方按该档伤害百分比造成伤害。超过多档时用超过倍数最高的那一档，不叠加。刚好等于超过倍数、双方兵力相同，或有一方没有兵时，不加倍。人数倍伤只在部队和部队交战时计算。守方是城防时，这一击不乘人数倍伤。堡垒、市场、农庄的交战不乘人数倍伤，也不吃兵种克制。一页只显示一档，用上一页、下一页切换。最多 8 档。已创建的房间仍用创建时的快照。</p>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="battle-raid">
+        <div class="field span-row">
+          <label>劫掠</label>
+          <div class="cost-grid">
+            <span class="cost-cell"><em>钱 %</em><input id="fRaidMoneyPercent" type="number" min="0" max="100" step="1" /></span>
+            <span class="cost-cell"><em>粮 %</em><input id="fRaidFoodPercent" type="number" min="0" max="100" step="1" /></span>
+          </div>
+          <label class="check-line"><input id="fRaidDemolishInnerBuildings" type="checkbox" /> 拆除全部城内建筑</label>
+          <label class="check-line"><input id="fRaidDemolishOuterBuildings" type="checkbox" /> 拆除全部城外建筑</label>
+          <p class="field-tip">攻方战胜后点「劫掠」，按这里的百分比分别扣被攻打那一座城的钱、粮，其余留在这座城。守方的副城和附庸的城不受影响。勾选「拆除全部城内建筑」后，这次劫掠拆除这座城已经建成和正在建造的建筑，不退还建造费用。勾选「拆除全部城外建筑」后，拆除这座城城外的农庄、市场、堡垒，不退还建造费用。没勾选的那一类保留。城防保留。钱、粮填 0 表示不夺取该项，100 表示夺取该项全部。默认钱、粮各 40，两类都不拆除。以前只保存了「拆除这座城的全部建筑」的规则，会同时勾选城内和城外。随本套规则保存，创建房间时写入快照。</p>
+        </div>
+        <div class="field">
+          <label for="fRaidHonorCost">劫掠荣誉消耗</label>
+          <input id="fRaidHonorCost" type="number" min="0" max="9999" step="1" />
+          <span class="unit">荣誉</span>
+          <p class="field-tip">攻方点「劫掠」时扣除的荣誉。荣誉不足则不能劫掠，占领和附庸不扣这项。0 表示不消耗。默认 10。保存后，正在使用这套规则的房间立刻按新数量扣除。</p>
+        </div>
+        <div class="field">
+          <label for="fSeizeGarrisonSeconds">设置驻军倒计时</label>
+          <input id="fSeizeGarrisonSeconds" type="number" min="1" max="600" step="1" />
+          <span class="unit">秒</span>
+          <p class="field-tip">城破提示弹出后的处置时限，标题栏中间显示倒计时。到 0 还没确定，关闭城破提示和设置留守兵数窗口，默认占领且不驻军，出征兵力全部回出发城。默认 30 秒。随本套规则保存；正在进行的对局若快照里还没有这项，按 30 秒。</p>
+        </div>
+        <div class="field">
+          <label for="fOccupationShieldDays">占领保护</label>
+          <input id="fOccupationShieldDays" type="number" min="0" max="30" step="1" />
+          <span class="unit">天</span>
+          <p class="field-tip">占领空城、占领玩家副城，或打下玩家主城并收为附庸后进入保护，时长按游戏日计算。保护期内其他玩家不能攻打这座城，城核心上显示绿色护盾。0 表示不保护。默认 1 天。随本套规则保存；正在进行的对局若快照里还没有这项，按 1 天。</p>
+        </div>
+        <div class="field span-row">
+          <label>胜利倒计时</label>
+          <div class="res-row">
+            <span class="res"><em>倒计时</em><input id="fSettleCountdownMs" type="number" min="0" max="600000" step="1" /><span class="cooldown-unit">毫秒</span></span>
+            <span class="res"><em>定时关闭</em><input id="fVictoryCountdownCutoffMs" type="number" min="0" max="10080" step="1" /><span class="cooldown-unit">分钟</span></span>
+          </div>
+          <p class="field-tip">占领全部最高等级城池后，房间先显示「倒计时」这么久再进入结算。倒计时按毫秒填写，客户端按秒显示。默认 30000 毫秒。0 表示立刻结算。「定时关闭」按分钟填写，从本局开局起按真实时间计算，达到或超过后不再开启胜利倒计时，直接进入结算。0 表示不关闭。默认 0，最长 10080 分钟。随本套规则保存；正在进行的对局若快照里还没有这两项，倒计时按 30000 毫秒，定时关闭按 0。</p>
+        </div>
+        </section>
+        </div>
+        <div class="rule-tab-pane" data-rule-tab-pane="scheme" hidden>
+        <div class="rule-sub-section" data-rule-entry="scheme-main">
+          <div id="ruleSchemeFields" class="scheme-config-fields">
+            <div class="scheme-admin-card" data-scheme-card="publicity">
+              <div class="scheme-admin-head"><strong>宣传</strong><span>幕府技能</span></div>
+              <div class="scheme-admin-stats">
+                <label class="scheme-admin-stat">消耗类型
+                  <select id="fPublicityPayKind">
+                    <option value="money" selected>钱</option>
+                    <option value="food">粮</option>
+                    <option value="troops">兵</option>
+                    <option value="honor">荣誉</option>
+                    <option value="premium">元宝</option>
+                  </select>
+                </label>
+                <label class="scheme-admin-stat">消耗数量 <input id="fPublicityCostAmount" type="number" min="0" max="9999" step="1" /></label>
+                <label class="scheme-admin-stat">冷却 <input id="fCooldownPublicity" type="number" min="0" max="219000000" step="1" /> 毫秒</label>
+                <label class="scheme-admin-stat">获得荣誉 <input id="fPublicityHonor" type="number" min="0" max="9999" step="1" /></label>
+              </div>
+              <p class="field-tip">幕府技能「宣传」使用时只扣所选的这一种资源。消耗数量填 0 表示这次不消耗。冷却按真实毫秒计算，不跟游戏内天数走，0 表示不冷却，并且按每座幕府单独计算。荣誉在使用时立即获得，「获得荣誉」填 0 表示不给荣誉。冷却只决定何时能再次使用。默认不消耗、冷却 20000 毫秒、获得荣誉 5。随本套规则保存，创建房间时写入快照。旧规则里的「天」会按当时「一天多少秒」换算成毫秒。</p>
+            </div>
+          </div>
+          <div class="scheme-pager" id="ruleSchemePager" hidden></div>
+        </div>
+        </div>
+        <div class="rule-tab-pane" data-rule-tab-pane="faction" hidden>
+        <section class="rule-cluster" data-rule-entry="faction-conscript">
         <div class="field">
           <label for="fVassalDecisionSeconds">征召倒计时</label>
           <input id="fVassalDecisionSeconds" type="number" min="1" max="600" step="1" />
           <p class="field-tip">附庸收到征召后，必须在这个秒数内选择领命或抗命。超时关闭征召弹窗，并按每城留下 1 兵自动领命。1–600 秒，默认 15。保存后，正在使用这套规则的房间，下一次征召按新时长计时。</p>
         </div>
-
         <div class="field">
           <label for="fConscriptMarchSeconds">征召出征时限</label>
           <input id="fConscriptMarchSeconds" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">附庸点「就绪」后，征召方必须在这个秒数内出征。出征按钮上显示倒计时。超时取消已就绪的征召部队。1–600 秒，默认 60。保存后，下一次就绪按新时长计时。</p>
         </div>
-
         <div class="field">
           <label for="fConscriptCooldownSeconds">再次征召冷却</label>
           <input id="fConscriptCooldownSeconds" type="number" min="0" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">已就绪的征召因超时被取消后，再次征召同一名附庸前要等待的秒数。0 表示不冷却。0–600 秒，默认 30。保存后立刻写入正在使用这套规则的房间。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-relief">
         <div class="field">
           <label for="fReliefRejectSeconds">驰援拒绝冷却</label>
           <input id="fReliefRejectSeconds" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">附庸或内阁拒绝领主的驰援后，领主再次向这名玩家发起驰援前要等待的秒数。这段时间攻打面板附庸和内阁格子上的驰援按钮显示「拒绝」和倒计时。1–600 秒，默认 30。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fReliefDispatchSeconds">驰援出兵时限</label>
           <input id="fReliefDispatchSeconds" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">附庸或内阁同意驰援后，驰援面板上的倒计时。到时还没自己出兵，就强制派出全部可出的城池守军和驻扎部队。正在交战的城池不出兵。1–600 秒，默认 30。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fAidRejectSeconds">求援拒绝冷却</label>
           <input id="fAidRejectSeconds" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">领主或内阁拒绝附庸、内阁的求援后，求援方再次向这名玩家发起前要等待的秒数。这段时间对应卡片上的求援按钮显示「拒绝」和倒计时。1–600 秒，默认 30。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fAidDispatchSeconds">求援出兵时限</label>
           <input id="fAidDispatchSeconds" type="number" min="1" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">领主或内阁同意求援后，驰援面板上的倒计时。到时还没自己出兵，就强制派出全部可出的城池守军和驻扎部队。正在交战的城池不出兵。1–600 秒，默认 30。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-cabinet">
+        <div class="field">
+          <label for="fCabinetMax">内阁人数上限</label>
+          <input id="fCabinetMax" type="number" min="0" max="99" step="1" />
+          <p class="field-tip">每位宗主最多可以把多少名附庸设为内阁，0–99 的整数。0 表示不能设置内阁。已设满后再设会被拒绝，已经在任的内阁不会被自动解除。默认 3 人。随本套规则保存，创建房间时写入快照。</p>
+        </div>
         <div class="field">
           <label for="fVassalRequestCooldownSeconds">邀请内阁冷却</label>
           <input id="fVassalRequestCooldownSeconds" type="number" min="0" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">邀请内阁或申请内阁后，发起者再次向这名玩家做同一种请求前要等待的秒数。两种请求分开计时，其他玩家不受影响。0 表示不冷却。0–600 秒，默认 30。正在进行的对局若快照里还没有这项，按 30 秒。</p>
         </div>
-
-        <div class="field">
-          <label for="fCabinetMax">内阁人数上限</label>
-          <input id="fCabinetMax" type="number" min="0" max="99" step="1" />
-          <p class="field-tip">每位宗主最多可以把多少名附庸设为内阁，0–99 的整数。0 表示不能设置内阁。已设满后再设会被拒绝，已经在任的内阁不会被自动解除。默认 3 人。随本套规则保存，创建房间时写入快照。</p>
-        </div>
-
         <div class="field">
           <label for="fCabinetApplyCooldownSeconds">申请内阁冷却</label>
           <input id="fCabinetApplyCooldownSeconds" type="number" min="0" max="600" step="1" />
           <span class="unit">秒</span>
           <p class="field-tip">附庸申请内阁被领主拒绝后，再次申请前要等待的秒数。同意不会进入冷却。0 表示拒绝后可以马上再申请。0–600 秒，默认 30。随本套规则保存，创建房间时写入快照；正在进行的对局若快照里还没有这项，按 30 秒。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-tax">
         <div class="field">
           <label>附庸税率范围（对钱）</label>
           <div class="res-row">
@@ -694,7 +797,6 @@
           </div>
           <p class="field-tip">附庸每日钱产出中上缴宗主的那部分税率的允许区间，0–100 的整数；宗主设置「对钱税率」不得低于最低值或高于最高值。默认 0–100。</p>
         </div>
-
         <div class="field">
           <label>附庸税率范围（对粮）</label>
           <div class="res-row">
@@ -703,7 +805,8 @@
           </div>
           <p class="field-tip">附庸每日粮产出中上缴宗主的那部分税率的允许区间，0–100 的整数；宗主设置「对粮税率」不得低于最低值或高于最高值。默认 0–100。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-cost">
         <div class="field">
           <label>剥夺附庸消耗</label>
           <div class="cost-grid">
@@ -715,7 +818,6 @@
           </div>
           <p class="field-tip">宗主在「附属」面板点击「剥夺」时需要支付的资源；每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法剥夺。</p>
         </div>
-
         <div class="field">
           <label>抗命消耗</label>
           <div class="cost-grid">
@@ -727,29 +829,6 @@
           </div>
           <p class="field-tip">附庸收到宗主征调后选择「抗命」、不出兵驰援时需要支付的资源；每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法抗命。</p>
         </div>
-
-        <div class="field rebel-price-field">
-          <label>附庸叛乱代价最大等级</label>
-          <p class="field-tip">默认只有 0 级，就是还没提升时的叛乱消耗。点「增加等级」增加可以提升到的下一级，最高 10 级。1 级起每一级单独填写附庸叛乱消耗和领主提升消耗。每项填 0 表示不消耗该项。一页只显示一级。</p>
-          <div class="level-actions">
-            <div class="level-pager" id="fRebelPricePager"></div>
-            <button type="button" class="btn ghost tiny" id="rebelPriceAdd">增加等级</button>
-            <button type="button" class="btn ghost tiny" id="rebelPriceRemove">删除等级</button>
-          </div>
-          <div id="fRebelPriceLevels" class="rebel-price-levels" data-pager="fRebelPricePager" data-add="rebelPriceAdd" data-remove="rebelPriceRemove"></div>
-        </div>
-
-        <div class="field rebel-price-field">
-          <label>内阁叛乱代价最大等级</label>
-          <p class="field-tip">默认只有 0 级，就是还没提升时的内阁叛乱消耗，与附庸互不影响。点「增加等级」增加下一级，最高 10 级。1 级起每一级单独填写内阁叛乱消耗和领主的升级消耗。一页只显示一级。</p>
-          <div class="level-actions">
-            <div class="level-pager" id="fCabinetRebelPricePager"></div>
-            <button type="button" class="btn ghost tiny" id="cabinetRebelPriceAdd">增加等级</button>
-            <button type="button" class="btn ghost tiny" id="cabinetRebelPriceRemove">删除等级</button>
-          </div>
-          <div id="fCabinetRebelPriceLevels" class="rebel-price-levels" data-pager="fCabinetRebelPricePager" data-add="cabinetRebelPriceAdd" data-remove="cabinetRebelPriceRemove"></div>
-        </div>
-
         <div class="field">
           <label>分封领地奖励</label>
           <div class="cost-grid">
@@ -761,48 +840,52 @@
           </div>
           <p class="field-tip">发起分封的领主在分封成功后获得这些资源。钱、粮、兵进入领主主城，荣誉计入本局荣誉，元宝计入账号。每项填 0 表示不奖励该项，五项全 0 即没有奖励。默认全 0。保存后，正在使用这套规则的房间立刻按新奖励发放。</p>
         </div>
-
-        <div class="field">
-          <label>劫掠</label>
-          <div class="cost-grid">
-            <span class="cost-cell"><em>钱 %</em><input id="fRaidMoneyPercent" type="number" min="0" max="100" step="1" /></span>
-            <span class="cost-cell"><em>粮 %</em><input id="fRaidFoodPercent" type="number" min="0" max="100" step="1" /></span>
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-rebel">
+        <div class="field span-row field-wide defense-field">
+          <div class="battle-loss-head">
+            <label class="field-subhead">附庸叛乱</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="rebelPriceAdd">增加等级</button>
+              <button type="button" class="btn ghost tiny" id="rebelPriceRemove">删除等级</button>
+            </span>
           </div>
-          <label class="check-line"><input id="fRaidDemolishInnerBuildings" type="checkbox" /> 拆除全部城内建筑</label>
-          <label class="check-line"><input id="fRaidDemolishOuterBuildings" type="checkbox" /> 拆除全部城外建筑</label>
-          <p class="field-tip">攻方战胜后点「劫掠」，按这里的百分比分别扣被攻打那一座城的钱、粮，其余留在这座城。守方的副城和附庸的城不受影响。勾选「拆除全部城内建筑」后，这次劫掠拆除这座城已经建成和正在建造的建筑，不退还建造费用。勾选「拆除全部城外建筑」后，拆除这座城城外的农庄、市场、堡垒，不退还建造费用。没勾选的那一类保留。城防保留。钱、粮填 0 表示不夺取该项，100 表示夺取该项全部。默认钱、粮各 40，两类都不拆除。以前只保存了「拆除这座城的全部建筑」的规则，会同时勾选城内和城外。随本套规则保存，创建房间时写入快照。</p>
+          <div id="fRebelPriceLevels" data-pager="fRebelPricePager" data-add="rebelPriceAdd" data-remove="rebelPriceRemove"></div>
+          <div class="level-pager" id="fRebelPricePager" hidden></div>
+          <p class="field-tip">默认只有 0 级，就是还没提升时的叛乱消耗。点「增加等级」增加可以提升到的下一级，最高 10 级。一行四个，一页两行，超过再翻页。0 级填写附庸叛乱消耗。1 级起每一级再填写领主提升到这一级的消耗，卡片里标成升级钱、升级粮、升级兵、升级元宝、升级荣誉。每项填 0 表示不消耗该项。</p>
         </div>
-
-        <div class="field">
-          <label for="fRaidHonorCost">劫掠荣誉消耗</label>
-          <input id="fRaidHonorCost" type="number" min="0" max="9999" step="1" />
-          <span class="unit">荣誉</span>
-          <p class="field-tip">攻方点「劫掠」时扣除的荣誉。荣誉不足则不能劫掠，占领和附庸不扣这项。0 表示不消耗。默认 10。保存后，正在使用这套规则的房间立刻按新数量扣除。</p>
-        </div>
-
-        <div class="field">
-          <label for="fSeizeGarrisonSeconds">设置驻军倒计时</label>
-          <input id="fSeizeGarrisonSeconds" type="number" min="1" max="600" step="1" />
-          <span class="unit">秒</span>
-          <p class="field-tip">城破提示弹出后的处置时限，标题栏中间显示倒计时。到 0 还没确定，关闭城破提示和设置留守兵数窗口，默认占领且不驻军，出征兵力全部回出发城。默认 30 秒。随本套规则保存；正在进行的对局若快照里还没有这项，按 30 秒。</p>
-        </div>
-
-        <div class="field">
-          <label for="fOccupationShieldDays">占领保护</label>
-          <input id="fOccupationShieldDays" type="number" min="0" max="30" step="1" />
-          <span class="unit">天</span>
-          <p class="field-tip">占领空城、占领玩家副城，或打下玩家主城并收为附庸后进入保护，时长按游戏日计算。保护期内其他玩家不能攻打这座城，城核心上显示绿色护盾。0 表示不保护。默认 1 天。随本套规则保存；正在进行的对局若快照里还没有这项，按 1 天。</p>
-        </div>
-
-        <div class="field">
-          <label>胜利倒计时</label>
-          <div class="res-row">
-            <span class="res"><em>倒计时</em><input id="fSettleCountdownMs" type="number" min="0" max="600000" step="1" /><span class="cooldown-unit">毫秒</span></span>
-            <span class="res"><em>定时关闭</em><input id="fVictoryCountdownCutoffMs" type="number" min="0" max="10080" step="1" /><span class="cooldown-unit">分钟</span></span>
+        </section>
+        <section class="rule-cluster" data-rule-entry="faction-cabinet-rebel">
+        <div class="field span-row field-wide defense-field">
+          <div class="battle-loss-head">
+            <label class="field-subhead">内阁叛乱</label>
+            <span class="battle-loss-head-actions">
+              <button type="button" class="btn ghost tiny" id="cabinetRebelPriceAdd">增加等级</button>
+              <button type="button" class="btn ghost tiny" id="cabinetRebelPriceRemove">删除等级</button>
+            </span>
           </div>
-          <p class="field-tip">占领全部最高等级城池后，房间先显示「倒计时」这么久再进入结算。倒计时按毫秒填写，客户端按秒显示。默认 30000 毫秒。0 表示立刻结算。「定时关闭」按分钟填写，从本局开局起按真实时间计算，达到或超过后不再开启胜利倒计时，直接进入结算。0 表示不关闭。默认 0，最长 10080 分钟。随本套规则保存；正在进行的对局若快照里还没有这两项，倒计时按 30000 毫秒，定时关闭按 0。</p>
+          <div id="fCabinetRebelPriceLevels" data-pager="fCabinetRebelPricePager" data-add="cabinetRebelPriceAdd" data-remove="cabinetRebelPriceRemove"></div>
+          <div class="level-pager" id="fCabinetRebelPricePager" hidden></div>
+          <p class="field-tip">默认只有 0 级，就是还没提升时的内阁叛乱消耗，与附庸互不影响。点「增加等级」增加下一级，最高 10 级。一行四个，一页两行，超过再翻页。0 级填写内阁叛乱消耗。1 级起每一级再填写领主的升级消耗，卡片里标成升级钱、升级粮、升级兵、升级元宝、升级荣誉。每项填 0 表示不消耗该项。</p>
         </div>
-
+        </section>
+        </div>
+        <div class="rule-tab-pane" data-rule-tab-pane="people" hidden>
+        <section class="rule-cluster" data-rule-entry="people-count">
+        <div class="field">
+          <label for="fFamilyMax">家族上限</label>
+          <input id="fFamilyMax" type="number" min="1" max="99" step="1" />
+          <span class="unit">人</span>
+          <p class="field-tip">每位玩家本局最多持有的家族成员，抽卡和抚养合计。达到上限后不能再抽卡或抚养。</p>
+        </div>
+        <div class="field">
+          <label for="fCaptiveMax">俘虏上限</label>
+          <input id="fCaptiveMax" type="number" min="0" max="99" step="1" />
+          <span class="unit">人</span>
+          <p class="field-tip">每位玩家同时关押的俘虏数量。0 表示不能俘虏。已关押的不因改小上限被释放，只是不能再新俘虏。</p>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="people-family">
         <div class="field">
           <label>结婚消耗</label>
           <div class="cost-grid">
@@ -814,7 +897,6 @@
           </div>
           <p class="field-tip">所有 NPC 结婚共用这一份消耗，不按单个 NPC 区分。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法结婚。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label>离婚消耗</label>
           <div class="cost-grid">
@@ -826,7 +908,6 @@
           </div>
           <p class="field-tip">所有 NPC 离婚共用这一份消耗。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法离婚。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label>繁衍消耗</label>
           <div class="cost-grid">
@@ -838,28 +919,26 @@
           </div>
           <p class="field-tip">所有 NPC 繁衍共用这一份消耗。每项填 0 表示不消耗该项，五项全 0 即免费；资源不足时无法开始繁衍。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fNpcBreedDays">繁衍天数</label>
           <input id="fNpcBreedDays" type="number" min="1" max="30" step="1" />
           <span class="unit">天</span>
           <p class="field-tip">开始繁衍后，经过这么多游戏内天数产下后代。所有 NPC 共用。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fNpcBreedLimit">繁衍次数</label>
           <input id="fNpcBreedLimit" type="number" min="0" max="99" step="1" />
           <span class="unit">次</span>
           <p class="field-tip">每个家族成员在本局最多能开始繁衍的次数。0 表示不能繁衍。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
         <div class="field">
           <label for="fNpcGrowthDays">成长天数</label>
           <input id="fNpcGrowthDays" type="number" min="1" max="30" step="1" />
           <span class="unit">天</span>
           <p class="field-tip">后代出生后，经过这么多游戏内天数成年。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
+        </section>
+        <section class="rule-cluster" data-rule-entry="people-draw">
         <div class="field">
           <label>抽卡消耗</label>
           <div class="cost-grid">
@@ -871,37 +950,10 @@
           </div>
           <p class="field-tip">玩家点击「获取NPC」后先支付这些资源。全部足够才进入抽卡，任一项不足不能抽卡。0 表示不消耗该项。随本套规则保存，创建房间时写入快照。</p>
         </div>
-
-        <div class="field">
-          <label>交易类型</label>
-          <div class="check-line"><input type="checkbox" id="fTradeMoney" /> 允许交易「钱」</div>
-          <div class="check-line"><input type="checkbox" id="fTradeFood" /> 允许交易「粮」</div>
-          <div class="check-line"><input type="checkbox" id="fTradeTroops" /> 允许交易「兵」</div>
-          <div class="check-line"><input type="checkbox" id="fTradeHonor" /> 允许交易「荣誉」</div>
-          <div class="check-line"><input type="checkbox" id="fTradePremium" /> 允许交易「元宝」</div>
-          <div class="check-line"><input type="checkbox" id="fTradeCaptive" /> 允许交易「俘虏」</div>
-          <label for="fTradeDelivery">交易获取时长</label>
-          <div class="inline-num"><input id="fTradeDelivery" type="number" min="0" max="219000000" step="1000" /> <span>毫秒</span></div>
-          <p class="field-tip">双方谈妥之前不限时。谈妥后服务器先扣下双方提供物并保管，到这个时长再交给对方。0 表示谈妥后立即交付。进行中的交易双方都不能取消。</p>
-        </div>
-        </div>
-        <div class="rule-tab-pane" data-rule-tab-pane="match" hidden>
-          <div class="rule-sub-section">
-            <div class="rule-sub-head">
-              <h3>匹配配置</h3>
-              <span class="hint">主公倒计时属于这套规则。服务器创建匹配房间或排位房间时，使用房间管理里指定的规则，并读取这里的倒计时。段位奖励不在规则里，到「段位奖励管理」修改。</span>
-            </div>
-            <div class="rule-match-fields">
-              <label class="shop-admin-field">匹配主公倒计时（秒）
-                <input id="matchLordSeconds" type="number" min="5" max="180" step="1" value="30" />
-              </label>
-              <label class="shop-admin-field">排位主公倒计时（秒）
-                <input id="rankedLordSeconds" type="number" min="5" max="180" step="1" value="30" />
-              </label>
-            </div>
-          </div>
+        </section>
         </div>
       </form>
+      </div>
 
       <p class="status-line" id="rulesStatus"></p>
     </section>
@@ -1080,7 +1132,7 @@
       <div class="panel">
         <h3>商品</h3>
         <div class="shop-admin-grid" id="shopAdminGrid"></div>
-        <p class="hint">「购买类型」每件商品单选一种货币（钱 / 粮 / 兵 / 荣誉 / 元宝）；「单位价格」是买一份要花多少该货币，「单位数量」是一份给多少本商品资源（例：购买类型元宝、单位价格 10、单位数量 100，就是 10 元宝换 100 钱）。客户端显示「10 元宝 = 100 钱」，玩家输入框里填份数，按 份数 × 单位价格 扣款、份数 × 单位数量 到账。本商品不设购买上限，单个玩家想买多少份买多少份，只受自己余额限制。<strong>「招兵」不在商店出售</strong>：它只决定「城池」面板里按城招兵的兑换率与是否开放，招到的兵直接进入该城自己的库存账本；「上架」= 本局允许招兵。招兵的兑换率按「单位价格 ÷ 单位数量」折算成「1 兵 / X 货币」显示（例：单位价格 1、单位数量 10 → 客户端显示「1 兵 / 0.1 钱」），想调每兵价格就改这两个数。</p>
+        <p class="hint">「购买类型」每件商品单选一种货币（钱 / 粮 / 兵 / 荣誉 / 元宝）；「单位价格」是买一份要花多少该货币，「单位数量」是一份给多少本商品资源（例：购买类型元宝、单位价格 10、单位数量 100，就是 10 元宝换 100 钱）。客户端显示「10 元宝 = 100 钱」，玩家输入框里填份数，按 份数 × 单位价格 扣款、份数 × 单位数量 到账。本商品不设购买上限，单个玩家想买多少份买多少份，只受自己余额限制。<strong>「招兵」不在商店出售</strong>：到「游戏规则」的城池「招兵」里设置每人价格和招兵时长，招到的兵进入该城库存。</p>
       </div>
 
       <p class="status-line" id="shopStatus"></p>
@@ -1208,7 +1260,7 @@
       <div class="panel-head">
         <div>
           <h2>目标管理</h2>
-          <p class="hint">每条目标有名称、条件、奖励类型和奖励数量。只在对局中生效，每个目标在每次对局里只能完成一次。玩家在本局达到条件后，把对应奖励发给这名玩家。保存后立刻生效，不用重启。</p>
+          <p class="hint">每条目标有名称、条件、奖励类型和奖励数量。只在对局中生效，每个目标在每次对局里只能完成一次。玩家在本局达到条件后，把对应奖励发给这名玩家。勾选「折叠显示」后，目标面板收起时这条仍会留下。取得胜利由对局里的最高级城池决定，这里只改名称和折叠显示。保存后立刻生效，不用重启。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="achievementAddBtn" type="button">添加</button>

@@ -109,7 +109,7 @@ textarea,
   --chat-panel-bottom: 12px;
   --chat-dock-size: 36px;
   --chat-stack-gap: 8px;
-  /* 聊天内容区：聊天区去掉底边距、底栏和间距后的高度。目标面板展开时用同一高度。 */
+  /* 旧的聊天内容区高度。目标面板改成底边停在屏幕中线，不再跟这一个高度走。 */
   --chat-sheet-height: calc(100% - var(--chat-panel-top) - var(--chat-panel-bottom) - var(--chat-dock-size) - var(--chat-stack-gap));
 }
 
@@ -155,6 +155,359 @@ textarea,
   background: rgba(200, 161, 90, 0.2);
   color: #f5d785;
   cursor: pointer;
+}
+
+/* 点城池后停在游戏地图区右下角。有操作面板时右边贴着面板，没有面板时贴着地图区右下角。 */
+.city-info-tag {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 440px;
+  height: 136px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  color: #f6fbf9;
+  font: 600 12px "Microsoft YaHei", "Segoe UI", sans-serif;
+  pointer-events: none;
+  transform: translateX(calc(100% + 24px));
+  opacity: 0;
+  transition: transform 0.24s ease, opacity 0.24s ease;
+}
+
+.city-info-tag.is-open {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+.city-info-head {
+  flex: 0 0 28px;
+  height: 28px;
+  overflow: hidden;
+}
+
+.city-info-tag > * {
+  pointer-events: none;
+}
+
+.city-info-tag.is-open > * {
+  pointer-events: auto;
+}
+
+.game-viewport:has(> .player-panel:not(.hidden)) > .city-info-tag {
+  right: calc(var(--chat-panel-width) + 12px);
+}
+
+.city-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.city-info-head[hidden] {
+  display: none;
+}
+
+.city-info-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.city-info-tag:not(.is-own) {
+  height: 104px;
+}
+
+.city-info-tag:not(.is-own) .city-info-head,
+.city-info-tag:not(.is-own) .city-info-yields,
+.city-info-tag:not(.is-own) .city-info-troops {
+  display: none;
+}
+
+.city-info-tag:not(.is-own) .city-info-stock {
+  justify-content: center;
+  gap: 8px;
+}
+
+.city-info-tag:not(.is-own) #cityInfoLord {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  text-align: center;
+}
+
+.city-info-tag:not(.is-own) #cityInfoAction:not([hidden]) {
+  width: 100%;
+  height: 36px;
+}
+
+.city-info-tag.is-own #cityInfoAction:not([hidden]) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: auto;
+  height: 28px;
+}
+
+.city-info-tag.is-own:has(#cityInfoAction:not([hidden])) .city-info-card,
+.city-info-tag.is-own:has(#cityInfoAction:not([hidden])) .city-info-body,
+.city-info-tag.is-own:has(#cityInfoAction:not([hidden])) .city-info-stock {
+  position: static;
+  overflow: visible;
+}
+
+.city-info-tag.is-own:has(#cityInfoAction:not([hidden])) .city-info-head {
+  padding-left: 68px;
+}
+
+.city-info-tag[hidden] {
+  display: none;
+}
+
+.city-info-tools button,
+#cityInfoAction {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(120, 150, 148, 0.55);
+  border-radius: 3px;
+  background: rgba(8, 20, 22, 0.94);
+  color: #d7e6e2;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.city-info-tools button:hover,
+#cityInfoAction:hover {
+  border-color: rgba(63, 224, 200, 0.75);
+  color: #3fe0c8;
+}
+
+.city-info-tools button.is-active {
+  border-color: #8ef6e6;
+  background: rgba(7, 46, 44, 0.96);
+  color: #f3fffc;
+  box-shadow: inset 0 0 0 1px rgba(63, 224, 200, 0.45);
+}
+
+#cityInfoAction[hidden] {
+  display: none;
+}
+
+.city-info-yields {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 2px;
+  align-items: center;
+}
+
+.city-info-yield-money > em { grid-area: 1 / 1; }
+.city-info-yield-money > b { grid-area: 1 / 2; }
+.city-info-yield-money > i { grid-area: 1 / 3; }
+.city-info-yield-food > em { grid-area: 2 / 1; }
+.city-info-yield-food > b { grid-area: 2 / 2; }
+.city-info-yield-food > i { grid-area: 2 / 3; }
+
+.city-info-yield i.is-up {
+  color: #8ddeb0;
+}
+
+.city-info-yield i.is-down {
+  color: #ff8f86;
+}
+
+.city-info-yield i.is-silent {
+  color: #ffb0a8;
+}
+
+.city-info-body {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.faction-badge.city-info-badge {
+  flex: 0 0 56px;
+  align-self: center;
+  box-sizing: border-box;
+  width: 56px;
+  height: 56px;
+  aspect-ratio: auto;
+  font-size: 22px;
+}
+
+.city-info-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  padding: 16px 8px 6px;
+  border: 1px solid rgba(63, 224, 200, 0.55);
+  border-radius: 2px;
+  background: rgba(6, 18, 18, 0.94);
+}
+
+.city-info-role {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  padding: 0 6px;
+  border-right: 1px solid rgba(255, 224, 150, 0.85);
+  border-bottom: 1px solid rgba(255, 224, 150, 0.55);
+  border-radius: 0 0 6px 0;
+  background: linear-gradient(180deg, rgba(126, 88, 28, 0.98), rgba(58, 36, 8, 0.96));
+  color: #ffe7a8;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.city-info-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.city-info-title {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.city-info-title strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #f4fbf8;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.city-info-title strong.is-own {
+  color: #8ddeb0;
+}
+
+.city-info-title strong.is-other {
+  color: #ff8f86;
+}
+
+.city-info-title strong.is-high {
+  color: #f5d785;
+}
+
+.city-info-main > span {
+  color: #d5e4df;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#cityInfoLord {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#cityInfoLord[hidden] {
+  display: none;
+}
+
+.city-info-stock {
+  display: flex;
+  flex: 0 0 176px;
+  flex-direction: column;
+  gap: 2px;
+  width: 176px;
+  min-width: 176px;
+  max-width: 176px;
+  overflow: hidden;
+}
+
+.city-info-yield,
+.city-info-troop-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.city-info-yields > .city-info-yield {
+  display: contents;
+}
+
+.city-info-yield em,
+.city-info-troops em {
+  color: #8fb8b0;
+  font-style: normal;
+  font-size: 12px;
+}
+
+.city-info-yield b,
+.city-info-troops b {
+  color: #f6fbf9;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.city-info-yield i {
+  color: #8fb8b0;
+  font-style: normal;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.city-info-troops {
+  display: flex;
+  gap: 4px;
+}
+
+.city-info-troops > span {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+  min-width: 52px;
+  padding: 2px 4px 1px;
+  border: 1px solid rgba(63, 224, 200, 0.28);
+}
+
+.city-info-troop-line {
+  justify-content: space-between;
+}
+
+.city-info-troops i {
+  color: #f6fbf9;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.1;
+  text-align: center;
 }
 
 .game-viewport {
@@ -219,6 +572,52 @@ textarea,
 @keyframes settle-countdown-glow {
   0%, 100% { box-shadow: 0 0 14px rgba(255, 196, 64, 0.28); }
   50% { box-shadow: 0 0 28px rgba(255, 210, 74, 0.62); }
+}
+
+/* 开局拉回全图后，提示玩家去占高级城池。 */
+.high-city-banner {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  z-index: 9;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 280px;
+  padding: 16px 28px 14px;
+  pointer-events: none;
+  border: 2px solid rgba(255, 214, 90, 0.95);
+  border-radius: 12px;
+  background: rgba(28, 16, 4, 0.9);
+  box-shadow: 0 0 32px rgba(255, 186, 48, 0.62);
+  animation: high-city-banner-pulse 0.85s ease-in-out infinite;
+}
+
+.high-city-banner.hidden {
+  display: none;
+}
+
+.high-city-banner strong {
+  color: #fff6d0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.14em;
+  text-shadow: 0 0 16px rgba(255, 196, 64, 0.95);
+  white-space: nowrap;
+}
+
+.high-city-banner span {
+  color: #f5d785;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+}
+
+@keyframes high-city-banner-pulse {
+  0%, 100% { transform: translateX(-50%) scale(1); box-shadow: 0 0 18px rgba(255, 186, 48, 0.4); }
+  50% { transform: translateX(-50%) scale(1.04); box-shadow: 0 0 36px rgba(255, 210, 74, 0.85); }
 }
 
 /* 己方城池被攻打时，地图区内侧呼吸。主城加深为红色，副城加深为黄色。只有光，不画边框线。 */
@@ -363,9 +762,12 @@ textarea,
   gap: 8px;
 }
 
-.pp-section-head .pp-help,
-#mineDrawSection .pp-section-head > #mineFamilyHelp {
+.pp-section-head .pp-help {
   margin-left: auto;
+}
+
+#mineFamilySection .mine-family-bar > #mineFamilyHelp {
+  flex: 0 0 auto;
 }
 
 #attackPanel .ap-target-section .pp-section-head .pp-help-tip {
@@ -820,12 +1222,23 @@ textarea,
   display: block;
 }
 
-#mineDrawSection .pp-help-tip {
+#mineFamilySection .pp-help-tip {
   position: fixed;
   right: auto;
   bottom: auto;
   z-index: 40;
   overflow: auto;
+}
+
+.mine-family-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mine-family-bar .mine-draw-btn {
+  flex: 1 1 auto;
+  width: auto;
 }
 
 .pp-help-tip b,
@@ -861,7 +1274,7 @@ textarea,
   color: #3dce7a;
 }
 
-/* 我的城池：一屏固定两行（两列 × 两行 = 4 张），多于 4 座用右上角翻页 */
+/* 我的城池：一屏固定三行（两列 × 三行 = 6 张），多于 6 座再翻页 */
 .pp-city-pager {
   display: inline-flex;
   align-items: center;
@@ -905,29 +1318,44 @@ textarea,
   min-height: 0;
 }
 
+#mineCitySection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+#mineCitySection[hidden] {
+  display: none;
+}
+
+#mineCitySection > .pp-city-list-view {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 #playerPanel {
   overflow: hidden;
 }
 
-#playerPanel:has(.pp-ctx-detail:hover),
 #playerPanel:has(.pp-help:hover) {
   overflow: visible;
 }
 
-#playerPanel > .pp-city-list-view {
+#playerPanel > .pp-view-tabs {
   flex: 0 0 auto;
 }
 
-#playerPanel > .pp-city-detail-view {
+#playerPanel > .pp-view {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
 }
 
-#playerPanel > .pp-city-detail-view:has(#ppCityDetail:not(.hidden)),
-#playerPanel > .pp-city-detail-view:has(#ppViewTransport:not(.hidden)),
-#playerPanel > .pp-city-detail-view:has(#ppViewBuild:not(.hidden)) {
-  overflow: hidden;
+#vassalPanel:has(#mineCitySection:not([hidden]) .pp-ctx-detail:hover),
+#vassalPanel:has(#mineCitySection:not([hidden]) .pp-help:hover),
+.vassal-scroll:has(#mineCitySection:not([hidden]) .pp-ctx-detail:hover),
+.vassal-scroll:has(#mineCitySection:not([hidden]) .pp-help:hover) {
+  overflow: visible;
 }
 
 #ppCityDetail {
@@ -979,6 +1407,7 @@ textarea,
   .goal-panel,
   .goal-panel-body,
   #inChatPanel .chat-sheet,
+  .high-city-banner,
   .goal-card.is-complete,
   .goal-card.is-complete::after,
   .goal-card.is-leaving,
@@ -1105,7 +1534,7 @@ textarea,
   align-content: start;
   gap: 7px;
   box-sizing: border-box;
-  height: calc(96px * 2 + 7px);
+  height: calc(96px * 3 + 7px * 2);
   overflow: hidden;
 }
 
@@ -1471,7 +1900,7 @@ textarea,
 }
 
 .pp-city-tabs {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 #ppViewTransport:not(.hidden) {
@@ -2200,7 +2629,8 @@ textarea,
   gap: 6px;
 }
 
-#ppTransportOutPane .transport-task-foot .transport-task-periodic {
+#ppTransportOutPane .transport-task-foot .transport-task-periodic,
+#ppTransportOutPane .transport-task-foot .transport-dest-slot {
   grid-column: 1 / -1;
 }
 
@@ -2308,6 +2738,75 @@ textarea,
   flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
+}
+
+#ppTransportOutPane .transport-task-dock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid rgba(63, 224, 200, 0.2);
+}
+
+#ppTransportOutPane .transport-task-dock .transport-task-tools {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  margin-left: 0;
+}
+
+#ppTransportOutPane .transport-task-dock .transport-add-btn {
+  align-self: stretch;
+  width: 100%;
+  height: 32px;
+  line-height: 30px;
+}
+
+#ppTransportOutPane .transport-dest-slot {
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  margin-top: 0;
+}
+
+#ppTransportOutPane .transport-dest-slot:not(:has(.transport-dest-name:not([hidden]))) {
+  display: none;
+}
+
+#ppTransportOutPane .transport-dest-slot .transport-dest-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 8px 28px 8px 10px;
+  border-radius: 6px;
+  overflow: visible;
+}
+
+#ppTransportOutPane .transport-dest-slot .transport-dest-remove {
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  line-height: 1;
+}
+
+.transport-dest-stock {
+  color: #8fb8b0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 #ppTransportOutPane .transport-task-card > #ppTransportOutList {
@@ -4181,6 +4680,198 @@ button.pp-office-slot {
   gap: 0;
 }
 
+#ppManageOfficePane {
+  overflow: hidden;
+  gap: 10px;
+}
+
+#ppManageOfficePane > #ppViewNpc {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow-x: clip;
+  overflow-y: auto;
+}
+
+.office-appoint-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.office-roster {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 180, 90, 0.65) transparent;
+}
+
+.office-roster::-webkit-scrollbar {
+  width: 6px;
+}
+
+.office-roster::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.office-roster::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(232, 180, 90, 0.65);
+}
+
+.office-roster::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.office-roster-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 84px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(63, 224, 200, 0.04);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.office-roster-card .office-modal-id {
+  flex: 0 0 60px;
+  max-width: none;
+}
+
+.office-roster-card .office-modal-portrait {
+  width: 60px;
+  height: 60px;
+  flex-basis: 60px;
+}
+
+.office-roster-card .office-roster-name {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  padding: 1px 2px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.office-roster-card .office-modal-portrait .npc-quality {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  z-index: 1;
+  font-size: 10px;
+  line-height: 1;
+  text-shadow: 0 1px 2px #000;
+}
+
+.office-roster-card .office-modal-portrait .pp-office-captive {
+  top: 0;
+  left: auto;
+  right: 0;
+}
+
+.office-roster-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.office-roster-card .office-modal-stats,
+.office-roster-card .office-modal-facts {
+  margin-top: 0;
+}
+
+.office-roster-card .office-modal-stat,
+.office-roster-card .office-modal-fact {
+  min-height: 0;
+  padding: 2px 1px;
+  gap: 1px;
+}
+
+.office-roster-card .office-modal-stat i {
+  font-size: 14px;
+  line-height: 1.15;
+}
+
+.office-roster-card .office-modal-fact b {
+  font-size: 9px;
+}
+
+.office-roster-card .office-modal-fact span {
+  font-size: 11px;
+  line-height: 1.15;
+}
+
+.office-roster-card.is-picked {
+  border-color: rgba(232, 180, 90, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(232, 180, 90, 0.35);
+}
+
+.office-roster-card p {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  text-align: center;
+}
+
+.office-appoint-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.office-appoint-actions button {
+  flex: 1 1 0;
+  height: 32px;
+  border: 1px solid rgba(63, 224, 200, 0.42);
+  border-radius: 4px;
+  background: rgba(63, 224, 200, 0.08);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.office-appoint-actions button:hover:not(:disabled) {
+  background: rgba(63, 224, 200, 0.16);
+}
+
+.office-appoint-actions button:disabled {
+  border-color: rgba(111, 143, 140, 0.35);
+  background: transparent;
+  color: var(--dim);
+  cursor: default;
+}
+
+
+#ppViewScheme > .pp-manage-layout {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
 #ppViewScheme .pp-manage-pane {
   overflow: auto;
 }
@@ -4664,6 +5355,42 @@ button.pp-office-slot {
   background: rgba(6, 13, 14, 0.97);
 }
 
+.vassal-dock-top {
+  padding-top: 0;
+  padding-bottom: 10px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.vassal-tab-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vassal-tab-actions:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.vassal-tab-actions .vassal-raise-btn,
+#vassalMemberSection .vassal-tab-actions .vassal-rebel-btn {
+  width: 100%;
+  margin: 0;
+}
+
+#vassalTabCabinet .vassal-tab-actions {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+#vassalTabCabinet .vassal-tab-actions .vassal-raise-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
 .vassal-dock:not(:has(> :not([hidden]))) {
   display: none;
 }
@@ -5057,6 +5784,7 @@ button.pp-office-slot {
 }
 
 .pp-office-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -5064,6 +5792,7 @@ button.pp-office-slot {
   min-width: 0;
   height: 100%;
   padding: 8px;
+  cursor: pointer;
   border: 1px solid var(--border);
   border-radius: 6px;
   background:
@@ -5073,6 +5802,11 @@ button.pp-office-slot {
 
 .pp-office-card.is-empty {
   background: rgba(63, 224, 200, 0.03);
+}
+
+.pp-office-card.is-picked {
+  border-color: rgba(232, 180, 90, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(232, 180, 90, 0.35);
 }
 
 .pp-office-head {
@@ -5103,16 +5837,6 @@ button.pp-office-slot {
   background: rgba(0, 0, 0, 0.28);
 }
 
-.pp-office-quality {
-  position: absolute;
-  right: 1px;
-  bottom: 0;
-  z-index: 1;
-  font-size: 10px;
-  line-height: 1;
-  text-shadow: 0 1px 2px #000;
-}
-
 .pp-office-card.is-empty .pp-office-portrait {
   border-style: dashed;
   border-color: rgba(111, 143, 140, 0.45);
@@ -5137,8 +5861,8 @@ span.pp-office-avatar {
 .pp-office-npc {
   max-width: 100%;
   overflow: hidden;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.2;
   color: var(--text);
   text-overflow: ellipsis;
@@ -5155,10 +5879,10 @@ span.pp-office-avatar {
   border-radius: 99px;
   background: rgba(232, 180, 90, 0.14);
   color: var(--amber);
-  font-size: 11px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1.6;
+  letter-spacing: 0.06em;
+  line-height: 1.45;
 }
 
 .pp-office-stats {
@@ -5169,7 +5893,7 @@ span.pp-office-avatar {
 }
 
 .pp-office-stat {
-  position: relative;
+  position: static;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -5184,12 +5908,12 @@ span.pp-office-avatar {
 .pp-office-tip {
   display: none;
   position: absolute;
-  left: 50%;
-  bottom: calc(100% + 6px);
+  left: 8px;
+  right: 8px;
+  top: 8px;
   z-index: 4;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 168px;
+  width: auto;
+  max-width: none;
   padding: 4px 6px;
   border: 1px solid rgba(63, 224, 200, 0.34);
   border-radius: 4px;
@@ -5236,28 +5960,6 @@ span.pp-office-avatar {
   color: rgba(111, 143, 140, 0.5);
 }
 
-.pp-office-appoint {
-  width: 100%;
-  height: 28px;
-  margin-top: auto;
-  border: 1px solid rgba(232, 180, 90, 0.5);
-  border-radius: 3px;
-  background: rgba(232, 180, 90, 0.12);
-  color: var(--amber);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pp-office-appoint:hover {
-  border-color: rgba(232, 180, 90, 0.85);
-  background: rgba(232, 180, 90, 0.22);
-}
-
-.pp-office-appoint:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
 .pp-office-choice {
   border: 1px solid rgba(212, 175, 106, 0.45);
@@ -5595,8 +6297,57 @@ span.pp-office-avatar {
   display: none;
 }
 
-.mine-roster-pane > .pp-city-head:not(:has(.pp-help, .pp-city-pager:not(.hidden))) {
-  display: none;
+/* 人才、俘虏、城池：名单在中间，翻页钉在子标签页底部 */
+#vassalPanel:has(#minePanel:not(.hidden) #mineFamilySection:not([hidden])) > .vassal-scroll,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCaptiveSection:not([hidden])) > .vassal-scroll,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCitySection:not([hidden])) > .vassal-scroll {
+  overflow: hidden;
+}
+
+#vassalPanel:has(#minePanel:not(.hidden) #mineFamilySection:not([hidden])) #minePanel,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCaptiveSection:not([hidden])) #minePanel,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCitySection:not([hidden])) #minePanel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#vassalPanel:has(#minePanel:not(.hidden) #mineFamilySection:not([hidden])) #mineRosterSection,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCaptiveSection:not([hidden])) #mineRosterSection,
+#vassalPanel:has(#minePanel:not(.hidden) #mineCitySection:not([hidden])) #mineRosterSection {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#mineFamilySection:not([hidden]),
+#mineCaptiveSection:not([hidden]),
+#mineCitySection:not([hidden]) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#mineFamilySection > .mine-family-bar {
+  flex: 0 0 auto;
+}
+
+#mineFamilySection > .npc-grid,
+#mineCaptiveSection > .npc-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  align-content: start;
+}
+
+.mine-roster-pager {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-top: auto;
 }
 
 .npc-card.is-clickable {
@@ -6543,7 +7294,79 @@ span.pp-office-avatar {
 }
 
 .vassal-tabs {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: rgba(6, 13, 14, 0.97);
+}
+
+.faction-badge-form {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+
+.faction-badge-form .faction-badge {
+  grid-row: span 3;
+  flex-basis: 56px;
+  width: 56px;
+  height: 56px;
+  font-size: 22px;
+}
+
+.faction-badge-form label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8fb8b0;
+  font-size: 13px;
+}
+
+.faction-badge-form input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid rgba(63, 224, 200, 0.4);
+  border-radius: 4px;
+  background: rgba(4, 16, 16, 0.8);
+  color: #e8f2f0;
+}
+
+.faction-badge-form input[type="color"] {
+  width: 48px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.faction-badge-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.faction-badge-form button:disabled,
+.faction-badge-form input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#vassalPanel #minePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#vassalTabDiplomacy .pm-player-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: visible;
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
 
 .vassal-card.is-cabinet {
@@ -8499,6 +9322,24 @@ input:focus {
   border-color: rgba(63, 224, 200, 0.55);
 }
 
+.faction-badge-form input[type="color"] {
+  flex: 0 0 48px;
+  width: 48px;
+  min-width: 48px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.faction-badge-form input[type="text"] {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+}
+
 select {
   min-width: 0;
   padding: 8px 8px;
@@ -9401,15 +10242,15 @@ button.room-seat-invite:disabled {
 }
 
 /* 局内左侧目标面板：列出本局未完成的目标，全部完成后隐藏。
-   展开时高度与聊天内容区一致，底边停在聊天底栏上方，间距与聊天区相同。 */
+   展开时底边停在屏幕竖直中心，和局内聊天展开后的顶边对齐。 */
 .goal-panel {
   position: absolute;
   left: 12px;
   top: var(--chat-panel-top);
   z-index: 32;
   width: min(280px, calc(100% - 24px));
-  height: var(--chat-sheet-height);
-  max-height: var(--chat-sheet-height);
+  height: calc(50% - var(--chat-panel-top));
+  max-height: calc(50% - var(--chat-panel-top));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -9428,10 +10269,8 @@ button.room-seat-invite:disabled {
 }
 
 .goal-panel.is-collapsed {
-  width: 118px;
-  max-height: 40px;
-  gap: 0;
-  padding: 6px 8px;
+  height: auto;
+  max-height: calc(50% - var(--chat-panel-top));
 }
 
 .goal-panel-head {
@@ -9452,8 +10291,20 @@ button.room-seat-invite:disabled {
 }
 
 .goal-panel.is-collapsed .goal-panel-body {
-  grid-template-rows: 0fr;
-  opacity: 0;
+  display: block;
+  opacity: 1;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.goal-panel.is-collapsed .goal-panel-list {
+  min-height: auto;
+  overflow: visible;
+}
+
+.goal-panel.is-collapsed .goal-card:not(.is-pinned) {
+  display: none;
 }
 
 .goal-panel-head strong {
@@ -9475,12 +10326,33 @@ button.room-seat-invite:disabled {
 .goal-panel-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 2px 0 0;
   min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(243, 207, 140, 0.72) transparent;
+}
+
+.goal-panel-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.goal-panel-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.goal-panel-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(243, 207, 140, 0.72);
+}
+
+.goal-panel-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .goal-card {
@@ -9493,6 +10365,24 @@ button.room-seat-invite:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: rgba(14, 32, 33, 0.72);
+}
+
+.goal-card.is-pinned {
+  border-color: rgba(243, 207, 140, 0.78);
+  background: linear-gradient(180deg, rgba(168, 122, 42, 0.62), rgba(98, 68, 18, 0.78));
+  box-shadow: inset 0 1px 0 rgba(255, 232, 176, 0.22);
+}
+
+.goal-card.is-pinned .goal-card-main strong,
+.goal-card.is-pinned .goal-victory-title {
+  color: #fff4d4;
+}
+
+.goal-card.is-pinned .goal-card-main span,
+.goal-card.is-pinned .goal-card-progress,
+.goal-card.is-pinned .goal-victory-faction-label,
+.goal-card.is-pinned .goal-victory-owner.is-none {
+  color: #f0ddb0;
 }
 
 .goal-card.goal-victory {
@@ -9781,8 +10671,8 @@ button.goal-victory-owner.is-open {
 }
 
 #inChatPanel.is-open .chat-sheet {
-  /* 展开后的顶边停在目标面板底部下方 20px，由 --in-chat-sheet-max 按实测高度写入 */
-  max-height: var(--in-chat-sheet-max, calc(100vh - 130px));
+  /* 展开后的顶边停在屏幕竖直中心，由 --in-chat-sheet-max 按底栏位置写入 */
+  max-height: var(--in-chat-sheet-max, calc(50vh - 72px));
   opacity: 1;
   transform: translateY(0);
   padding: 10px;
@@ -10891,7 +11781,7 @@ button.tiny {
   border-color: var(--accent);
 }
 
-/* 出兵来源标签页：己方 / 附庸 / 内阁。出征按钮跟在当前标签页列表下面 */
+/* 出兵来源标签页：己方 / 附庸 / 内阁。出征按钮在目标区顶部 */
 .attack-panel > .pp-sticky {
   padding-bottom: 8px;
 }
@@ -12522,23 +13412,6 @@ button.tiny {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.game-ops .res-shop-plus {
-  width: 16px;
-  min-width: 16px;
-  height: 16px;
-  margin-left: 2px;
-  padding: 0;
-  border: 1px solid rgba(245, 215, 133, 0.55);
-  border-radius: 3px;
-  background: rgba(245, 215, 133, 0.12);
-  color: #f5d785;
-  font-size: 13px;
-  line-height: 14px;
-  cursor: pointer;
-}
-.res-shop-plus:hover {
-  background: rgba(245, 215, 133, 0.28);
-}
 .res-kind {
   position: relative;
   display: inline-flex;
@@ -12597,6 +13470,19 @@ button.tiny {
 .res-stock-row b {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+.res-stock-head {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 11px;
+}
+.res-stock-head:first-child {
+  margin-top: 0;
+}
+.city-cap-chip b {
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
 }
 .res-kind-icon {
   width: 14px;

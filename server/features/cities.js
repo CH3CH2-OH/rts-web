@@ -231,6 +231,7 @@ function neutralCitiesPayload() {
       id: b.id,
       name: b.name,
     })),
+    defense: publicCityDefense(item.cityId),
   }));
 }
 
@@ -1428,9 +1429,8 @@ function recruitTroopsOrder(p, msg) {
     if (built < 1) return fail(unitType === 'archer' ? '请先建造弓兵营' : '请先建造骑兵营');
   }
 
-  // 招兵配置在「游戏规则」里（不是商店商品）：开放、结算货币、单位价格、单位数量
+  // 招兵配置在「游戏规则」里（不是商店商品）：结算货币、每人价格
   const rules = api.cfg();
-  if (rules.recruitEnabled === false) return fail('本局招兵暂未开放');
 
   const continuous = msg.continuous === true;
   let count = continuous ? 0 : Math.round(Number(msg.qty));
@@ -1446,7 +1446,7 @@ function recruitTroopsOrder(p, msg) {
   }
 
   const price = Math.max(1, Math.round(Number(rules.recruitPrice ?? DEFAULT_CONFIG.recruitPrice) || 1));
-  const amount = Math.max(1, Math.round(Number(rules.recruitAmount ?? DEFAULT_CONFIG.recruitAmount) || 1));
+  const amount = 1;
   const payKindId = rules.recruitPayKind || DEFAULT_CONFIG.recruitPayKind;
   const payKind = SHOP_PAY_KINDS.find((k) => k.id === payKindId) || SHOP_PAY_KINDS.find((k) => k.id === 'premium');
   if (payKind.id === 'premium' && !(api.findUserByUid(p.uid) || {}).user) return fail('账号状态异常，无法招兵');
@@ -1485,12 +1485,12 @@ function recruitTroopsOrder(p, msg) {
   state.recruitJobs.set(jobKey, job);
   settleRecruitJobs();
   const live = state.recruitJobs.get(jobKey) || job;
-  const perTroop = Math.round((price / amount) * 1000) / 1000;
+  const perTroop = price;
   const text = live.waitingPay
     ? `「${city.name || '本城'}」${continuous ? '持续招兵' : `招 ${count} 兵`}已记下，${payKind.name}不够支付第 1 个兵，凑够后先扣费再开始`
     : continuous
-      ? `「${city.name || '本城'}」开始持续招兵：每完成 1 兵就继续下一个，费用不够时暂停（1 兵 / ${perTroop} ${payKind.name}）`
-      : `「${city.name || '本城'}」开始招 ${count} 兵：每次完成 1 兵，招满 ${count} 兵后停止（1 兵 / ${perTroop} ${payKind.name}）`;
+      ? `「${city.name || '本城'}」开始持续招兵：每完成 1 兵就继续下一个，费用不够时暂停（${perTroop}${payKind.name}/人）`
+      : `「${city.name || '本城'}」开始招 ${count} 兵：每次完成 1 兵，招满 ${count} 兵后停止（${perTroop}${payKind.name}/人）`;
   send(p.ws, {
     t: 'recruit-result',
     ok: true,

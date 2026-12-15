@@ -57,7 +57,10 @@ function stopCityAssignmentCountdown() {
  */
 export function closeCityAssignment() {
   stopCityAssignmentCountdown();
-  document.getElementById('cityAssignmentMask')?.remove();
+  const mask = document.getElementById('cityAssignmentMask');
+  if (!mask) return;
+  mask.remove();
+  document.dispatchEvent(new CustomEvent('rts-city-assignment-closed'));
 }
 
 export function showCityAssignment(cities = []) {

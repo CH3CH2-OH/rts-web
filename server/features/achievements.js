@@ -25,6 +25,16 @@ const REWARDS = {
 
 const COUNT_KEYS = ['recruitNpc', 'appointOfficial', 'lordSkill', 'transport', 'buildWall', 'scheme'];
 
+const VICTORY_GOAL = {
+  id: 'victory',
+  name: '取得胜利',
+  condition: 'victory',
+  count: 1,
+  rewardType: 'honor',
+  rewardAmount: 1,
+  showCollapsed: false,
+};
+
 const DEFAULTS = [
   { id: 'troops-10', name: '小试锋芒', condition: 'troops', count: 10, rewardType: 'honor', rewardAmount: 2 },
   { id: 'capture-1', name: '攻城略地', condition: 'capture', count: 1, rewardType: 'honor', rewardAmount: 3 },
@@ -68,13 +78,32 @@ function seedActionGoals(rows) {
   return next;
 }
 
+function showCollapsedOf(raw) {
+  return !!(raw && (raw.showCollapsed === true || raw.showCollapsed === 1 || raw.showCollapsed === '1' || raw.showCollapsed === 'true'));
+}
+
+/** 取得胜利由对局最高级城池决定，目录里只保留名称和折叠显示。 */
+function withVictory(rows) {
+  const found = rows.find((row) => row && (row.condition === 'victory' || row.id === 'victory'));
+  const rest = rows.filter((row) => row && row !== found && row.condition !== 'victory' && row.id !== 'victory');
+  const name = String(found && found.name || VICTORY_GOAL.name).trim().slice(0, 16) || VICTORY_GOAL.name;
+  return [{
+    ...VICTORY_GOAL,
+    name,
+    showCollapsed: showCollapsedOf(found),
+  }, ...rest];
+}
+
 function ensureLoaded() {
   if (catalog) return;
   const stored = loadAchievements();
   const base = stored ? stored.map(normalizeAchievement).filter(Boolean) : DEFAULTS.map((row) => ({ ...row }));
-  const next = seedActionGoals(base);
+  const next = withVictory(seedActionGoals(base));
   catalog = next;
-  if (!stored || next.length !== base.length) saveAchievements(catalog);
+  const changed = !stored
+    || next.length !== base.length
+    || next.some((row, index) => !base[index] || base[index].id !== row.id || !!base[index].showCollapsed !== !!row.showCollapsed);
+  if (changed) saveAchievements(catalog);
 }
 
 function goalBoard() {
@@ -118,17 +147,23 @@ function playingRoomOf(uid) {
 function normalizeAchievement(raw, index) {
   const condition = String(raw && raw.condition || '');
   const rewardType = String(raw && raw.rewardType || '');
+  const showCollapsed = showCollapsedOf(raw);
+  if (condition === 'victory' || String(raw && raw.id || '') === 'victory') {
+    const name = String(raw && raw.name || VICTORY_GOAL.name).trim().slice(0, 16) || VICTORY_GOAL.name;
+    return { ...VICTORY_GOAL, name, showCollapsed };
+  }
   if (!CONDITIONS[condition] || !REWARDS[rewardType]) return null;
   const name = String(raw && raw.name || '').trim().slice(0, 16);
   if (!name) return null;
   const count = Math.max(1, Math.min(9999, Math.round(Number(raw && raw.count) || 0)));
   const rewardAmount = Math.max(1, Math.min(9999, Math.round(Number(raw && raw.rewardAmount) || 0)));
   const id = String(raw && raw.id || '').trim().slice(0, 40) || `a-${Date.now().toString(36)}-${index}`;
-  return { id, name, condition, count, rewardType, rewardAmount };
+  return { id, name, condition, count, rewardType, rewardAmount, showCollapsed };
 }
 
 function conditionText(row) {
   const n = row.count;
+  if (row.condition === 'victory') return '占领本图全部最高级城池';
   if (row.condition === 'troops') return `拥有 ${n} 个兵`;
   if (row.condition === 'capture') return `攻下 ${n} 座城市`;
   if (row.condition === 'cities') return `拥有 ${n} 个城市`;
@@ -162,6 +197,7 @@ function publicRow(row, progress, live) {
     rewardType: row.rewardType,
     rewardText: REWARDS[row.rewardType] || row.rewardType,
     rewardAmount: row.rewardAmount,
+    showCollapsed: !!row.showCollapsed,
     done,
   };
 }
@@ -186,14 +222,17 @@ function achievementList() {
 function replaceAchievements(list) {
   const next = [];
   const seen = new Set();
-  for (let i = 0; i < (Array.isArray(list) ? list : []).length && next.length < 40; i += 1) {
-    const row = normalizeAchievement(list[i], i);
+  const incoming = Array.isArray(list) ? list : [];
+  for (let i = 0; i < incoming.length; i += 1) {
+    const row = normalizeAchievement(incoming[i], i);
     if (!row || seen.has(row.id)) continue;
+    if (row.condition !== 'victory' && next.filter((item) => item.condition !== 'victory').length >= 40) continue;
     seen.add(row.id);
     next.push(row);
   }
-  if (!next.length) return { error: '至少留一条目标' };
-  catalog = next;
+  const playable = next.filter((row) => row.condition !== 'victory');
+  if (!playable.length) return { error: '至少留一条目标' };
+  catalog = withVictory(next);
   saveAchievements(catalog);
   return { achievements: achievementList() };
 }
@@ -248,6 +287,7 @@ function evaluateAchievements(uid) {
     const player = state.players.get(uid) || (typeof api.roundProfileOf === 'function' ? api.roundProfileOf(uid) : null);
     const fresh = [];
     for (const item of catalog) {
+      if (item.condition === 'victory') continue;
       if (row.done.includes(item.id)) continue;
       if (currentOf(item, row, live) < item.count) continue;
       if (item.rewardType === 'honor' && player && typeof api.resourcesOf === 'function') {

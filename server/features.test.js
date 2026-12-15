@@ -147,7 +147,7 @@ test('march messages are registered once', async () => {
 test('faction messages are registered once', async () => {
   const factions = await import('./features/factions.js');
   assert.deepEqual(Object.keys(mergeWsHandlers([factions.wsHandlers])).sort(), [
-    'conscript-target-change', 'enfeoff', 'hegemony-choice', 'raise-rebel-price', 'troop-conscript',
+    'conscript-target-change', 'enfeoff', 'faction-badge-set', 'hegemony-choice', 'raise-rebel-price', 'troop-conscript',
     'vassal-cabinet', 'vassal-cabinet-apply', 'vassal-cabinet-apply-reply', 'vassal-cabinet-clear',
     'vassal-choice', 'vassal-deprive', 'vassal-garrison-cancel', 'vassal-garrison-start',
     'vassal-gift-city', 'vassal-gift-reply', 'vassal-mobilize', 'vassal-notice-close',
@@ -206,7 +206,7 @@ const MESSAGE_NAMES = [
   'transport-resource', 'transport-task-create', 'transport-task-pause', 'transport-task-resume', 'transport-task-cancel',
   'abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'fortress-build', 'fortress-repair', 'fortress-demolish', 'estate-build', 'estate-repair', 'estate-demolish', 'estate-plunder', 'move-capital', 'recruit-troops', 'cancel-recruit',
   'trade-create', 'trade-captives', 'trade-accept', 'trade-reject', 'trade-ignore', 'trade-counter',
-  'chat', 'room-chat', 'pm', 'faction-chat',
+  'chat', 'room-chat', 'pm', 'faction-chat', 'faction-badge-set',
   'friend-add', 'friend-accept', 'friend-reject', 'friend-remove',
   'recharge', 'buy',
   'gender-set', 'kinship-propose', 'kinship-reject', 'kinship-accept',
@@ -310,7 +310,7 @@ test('导入地图时保留文件里的原编号', async () => {
   assert.match(server, /按原编号更新地图/);
 });
 
-test('创建规则的匹配标签页和地图、资源、条件并列', () => {
+test('创建规则按基础、城池、建筑、战斗、计谋、势力、人物分组', () => {
   const html = fs.readFileSync(new URL('../client/admin/index.html', import.meta.url), 'utf8');
   const admin = fs.readFileSync(new URL('../client/admin/admin.js', import.meta.url), 'utf8');
   const server = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
@@ -328,11 +328,20 @@ test('创建规则的匹配标签页和地图、资源、条件并列', () => {
   assert.match(server, /\/room-idle-minutes/);
   assert.doesNotMatch(rooms, /id="matchDraftSelect"/);
   assert.doesNotMatch(ruleList, /id="matchRoomRuleSelect"/);
-  assert.match(ruleEdit, /data-rule-tab="map"/);
-  assert.match(ruleEdit, /data-rule-tab="resource"/);
-  assert.match(ruleEdit, /data-rule-tab="condition"/);
-  assert.match(ruleEdit, /data-rule-tab="match"/);
-  assert.match(ruleEdit, /data-rule-tab-pane="match"/);
+  assert.match(ruleEdit, /data-rule-tab="economy"/);
+  assert.match(ruleEdit, /data-rule-group="economy"[\s\S]*data-rule-entry="map"/);
+  assert.doesNotMatch(ruleEdit, /data-rule-tab="map"/);
+  assert.match(ruleEdit, /data-rule-tab="city"/);
+  assert.match(ruleEdit, /data-rule-tab="building"/);
+  assert.match(ruleEdit, /data-rule-tab-pane="building"/);
+  assert.match(ruleEdit, /data-rule-tab="battle"/);
+  assert.match(ruleEdit, /data-rule-tab="scheme"/);
+  assert.match(ruleEdit, /data-rule-tab="faction"/);
+  assert.match(ruleEdit, /data-rule-tab="people"/);
+  assert.match(ruleEdit, /data-rule-group="economy"[\s\S]*data-rule-entry="opening"/);
+  assert.doesNotMatch(ruleEdit, /data-rule-tab="opening"/);
+  assert.doesNotMatch(ruleEdit, /data-rule-tab-pane="opening"/);
+  assert.doesNotMatch(ruleEdit, /data-rule-tab="condition"/);
   assert.match(ruleEdit, /id="matchLordSeconds"/);
   assert.match(ruleEdit, /id="rankedLordSeconds"/);
   assert.doesNotMatch(ruleEdit, /每升一星/);

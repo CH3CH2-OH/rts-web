@@ -6,7 +6,7 @@
  */
 
 import { lobby, myBuildBoost, myBuildings, myCities, myResources, refs, roundClock } from './state.js';
-import { bindCardBonusTip, buildingInstanceName, registerCityView, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
+import { bindCardBonusTip, buildingInstanceName, cityOpsOpen, registerCityView, releaseCardBonusTips, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
 import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
 
@@ -24,9 +24,8 @@ function numberOrZero(value) {
 function viewVisible() {
   return Boolean(
     refs.buildPanel &&
-      refs.playerPanel &&
       !refs.buildPanel.classList.contains('hidden') &&
-      !refs.playerPanel.classList.contains('hidden'),
+      cityOpsOpen(),
   );
 }
 
@@ -719,6 +718,7 @@ function renderWorksites() {
   }
   if (refs.buildQueueSection) refs.buildQueueSection.classList.toggle('hidden', pending.length === 0);
   if (!pending.length) {
+    releaseCardBonusTips(refs.buildQueue);
     refs.buildQueue.replaceChildren();
     return;
   }
@@ -733,7 +733,7 @@ function renderWorksites() {
   const cards = [...refs.buildQueue.querySelectorAll('.build-card')];
   if (
     cards.length === keys.length
-    && cards.every((card, index) => card.dataset.key === keys[index] && card.querySelector('.defense-fort-tip'))
+    && cards.every((card, index) => card.dataset.key === keys[index] && card.dataset.bonusTip === '1')
   ) {
     cards.forEach((card, index) => {
       const item = pageItems[index];
@@ -745,6 +745,7 @@ function renderWorksites() {
     });
     return;
   }
+  releaseCardBonusTips(refs.buildQueue);
   refs.buildQueue.replaceChildren();
   const now = Date.now();
   for (const item of pageItems) {

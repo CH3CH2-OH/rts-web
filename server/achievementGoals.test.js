@@ -57,3 +57,34 @@ test('新的局内目标写进目录，完成一次就发 5 点荣誉', async ()
     assert.deepEqual(kept.done, ['scheme-1']);
   });
 });
+
+test('取得胜利在目标目录里，折叠显示可以保存', async () => {
+  const { api } = await import('./runtime.js');
+  const list = api.achievementCatalog();
+  const victory = list.find((row) => row.id === 'victory');
+  assert.equal(list[0].id, 'victory');
+  assert.equal(victory.condition, 'victory');
+  assert.equal(victory.name, '取得胜利');
+  assert.equal(victory.showCollapsed, false);
+  assert.equal(api.achievementFormMeta().conditions.some((item) => item.id === 'victory'), false);
+
+  const marked = list.map((row) => ({
+    ...row,
+    showCollapsed: row.id === 'victory' || row.id === 'troops-10',
+  }));
+  const saved = api.replaceAchievements(marked.filter((row) => row.id !== 'victory'));
+  const again = saved.achievements.find((row) => row.id === 'victory');
+  const troops = saved.achievements.find((row) => row.id === 'troops-10');
+  assert.equal(again.showCollapsed, false);
+  assert.equal(again.condition, 'victory');
+  assert.equal(troops.showCollapsed, true);
+
+  const renamed = api.replaceAchievements(saved.achievements.map((row) => (
+    row.id === 'victory' ? { ...row, name: '一统天下', showCollapsed: true } : row
+  )));
+  assert.equal(renamed.achievements[0].name, '一统天下');
+  assert.equal(renamed.achievements[0].showCollapsed, true);
+  assert.equal(renamed.achievements.filter((row) => row.condition === 'victory').length, 1);
+
+  api.replaceAchievements(list.map((row) => ({ ...row, name: row.id === 'victory' ? '取得胜利' : row.name, showCollapsed: false })));
+});

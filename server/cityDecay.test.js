@@ -69,3 +69,52 @@ test('vassal income decay starts at the configured city and spares earlier citie
     gate.fallbackState = previous;
   }
 });
+
+test('advanced cities decay even before the decay start and share the later tier', async () => {
+  await import('./features/resources.js');
+  const previous = gate.fallbackState;
+  const room = createRoomState();
+  gate.fallbackState = room;
+  const saved = {
+    cfg: api.cfg,
+    ownedCityIdsOf: api.ownedCityIdsOf,
+    designatedMainCityId: api.designatedMainCityId,
+    mapCities: api.mapCities,
+  };
+  const cities = [
+    { id: 'a', name: 'a', level: 1 },
+    { id: 'b', name: 'b', level: 1 },
+    { id: 'high', name: 'high', level: 3 },
+    { id: 'd', name: 'd', level: 1 },
+    { id: 'e', name: 'e', level: 1 },
+  ];
+  const player = { uid: 1 };
+  api.mapCities = () => cities;
+  api.designatedMainCityId = () => 'a';
+  const own = (ids) => {
+    room.cityOwners.clear();
+    for (const id of ids) room.cityOwners.set(id, player.uid);
+    api.ownedCityIdsOf = () => ids.slice();
+  };
+  try {
+    api.cfg = () => ({ cityDecayPercent: 10, cityDecayFrom: 4 });
+    own(['a', 'b', 'high']);
+    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'b' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 0.9);
+
+    own(['a', 'b', 'high', 'd', 'e']);
+    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'b' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 0.8);
+    assert.equal(api.cityMultiplierFor(player, { id: 'd' }), 0.8);
+    assert.equal(api.cityMultiplierFor(player, { id: 'e' }), 0.8);
+
+    api.cfg = () => ({ cityDecayPercent: 0, cityDecayFrom: 4 });
+    own(['a', 'high']);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 1);
+  } finally {
+    Object.assign(api, saved);
+    gate.fallbackState = previous;
+  }
+});

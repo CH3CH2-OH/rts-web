@@ -433,44 +433,308 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   align-items: stretch;
 }
 
-/* 规则表单分组标签页：地图 / 资源 / 条件 */
-.rule-tabs {
-  grid-column: 1 / -1;
+/* 规则编辑：名称和分组贴在标题栏上，随标题栏固定 */
+#view-ruleEdit .panel-head { flex-wrap: wrap; align-items: center; }
+#view-ruleEdit .rule-edit-sticky {
+  flex: 1 0 100%;
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+#view-ruleEdit .rule-edit-sticky .rules-save-row {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 规则配置：分类和条目横排在编辑区上方 */
+.rule-workbench {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.rule-workbench > #rulesForm {
+  margin: 0;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+}
+
+.rule-entry-nav {
+  position: sticky;
+  top: var(--rule-editor-sticky-top, 180px);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+}
+
+.rule-entry-nav[hidden] { display: none; }
+
+.rule-cat-row,
+.rule-entry-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  padding: 2px 2px 0;
-  border-bottom: 1px solid var(--border-dim);
+}
+
+.rule-entry-group[hidden] { display: none !important; }
+
+.rule-entry-cat,
+.rule-entry-btn {
+  appearance: none;
+  width: auto;
+  margin: 0;
+  padding: 5px 12px;
+  text-align: center;
+  color: var(--dim);
+  background: transparent;
+  border: 1px solid var(--border-dim);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.rule-entry-cat::before { content: none; }
+.rule-entry-cat:hover,
+.rule-entry-btn:hover { color: var(--text); border-color: rgba(63, 224, 200, 0.45); }
+
+.rule-entry-cat.is-active {
+  color: #041311;
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.rule-entry-btn { font-weight: 400; color: var(--text); }
+.rule-entry-btn.is-active {
+  color: var(--accent);
+  background: rgba(63, 224, 200, 0.1);
+  border-color: rgba(63, 224, 200, 0.55);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.rule-entry-cat:focus-visible,
+.rule-entry-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+.rule-entry-crumb {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
+  color: var(--amber);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+/* 规则表单分组：基础（资源、地图、开局）/ 城池 / 建筑 / 战斗 / 计谋 / 势力 / 人物 */
+.rule-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .rule-tab {
   appearance: none;
-  padding: 8px 16px 9px;
+  padding: 5px 12px;
   color: var(--dim);
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 4px 4px 0 0;
+  background: rgba(5, 12, 13, 0.65);
+  border: 1px solid var(--border-dim);
+  border-radius: 999px;
   font: inherit;
   font-size: 12px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   cursor: pointer;
 }
 
-.rule-tab:hover { color: var(--text); background: rgba(63, 224, 200, 0.06); }
-.rule-tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
-.rule-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.rule-tab:hover { color: var(--text); border-color: rgba(63, 224, 200, 0.45); }
+.rule-tab.is-active {
+  color: #041311;
+  background: var(--accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+.rule-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 .rule-tab-pane {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  align-items: stretch;
+  align-items: start;
 }
 
-.rule-tab-pane[hidden] { display: none; }
+.rule-tab-pane[hidden],
+.rule-cluster[hidden],
+.rule-sub-section[hidden],
+#rulesForm .rule-tab-pane > [data-rule-entry][hidden] { display: none !important; }
 
-.rule-tab-pane[data-rule-tab-pane="match"] { grid-template-columns: minmax(0, 1fr); }
+#rulesForm .rule-tab-pane > [data-rule-entry="map"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.rule-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 14px 20px;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.rule-cluster-head {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.rule-cluster-head h3 {
+  margin: 0;
+  color: var(--amber);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.rule-cluster-head .hint { margin: 0; flex: 1 1 240px; }
+
+.rule-cluster > .span-row,
+.rule-tab-pane > .span-row { grid-column: 1 / -1; }
+.rule-cluster > .span-row { flex: 1 0 100%; }
+
+#rulesForm .field.span-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+}
+#rulesForm .field.span-row > label { order: -2; }
+#rulesForm .field.span-row > .help-mark { order: -1; margin: 0; }
+#rulesForm .field.span-row > .res-row,
+#rulesForm .field.span-row > .cost-grid,
+#rulesForm .field.span-row > .field-tip,
+#rulesForm .field.span-row > .battle-loss-base,
+#rulesForm .field.span-row > .battle-loss-head,
+#rulesForm .field.span-row > #battleLossTiers,
+#rulesForm .field.span-row > #battleDamageLevels,
+#rulesForm .field.span-row > #fDefenseLevels,
+#rulesForm .field.span-row > #defensePager {
+  flex: 1 0 100%;
+}
+
+/* 同一组里的短项不再各自套卡片，并排收在这一组里 */
+#rulesForm .rule-cluster > .field:not(.span-row) {
+  flex: 0 0 auto;
+  grid-template-columns: max-content auto;
+  width: max-content;
+  gap: 4px 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > label {
+  grid-column: 1;
+  grid-row: 1;
+  width: max-content;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .help-mark {
+  position: static;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  align-self: center;
+  margin-left: 4px;
+  width: 15px;
+  height: 15px;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > input,
+#rulesForm .rule-cluster > .field:not(.span-row) > select {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
+  width: 88px;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .unit {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .res-row,
+#rulesForm .rule-cluster > .field:not(.span-row) > .countdown-line,
+#rulesForm .rule-cluster > .field:not(.span-row) > .cost-grid {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: max-content;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .cost-grid {
+  grid-template-columns: repeat(5, 72px);
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .countdown-line > input {
+  flex: 0 0 88px;
+  width: 88px;
+}
+#rulesForm .rule-cluster > .field:not(.span-row) > .res-row {
+  grid-template-columns: repeat(2, 72px);
+}
+
+/* 一组多项消耗单独成卡，和旁边的天数、次数分开 */
+#rulesForm .rule-cluster > .field:not(.span-row):has(> .cost-grid) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 6px;
+  padding: 10px 12px 12px;
+  background: rgba(6, 14, 14, 0.55);
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+}
+#rulesForm .rule-cluster > .field:not(.span-row):has(> .cost-grid) > label { order: -2; }
+#rulesForm .rule-cluster > .field:not(.span-row):has(> .cost-grid) > .help-mark {
+  order: -1;
+  margin-left: 0;
+}
+#rulesForm .rule-cluster > .field:not(.span-row):has(> .cost-grid) > .cost-grid,
+#rulesForm .rule-cluster > .field:not(.span-row):has(> .cost-grid) > .field-tip {
+  flex: 1 0 100%;
+}
+
+#rulesForm .countdown-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#rulesForm .countdown-line > input { flex: 1 1 auto; width: auto; min-width: 0; }
+#rulesForm .countdown-line > .unit { flex: 0 0 auto; }
+
+#rulesForm .field:has(> .check-line) {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+#rulesForm .field:has(> .check-line) > :not(.check-line) { grid-column: 1 / -1; }
 
 .rule-match-fields {
   display: grid;
@@ -569,6 +833,13 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   border-radius: 6px;
 }
 
+#rulesForm .rule-sub-section {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
 .rule-sub-head {
   display: flex;
   flex-wrap: wrap;
@@ -578,6 +849,8 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 }
 
 .rule-sub-head h3 {
+  display: inline-flex;
+  align-items: center;
   margin: 0;
   color: var(--text);
   font-size: 13px;
@@ -590,22 +863,34 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 
 #rulesForm .field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: max-content auto;
+  justify-content: start;
   align-items: start;
-  gap: 8px;
-  padding: 14px;
-  background: rgba(6, 14, 14, 0.72);
-  border: 1px solid var(--border-dim);
-  border-left: 2px solid rgba(63, 224, 200, 0.4);
-  border-radius: 6px;
+  gap: 6px 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 
 #rulesForm .field > label {
-  grid-column: 1 / -1;
+  grid-column: 1;
+  width: max-content;
   color: var(--text);
   font-size: 13px;
   letter-spacing: 0.04em;
 }
+
+#rulesForm .field > .help-mark {
+  position: static;
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  margin: 0 0 0 4px;
+}
+
+#rulesForm .field > label.check-line { grid-column: auto; }
+#rulesForm .check-line input { flex: 0 0 auto; width: auto; }
 
 #rulesForm .field > label.decay-from-label,
 #rulesForm .field > label.field-subhead {
@@ -615,7 +900,28 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .field > input,
 #rulesForm .field > select {
   grid-column: 1;
-  width: 100%;
+  width: 168px;
+  max-width: 100%;
+}
+#rulesForm .rule-map-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  width: max-content;
+  max-width: 100%;
+}
+#rulesForm .rule-map-field > label { order: 1; width: auto; }
+#rulesForm .rule-map-field > .help-mark {
+  position: static;
+  order: 2;
+  margin: 0;
+}
+#rulesForm .rule-map-field > select {
+  order: 3;
+  flex: 1 0 100%;
+  width: 280px;
+  max-width: 100%;
 }
 
 #rulesForm .field > .unit {
@@ -629,8 +935,11 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .field > .field-tip,
 #rulesForm .field > .defense-part-title,
 #rulesForm .field > .level-actions,
-#rulesForm .field > .rebel-price-levels,
 #rulesForm .field > #fDefenseLevels,
+#rulesForm .field > #fRebelPriceLevels,
+#rulesForm .field > #fCabinetRebelPriceLevels,
+#rulesForm .field > #fRebelPricePager,
+#rulesForm .field > #fCabinetRebelPricePager,
 #rulesForm .field > .battle-loss-base,
 #rulesForm .field > .battle-loss-head,
 #rulesForm .field > #battleLossTiers,
@@ -639,10 +948,50 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .field > #battleDamageLevelPager {
   grid-column: 1 / -1;
 }
-#rulesForm .march-speed-pair {
+#rulesForm .rule-cluster[data-rule-entry="battle-speed"],
+#rulesForm .rule-cluster[data-rule-entry="city-recruit"] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+#rulesForm .battle-speed-card,
+#rulesForm .recruit-card { min-height: 119px; }
+#rulesForm .recruit-card .battle-damage-field {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+#rulesForm .recruit-card .battle-damage-field > select {
+  flex: 0 0 88px;
+  width: 88px;
+  padding: 4px 6px;
+}
+#rulesForm .recruit-card .ms-day-hint {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-left: 0;
+}
+#rulesForm .battle-speed-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#rulesForm .battle-speed-card .battle-damage-field {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+#rulesForm .battle-speed-card .ms-day-hint {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-left: 0;
+}
+#rulesForm .battle-speed-card .field-tip { display: none; }
+#rulesForm .battle-loss-tier {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 8px;
+  width: auto;
 }
 #rulesForm .battle-loss-head {
   display: flex;
@@ -659,12 +1008,6 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   margin-left: auto;
 }
 #rulesForm .battle-loss-tiers { display: flex; flex-direction: column; gap: 8px; }
-#rulesForm .battle-loss-tier {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-  align-items: stretch;
-}
 #rulesForm .condition-lead-row {
   grid-column: 1 / -1;
   display: grid;
@@ -698,22 +1041,67 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   flex: 0 0 auto;
   width: auto;
 }
-#rulesForm .battle-damage-level {
+#rulesForm #battleLossTiers,
+#rulesForm #battleDamageLevels,
+#rulesForm #fDefenseLevels,
+#rulesForm #fRebelPriceLevels,
+#rulesForm #fCabinetRebelPriceLevels {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-  align-items: stretch;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   width: 100%;
 }
-#rulesForm .battle-loss-tier .res,
-#rulesForm .battle-damage-level .res,
-#rulesForm .battle-loss-base .res {
+#rulesForm #battleLossTiers .battle-loss-empty,
+#rulesForm #battleDamageLevels .battle-loss-empty { grid-column: 1 / -1; }
+#rulesForm .battle-loss-tier,
+#rulesForm .battle-damage-level {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
-  padding: 8px 10px 10px;
+  padding: 10px 12px 12px;
   background: rgba(8, 22, 24, 0.92);
   border: 1px solid rgba(63, 224, 200, 0.32);
   border-radius: 8px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+#rulesForm .battle-damage-title {
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 600;
+}
+#rulesForm .battle-damage-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: rgba(232, 214, 164, 0.92);
+  font-size: 12px;
+}
+#rulesForm .battle-damage-field > span:first-child { flex: 1 1 auto; }
+#rulesForm .battle-damage-field > input {
+  flex: 0 0 64px;
+  width: 64px;
+  padding: 4px 6px;
+}
+#rulesForm .battle-damage-field > .unit { flex: 0 0 auto; }
+#rulesForm .battle-loss-base {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+#rulesForm .battle-loss-base .battle-damage-field {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+#rulesForm .battle-loss-base .ms-day-hint {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-left: 0;
 }
 #rulesForm .battle-loss-tier .res > em,
 #rulesForm .battle-damage-level .res > em,
@@ -728,7 +1116,10 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   white-space: nowrap;
 }
 #rulesForm #battleLossTierPager,
-#rulesForm #battleDamageLevelPager {
+#rulesForm #battleDamageLevelPager,
+#rulesForm #defensePager,
+#rulesForm #fRebelPricePager,
+#rulesForm #fCabinetRebelPricePager {
   margin-top: 2px;
   padding-top: 8px;
   border-top: 1px solid var(--border-dim);
@@ -739,36 +1130,58 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
   font-size: 12px;
 }
 
-/* 规则编辑里「标题 + 输入」收成小卡片：标题在上，输入框在下，不显示增减按钮 */
+/* 规则编辑里同一组资源横排，输入框本身不再套一层卡片 */
 #rulesForm .res-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
-  gap: 8px;
-  align-items: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: flex-start;
+  width: max-content;
+  max-width: 100%;
 }
-#rulesForm .defense-cost-row {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+#rulesForm .span-row > .res-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  justify-content: flex-start;
+}
+#rulesForm .res-row > .check-line {
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+#rulesForm .defense-cost-row,
+#rulesForm .span-row .defense-cost-row {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 160px));
+  justify-content: start;
 }
 #rulesForm .cost-grid {
-  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
   gap: 8px;
+}
+#rulesForm .span-row > .cost-grid {
+  grid-template-columns: repeat(auto-fill, minmax(88px, 120px));
+  justify-content: start;
 }
 #rulesForm .res,
 #rulesForm .cost-cell {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: max-content;
   min-width: 0;
   margin: 0;
-  padding: 6px 8px 8px;
-  background: rgba(5, 12, 13, 0.72);
-  border: 1px solid var(--border-dim);
-  border-radius: 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 #rulesForm .res > em,
 #rulesForm .cost-cell > em {
-  grid-column: 1 / -1;
   font-style: normal;
   color: var(--dim);
   font-size: 11px;
@@ -777,8 +1190,7 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 #rulesForm .res > input,
 #rulesForm .res > select,
 #rulesForm .cost-cell > input {
-  grid-column: 1;
-  width: 100%;
+  width: 88px;
   min-width: 0;
   padding: 6px 8px;
   text-align: left;
@@ -815,23 +1227,6 @@ h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: 0.12em; color: var(--dim
 }
 
 .defense-field .level-actions { gap: 4px; }
-
-#rulesForm .rebel-price-field {
-  gap: 4px;
-  padding: 8px 10px;
-}
-
-.rebel-price-field .level-actions { gap: 4px; }
-.rebel-price-field .rebel-price-level { margin-top: 0; }
-.rebel-price-field .defense-part-title {
-  margin: 2px 0;
-  flex-wrap: nowrap;
-  gap: 4px;
-  letter-spacing: 0;
-}
-.rebel-price-field .defense-part-title .btn { padding: 1px 5px; }
-.rebel-price-field .cost-grid { margin: 0 0 2px; gap: 4px 8px; }
-.rebel-price-field .cost-cell input { padding: 3px 6px; }
 
 .defense-part-title {
   display: flex;
@@ -1570,25 +1965,48 @@ input[type="number"] { font-family: var(--mono); }
 .level-empty { color: var(--dim); font-size: 12px; }
 
 /* 游戏规则里的地图与城池等级默认值 */
-.rule-map-field { grid-column: 1 / -1; margin-top: 4px; align-self: start; }
-.rule-map-field select { width: 100%; max-width: 360px; min-height: 34px; }
-.rule-city-levels-wrap { grid-column: 1 / -1; margin: 4px 0 8px; padding-top: 14px; border-top: 1px solid var(--border-dim); }
-/* 副城收益衰减卡片：和游戏规则其它卡片同款，输入框下面一行系数预览 */
-#rulesForm .field > .rule-decay-preview {
+.rule-map-field { grid-column: 1 / -1; margin-top: 4px; align-self: start; justify-self: start; }
+.rule-map-field select { width: 100%; max-width: 280px; min-height: 34px; }
+.rule-city-levels-wrap {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   grid-column: 1 / -1;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+/* 副城收益衰减卡片：和游戏规则其它卡片同款，输入框下面一行系数预览 */
+#rulesForm .field > .rule-decay-preview,
+#rulesForm .rule-cluster > .rule-decay-preview {
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
   color: rgba(111, 143, 140, 0.8);
   font-size: 11px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
-.rule-city-levels-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.rule-city-levels-head h3 { margin: 0 0 4px; font-size: 14px; }
-.rule-city-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-top: 10px; }
+.rule-city-levels-head,
+.rule-neutral-city-head { display: none; }
+.rule-city-levels-head h3,
+.rule-neutral-city-head h3 { margin: 0; font-size: 14px; }
+.rule-city-levels-head .hint,
+.rule-neutral-city-head .hint { max-width: 46em; line-height: 1.5; }
+.rule-city-levels,
+.rule-neutral-city { display: contents; }
 .rule-city-levels .level-empty { grid-column: 1 / -1; }
-.rule-neutral-city-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-dim); }
-.rule-neutral-city-head h3 { margin: 0 0 4px; font-size: 14px; }
-.rule-neutral-city { margin-top: 10px; }
 .rule-neutral-city .level-card { border-color: rgba(232, 180, 90, 0.32); }
+#rulesForm .rule-city-levels-wrap .level-card {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border-radius: 6px;
+}
+#rulesForm .rule-city-levels-wrap .level-card[hidden] { display: none; }
+#rulesForm .level-buildings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 
 .btn.tiny { padding: 2px 7px; font-size: 11px; }
 #mapCanvas { display: block; image-rendering: pixelated; cursor: crosshair; }
@@ -1627,7 +2045,7 @@ input[type="number"] { font-family: var(--mono); }
 .b-cost { margin-top: 10px; }
 .b-cost > label { display: block; color: var(--dim); font-size: 12px; margin-bottom: 5px; }
 .cost-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }
-.rebel-price-level { margin-top: 10px; }
+.rebel-price-level { margin-top: 0; }
 .rebel-price-level .cost-grid { margin-bottom: 8px; }
 .cost-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cost-cell em { font-style: normal; color: var(--dim); font-size: 11px; flex: 0 0 auto; }
@@ -2203,26 +2621,44 @@ input[type="number"] { font-family: var(--mono); }
 .rule-edit-head { display: flex; align-items: center; gap: 8px; }
 .rule-edit-head h2 { margin: 0; }
 
-/* 游戏规则：幕府计谋参数卡片 */
+/* 每种计谋一张卡，一行四个，一页两行 */
 .scheme-config-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-  margin-top: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 0;
+}
+#rulesForm .rule-sub-section[data-rule-entry="scheme-main"] {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 .scheme-admin-card {
-  padding: 10px 12px;
+  min-width: 0;
+  padding: 10px 12px 12px;
   border: 1px solid var(--border-dim);
-  border-left: 3px solid rgba(232, 180, 90, 0.55);
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(6, 14, 14, 0.55);
 }
+.scheme-admin-card[hidden] { display: none; }
+.scheme-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.scheme-pager[hidden] { display: none; }
+.scheme-pager .level-pager-label { flex: 0 1 auto; }
 .scheme-admin-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 7px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-dim);
 }
 .scheme-admin-head strong { color: var(--amber); font-size: 13px; }
 .scheme-admin-head span { color: var(--dim); font-size: 10px; }
@@ -2246,8 +2682,14 @@ input[type="number"] { font-family: var(--mono); }
   text-align: right;
 }
 .scheme-admin-stat input[data-field="cooldownMs"],
-.scheme-admin-stat input[data-field="durationMs"] {
+.scheme-admin-stat input[data-field="durationMs"],
+.scheme-admin-stat input#fCooldownPublicity {
   width: 108px;
+}
+.scheme-admin-stat select {
+  width: 72px;
+  flex: 0 0 auto;
+  padding: 2px 4px;
 }
 
 .ms-day-hint {
@@ -2290,7 +2732,8 @@ input[type="number"] { font-family: var(--mono); }
 }
 
 /* 字段说明：绿色圆圈问号，悬停浮层显示原说明 */
-.field-tip[data-help-marked='1'] { display: none !important; }
+.field-tip[data-help-marked='1'],
+.rule-sub-head .hint[data-help-marked='1'] { display: none !important; }
 
 .help-mark {
   position: absolute;
@@ -2879,13 +3322,17 @@ input[type="number"] { font-family: var(--mono); }
 .achievement-admin-list { display: flex; flex-direction: column; gap: 10px; }
 .achievement-admin-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.2fr) minmax(140px, 1fr) 88px minmax(120px, 0.8fr) 88px auto;
+  grid-template-columns: minmax(120px, 1.2fr) minmax(140px, 1fr) 88px minmax(120px, 0.8fr) 88px 72px auto;
   gap: 8px;
   align-items: end;
+}
+.achievement-admin-row.is-victory label:nth-child(3) {
+  grid-column: 6;
 }
 .achievement-admin-row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
 .achievement-admin-row input,
 .achievement-admin-row select { width: 100%; }
+.achievement-admin-row input[type="checkbox"] { width: auto; height: 16px; margin: 6px 0; }
 .draw-rate-grid input,
 .draw-pity input,
 .draw-pity select { width: 100%; }

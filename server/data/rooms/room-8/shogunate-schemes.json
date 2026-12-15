@@ -3,7 +3,7 @@
   "roomId": "room-8",
   "roomName": "1234的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-11T12:28:08.236Z",
+  "generatedAt": "2026-12-15T02:22:51.465Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -102,8 +102,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 10000,
-      "durationMs": 30000
+      "cooldownMs": 0,
+      "durationMs": 0
     },
     {
       "key": "publicity",

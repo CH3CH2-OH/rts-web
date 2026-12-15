@@ -1421,11 +1421,9 @@ function publicConfig() {
       : { buildMoney: 100, defense: 10, moneyBonusPercent: 10, repairMoney: 50, repairCooldownMs: 0 },
     // 产出周期：游戏内一天等于多少秒（服务端对局时钟按它推进）
     daySeconds: cfg().daySeconds,
-    // 招兵（游戏规则里配置）：开放、结算货币、单位价格 / 单位数量、按城冷却
-    recruitEnabled: cfg().recruitEnabled !== false,
+    // 招兵（游戏规则里配置）：结算货币、每人价格、招兵时长
     recruitPayKind: cfg().recruitPayKind || DEFAULT_CONFIG.recruitPayKind,
     recruitPrice: cfg().recruitPrice ?? DEFAULT_CONFIG.recruitPrice,
-    recruitAmount: cfg().recruitAmount ?? DEFAULT_CONFIG.recruitAmount,
     // 每个兵的倒计时毫秒（0 = 马上入账）。旧房间快照只有游戏天数时，按这一天多少秒换算
     recruitCooldownMs: api.recruitBaseMs(),
     // 运输冷却：同一座源城两次运输之间的最小间隔（真实毫秒，0 = 不冷却）
@@ -1790,6 +1788,8 @@ function beginGame() {
       seat: p.seat,
       color: p.color || '',
       avatar: p.avatar || '',
+      badgeText: String(p.badgeText || ''),
+      badgeColor: String(p.badgeColor || ''),
       lordId: Number(p.lordId) || (isMatchOrigin(currentRoom()) ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0)),
       cityId: api.playerCity(p)?.id || state.cityAssignments.get(p.uid) || '',
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',

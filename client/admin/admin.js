@@ -176,9 +176,30 @@ function decorateFieldTips(root = document) {
 
     const field = tip.closest('.field');
     if (field) {
-      if (field.querySelector(':scope > .help-mark')) continue;
+      if (field.querySelector('.help-mark')) continue;
       tip.dataset.helpMarked = '1';
-      field.append(helpMark(text));
+      const subhead = field.querySelector(':scope > label')
+        ? null
+        : field.querySelector(':scope > .battle-loss-head .field-subhead');
+      if (subhead) subhead.after(helpMark(text, true));
+      else field.append(helpMark(text));
+      continue;
+    }
+
+    const speedCard = tip.closest('.battle-speed-card');
+    if (speedCard) {
+      const title = speedCard.querySelector('.battle-damage-title');
+      if (!title || speedCard.querySelector('.help-mark')) continue;
+      tip.dataset.helpMarked = '1';
+      title.after(helpMark(text, true));
+      continue;
+    }
+
+    const sub = tip.closest('.rule-sub-section');
+    if (sub && !field) {
+      if (sub.querySelector('.help-mark')) continue;
+      tip.dataset.helpMarked = '1';
+      sub.prepend(helpMark(text, true));
       continue;
     }
 
@@ -189,6 +210,15 @@ function decorateFieldTips(root = document) {
       const head = card.querySelector('.scheme-admin-head');
       (head || card).append(helpMark(text, true));
     }
+  }
+  for (const hint of root.querySelectorAll('.rule-sub-head .hint')) {
+    if (hint.dataset.helpMarked === '1') continue;
+    const text = hint.textContent.replace(/\s+/g, ' ').trim();
+    if (text.length < 90) continue;
+    const title = hint.parentElement && hint.parentElement.querySelector('h3');
+    if (!title || title.querySelector('.help-mark')) continue;
+    hint.dataset.helpMarked = '1';
+    title.append(helpMark(text, true));
   }
 }
 
@@ -224,16 +254,13 @@ const refs = {
   fTraitPolitics: el('fTraitPolitics'),
   fTraitCommerce: el('fTraitCommerce'),
   fTraitMilitary: el('fTraitMilitary'),
-  fRecruitEnabled: el('fRecruitEnabled'),
   fRecruitPayKind: el('fRecruitPayKind'),
   fRecruitPrice: el('fRecruitPrice'),
-  fRecruitAmount: el('fRecruitAmount'),
   fRecruitCooldown: el('fRecruitCooldown'),
   fTransportCooldown: el('fTransportCooldown'),
   fCapitalMoveCooldown: el('fCapitalMoveCooldown'),
   fBuildingLimit: el('fBuildingLimit'),
   fFamilyMax: el('fFamilyMax'),
-  fNpcPostLimit: el('fNpcPostLimit'),
   fCaptiveMax: el('fCaptiveMax'),
   fMaxBuilds: el('fMaxBuilds'),
   fMarchSeconds: el('fMarchSeconds'),
@@ -330,13 +357,6 @@ const refs = {
     premium: el('fNpcDrawCostPremium'),
     honor: el('fNpcDrawCostHonor'),
   },
-  fTradeMoney: el('fTradeMoney'),
-  fTradeFood: el('fTradeFood'),
-  fTradeTroops: el('fTradeTroops'),
-  fTradeHonor: el('fTradeHonor'),
-  fTradePremium: el('fTradePremium'),
-  fTradeCaptive: el('fTradeCaptive'),
-  fTradeDelivery: el('fTradeDelivery'),
   fVassalTaxMoneyMin: el('fVassalTaxMoneyMin'),
   fVassalTaxMoneyMax: el('fVassalTaxMoneyMax'),
   fVassalTaxFoodMin: el('fVassalTaxFoodMin'),
@@ -496,6 +516,15 @@ function showAdminApp(name) {
     who.textContent = adminName;
   }
   if (logout) logout.hidden = false;
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    const applyTopbarHeight = () => {
+      const height = Math.round(topbar.getBoundingClientRect().height);
+      if (height > 0) document.documentElement.style.setProperty('--admin-topbar-h', `${height}px`);
+    };
+    applyTopbarHeight();
+    requestAnimationFrame(applyTopbarHeight);
+  }
 }
 
 async function api(path, options = {}) {
@@ -753,7 +782,6 @@ function renderRoom(state) {
     ['初始资源', `钱 ${applied.startMoney} / 粮 ${applied.startFood} / 兵 ${applied.startTroops} / 荣誉 ${applied.startHonor}`],
     ['建筑上限', applied.buildingLimit > 0 ? `${applied.buildingLimit} 座/人` : '不限'],
     ['家族上限', `${applied.familyMax ?? 12} 人`],
-    ['城池派遣上限', `${applied.npcPostLimit ?? 3} 人`],
     ['俘虏上限', Number(applied.captiveMax) > 0 ? `${applied.captiveMax} 人` : (applied.captiveMax === 0 ? '不能俘虏' : '12 人')],
     ['最大施工量', `${applied.maxConcurrentBuilds} 座/人`],
     ['移动速度', `城外 ${marchMsShown(applied)} / 城内 ${marchInsideMsShown(applied)} 毫秒/格`],
@@ -2963,6 +2991,8 @@ function readRebelPriceLevels(root) {
 function rebelPriceSavedRow(rows, level, max, legacyBase) {
   const tagged = rows.find((row) => row && Number(row.level) === level);
   if (tagged) return tagged;
+  const hasTags = rows.some((row) => row && row.level !== undefined && row.level !== null && row.level !== '');
+  if (hasTags) return {};
   if (rows.length === max + 1) return rows[level] && typeof rows[level] === 'object' ? rows[level] : {};
   if (rows.length === max) {
     if (level === 0) return { rebel: legacyBase && typeof legacyBase === 'object' ? legacyBase : {} };
@@ -3007,37 +3037,57 @@ function bindLevelPager(pager, current, apply) {
   });
 }
 
+const DEFENSE_LEVEL_CAP = 10;
+const DEFENSE_PAGE_SIZE = 8;
 let defensePage = 0;
 
 function showDefensePage(page) {
-  const rows = [...document.querySelectorAll('[data-defense-page]')];
-  const count = rows.length;
-  defensePage = count ? Math.max(0, Math.min(count - 1, page)) : 0;
-  rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== defensePage));
-  const level = rows[defensePage] ? rows[defensePage].dataset.defensePage : String(defensePage + 1);
-  paintLevelPager(el('defensePager'), defensePage, count, `${level} 级`);
-  syncLevelButtons('defenseAddLevel', 'defenseRemoveLevel', count, 10);
-  const title = document.querySelector('#fDefenseLevels .defense-level:not(.is-off-page) .defense-part-title');
-  const add = el('defenseAddLevel');
-  const remove = el('defenseRemoveLevel');
-  if (title && add && remove) title.append(add, remove);
+  const rows = [...document.querySelectorAll('#fDefenseLevels > [data-defense-page]')];
+  const pages = Math.max(1, Math.ceil(rows.length / DEFENSE_PAGE_SIZE));
+  defensePage = rows.length ? Math.max(0, Math.min(pages - 1, page)) : 0;
+  rows.forEach((row, index) => {
+    row.classList.toggle('is-off-page', Math.floor(index / DEFENSE_PAGE_SIZE) !== defensePage);
+  });
+  const pager = el('defensePager');
+  if (pager) {
+    if (pages <= 1) {
+      pager.hidden = true;
+      pager.replaceChildren();
+    } else {
+      pager.hidden = false;
+      paintLevelPager(pager, defensePage, pages, '城防');
+    }
+  }
+  syncLevelButtons('defenseAddLevel', 'defenseRemoveLevel', rows.length, DEFENSE_LEVEL_CAP);
 }
+
+function showDefenseLevel(index) {
+  showDefensePage(Math.floor(Math.max(0, index) / DEFENSE_PAGE_SIZE));
+}
+
+const REBEL_PRICE_PAGE_SIZE = 8;
 
 function showRebelPricePage(root, page) {
   if (!root) return;
-  const rows = [...root.querySelectorAll('[data-level]')];
-  const count = rows.length;
-  const index = count ? Math.max(0, Math.min(count - 1, page)) : 0;
+  const rows = [...root.querySelectorAll(':scope > [data-level]')];
+  const pages = Math.max(1, Math.ceil(rows.length / REBEL_PRICE_PAGE_SIZE));
+  const index = rows.length ? Math.max(0, Math.min(pages - 1, page)) : 0;
   root.dataset.page = String(index);
-  rows.forEach((row, rowIndex) => row.classList.toggle('is-off-page', rowIndex !== index));
-  const level = rows[index] ? Number(rows[index].dataset.level) : 0;
-  const title = count ? `${level} 级` : '没有等级';
-  paintLevelPager(el(root.dataset.pager), index, count, title);
-  syncLevelButtons(root.dataset.add, root.dataset.remove, count, 11);
-  const heading = rows[index] ? rows[index].querySelector('.defense-part-title') : null;
-  const add = el(root.dataset.add);
-  const remove = el(root.dataset.remove);
-  if (heading && add && remove) heading.append(add, remove);
+  rows.forEach((row, rowIndex) => {
+    row.classList.toggle('is-off-page', Math.floor(rowIndex / REBEL_PRICE_PAGE_SIZE) !== index);
+  });
+  const pager = el(root.dataset.pager);
+  if (pager) {
+    if (pages <= 1) {
+      pager.hidden = true;
+      pager.replaceChildren();
+    } else {
+      pager.hidden = false;
+      const title = root.id === 'fCabinetRebelPriceLevels' ? '内阁叛乱' : '附庸叛乱';
+      paintLevelPager(pager, index, pages, title);
+    }
+  }
+  syncLevelButtons(root.dataset.add, root.dataset.remove, rows.length, 11);
 }
 
 function syncLevelButtons(addId, removeId, count, cap) {
@@ -3053,48 +3103,42 @@ function syncLevelButtons(addId, removeId, count, cap) {
   }
 }
 
+function rebelPriceField(part, key, name, value) {
+  const line = document.createElement('label');
+  line.className = 'battle-damage-field';
+  const label = document.createElement('span');
+  label.textContent = name;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '0';
+  input.max = '9999';
+  input.step = '1';
+  input.dataset.part = part;
+  input.dataset.key = key;
+  input.value = String(Math.max(0, Math.round(Number(value) || 0)));
+  line.append(label, input);
+  return line;
+}
+
 function fillRebelPriceEditor(root, max, levels, legacyBase) {
   if (!root) return;
   const rows = Array.isArray(levels) ? levels : [];
   const keepPage = Number(root.dataset.page);
-  const field = root.closest('.rebel-price-field');
-  const add = el(root.dataset.add);
-  const remove = el(root.dataset.remove);
-  if (field && add) field.append(add);
-  if (field && remove) field.append(remove);
   root.replaceChildren();
   for (let level = 0; level <= max; level += 1) {
     const saved = rebelPriceSavedRow(rows, level, max, legacyBase);
     const block = document.createElement('div');
-    block.className = 'rebel-price-level';
+    block.className = 'battle-loss-tier rebel-price-level';
     block.dataset.level = String(level);
-    const parts = level === 0
-      ? [['rebel', '这一级的叛乱消耗']]
-      : [['rebel', '这一级的叛乱消耗'], ['upgrade', '领主提升到这一级的消耗']];
-    for (const part of parts) {
-      const label = document.createElement('p');
-      label.className = 'defense-part-title';
-      label.textContent = part[1];
-      const grid = document.createElement('div');
-      grid.className = 'cost-grid';
-      for (const [key, name] of COST_KEYS) {
-        const cell = document.createElement('span');
-        cell.className = 'cost-cell';
-        const em = document.createElement('em');
-        em.textContent = name;
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0';
-        input.max = '9999';
-        input.step = '1';
-        input.dataset.part = part[0];
-        input.dataset.key = key;
-        const source = saved[part[0]] && typeof saved[part[0]] === 'object' ? saved[part[0]] : {};
-        input.value = String(Math.max(0, Math.round(Number(source[key]) || 0)));
-        cell.append(em, input);
-        grid.append(cell);
-      }
-      block.append(label, grid);
+    const title = document.createElement('strong');
+    title.className = 'battle-damage-title';
+    title.textContent = `第${level}级`;
+    block.append(title);
+    const rebel = saved.rebel && typeof saved.rebel === 'object' ? saved.rebel : {};
+    for (const [key, name] of COST_KEYS) block.append(rebelPriceField('rebel', key, name, rebel[key]));
+    if (level > 0) {
+      const upgrade = saved.upgrade && typeof saved.upgrade === 'object' ? saved.upgrade : {};
+      for (const [key, name] of COST_KEYS) block.append(rebelPriceField('upgrade', key, `升级${name}`, upgrade[key]));
     }
     root.append(block);
   }
@@ -3105,7 +3149,7 @@ function addRebelPriceLevel(root) {
   if (!root) return;
   const rows = readRebelPriceLevels(root);
   if (rows.length >= 11) return;
-  root.dataset.page = String(rows.length);
+  root.dataset.page = String(Math.floor(rows.length / REBEL_PRICE_PAGE_SIZE));
   fillRebelPriceEditor(root, rows.length, rows);
   markRuleDirty();
 }
@@ -3115,7 +3159,8 @@ function removeRebelPriceLevel(root) {
   const rows = readRebelPriceLevels(root);
   if (rows.length <= 1) return;
   rows.pop();
-  root.dataset.page = String(Math.min(Number(root.dataset.page) || 0, rows.length - 1));
+  const pages = Math.max(1, Math.ceil(rows.length / REBEL_PRICE_PAGE_SIZE));
+  root.dataset.page = String(Math.min(Number(root.dataset.page) || 0, pages - 1));
   fillRebelPriceEditor(root, rows.length - 1, rows);
   markRuleDirty();
 }
@@ -3322,6 +3367,7 @@ function paintMsDayHints(root) {
 function initSchemeConfigForm() {
   const box = ruleSchemeBox();
   if (!box || box.dataset.ready === '1') return;
+  const publicity = box.querySelector('[data-scheme-card="publicity"]');
   box.innerHTML = SCHEME_ADMIN_SPEC.map((item) => {
     const costCells = COST_KEYS.map(
       ([key, label]) =>
@@ -3364,9 +3410,38 @@ function initSchemeConfigForm() {
       <p class="field-tip">${item.note}</p>
     </div>`;
   }).join('');
+  if (publicity) box.appendChild(publicity);
   box.dataset.ready = '1';
   paintMsDayHints(box);
+  paintSchemePager();
 }
+
+const SCHEME_PAGE_SIZE = 8;
+let schemePage = 0;
+
+function paintSchemePager() {
+  const box = ruleSchemeBox();
+  const pager = document.getElementById('ruleSchemePager');
+  if (!box || !pager) return;
+  const cards = [...box.querySelectorAll(':scope > .scheme-admin-card')];
+  const pages = Math.max(1, Math.ceil(cards.length / SCHEME_PAGE_SIZE));
+  if (schemePage < 0) schemePage = 0;
+  if (schemePage > pages - 1) schemePage = pages - 1;
+  cards.forEach((card, index) => {
+    card.hidden = Math.floor(index / SCHEME_PAGE_SIZE) !== schemePage;
+  });
+  if (pages <= 1) {
+    pager.hidden = true;
+    pager.replaceChildren();
+    return;
+  }
+  paintLevelPager(pager, schemePage, pages, '计谋');
+}
+
+bindLevelPager(document.getElementById('ruleSchemePager'), () => schemePage, (page) => {
+  schemePage = page;
+  paintSchemePager();
+});
 
 function fillSchemeConfig(scheme, daySeconds) {
   const src = scheme && typeof scheme === 'object' ? scheme : {};
@@ -3500,17 +3575,30 @@ function battleLossMsShown(rule) {
 }
 
 const BATTLE_LOSS_TIER_CAP = 8;
+const BATTLE_LOSS_PAGE_SIZE = 8;
 let battleLossTierPage = 0;
 
 function showBattleLossTierPage(page) {
   const rows = [...document.querySelectorAll('#battleLossTiers .battle-loss-tier')];
-  const count = rows.length;
-  battleLossTierPage = count ? Math.max(0, Math.min(count - 1, page)) : 0;
-  rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== battleLossTierPage));
-  const title = !count ? '' : `${battleLossTierPage + 1} 档`;
-  paintLevelPager(document.getElementById('battleLossTierPager'), battleLossTierPage, count, title);
+  const pages = Math.max(1, Math.ceil(rows.length / BATTLE_LOSS_PAGE_SIZE));
+  battleLossTierPage = rows.length ? Math.max(0, Math.min(pages - 1, page)) : 0;
+  rows.forEach((row, index) => {
+    row.classList.toggle('is-off-page', Math.floor(index / BATTLE_LOSS_PAGE_SIZE) !== battleLossTierPage);
+  });
+  const pager = document.getElementById('battleLossTierPager');
+  if (!pager) return;
+  if (pages <= 1) {
+    pager.hidden = true;
+    pager.replaceChildren();
+  } else {
+    paintLevelPager(pager, battleLossTierPage, pages, '梯度');
+  }
   const removeBtn = document.getElementById('battleLossTierRemove');
-  if (removeBtn) removeBtn.hidden = count <= 0;
+  if (removeBtn) removeBtn.hidden = rows.length <= 0;
+}
+
+function showBattleLossTier(index) {
+  showBattleLossTierPage(Math.floor(Math.max(0, index) / BATTLE_LOSS_PAGE_SIZE));
 }
 
 function battleLossTiersOf(rule) {
@@ -3555,9 +3643,21 @@ function renderBattleLossTiers(tiers, page) {
   for (const [index, tier] of list.entries()) {
     const row = document.createElement('div');
     row.className = 'battle-loss-tier';
-    const troops = document.createElement('span');
-    troops.className = 'res';
-    troops.innerHTML = '<em>超过人数</em>';
+    row.dataset.tierIndex = String(index);
+    const title = document.createElement('strong');
+    title.className = 'battle-damage-title';
+    title.textContent = `第${index + 1}梯度`;
+    const fieldLine = (label, control, unitText) => {
+      const line = document.createElement('label');
+      line.className = 'battle-damage-field';
+      const name = document.createElement('span');
+      name.textContent = label;
+      const unit = document.createElement('span');
+      unit.className = 'unit';
+      unit.textContent = unitText;
+      line.append(name, control, unit);
+      return line;
+    };
     const troopsInput = document.createElement('input');
     troopsInput.type = 'number';
     troopsInput.min = '0';
@@ -3565,10 +3665,6 @@ function renderBattleLossTiers(tiers, page) {
     troopsInput.step = '1';
     troopsInput.value = tier.troops === undefined || tier.troops === null ? '' : String(tier.troops);
     troopsInput.dataset.tierField = 'troops';
-    troops.appendChild(troopsInput);
-    const percent = document.createElement('span');
-    percent.className = 'res';
-    percent.innerHTML = '<em>加速</em>';
     const percentInput = document.createElement('input');
     percentInput.type = 'number';
     percentInput.min = '0';
@@ -3576,15 +3672,10 @@ function renderBattleLossTiers(tiers, page) {
     percentInput.step = '1';
     percentInput.value = tier.percent === undefined || tier.percent === null ? '' : String(tier.percent);
     percentInput.dataset.tierField = 'percent';
-    percent.appendChild(percentInput);
-    const unit = document.createElement('span');
-    unit.className = 'unit';
-    unit.textContent = '%';
-    percent.appendChild(unit);
-    row.append(troops, percent);
+    row.append(title, fieldLine('超过人数', troopsInput, '人'), fieldLine('加速', percentInput, '%'));
     box.appendChild(row);
   }
-  showBattleLossTierPage(page === undefined ? battleLossTierPage : page);
+  showBattleLossTier(page === undefined ? battleLossTierPage * BATTLE_LOSS_PAGE_SIZE : page);
 }
 
 function readBattleLossTierInputs() {
@@ -3620,17 +3711,30 @@ function removeBattleLossTier(index) {
 }
 
 const BATTLE_DAMAGE_LEVEL_CAP = 8;
+const BATTLE_DAMAGE_PAGE_SIZE = 8;
 let battleDamageLevelPage = 0;
 
 function showBattleDamageLevelPage(page) {
   const rows = [...document.querySelectorAll('#battleDamageLevels .battle-damage-level')];
-  const count = rows.length;
-  battleDamageLevelPage = count ? Math.max(0, Math.min(count - 1, page)) : 0;
-  rows.forEach((row, index) => row.classList.toggle('is-off-page', index !== battleDamageLevelPage));
-  const title = !count ? '' : `${battleDamageLevelPage + 1} 档`;
-  paintLevelPager(document.getElementById('battleDamageLevelPager'), battleDamageLevelPage, count, title);
+  const pages = Math.max(1, Math.ceil(rows.length / BATTLE_DAMAGE_PAGE_SIZE));
+  battleDamageLevelPage = rows.length ? Math.max(0, Math.min(pages - 1, page)) : 0;
+  rows.forEach((row, index) => {
+    row.classList.toggle('is-off-page', Math.floor(index / BATTLE_DAMAGE_PAGE_SIZE) !== battleDamageLevelPage);
+  });
+  const pager = document.getElementById('battleDamageLevelPager');
+  if (!pager) return;
+  if (pages <= 1) {
+    pager.hidden = true;
+    pager.replaceChildren();
+  } else {
+    paintLevelPager(pager, battleDamageLevelPage, pages, '梯度');
+  }
   const removeBtn = document.getElementById('battleDamageLevelRemove');
-  if (removeBtn) removeBtn.hidden = count <= 0;
+  if (removeBtn) removeBtn.hidden = rows.length <= 0;
+}
+
+function showBattleDamageLevel(index) {
+  showBattleDamageLevelPage(Math.floor(Math.max(0, index) / BATTLE_DAMAGE_PAGE_SIZE));
 }
 
 function damageLevelDecimal(value, min, max) {
@@ -3700,9 +3804,20 @@ function renderBattleDamageLevels(levels, page) {
     const row = document.createElement('div');
     row.className = 'battle-damage-level';
     row.dataset.damageIndex = String(index);
-    const times = document.createElement('span');
-    times.className = 'res';
-    times.innerHTML = '<em>超过倍数</em>';
+    const title = document.createElement('strong');
+    title.className = 'battle-damage-title';
+    title.textContent = `第${index + 1}梯度`;
+    const fieldLine = (label, control) => {
+      const line = document.createElement('label');
+      line.className = 'battle-damage-field';
+      const name = document.createElement('span');
+      name.textContent = label;
+      const unit = document.createElement('span');
+      unit.className = 'unit';
+      unit.textContent = '%';
+      line.append(name, control, unit);
+      return line;
+    };
     const input = document.createElement('input');
     input.type = 'number';
     input.min = '1';
@@ -3711,14 +3826,6 @@ function renderBattleDamageLevels(levels, page) {
     input.value = level.times === undefined || level.times === null ? '' : String(level.times);
     input.dataset.damageField = 'times';
     input.autocomplete = 'off';
-    times.appendChild(input);
-    const unit = document.createElement('span');
-    unit.className = 'unit';
-    unit.textContent = '%';
-    times.appendChild(unit);
-    const damage = document.createElement('span');
-    damage.className = 'res';
-    damage.innerHTML = '<em>伤害倍数</em>';
     const damageInput = document.createElement('input');
     damageInput.type = 'number';
     damageInput.min = '0';
@@ -3728,15 +3835,10 @@ function renderBattleDamageLevels(levels, page) {
     damageInput.value = damageValue === undefined || damageValue === null ? '' : String(damageValue);
     damageInput.dataset.damageField = 'multiplier';
     damageInput.autocomplete = 'off';
-    damage.appendChild(damageInput);
-    const damageUnit = document.createElement('span');
-    damageUnit.className = 'unit';
-    damageUnit.textContent = '%';
-    damage.appendChild(damageUnit);
-    row.append(times, damage);
+    row.append(title, fieldLine('超过倍数', input), fieldLine('伤害倍数', damageInput));
     box.appendChild(row);
   }
-  showBattleDamageLevelPage(page === undefined ? battleDamageLevelPage : page);
+  showBattleDamageLevel(page === undefined ? battleDamageLevelPage * BATTLE_DAMAGE_PAGE_SIZE : page);
 }
 
 function readBattleDamageLevelInputs() {
@@ -3788,6 +3890,25 @@ function removeBattleDamageLevel(index) {
   markRuleDirty();
 }
 
+const RECRUIT_PAY_UNIT = { money: '钱', food: '粮', troops: '兵', premium: '元宝', honor: '荣誉' };
+
+/** 每人价格。旧规则还存着单位数量时，按价格 ÷ 数量折成每人价格。 */
+function recruitPricePerPersonShown(rule) {
+  const row = rule && typeof rule === 'object' ? rule : {};
+  const price = row.recruitPrice === undefined || row.recruitPrice === null ? 1 : Number(row.recruitPrice);
+  const stored = row.recruitAmount;
+  if (stored === undefined || stored === null || stored === '') return Math.max(1, Math.round(price) || 1);
+  const unit = Math.max(1, Math.round(Number(stored) || 1));
+  return Math.max(1, Math.round(price / unit) || 1);
+}
+
+function paintRecruitPriceUnit() {
+  const select = document.getElementById('fRecruitPayKind');
+  const unit = document.getElementById('fRecruitPriceUnit');
+  if (!select || !unit) return;
+  unit.textContent = `${RECRUIT_PAY_UNIT[select.value] || '钱'}/人`;
+}
+
 /** 招兵时间按毫秒显示。旧规则只有游戏天数时，按这一天多少秒换算，避免把 1 天填成 1 毫秒。 */
 function recruitCooldownMsOf(rule, dayLen) {
   const row = rule && typeof rule === 'object' ? rule : {};
@@ -3835,11 +3956,11 @@ function defensePartTitle(title, note) {
   return row;
 }
 
-function defenseInput(key, name, max, value) {
-  const cell = document.createElement('span');
-  cell.className = 'res';
-  const em = document.createElement('em');
-  em.textContent = name;
+function defenseField(label, key, max, value) {
+  const line = document.createElement('label');
+  line.className = 'battle-damage-field';
+  const name = document.createElement('span');
+  name.textContent = label;
   const input = document.createElement('input');
   input.type = 'number';
   input.min = '0';
@@ -3847,8 +3968,8 @@ function defenseInput(key, name, max, value) {
   input.step = '1';
   input.dataset.key = key;
   input.value = String(Math.max(0, Math.round(Number(value) || 0)));
-  cell.append(em, input);
-  return cell;
+  line.append(name, input);
+  return line;
 }
 
 function readDefenseLevels() {
@@ -3868,44 +3989,28 @@ function readDefenseLevels() {
 function renderDefenseLevels(levels, page) {
   const root = el('fDefenseLevels');
   if (!root) return;
-  const field = root.closest('.defense-field');
-  const add = el('defenseAddLevel');
-  const remove = el('defenseRemoveLevel');
-  if (field && add) field.append(add);
-  if (field && remove) field.append(remove);
-  const rows = (Array.isArray(levels) && levels.length ? levels : [{ absorb: 5, money: 100, food: 0, troops: 0 }]).slice(0, 10);
+  const rows = (Array.isArray(levels) && levels.length ? levels : [{ absorb: 5, money: 100, food: 0, troops: 0 }]).slice(0, DEFENSE_LEVEL_CAP);
   root.replaceChildren();
   rows.forEach((row, index) => {
     const block = document.createElement('div');
-    block.className = 'defense-level';
+    block.className = 'battle-loss-tier defense-level';
     block.dataset.defensePage = String(index + 1);
-    const powerTitle = defensePartTitle('等级防御力', '这一级城防满值时，能抵消的攻方兵力。');
-    const powerRow = document.createElement('div');
-    powerRow.className = 'res-row';
-    powerRow.append(defenseInput('absorb', '防御力', 9999, row.absorb));
-    const costTitle = defensePartTitle('升级消耗', '从低一级升到这一级要支付的资源。每项填 0 表示不消耗该项。');
-    const costRow = document.createElement('div');
-    costRow.className = 'res-row defense-cost-row';
-    costRow.append(
-      defenseInput('money', '钱', 99999, row.money),
-      defenseInput('food', '粮', 99999, row.food),
-      defenseInput('troops', '兵', 99999, row.troops),
+    const title = document.createElement('strong');
+    title.className = 'battle-damage-title';
+    title.textContent = `第${index + 1}级`;
+    block.append(
+      title,
+      defenseField('防御力', 'absorb', 9999, row.absorb),
+      defenseField('升级钱', 'money', 99999, row.money),
+      defenseField('升级粮', 'food', 99999, row.food),
+      defenseField('升级兵', 'troops', 99999, row.troops),
+      defenseField('修复钱', 'repairMoney', 99999, row.repairMoney),
+      defenseField('修复粮', 'repairFood', 99999, row.repairFood),
+      defenseField('修复兵', 'repairTroops', 99999, row.repairTroops),
     );
-    const repairTitle = defensePartTitle(
-      '修复消耗',
-      '这里填的是把这一级城防从 0 补满要支付的资源。实际修复按损失占满值的比例收取，向上取整。每项填 0 表示不消耗该项。每一级各自保存。攻方在破城前撤退、并且城里已经没有交战时才能修复。交战中不能修复。',
-    );
-    const repairRow = document.createElement('div');
-    repairRow.className = 'res-row defense-cost-row';
-    repairRow.append(
-      defenseInput('repairMoney', '钱', 99999, row.repairMoney),
-      defenseInput('repairFood', '粮', 99999, row.repairFood),
-      defenseInput('repairTroops', '兵', 99999, row.repairTroops),
-    );
-    block.append(powerTitle, powerRow, costTitle, costRow, repairTitle, repairRow);
     root.append(block);
   });
-  showDefensePage(page == null ? 0 : page);
+  showDefenseLevel(page == null ? 0 : page);
 }
 
 function addDefenseLevel() {
@@ -3920,7 +4025,7 @@ function removeDefenseLevel() {
   const rows = readDefenseLevels();
   if (rows.length <= 1) return;
   rows.pop();
-  renderDefenseLevels(rows, Math.min(defensePage, rows.length - 1));
+  renderDefenseLevels(rows, defensePage * DEFENSE_PAGE_SIZE);
   markRuleDirty();
 }
 
@@ -4051,25 +4156,19 @@ function fillRulesValues(d) {
   refs.fTraitPolitics.value = traitPercent(d.traitPoliticsPercent);
   refs.fTraitCommerce.value = traitPercent(d.traitCommercePercent);
   refs.fTraitMilitary.value = traitPercent(d.traitMilitaryPercent);
-  // 招兵配置：旧规则没存这些字段时按默认值显示（开放 / 钱 / 1 份 1 钱换 10 兵 / 每个兵 10000 毫秒）
-  refs.fRecruitEnabled.checked = d.recruitEnabled !== false;
+  // 招兵配置：每人价格。旧规则若还存着单位数量，按价格 ÷ 数量折成每人价格。
   const recruitPayKind = ['money', 'food', 'troops', 'premium', 'honor'].includes(d.recruitPayKind)
     ? d.recruitPayKind
     : 'money';
   refs.fRecruitPayKind.value = recruitPayKind;
-  refs.fRecruitPrice.value = d.recruitPrice === undefined || d.recruitPrice === null
-    ? 1
-    : Math.max(1, Number(d.recruitPrice) || 1);
-  refs.fRecruitAmount.value = d.recruitAmount === undefined || d.recruitAmount === null
-    ? 10
-    : Math.max(1, Number(d.recruitAmount) || 1);
+  refs.fRecruitPrice.value = recruitPricePerPersonShown(d);
+  paintRecruitPriceUnit();
   const dayLen = Math.max(1, Number(d.daySeconds) || 10);
   refs.fRecruitCooldown.value = recruitCooldownMsOf(d, dayLen);
   refs.fTransportCooldown.value = transportCooldownMsShown(d, dayLen);
   refs.fCapitalMoveCooldown.value = Math.max(0, Math.min(219000000, Math.round(Number(d.capitalMoveCooldownMs ?? 10000) || 0)));
   refs.fBuildingLimit.value = d.buildingLimit;
   refs.fFamilyMax.value = d.familyMax === undefined || d.familyMax === null ? 12 : d.familyMax;
-  refs.fNpcPostLimit.value = d.npcPostLimit === undefined || d.npcPostLimit === null ? 3 : d.npcPostLimit;
   refs.fCaptiveMax.value = d.captiveMax === undefined || d.captiveMax === null ? 12 : d.captiveMax;
   refs.fMaxBuilds.value = d.maxConcurrentBuilds;
   refs.fMarchSeconds.value = marchMsShown(d);
@@ -4147,16 +4246,7 @@ function fillRulesValues(d) {
   refs.fNpcGrowthDays.value = d.npcGrowthDays === undefined || d.npcGrowthDays === null ? 5 : d.npcGrowthDays;
   refs.fNpcBreedLimit.value = d.npcBreedLimit === undefined || d.npcBreedLimit === null ? 1 : d.npcBreedLimit;
   fillCost(refs.fNpcDrawCost, d.npcDrawCost);
-  const trade = d.tradeKinds || {};
-  refs.fTradeMoney.checked = trade.money !== false;
-  refs.fTradeFood.checked = trade.food !== false;
-  refs.fTradeTroops.checked = trade.troops !== false;
-  refs.fTradeHonor.checked = trade.honor !== false;
-  refs.fTradePremium.checked = trade.premium !== false;
-  if (refs.fTradeCaptive) refs.fTradeCaptive.checked = trade.captive !== false;
-  if (refs.fTradeDelivery) {
-    refs.fTradeDelivery.value = d.tradeDeliveryMs === undefined || d.tradeDeliveryMs === null ? 10000 : d.tradeDeliveryMs;
-  }
+  rememberRuleTrade(d);
   ruleVictoryMode = d.victoryMode || 'honor';
   ruleVictoryHonor = Math.max(1, Number(d.victoryHonor) || 100);
   // 附庸税率范围：钱 / 粮 两个税种各自回填；旧规则只有单一区间时两边都用它
@@ -4200,6 +4290,21 @@ let ruleNeutralCityDraft = { troops: 0, buildings: [] };
 let ruleRoundSeconds = 0;
 let ruleVictoryMode = 'honor';
 let ruleVictoryHonor = 100;
+// 客户端已不打开交易。表单不再编辑交易类型和交付时长，保存时沿用读入的原值。
+const RULE_TRADE_KIND_KEYS = ['money', 'food', 'troops', 'honor', 'premium', 'captive'];
+let ruleTradeKinds = { money: true, food: true, troops: true, honor: true, premium: true, captive: true };
+let ruleTradeDeliveryMs = 10000;
+
+function rememberRuleTrade(d) {
+  const src = d && typeof d === 'object' ? d : {};
+  const trade = src.tradeKinds && typeof src.tradeKinds === 'object' ? src.tradeKinds : {};
+  const next = {};
+  for (const key of RULE_TRADE_KIND_KEYS) next[key] = trade[key] !== false;
+  ruleTradeKinds = next;
+  const raw = src.tradeDeliveryMs;
+  const ms = raw === undefined || raw === null || raw === '' ? 10000 : Math.round(Number(raw));
+  ruleTradeDeliveryMs = Number.isFinite(ms) ? Math.max(0, Math.min(219000000, ms)) : 10000;
+}
 
 /** 读取规则里的每档衰减百分比；旧规则的逐档数组取第一档作为每档百分比 */
 function ruleDecayPercentOf(fixed) {
@@ -4380,6 +4485,7 @@ function renderRuleNeutralCity() {
   }
   card.append(buildingList);
   list.append(card);
+  paintMapLevelPager();
 }
 
 function normalizeRuleLevelDraft(map, seeds) {
@@ -4466,6 +4572,7 @@ function renderRuleCityLevels() {
     empty.className = 'level-empty';
     empty.textContent = '先选择地图；等级卡会按地图上实际设置的城池等级生成。';
     list.append(empty);
+    paintMapLevelPager();
     return;
   }
   if (!ruleLevelDraft.length) {
@@ -4473,6 +4580,7 @@ function renderRuleCityLevels() {
     empty.className = 'level-empty';
     empty.textContent = '当前地图还没有设置任何城池等级，请先到「地图创建」页给城池设置等级。';
     list.append(empty);
+    paintMapLevelPager();
     return;
   }
   const defs = cityLevelBuildingDefs();
@@ -4562,7 +4670,37 @@ function renderRuleCityLevels() {
     refs.ruleCityLevelsStatus.textContent =
       `地图共 ${ruleMapCityCount} 座城，实际等级：${levelsText || '无'}；每座城的等级和位置在地图中固定，本局只随机分配 1 级城。`;
   }
+  paintMapLevelPager();
 }
+
+const MAP_LEVEL_PAGE_SIZE = 8;
+let mapLevelPage = 0;
+
+function paintMapLevelPager() {
+  const pager = document.getElementById('ruleMapPager');
+  if (!pager) return;
+  const cards = [
+    ...document.querySelectorAll('#ruleCityLevels > .level-card'),
+    ...document.querySelectorAll('#ruleNeutralCity > .level-card'),
+  ];
+  const pages = Math.max(1, Math.ceil(cards.length / MAP_LEVEL_PAGE_SIZE));
+  if (mapLevelPage < 0) mapLevelPage = 0;
+  if (mapLevelPage > pages - 1) mapLevelPage = pages - 1;
+  cards.forEach((card, index) => {
+    card.hidden = Math.floor(index / MAP_LEVEL_PAGE_SIZE) !== mapLevelPage;
+  });
+  if (pages <= 1) {
+    pager.hidden = true;
+    pager.replaceChildren();
+    return;
+  }
+  paintLevelPager(pager, mapLevelPage, pages, '城池');
+}
+
+bindLevelPager(document.getElementById('ruleMapPager'), () => mapLevelPage, (page) => {
+  mapLevelPage = page;
+  paintMapLevelPager();
+});
 
 async function loadRuleCityLevels(mapId, seeds = [], decay = null) {
   if (decay !== null && decay !== undefined) {
@@ -4639,20 +4777,14 @@ function readRulesForm() {
     traitPoliticsPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fTraitPolitics.value) || 0))),
     traitCommercePercent: Math.max(0, Math.min(100, Math.round(Number(refs.fTraitCommerce.value) || 0))),
     traitMilitaryPercent: Math.max(0, Math.min(100, Math.round(Number(refs.fTraitMilitary.value) || 0))),
-    recruitEnabled: !!refs.fRecruitEnabled.checked,
     recruitPayKind: refs.fRecruitPayKind.value,
     recruitPrice: Math.max(1, Math.round(Number(refs.fRecruitPrice.value) || 1)),
-    recruitAmount: Math.max(1, Math.round(Number(refs.fRecruitAmount.value) || 1)),
     recruitCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fRecruitCooldown.value) || 0))),
     transportCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fTransportCooldown.value) || 0))),
     capitalMoveCooldownMs: Math.max(0, Math.min(219000000, Math.round(Number(refs.fCapitalMoveCooldown.value) || 0))),
-    tradeDeliveryMs: (() => {
-      const raw = refs.fTradeDelivery ? Number(refs.fTradeDelivery.value) : 10000;
-      return Number.isFinite(raw) ? Math.max(0, Math.min(219000000, Math.round(raw))) : 10000;
-    })(),
+    tradeDeliveryMs: ruleTradeDeliveryMs,
     buildingLimit: Number(refs.fBuildingLimit.value),
     familyMax: Math.max(1, Math.min(99, Math.round(Number(refs.fFamilyMax.value) || 12))),
-    npcPostLimit: Math.max(0, Math.min(99, Math.round(Number(refs.fNpcPostLimit.value) || 0))),
     captiveMax: Math.max(0, Math.min(99, Math.round(Number(refs.fCaptiveMax.value) || 0))),
     maxConcurrentBuilds: Number(refs.fMaxBuilds.value),
     marchMsPerTile: marchMs,
@@ -4719,14 +4851,7 @@ function readRulesForm() {
     npcGrowthDays: Math.max(1, Math.min(30, Math.round(Number(refs.fNpcGrowthDays.value) || 5))),
     npcBreedLimit: Math.max(0, Math.min(99, Math.round(Number(refs.fNpcBreedLimit.value) || 0))),
     npcDrawCost: readCost(refs.fNpcDrawCost),
-    tradeKinds: {
-      money: refs.fTradeMoney.checked,
-      food: refs.fTradeFood.checked,
-      troops: refs.fTradeTroops.checked,
-      honor: refs.fTradeHonor.checked,
-      premium: refs.fTradePremium.checked,
-      captive: !refs.fTradeCaptive || refs.fTradeCaptive.checked,
-    },
+    tradeKinds: { ...ruleTradeKinds },
     victoryMode: ruleVictoryMode,
     victoryHonor: ruleVictoryHonor,
     vassalTaxMoneyMin: moneyTax.min,
@@ -4824,6 +4949,8 @@ function applyRuleFormMode() {
   const readonly = ruleFormMode === 'view';
   if (refs.ruleViewPanel) refs.ruleViewPanel.hidden = !readonly;
   if (refs.rulesForm) refs.rulesForm.hidden = readonly;
+  const ruleEntryNavEl = document.getElementById('ruleEntryNav');
+  if (ruleEntryNavEl) ruleEntryNavEl.hidden = readonly;
   if (refs.rulesForm) {
     refs.rulesForm.querySelectorAll('input, select, textarea').forEach((c) => { c.disabled = readonly; });
   }
@@ -4899,7 +5026,7 @@ async function showRuleEdit(rule) {
   ruleFormMode = rule ? 'edit' : 'create';
   rulesViewMode = 'edit';
   switchView('ruleEdit');
-  switchRuleTab('map');
+  showRuleEntry('map');
   loadRuleSetForm(rule || null);
   applyRuleFormMode();
   if (refs.rulesStatus) {
@@ -4941,9 +5068,6 @@ function renderRuleView(rule) {
 
   const sections = [];
   const sec = (title, rows) => { if (rows.length) sections.push({ title, rows }); };
-  const tradeLabels = [['money', '钱'], ['food', '粮'], ['troops', '兵'], ['honor', '荣誉'], ['premium', '元宝'], ['captive', '俘虏']]
-    .filter(([k]) => (d.tradeKinds || {})[k] !== false)
-    .map(([, label]) => label);
   const buildingText = (buildings) => (buildings || [])
     .map((b) => {
       const def = levelDefs.find((x) => x.id === b.id);
@@ -4970,7 +5094,6 @@ function renderRuleView(rule) {
   sec('建筑与行军', [
     ['建筑上限', Number(d.buildingLimit) > 0 ? `${d.buildingLimit} 座/人` : '不限'],
     ['家族上限', `${d.familyMax ?? 12} 人`],
-    ['城池派遣上限', `${d.npcPostLimit ?? 3} 人`],
     ['俘虏上限', Number(d.captiveMax) > 0 ? `${d.captiveMax} 人` : (d.captiveMax === 0 ? '不能俘虏' : '12 人')],
     ['最大施工量', `${d.maxConcurrentBuilds ?? '—'} 座/人`],
     ['移动速度', `城外 ${marchMsShown(d)} / 城内 ${marchInsideMsShown(d)} 毫秒/格`],
@@ -5072,8 +5195,7 @@ function renderRuleView(rule) {
     ['抽卡消耗', costSummary(d.npcDrawCost)],
   ]);
 
-  sec('交易与胜利', [
-    ['允许交易类型', tradeLabels.length ? tradeLabels.join(' / ') : '无'],
+  sec('胜利', [
     ['胜利条件', victoryText(d)],
   ]);
 
@@ -5142,8 +5264,8 @@ async function saveRuleSet() {
   }
   const badDamage = damageMultiplierIssue();
   if (badDamage >= 0) {
-    switchRuleTab('condition');
-    showBattleDamageLevelPage(badDamage);
+    showRuleEntry('battle-damage');
+    showBattleDamageLevel(badDamage);
     const input = [...document.querySelectorAll('#battleDamageLevels [data-damage-field="multiplier"]')][badDamage];
     input?.focus();
     return toast(`伤害配置第 ${badDamage + 1} 档的伤害倍数只能填 100% 的整数倍。原伤害是 1 个兵，150% 会变成 1.5 个兵，不能保存。`, 'error');
@@ -8771,7 +8893,7 @@ async function deleteMap() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 建筑配置（属于游戏规则，在规则表单「资源」页签内编辑）               */
+/* 建筑配置（属于游戏规则，在规则表单「建筑」页签内编辑）               */
 /* ------------------------------------------------------------------ */
 
 let buildingDraft = null;
@@ -10705,25 +10827,80 @@ if (refs.shopAdminGrid) {
   refs.shopAdminGrid.addEventListener('change', markShopDirty);
 }
 
-/* 规则表单标签页：地图 / 资源 / 条件 */
-const ruleTabButtons = Array.from(document.querySelectorAll('.rule-tab'));
+/* 规则配置：左侧条目，右侧只编辑当前这一条 */
 const ruleTabPanes = Array.from(document.querySelectorAll('.rule-tab-pane'));
 
-function switchRuleTab(name) {
-  for (const btn of ruleTabButtons) {
-    const active = btn.dataset.ruleTab === name;
+function syncRuleEditorSticky() {
+  const head = document.querySelector('#view-ruleEdit .panel-head');
+  const topbar = document.querySelector('.topbar');
+  const topbarH = topbar && getComputedStyle(topbar).display !== 'none' ? topbar.offsetHeight : 0;
+  const headH = head ? head.offsetHeight : 0;
+  document.documentElement.style.setProperty('--rule-editor-sticky-top', `${Math.ceil(topbarH + headH + 8)}px`);
+}
+
+function showRuleEntry(id) {
+  const entries = [...document.querySelectorAll('#rulesForm [data-rule-entry]')];
+  const current = entries.find((el) => el.dataset.ruleEntry === id);
+  if (!current) return;
+  const pane = current.classList.contains('rule-tab-pane') ? current : current.closest('.rule-tab-pane');
+  for (const item of ruleTabPanes) item.hidden = item !== pane;
+  const blocks = [...pane.querySelectorAll(':scope > [data-rule-entry]')];
+  if (current === pane) {
+    for (const block of blocks) block.hidden = false;
+  } else {
+    for (const block of blocks) block.hidden = block !== current;
+  }
+  for (const btn of document.querySelectorAll('#ruleEntryNav [data-rule-entry]')) {
+    const active = btn.dataset.ruleEntry === id;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   }
-  for (const pane of ruleTabPanes) {
-    pane.hidden = pane.dataset.ruleTabPane !== name;
+  const currentBtn = document.querySelector(`#ruleEntryNav [data-rule-entry="${id}"]`);
+  const group = currentBtn?.closest('.rule-entry-group') || null;
+  for (const item of document.querySelectorAll('#ruleEntryNav .rule-entry-group')) {
+    item.hidden = item !== group;
+  }
+  for (const cat of document.querySelectorAll('#ruleEntryNav .rule-entry-cat')) {
+    const on = cat.dataset.ruleEntry === id || (!!group && cat.dataset.ruleCat === group.dataset.ruleGroup);
+    cat.classList.toggle('is-active', on);
+    cat.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  const crumb = document.getElementById('ruleEntryCrumb');
+  if (crumb && currentBtn) {
+    const cat = group
+      ? document.querySelector(`#ruleEntryNav .rule-entry-cat[data-rule-cat="${group.dataset.ruleGroup}"]`)
+      : currentBtn;
+    const catName = cat ? cat.textContent.trim() : '';
+    const itemName = group ? currentBtn.textContent.trim() : '';
+    crumb.textContent = itemName ? `${catName} / ${itemName}` : catName;
+    crumb.hidden = true;
   }
   hideHelpTip();
+  syncRuleEditorSticky();
 }
 
-for (const btn of ruleTabButtons) {
-  btn.addEventListener('click', () => switchRuleTab(btn.dataset.ruleTab));
+const ruleEntryNav = document.getElementById('ruleEntryNav');
+if (ruleEntryNav) {
+  ruleEntryNav.addEventListener('click', (event) => {
+    const cat = event.target.closest('.rule-entry-cat');
+    if (cat && ruleEntryNav.contains(cat)) {
+      if (cat.dataset.ruleEntry) showRuleEntry(cat.dataset.ruleEntry);
+      else if (cat.dataset.ruleCat) {
+        const group = ruleEntryNav.querySelector(`.rule-entry-group[data-rule-group="${cat.dataset.ruleCat}"]`);
+        const keep = group?.querySelector('.rule-entry-btn.is-active') || group?.querySelector('[data-rule-entry]');
+        if (keep) showRuleEntry(keep.dataset.ruleEntry);
+      }
+      requestAnimationFrame(() => window.scrollTo(0, 0));
+      return;
+    }
+    const btn = event.target.closest('[data-rule-entry]');
+    if (!btn || !ruleEntryNav.contains(btn)) return;
+    showRuleEntry(btn.dataset.ruleEntry);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  });
 }
+syncRuleEditorSticky();
+window.addEventListener('resize', syncRuleEditorSticky);
 
 refs.rulesForm.addEventListener('submit', (e) => e.preventDefault());
 refs.rulesForm.addEventListener('input', (event) => {
@@ -10757,17 +10934,13 @@ for (const id of [
   'fTraitPolitics',
   'fTraitCommerce',
   'fTraitMilitary',
-  'fRecruitEnabled',
   'fRecruitPayKind',
   'fRecruitPrice',
-  'fRecruitAmount',
   'fRecruitCooldown',
   'fTransportCooldown',
   'fCapitalMoveCooldown',
-  'fTradeDelivery',
   'fBuildingLimit',
   'fFamilyMax',
-  'fNpcPostLimit',
   'fCaptiveMax',
   'fNpcBreedDays',
   'fNpcGrowthDays',
@@ -10812,6 +10985,7 @@ for (const id of [
 ]) {
   el(id).addEventListener('input', markRuleDirty);
 }
+el('fRecruitPayKind').addEventListener('change', paintRecruitPriceUnit);
 el('fRaidDemolishInnerBuildings').addEventListener('change', markRuleDirty);
 el('fRaidDemolishOuterBuildings').addEventListener('change', markRuleDirty);
 for (const id of ['fPublicityPayKind', 'fPublicityCostAmount', 'fCooldownPublicity', 'fPublicityHonor']) {
@@ -10829,7 +11003,10 @@ for (const title of document.querySelectorAll('[data-defense-help]')) {
 el('defenseAddLevel').addEventListener('click', addDefenseLevel);
 document.getElementById('battleLossTierAdd')?.addEventListener('click', addBattleLossTier);
 document.getElementById('battleLossTierRemove')?.addEventListener('click', () => {
-  removeBattleLossTier(battleLossTierPage);
+  const rows = [...document.querySelectorAll('#battleLossTiers .battle-loss-tier')];
+  const visible = rows.filter((row) => !row.classList.contains('is-off-page'));
+  const last = visible.length ? Number(visible[visible.length - 1].dataset.tierIndex) : rows.length - 1;
+  removeBattleLossTier(last);
 });
 document.getElementById('battleLossTiers')?.addEventListener('input', () => {
   markRuleDirty();
@@ -10842,7 +11019,10 @@ bindLevelPager(
 );
 document.getElementById('battleDamageLevelAdd')?.addEventListener('click', addBattleDamageLevel);
 document.getElementById('battleDamageLevelRemove')?.addEventListener('click', () => {
-  removeBattleDamageLevel(battleDamageLevelPage);
+  const rows = [...document.querySelectorAll('#battleDamageLevels .battle-damage-level')];
+  const visible = rows.filter((row) => !row.classList.contains('is-off-page'));
+  const last = visible.length ? Number(visible[visible.length - 1].dataset.damageIndex) : rows.length - 1;
+  removeBattleDamageLevel(last);
 });
 document.getElementById('battleDamageLevels')?.addEventListener('input', () => {
   markRuleDirty();
@@ -11209,7 +11389,8 @@ decorateFixedMarks();
 const adminTopbar = document.querySelector('.topbar');
 if (adminTopbar) {
   const syncTopbarHeight = () => {
-    document.documentElement.style.setProperty('--admin-topbar-h', `${Math.round(adminTopbar.getBoundingClientRect().height)}px`);
+    const height = Math.round(adminTopbar.getBoundingClientRect().height);
+    if (height > 0) document.documentElement.style.setProperty('--admin-topbar-h', `${height}px`);
   };
   syncTopbarHeight();
   window.addEventListener('resize', syncTopbarHeight);
@@ -13406,21 +13587,30 @@ function renderAchievementAdmin() {
   const list = document.getElementById('achievementAdminList');
   if (!list) return;
   list.replaceChildren();
-  achievementRows.forEach((row, index) => {
+  const ordered = achievementRows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => Number(b.row.condition === 'victory') - Number(a.row.condition === 'victory'));
+  ordered.forEach(({ row, index }) => {
+    const victory = row.condition === 'victory';
     const line = document.createElement('div');
-    line.className = 'achievement-admin-row';
+    line.className = victory ? 'achievement-admin-row is-victory' : 'achievement-admin-row';
     const name = document.createElement('input');
     name.value = row.name || '';
     name.maxLength = 16;
     name.addEventListener('input', () => { row.name = name.value; });
     const condition = document.createElement('select');
-    for (const item of achievementMeta.conditions) {
+    const conditions = victory
+      ? [{ id: 'victory', label: '取得胜利' }]
+      : achievementMeta.conditions;
+    for (const item of conditions) {
       const option = document.createElement('option');
       option.value = item.id;
       option.textContent = item.label;
       condition.append(option);
     }
     condition.value = row.condition || 'troops';
+    condition.disabled = victory;
+    condition.title = victory ? '对局里的胜利目标，由最高级城池决定' : '';
     condition.addEventListener('change', () => { row.condition = condition.value; });
     const count = document.createElement('input');
     count.type = 'number';
@@ -13443,6 +13633,10 @@ function renderAchievementAdmin() {
     amount.max = '9999';
     amount.value = String(row.rewardAmount || 1);
     amount.addEventListener('input', () => { row.rewardAmount = amount.value; });
+    const pin = document.createElement('input');
+    pin.type = 'checkbox';
+    pin.checked = !!row.showCollapsed;
+    pin.addEventListener('change', () => { row.showCollapsed = pin.checked; });
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn ghost small';
@@ -13451,14 +13645,20 @@ function renderAchievementAdmin() {
       achievementRows.splice(index, 1);
       renderAchievementAdmin();
     });
-    line.append(
+    const fields = [
       achievementField('目标名称', name),
       achievementField('目标条件', condition),
-      achievementField('数量', count),
-      achievementField('奖励类型', reward),
-      achievementField('奖励数量', amount),
-      remove,
-    );
+    ];
+    if (!victory) {
+      fields.push(
+        achievementField('数量', count),
+        achievementField('奖励类型', reward),
+        achievementField('奖励数量', amount),
+      );
+    }
+    fields.push(achievementField('折叠显示', pin));
+    if (!victory) fields.push(remove);
+    line.append(...fields);
     list.append(line);
   });
 }
@@ -13478,7 +13678,7 @@ async function loadAchievementAdmin() {
 }
 
 document.getElementById('achievementAddBtn')?.addEventListener('click', () => {
-  achievementRows.push({ name: '', condition: 'troops', count: 1, rewardType: 'honor', rewardAmount: 1 });
+  achievementRows.push({ name: '', condition: 'troops', count: 1, rewardType: 'honor', rewardAmount: 1, showCollapsed: false });
   renderAchievementAdmin();
 });
 

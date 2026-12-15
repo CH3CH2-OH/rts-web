@@ -289,7 +289,6 @@ function emptyNpcState() {
     children: [],
     gender: '',
     maxOwned: familyMax(),
-    postLimit: npcPostLimit(),
     maxCaptives: captiveMax(),
     familyUsed: 0,
     breedDays: npcBreedDaysOf(),
@@ -335,25 +334,6 @@ function ruleLimit(key, fallback, min, max) {
 
 function familyMax() {
   return ruleLimit('familyMax', NPC_OWN_MAX, 1, 99);
-}
-
-function npcPostLimit() {
-  return ruleLimit('npcPostLimit', 3, 0, 99);
-}
-
-function npcPostCount(cityId, exceptId) {
-  let count = 0;
-  const skip = String(exceptId || '');
-  for (const [cardId, posted] of state.npcPosts || []) {
-    if (String(posted) !== String(cityId)) continue;
-    if (skip && String(cardId) === skip) continue;
-    count += 1;
-  }
-  return count;
-}
-
-function npcPostBlocked(cityId, exceptId) {
-  return npcPostCount(cityId, exceptId) >= npcPostLimit();
 }
 
 function captiveMax() {
@@ -1301,7 +1281,6 @@ function npcViewFor(uid) {
     children: childView(uid),
     gender: gender === 'male' || gender === 'female' ? gender : '',
     maxOwned: familyMax(),
-    postLimit: npcPostLimit(),
     maxCaptives: captiveMax(),
     familyUsed: familySize(uid),
     breedDays: npcBreedDaysOf(),
@@ -1978,9 +1957,6 @@ function onNpcCaptiveStation(p, msg) {
       }
       const city = api.playerCities(p).find((item) => item && item.id === cityId);
       if (!city) return send(p.ws, { t: 'toast', text: '只能派遣到自己的主城或副城' });
-      if (found.cityId !== cityId && npcPostBlocked(cityId, id)) {
-        return send(p.ws, { t: 'toast', text: `${city.name || '这座城'}最多派遣 ${npcPostLimit()} 名 NPC` });
-      }
       const previous = api.cityOwnerOf(found.cityId);
       if ((state.npcPosts.get(id) || '') !== cityId) dropNpcOffice(id);
       state.npcPosts.set(id, cityId);
@@ -1999,10 +1975,6 @@ function onNpcCaptiveRecall(p, msg) {
       const mainId = mainCityIdOf(p.uid);
       if (!mainId) return send(p.ws, { t: 'toast', text: '没有主城，不能召回' });
       if (found.cityId === mainId) return send(p.ws, { t: 'toast', text: '已经在主城' });
-      const mainCity = api.mapCities().find((item) => item && item.id === mainId);
-      if (npcPostBlocked(mainId, id)) {
-        return send(p.ws, { t: 'toast', text: `${mainCity ? mainCity.name : '主城'}最多派遣 ${npcPostLimit()} 名 NPC` });
-      }
       const previous = api.cityOwnerOf(found.cityId);
       if ((state.npcPosts.get(id) || '') !== mainId) dropNpcOffice(id);
       state.npcPosts.set(id, mainId);
@@ -2062,9 +2034,6 @@ function onNpcStation(p, msg) {
       const currentCity = state.npcPosts.get(id) || '';
       if (currentCity && postTone(p.uid, currentCity).tone === 'captive') {
         return send(p.ws, { t: 'toast', text: '这名成员被俘虏了，要先赎回' });
-      }
-      if (currentCity !== cityId && npcPostBlocked(cityId, id)) {
-        return send(p.ws, { t: 'toast', text: `${city.name || '这座城'}最多派遣 ${npcPostLimit()} 名 NPC` });
       }
       const previousHolder = currentCity ? api.cityOwnerOf(currentCity) : null;
       dropNpcRansoms(id);

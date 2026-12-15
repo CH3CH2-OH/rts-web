@@ -15,7 +15,8 @@ import { marchKindLabel } from '../unitKinds.js';
 import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
-import { attackFlashCells, attackHoverKind, beginEstatePlunder, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityMapAction, beginEstatePlunder, cityMapActionLabel, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -40,6 +41,8 @@ import {
   relations,
   retargetPick,
   roundRoster,
+  neutralCities,
+  myBuildings,
   territoryOutline,
 } from './state.js';
 
@@ -67,7 +70,7 @@ const cityPulse = { index: -1, active: false, pending: false, startedAt: 0 };
 const MARCH_HIGHLIGHT_MS = 1600;
 const marchHighlight = { id: '', startedAt: 0 };
 const cityHighlight = { id: '', startedAt: 0, duration: MARCH_HIGHLIGHT_MS };
-const cityGroupHighlight = { ids: new Set(), startedAt: 0, duration: 2000 };
+const cityGroupHighlight = { ids: new Set(), startedAt: 0, duration: 2000, strong: false };
 const fortressHighlight = { key: '', startedAt: 0, duration: 1500 };
 const giftFlash = { active: false, ids: new Set(), selectedId: '' };
 
@@ -123,6 +126,7 @@ export function showFactionCities(cities, durationMs) {
   }
   cityGroupHighlight.ids = new Set(ids);
   cityGroupHighlight.startedAt = performance.now();
+  cityGroupHighlight.strong = false;
   const duration = Math.round(Number(durationMs));
   cityGroupHighlight.duration = Number.isFinite(duration) && duration > 0 ? duration : 2000;
   sceneDirty = true;
@@ -207,9 +211,8 @@ const OPS_SHORTCUTS = {
   1: 'me',
   2: 'attack',
   3: 'subordinate',
-  4: 'shop',
-  5: 'tasks',
-  6: 'notice',
+  4: 'tasks',
+  5: 'notice',
 };
 
 /** 相机：scale 为相对「适配窗口」的倍率，pan 为画布像素偏移 */
@@ -486,6 +489,146 @@ function resetCamera() {
 /** 开局要聚焦的城。画布尺寸就绪后才移动镜头，避免第一帧宽高为 0。 */
 let focusCityRequest = null;
 
+/** 开局镜头：先推近自己的城，停一下，再拉回整张地图，然后闪高级城池。 */
+const OPENING_ZOOM_IN_MS = 1100;
+const OPENING_HOLD_MS = 900;
+const OPENING_ZOOM_OUT_MS = 1500;
+const OPENING_FLASH_MS = 6400;
+let openingTour = null;
+let highCityBannerTimer = 0;
+
+function openingMotion() {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduce) {
+    return {
+      zoomIn: OPENING_ZOOM_IN_MS,
+      hold: OPENING_HOLD_MS,
+      zoomOut: OPENING_ZOOM_OUT_MS,
+      flash: OPENING_FLASH_MS,
+    };
+  }
+  return { zoomIn: ZOOM_ANIM_MS, hold: 200, zoomOut: ZOOM_ANIM_MS, flash: 2400 };
+}
+
+function hideHighCityBanner() {
+  if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
+  highCityBannerTimer = 0;
+  document.getElementById('highCityBanner')?.classList.add('hidden');
+}
+
+function showHighCityBanner(ms) {
+  const el = document.getElementById('highCityBanner');
+  if (!el) return;
+  el.classList.remove('hidden');
+  if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
+  highCityBannerTimer = setTimeout(() => {
+    highCityBannerTimer = 0;
+    el.classList.add('hidden');
+  }, ms);
+}
+
+function cancelOpeningTour() {
+  if (!openingTour) return;
+  if (openingTour.timer) clearTimeout(openingTour.timer);
+  openingTour = null;
+  focusCityRequest = null;
+}
+
+/** 玩家拖地图时停掉还没演完的开局镜头，停在当前画面。 */
+function releaseOpeningCamera() {
+  cancelOpeningTour();
+  if (!cameraAnimating) return;
+  cameraAnimating = false;
+  cameraAnim = null;
+  camera.targetScale = camera.scale;
+  camera.targetPanX = camera.panX;
+  camera.targetPanY = camera.panY;
+}
+
+function mapCityLevel(city) {
+  return Math.max(1, Math.round(Number(city && city.level) || 1));
+}
+
+function flashOpeningHighCities(ms) {
+  const gameMap = getGameMap();
+  const cities = gameMap && Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  let top = 1;
+  for (const city of cities) {
+    const level = mapCityLevel(city);
+    if (level > top) top = level;
+  }
+  if (top <= 1) return;
+  const ids = [];
+  for (const city of cities) {
+    if (!city || mapCityLevel(city) < top) continue;
+    const id = String(city.id || '');
+    if (id) ids.push(id);
+  }
+  if (!ids.length) return;
+  cityGroupHighlight.ids = new Set(ids);
+  cityGroupHighlight.startedAt = performance.now();
+  cityGroupHighlight.duration = ms;
+  cityGroupHighlight.strong = true;
+  showHighCityBanner(ms);
+  sceneDirty = true;
+}
+
+function beginOpeningZoomOut() {
+  if (!openingTour || openingTour.phase === 'out') return;
+  const gameMap = getGameMap();
+  const canvas = refs.canvas;
+  const w = canvas ? canvas.clientWidth : 0;
+  const h = canvas ? canvas.clientHeight : 0;
+  if (!gameMap || !inGameView() || w < 2 || h < 2) {
+    openingTour.phase = 'hold';
+    openingTour.timer = setTimeout(beginOpeningZoomOut, 50);
+    return;
+  }
+  openingTour.phase = 'out';
+  const layout = mapLayout(w, h, gameMap);
+  const raw = clampCamera(0, 0, 1, w, h, layout);
+  camera.targetScale = 1;
+  camera.targetPanX = raw.panX;
+  camera.targetPanY = raw.panY;
+  const flash = openingTour.flash;
+  startCameraTicker(openingTour.zoomOut, () => {
+    if (!openingTour || openingTour.phase !== 'out') return;
+    openingTour = null;
+    flashOpeningHighCities(flash);
+  });
+}
+
+function onOpeningZoomedIn() {
+  if (!openingTour || openingTour.phase !== 'in') return;
+  openingTour.phase = 'hold';
+  const hold = openingTour.hold;
+  openingTour.timer = setTimeout(() => {
+    if (!openingTour || openingTour.phase !== 'hold') return;
+    beginOpeningZoomOut();
+  }, hold);
+}
+
+/** 新开一局：镜头先放大到自己的城，再缩回整张地图，并提示占领高级城池。 */
+export function playOpeningTour(city) {
+  hideHighCityBanner();
+  if (openingTour && openingTour.timer) clearTimeout(openingTour.timer);
+  const motion = openingMotion();
+  openingTour = {
+    phase: 'in',
+    zoomIn: motion.zoomIn,
+    hold: motion.hold,
+    zoomOut: motion.zoomOut,
+    flash: motion.flash,
+    timer: 0,
+  };
+  focusCityRequest = city || null;
+  if (!city) {
+    openingTour.phase = 'hold';
+    openingTour.timer = setTimeout(beginOpeningZoomOut, motion.hold);
+  }
+  sceneDirty = true;
+}
+
 /** 游戏开始时把镜头移到自己的城，并放大到能看清这座城和附近格子。 */
 export function focusCameraOnCity(city) {
   focusCityRequest = city || null;
@@ -511,6 +654,7 @@ function applyPendingCityFocus(w, h, layout, gameMap) {
   const city = resolveFocusCity(focusCityRequest, gameMap);
   if (!city) {
     focusCityRequest = null;
+    if (openingTour && openingTour.phase === 'in') onOpeningZoomedIn();
     return;
   }
   if (w < 2 || h < 2) return;
@@ -521,7 +665,8 @@ function applyPendingCityFocus(w, h, layout, gameMap) {
   camera.targetScale = scale;
   camera.targetPanX = raw.panX;
   camera.targetPanY = raw.panY;
-  startCameraTicker();
+  const intro = openingTour && openingTour.phase === 'in';
+  startCameraTicker(intro ? openingTour.zoomIn : ZOOM_ANIM_MS, intro ? onOpeningZoomedIn : null);
   focusCityRequest = null;
 }
 
@@ -547,7 +692,8 @@ function stepCamera() {
   const w = refs.canvas.clientWidth;
   const h = refs.canvas.clientHeight;
   const layout = mapLayout(w, h, gameMap);
-  const t = Math.min(1, (performance.now() - cameraAnim.startedAt) / ZOOM_ANIM_MS);
+  const duration = cameraAnim.duration || ZOOM_ANIM_MS;
+  const t = Math.min(1, (performance.now() - cameraAnim.startedAt) / duration);
   const ease = t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2;
   camera.scale = cameraAnim.fromScale + (camera.targetScale - cameraAnim.fromScale) * ease;
   camera.panX = cameraAnim.fromPanX + (camera.targetPanX - cameraAnim.fromPanX) * ease;
@@ -557,8 +703,10 @@ function stepCamera() {
     camera.scale = camera.targetScale;
     camera.panX = camera.targetPanX;
     camera.panY = camera.targetPanY;
+    const done = cameraAnim.onDone;
     cameraAnimating = false;
     cameraAnim = null;
+    if (typeof done === 'function') done();
   } else {
     const clamped = clampCamera(camera.panX, camera.panY, camera.scale, w, h, layout);
     camera.panX = clamped.panX;
@@ -567,12 +715,15 @@ function stepCamera() {
   sceneDirty = true;
 }
 
-function startCameraTicker() {
+function startCameraTicker(durationMs, onDone) {
+  const duration = Number(durationMs);
   cameraAnim = {
     startedAt: performance.now(),
     fromScale: camera.scale,
     fromPanX: camera.panX,
     fromPanY: camera.panY,
+    duration: Number.isFinite(duration) && duration > 0 ? duration : ZOOM_ANIM_MS,
+    onDone: typeof onDone === 'function' ? onDone : null,
   };
   cameraAnimating = true;
   sceneDirty = true;
@@ -593,6 +744,7 @@ function nearestZoomIndex(scale) {
 
 /** 以窗口中心为锚点缩放到指定倍率，目标状态经过边界限制 */
 function zoomTo(nextScale) {
+  cancelOpeningTour();
   const gameMap = getGameMap();
   if (!gameMap || !inGameView()) return;
 
@@ -2383,12 +2535,15 @@ function lordOf(player) {
     (row) => row && row.vassalId === player.id,
   );
   if (!rel) return null;
-  return (
+    return (
     playerById(rel.lordId) || {
       id: rel.lordId,
       name: rel.lordName || '宗主',
       avatar: rel.lordAvatar || '',
       color: rel.lordBadgeColor || '',
+      badge: rel.lordBadge || '',
+      badgeColor: rel.lordBadgeColor || '',
+      badgeKey: rel.lordBadgeKey || '',
     }
   );
 }
@@ -2582,26 +2737,27 @@ function ownerInMyFaction(owner) {
   return rootOf(owner.id) === rootOf(me.id);
 }
 
-/** 领主主城在地图上的颜色，也就是这名领主的势力颜色。优先用地图上这座主城正在使用的颜色。 */
-function lordMainCityColor(lord) {
-  const main = mainCityOf(lord);
-  const gameMap = getGameMap();
-  const cities = gameMap && Array.isArray(gameMap.cities) ? gameMap.cities : [];
-  const onMap = main && cities.find((item) => item && main.id && item.id === main.id);
-  return (onMap && onMap.color) || (main && main.color) || (lord && lord.color) || playerColorOf(lord && lord.id);
-}
-
-/** 领主头像正上方的圆形势力标记。直径是头像的一部分，底边贴在头像顶上留一条缝。 */
-function drawLordFactionMark(cx, avatarTop, diameter, color) {
+/** 领主头像正上方的圆形势力标记。颜色和文字用势力标签，底边贴在头像顶上留一条缝。 */
+function drawLordFactionMark(cx, avatarTop, diameter, badge) {
   const r = diameter / 2;
   const gap = 2 / (camera.scale || 1);
+  const color = (badge && badge.color) || '#3fe0c8';
+  const glyph = String((badge && badge.glyph) || '');
+  const cy = avatarTop - gap - r;
   g.beginPath();
-  g.arc(cx, avatarTop - gap - r, r, 0, Math.PI * 2);
-  g.fillStyle = color || '#3fe0c8';
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.fillStyle = color;
   g.fill();
   g.lineWidth = 1.4 / (camera.scale || 1);
   g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
   g.stroke();
+  if (!glyph) return;
+  g.fillStyle = '#061312';
+  const fontSize = glyph.length > 1 ? r * 0.95 : r * 1.25;
+  g.font = `700 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(glyph, cx, cy + fontSize * 0.04);
 }
 
 /** 玩家本局选择的主公。头像优先用主公头像，没有时退回立绘。 */
@@ -2683,7 +2839,7 @@ function drawAvatarTail(cx, fromY, tipY, frameColor) {
   g.fill();
 }
 
-/** 城池核心点：城主所选主公的头像，下方写「【玩家昵称】主公名」。有宗主时并排显示宗主的主公头像，上方是该领主主城颜色的圆。「主」标只出现在己方势力的主城上。 */
+/** 城池核心点：城主所选主公的头像，下方写「【玩家昵称】主公名」。领主自己的头像上方也画势力标签；有宗主时标签画在并排的领主头像上。「主」标只出现在己方势力的主城上。 */
 function drawCityCoreAvatar(city, layout, cx, cy, marker) {
   if (cityBattleOf(city)) return false;
   const owner = ownerOfCity(city);
@@ -2706,11 +2862,12 @@ function drawCityCoreAvatar(city, layout, cx, cy, marker) {
   if (hasSuzerain) {
     const lordX = cx - size * 0.52;
     const ownerX = cx + size * 0.52;
-    drawLordFactionMark(lordX, avatarCenterY - size / 2, size * 0.42, lordMainCityColor(suzerain));
+    drawLordFactionMark(lordX, avatarCenterY - size / 2, size * 0.56, badgeForPlayer(suzerain));
     drawAvatarFrame(coreFaceOf(suzerain), lordX, avatarCenterY, size, null, frame, false);
     drawAvatarFrame(ownerFace, ownerX, avatarCenterY, size, null, frame, false);
     if (showMainBadge) drawMainCityBadge(ownerX, avatarCenterY, size);
   } else {
+    drawLordFactionMark(cx, avatarCenterY - size / 2, size * 0.56, badgeForPlayer(owner));
     drawAvatarFrame(ownerFace, cx, avatarCenterY, size, null, frame, false);
     if (showMainBadge) drawMainCityBadge(cx, avatarCenterY, size);
   }
@@ -2962,6 +3119,339 @@ export function outdoorPlotsLeft(cityId) {
 function hideEstatePlunderTag() {
   const tag = document.getElementById('estatePlunderTag');
   if (tag) tag.hidden = true;
+}
+
+function hideCityInfoTag() {
+  const tag = document.getElementById('cityInfoTag');
+  if (!tag || tag.hidden) return;
+  tag.classList.remove('is-open');
+  const finish = () => {
+    if (!tag || tag.classList.contains('is-open')) return;
+    tag.hidden = true;
+  };
+  const onEnd = (event) => {
+    if (event.target !== tag || event.propertyName !== 'transform') return;
+    tag.removeEventListener('transitionend', onEnd);
+    finish();
+  };
+  tag.addEventListener('transitionend', onEnd);
+  window.setTimeout(finish, 280);
+}
+
+function rosterCityRecord(cityId) {
+  const id = String(cityId || '');
+  if (!id) return null;
+  for (const player of roundRoster.players || []) {
+    const found = (player && player.cities || []).find((city) => city && String(city.id) === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+function cityInfoDefenseNow(city) {
+  const owned = rosterCityRecord(city && city.id);
+  const neutral = (neutralCities.list || []).find((row) => row && String(row.cityId) === String(city && city.id));
+  const defense = (owned && owned.defense) || (neutral && neutral.defense) || {};
+  const level = Math.max(0, Math.round(Number(defense.level) || 0));
+  const max = Math.max(0, Math.round(Number(defense.max) || 0));
+  const battle = (marchView.battles || []).find((row) => row
+    && !row.field
+    && String(row.cityId || '') === String(city && city.id));
+  let hp = Math.max(0, Math.round(Number(defense.hp) || 0));
+  if (battle) {
+    if (battle.defenseWallLeft !== undefined && battle.defenseWallLeft !== null) {
+      hp = Math.max(0, Math.round(Number(battle.defenseWallLeft) || 0));
+    } else if (battle.defenseExtraLeft == null && battle.defenseLeft !== undefined && battle.defenseLeft !== null) {
+      hp = Math.max(0, Math.round(Number(battle.defenseLeft) || 0));
+    }
+  }
+  if (max > 0) hp = Math.min(max, hp);
+  return { level, hp, max };
+}
+
+function cityInfoTopLevel() {
+  const gameMap = getGameMap();
+  const cities = gameMap && Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  let top = 1;
+  for (const city of cities) {
+    const level = Math.max(1, Math.round(Number(city && city.level) || 1));
+    if (level > top) top = level;
+  }
+  return top;
+}
+
+function cityInfoRole(mapCity, roster) {
+  if (roster && roster.isVassal === true) return '附庸';
+  if (roster && roster.isMain === true) return '主城';
+  const level = Math.max(1, Math.round(Number((roster && roster.level) || (mapCity && mapCity.level)) || 1));
+  if (cityInfoTopLevel() > 1 && level >= cityInfoTopLevel()) return '高级城池';
+  return roster ? '副城' : '无主';
+}
+
+function cityInfoEarns(roster) {
+  if (!roster) return true;
+  const factor = Number(roster.incomeMultiplier);
+  if (Number.isFinite(factor)) return factor > 0;
+  const decay = roster.daily && roster.daily.detail ? Number(roster.daily.detail.decayPercent) : NaN;
+  if (Number.isFinite(decay)) return decay < 100;
+  return true;
+}
+
+const CITY_INFO_FOOD_TYPES = ['infantry', 'archer', 'cavalry'];
+const CITY_INFO_BARRACKS = { infantry: 'barracks', archer: 'archerBarracks', cavalry: 'cavalryBarracks' };
+
+function cityInfoMilitaryFactor(roster, owner) {
+  if (!roster || roster.isMain !== true) return 1;
+  const military = Math.round(Number(owner && owner.lord && owner.lord.military));
+  if (!Number.isFinite(military)) return 1;
+  const raw = lobby.config && lobby.config.traitMilitaryPercent;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(raw === undefined || raw === null || raw === '' ? 1 : raw) || 0)));
+  return Math.max(0, 1 - ((military - 10) * pct) / 100);
+}
+
+function cityInfoUpkeepReduce(cityId, type) {
+  const buildingId = CITY_INFO_BARRACKS[type];
+  const defs = Array.isArray(lobby.buildings) ? lobby.buildings : [];
+  const def = defs.find((item) => item && item.id === buildingId);
+  const each = Math.max(0, Math.min(100, Math.round(Number(def && def.upkeepReduce) || 0)));
+  if (!each || !cityId) return 0;
+  const wanted = String(cityId);
+  let count = 0;
+  for (const entry of myBuildings.completed || []) {
+    if (!entry || entry.id !== buildingId || String(entry.cityId || '') !== wanted) continue;
+    count += 1;
+  }
+  return Math.min(100, each * count);
+}
+
+function splitFoodByWeight(total, weights) {
+  const out = { infantry: 0, archer: 0, cavalry: 0 };
+  const sum = CITY_INFO_FOOD_TYPES.reduce((n, type) => n + Math.max(0, Number(weights[type]) || 0), 0);
+  if (total <= 0 || sum <= 0) return out;
+  const parts = CITY_INFO_FOOD_TYPES.map((type) => {
+    const exact = (total * Math.max(0, Number(weights[type]) || 0)) / sum;
+    const base = Math.floor(exact);
+    out[type] = base;
+    return { type, frac: exact - base };
+  });
+  let left = total - CITY_INFO_FOOD_TYPES.reduce((n, type) => n + out[type], 0);
+  parts.sort((a, b) => b.frac - a.frac);
+  for (const part of parts) {
+    if (left <= 0) break;
+    out[part.type] += 1;
+    left -= 1;
+  }
+  return out;
+}
+
+function cityInfoFoodByType(roster, owner) {
+  const daily = (roster && roster.daily) || {};
+  const sent = daily.foodByType;
+  if (sent && typeof sent === 'object') {
+    return {
+      infantry: Math.max(0, Math.round(Number(sent.infantry) || 0)),
+      archer: Math.max(0, Math.round(Number(sent.archer) || 0)),
+      cavalry: Math.max(0, Math.round(Number(sent.cavalry) || 0)),
+    };
+  }
+  const inside = cityInfoTroops(roster);
+  const outside = (roster && roster.outsideTroops) || {};
+  const counts = {};
+  for (const type of CITY_INFO_FOOD_TYPES) {
+    counts[type] = inside[type] + Math.max(0, Math.floor(Number(outside[type]) || 0));
+  }
+  const perTroop = Math.max(0, Math.floor(Number(lobby.config && lobby.config.troopFoodPerDay) || 0));
+  const military = cityInfoMilitaryFactor(roster, owner);
+  const weights = { infantry: 0, archer: 0, cavalry: 0 };
+  for (const type of CITY_INFO_FOOD_TYPES) {
+    const rate = perTroop * (1 - cityInfoUpkeepReduce(roster && roster.id, type) / 100) * military;
+    weights[type] = counts[type] > 0 && rate > 0 ? Math.ceil(counts[type] * rate) : 0;
+  }
+  const total = Math.max(0, Math.round(Number(daily.foodUpkeep) || 0));
+  const estimated = weights.infantry + weights.archer + weights.cavalry;
+  if (estimated === total) return weights;
+  return splitFoodByWeight(total, estimated > 0 ? weights : counts);
+}
+
+function cityInfoTroops(roster) {
+  const resources = (roster && roster.resources) || {};
+  const typed = resources.infantry !== undefined || resources.archer !== undefined || resources.cavalry !== undefined;
+  if (typed) {
+    return {
+      infantry: Math.max(0, Math.floor(Number(resources.infantry) || 0)),
+      archer: Math.max(0, Math.floor(Number(resources.archer) || 0)),
+      cavalry: Math.max(0, Math.floor(Number(resources.cavalry) || 0)),
+    };
+  }
+  return {
+    infantry: Math.max(0, Math.floor(Number(resources.troops) || 0)),
+    archer: 0,
+    cavalry: 0,
+  };
+}
+
+function cityFromMapId(cityId) {
+  const gameMap = getGameMap();
+  const id = String(cityId || '');
+  if (!gameMap || !id) return null;
+  return (gameMap.cities || []).find((city) => city && String(city.id) === id) || null;
+}
+
+let cityOpsMirror = { open: false, view: '', cityId: '' };
+
+function fitCityInfoBadge() {
+  const badge = document.getElementById('cityInfoBadge');
+  if (!badge) return;
+  const size = 56;
+  const text = badge.textContent || '';
+  badge.style.width = `${size}px`;
+  badge.style.height = `${size}px`;
+  badge.style.flexBasis = `${size}px`;
+  badge.style.alignSelf = 'center';
+  badge.style.fontSize = text.length > 1 ? '16px' : '22px';
+}
+
+function syncCityInfoTools() {
+  const tag = document.getElementById('cityInfoTag');
+  const tools = document.getElementById('cityInfoTools');
+  if (!tools) return;
+  const active = cityOpsMirror.open && String(cityOpsMirror.cityId) === String(tag && tag.dataset.cityId || '')
+    ? cityOpsMirror.view
+    : '';
+  for (const button of tools.querySelectorAll('[data-city-view]')) {
+    const on = button.dataset.cityView === active;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+}
+
+function paintCityInfoDaily(id, value, silent) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove('is-up', 'is-down', 'is-silent');
+  if (silent) {
+    el.textContent = '无收益';
+    el.classList.add('is-silent');
+    return;
+  }
+  const n = Math.round(Number(value) || 0);
+  el.textContent = `${n > 0 ? '+' : ''}${n}/天`;
+  el.classList.toggle('is-up', n > 0);
+  el.classList.toggle('is-down', n < 0);
+}
+
+function showCityInfoTag(city) {
+  const tag = document.getElementById('cityInfoTag');
+  if (!tag || !city) return;
+  const roster = rosterCityRecord(city.id);
+  const owner = ownerOfCity(city);
+  const own = !!(owner && me.id != null && String(owner.id) === String(me.id));
+  const badge = owner ? badgeForPlayer(owner) : NEUTRAL_BADGE;
+  const defense = cityInfoDefenseNow(city);
+  const daily = (roster && roster.daily) || {};
+  const resources = (roster && roster.resources) || {};
+  const troops = cityInfoTroops(roster);
+  const foodByType = cityInfoFoodByType(roster, owner);
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  tag.classList.toggle('is-own', own);
+  const badgeEl = document.getElementById('cityInfoBadge');
+  if (badgeEl) {
+    badgeEl.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
+    badgeEl.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
+  }
+  const role = cityInfoRole(city, roster);
+  setText('cityInfoRole', role);
+  const name = document.getElementById('cityInfoName');
+  if (name) {
+    name.textContent = (roster && roster.name) || city.name || '城池';
+    name.classList.toggle('is-high', role === '高级城池');
+    name.classList.toggle('is-own', role !== '高级城池' && own);
+    name.classList.toggle('is-other', role !== '高级城池' && !own);
+  }
+  const lord = document.getElementById('cityInfoLord');
+  if (lord) {
+    lord.hidden = own;
+    lord.textContent = own ? '' : `城主：${owner && owner.name ? owner.name : '无主'}`;
+  }
+  setText('cityInfoDefense', `${defense.level}级城防：${defense.hp}/${defense.max}`);
+  setText('cityInfoMoney', String(Math.max(0, Math.round(Number(resources.money) || 0))));
+  setText('cityInfoFood', String(Math.max(0, Math.round(Number(resources.food) || 0))));
+  const foodUpkeep = foodByType.infantry + foodByType.archer + foodByType.cavalry;
+  const noIncome = own && !cityInfoEarns(roster);
+  paintCityInfoDaily('cityInfoMoneyDaily', Math.round(Number(daily.money) || 0), noIncome);
+  paintCityInfoDaily('cityInfoFoodDaily', Math.round(Number(daily.food) || 0) - foodUpkeep, noIncome);
+  setText('cityInfoInfantry', String(troops.infantry));
+  setText('cityInfoArcher', String(troops.archer));
+  setText('cityInfoCavalry', String(troops.cavalry));
+  setText('cityInfoInfantryFood', `-${foodByType.infantry}粮`);
+  setText('cityInfoArcherFood', `-${foodByType.archer}粮`);
+  setText('cityInfoCavalryFood', `-${foodByType.cavalry}粮`);
+  const label = cityMapActionLabel(city);
+  const button = document.getElementById('cityInfoAction');
+  if (button) {
+    button.hidden = !label;
+    button.textContent = label || '攻打';
+  }
+  const head = document.getElementById('cityInfoHead');
+  const tools = document.getElementById('cityInfoTools');
+  if (tools) tools.hidden = !own;
+  if (head) head.hidden = !own && !label;
+  tag.dataset.cityId = String(city.id || '');
+  const opening = tag.hidden || !tag.classList.contains('is-open');
+  tag.hidden = false;
+  if (opening) {
+    tag.classList.remove('is-open');
+    void tag.offsetWidth;
+  }
+  tag.classList.add('is-open');
+  syncCityInfoTools();
+  fitCityInfoBadge();
+}
+
+export function refreshCityInfoTag() {
+  const tag = document.getElementById('cityInfoTag');
+  if (!tag || tag.hidden || !tag.classList.contains('is-open')) return;
+  if (!inGameView()) {
+    hideCityInfoTag();
+    return;
+  }
+  const city = cityFromMapId(tag.dataset.cityId);
+  if (!city) {
+    hideCityInfoTag();
+    return;
+  }
+  showCityInfoTag(city);
+}
+
+function showCityInfoForHit(hit, attackHandled = false) {
+  const gameMap = getGameMap();
+  if (!cellIsCityCore(gameMap, hit)) {
+    hideCityInfoTag();
+    return;
+  }
+  const index = cellCityIndex(gameMap, hit.x, hit.y);
+  const city = gameMap && gameMap.cities ? gameMap.cities[index] : null;
+  if (!city) {
+    hideCityInfoTag();
+    return;
+  }
+  const tag = document.getElementById('cityInfoTag');
+  if (tag && !tag.hidden && String(tag.dataset.cityId) === String(city.id)) {
+    hideCityInfoTag();
+    return;
+  }
+  showCityInfoTag(city);
+  window.dispatchEvent(new CustomEvent('rts:focus-city', {
+    detail: {
+      cityId: city.id,
+      x: hit.x,
+      y: hit.y,
+      attackHandled: attackHandled === true,
+    },
+  }));
 }
 
 function showEstatePlunderTag(row, event) {
@@ -3993,9 +4483,10 @@ function drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now) {
   const duration = cityGroupHighlight.duration || 2000;
   if (age < 0 || age >= duration) return;
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
-  const blink = 0.5 - 0.5 * Math.cos((age / duration) * Math.PI * 6);
-  const fillAlpha = 0.16 + 0.5 * blink;
-  const strokeAlpha = 0.35 + 0.65 * blink;
+  const cycles = cityGroupHighlight.strong ? 10 : 6;
+  const blink = 0.5 - 0.5 * Math.cos((age / duration) * Math.PI * cycles);
+  const fillAlpha = (cityGroupHighlight.strong ? 0.28 : 0.16) + 0.55 * blink;
+  const strokeAlpha = 0.45 + 0.55 * blink;
   for (const city of cities) {
     if (!city || !cityGroupHighlight.ids.has(String(city.id))) continue;
     const core = city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y) ? city.core : city;
@@ -4006,9 +4497,14 @@ function drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now) {
     hexPath(g, cx, cy, radius, 1.04);
     g.fillStyle = `rgba(255, 214, 90, ${fillAlpha})`;
     g.fill();
-    hexPath(g, cx, cy, radius, 1.05);
+    hexPath(g, cx, cy, radius, cityGroupHighlight.strong ? 1.35 : 1.05);
     g.strokeStyle = `rgba(255, 244, 190, ${strokeAlpha})`;
-    g.lineWidth = (2.2 + 1.6 * blink) / camera.scale;
+    g.lineWidth = ((cityGroupHighlight.strong ? 3.4 : 2.2) + 2.2 * blink) / camera.scale;
+    g.stroke();
+    if (!cityGroupHighlight.strong) continue;
+    hexPath(g, cx, cy, radius, 1.85);
+    g.strokeStyle = `rgba(255, 186, 48, ${0.25 + 0.6 * blink})`;
+    g.lineWidth = (2.4 + 1.8 * blink) / camera.scale;
     g.stroke();
   }
 }
@@ -4107,6 +4603,8 @@ export function drawScene(now) {
   if (!showMatch) {
     cityPulse.active = false;
     cityPulse.pending = false;
+    cancelOpeningTour();
+    hideHighCityBanner();
     drawGrid(w, h);
   }
 
@@ -4415,8 +4913,9 @@ function onCanvasClick(e) {
     window.dispatchEvent(new CustomEvent('rts:focus-troop', { detail: { id: marker.id } }));
     return;
   }
-  if (attackState.active) {
+  if (attackTargetPicking()) {
     handleAttackClick(hit);
+    showCityInfoForHit(hit, true);
     markSceneDirty();
     return;
   }
@@ -4434,8 +4933,9 @@ function onCanvasClick(e) {
     markSceneDirty();
     return;
   }
-  const estate = !attackState.active && !pickingDest ? estateAtCell(hit) : null;
+  const estate = !attackTargetPicking() && !pickingDest ? estateAtCell(hit) : null;
   if (estate && !estateHeldByMe(estate)) {
+    hideCityInfoTag();
     showEstatePlunderTag(estate, e);
     selected = hit;
     refs.canvas.dataset.selected = `${hit.x + 1},${hit.y + 1}`;
@@ -4443,9 +4943,10 @@ function onCanvasClick(e) {
     return;
   }
   hideEstatePlunderTag();
-  if (hit && !attackState.active) {
+  if (hit && !attackTargetPicking()) {
     window.dispatchEvent(new CustomEvent('rts:map-city', { detail: { x: hit.x, y: hit.y } }));
   }
+  if (!pickingDest) showCityInfoForHit(hit);
   // 再点同一格就取消选中；点图外也清空
   selected = hit && selected && hit.x === selected.x && hit.y === selected.y ? null : hit;
   refs.canvas.dataset.selected = selected ? `${selected.x + 1},${selected.y + 1}` : '';
@@ -4460,7 +4961,7 @@ function onCanvasPointerDown(e) {
     if (daggerCityPick.active) window.dispatchEvent(new Event('rts:dagger-city-cancel'));
     return;
   }
-  if (attackState.active || daggerCityPick.active) {
+  if (attackTargetPicking() || daggerCityPick.active) {
     refs.canvas.style.cursor = 'crosshair';
     return;
   }
@@ -4493,7 +4994,10 @@ function onCanvasPointerMove(e) {
   if (drag && drag.pointerId === e.pointerId) {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) {
+      drag.moved = true;
+      releaseOpeningCamera();
+    }
     if (!drag.moved) return;
 
     const w = refs.canvas.clientWidth;
@@ -4517,7 +5021,7 @@ function onCanvasPointerMove(e) {
     refs.canvas.style.cursor = 'crosshair';
     return;
   }
-  if (attackState.active) {
+  if (attackTargetPicking()) {
     clearAmbushHover();
     refs.canvas.style.cursor = 'crosshair';
     syncAttackHover(cellFromPointer(e.clientX, e.clientY, true));
@@ -4619,6 +5123,40 @@ export function initView() {
   g = refs.canvas.getContext('2d');
 
   refs.canvas.addEventListener('click', onCanvasClick);
+  const cityInfoCard = document.querySelector('#cityInfoTag .city-info-card');
+  if (cityInfoCard && cityInfoCard.dataset.badgeWatch !== '1' && typeof ResizeObserver === 'function') {
+    cityInfoCard.dataset.badgeWatch = '1';
+    const badgeObserver = new ResizeObserver(() => fitCityInfoBadge());
+    badgeObserver.observe(cityInfoCard);
+  }
+  window.addEventListener('rts:city-ops-state', (event) => {
+    const detail = event.detail || {};
+    cityOpsMirror = {
+      open: !!detail.open,
+      view: detail.view || '',
+      cityId: detail.cityId || '',
+    };
+    syncCityInfoTools();
+  });
+  const cityInfoTag = document.getElementById('cityInfoTag');
+  if (cityInfoTag && cityInfoTag.dataset.bound !== '1') {
+    cityInfoTag.dataset.bound = '1';
+    cityInfoTag.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest('button') : null;
+      if (!button || !cityInfoTag.contains(button)) return;
+      event.stopPropagation();
+      if (button.id === 'cityInfoAction') {
+        const city = cityFromMapId(cityInfoTag.dataset.cityId);
+        if (city) beginCityMapAction(city);
+        return;
+      }
+      const view = button.dataset.cityView;
+      if (!view) return;
+      window.dispatchEvent(new CustomEvent('rts:open-city-ops', {
+        detail: { cityId: cityInfoTag.dataset.cityId, view },
+      }));
+    });
+  }
   const plunderBtn = document.getElementById('estatePlunderBtn');
   if (plunderBtn && plunderBtn.dataset.bound !== '1') {
     plunderBtn.dataset.bound = '1';
@@ -4667,7 +5205,10 @@ export function initView() {
   });
 
   new ResizeObserver(resize).observe(refs.canvas);
-  window.addEventListener('rts:redraw', () => markSceneDirty());
+  window.addEventListener('rts:redraw', () => {
+    markSceneDirty();
+    refreshCityInfoTag();
+  });
   // 内嵌浏览器里动画帧可能停住。只有停住时才由定时器补画，避免平时多画一整帧。
   setInterval(() => {
     if (!inGameView()) return;

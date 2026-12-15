@@ -15,8 +15,7 @@ import { holdMask } from './inviteStack.js';
 
 const chat = {
   channel: 'public', // public | pm | vassal | cabinet | system
-  pmView: 'list', // list：房间玩家列表；chat：单人聊天
-  membersOpen: false, // 局内房间频道默认只显示发言，点成员图标才展开对局人员
+  pmView: 'list', // list：房间发言；chat：单人聊天
   publicLog: [],
   systemLog: [],
   roomLog: [],
@@ -233,20 +232,9 @@ function applyChatView() {
   const pmListMode = isPm && chat.pmView === 'list';
   const roomFeed = roomFeedOpen();
   const systemMode = chat.channel === 'system';
-  const showMembers = pmListMode && chat.membersOpen;
-  if (refs.pmTools) refs.pmTools.hidden = !isPm;
-  if (refs.pmListLabel) refs.pmListLabel.hidden = !pmListMode;
-  if (refs.pmBackBtn) refs.pmBackBtn.hidden = !(isPm && chat.pmView === 'chat');
-  if (refs.pmPlayerList) refs.pmPlayerList.hidden = !showMembers;
-  if (refs.pmMembersBtn) {
-    refs.pmMembersBtn.hidden = !pmListMode;
-    const open = showMembers;
-    refs.pmMembersBtn.classList.toggle('is-open', open);
-    refs.pmMembersBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
-    const membersLabel = open ? '关闭成员列表' : '房间成员';
-    refs.pmMembersBtn.title = membersLabel;
-    refs.pmMembersBtn.setAttribute('aria-label', membersLabel);
-  }
+  const inPrivate = isPm && chat.pmView === 'chat';
+  if (refs.pmTools) refs.pmTools.hidden = !inPrivate;
+  if (refs.pmBackBtn) refs.pmBackBtn.hidden = !inPrivate;
   if (refs.chatLog) refs.chatLog.hidden = pmListMode && !roomFeed;
   // 列表态和系统频道都没有输入行：系统频道只接收，不发送。房间列表同时可以发到本房间。
   if (refs.chatInputRow) refs.chatInputRow.hidden = (pmListMode && !roomFeed) || systemMode;
@@ -462,22 +450,14 @@ function clearInSheetWait() {
   inSheetEnd = null;
 }
 
-const IN_CHAT_GOAL_GAP = 20;
-
-/** 局内聊天区展开后，顶边和目标面板底部保持 20px。目标面板隐藏时仍用聊天区上沿。 */
+/** 局内聊天区展开后，顶边停在屏幕竖直中心，和目标面板底边对齐。 */
 function fitInChatSheet() {
   const panel = document.getElementById('inChatPanel');
   const dock = document.getElementById('inChatDock');
   if (!panel || !dock || panel.hidden) return;
-  const panelRect = panel.getBoundingClientRect();
   const dockRect = dock.getBoundingClientRect();
-  if (!panelRect.height || !dockRect.height) return;
-  let limit = panelRect.top;
-  const goal = document.getElementById('goalPanel');
-  if (goal && !goal.hidden) {
-    const goalRect = goal.getBoundingClientRect();
-    if (goalRect.height > 0) limit = Math.max(limit, goalRect.bottom + IN_CHAT_GOAL_GAP);
-  }
+  if (!dockRect.height) return;
+  const limit = window.innerHeight / 2;
   const gap = parseFloat(getComputedStyle(panel).rowGap || getComputedStyle(panel).gap) || 0;
   const max = Math.max(0, Math.floor(dockRect.top - gap - limit));
   panel.style.setProperty('--in-chat-sheet-max', `${max}px`);
@@ -1028,10 +1008,11 @@ function openPmChat(id) {
   chat.pmView = 'chat';
   pmUnread.delete(id);
   updateTabs();
-  refs.chatInput.placeholder = `发给 ${pmName(id)}…（Enter 发送）`;
+  if (inGameView() && !zoneOpen()) setChatOpen(true);
   applyChatView();
+  if (refs.chatInput) refs.chatInput.placeholder = `发给 ${pmName(id)}…（Enter 发送）`;
   renderChat();
-  refs.chatInput.focus();
+  refs.chatInput?.focus();
 }
 
 function backToPmList() {
@@ -1042,11 +1023,6 @@ function backToPmList() {
   renderPmTargets();
 }
 
-function toggleRoomMembers() {
-  chat.membersOpen = !chat.membersOpen;
-  applyChatView();
-  if (chat.membersOpen) renderPmTargets();
-}
 
 
 /** 玩家操作面板：邀请内阁 / 申请内阁 / 联姻 / 分封领地 */
@@ -1649,7 +1625,7 @@ function sendChat() {
     net.send({ t: 'faction-chat', kind: chat.channel, text });
   } else if (chat.channel === 'pm') {
     if (!chat.pmTarget) {
-      addChat({ sys: true, text: '先在「个人」频道的玩家列表里选择私聊对象' });
+      addChat({ sys: true, text: '先在势力面板的外交页选择私聊对象' });
       return;
     }
     net.send({ t: 'pm', to: chat.pmTarget, text });
@@ -1695,8 +1671,8 @@ export function initChat() {
     if (btn) openPmChat(btn.dataset.id);
   });
 
-  refs.pmBackBtn.addEventListener('click', backToPmList);
-  refs.pmMembersBtn?.addEventListener('click', toggleRoomMembers);
+  refs.pmBackBtn?.addEventListener('click', backToPmList);
+  document.addEventListener('rts-diplomacy-tab', () => renderPmTargets());
 
   net.on('friends', applyFriends);
   net.on('friend-request', showFriendRequest);

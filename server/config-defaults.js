@@ -145,7 +145,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   startHonor: 0, // 开局初始荣誉（0-9999）
   buildingLimit: 8, // 每个玩家的建筑总数上限（0 = 不限，最长 50）
   familyMax: 12, // 每位玩家本局最多持有的家族成员（抽卡与抚养合计，1-99）
-  npcPostLimit: 3, // 每座城最多派遣的 NPC 数量（0-99，默认 3）。0 表示不能派遣
   captiveMax: 12, // 每位玩家同时关押的俘虏上限（0 = 不能俘虏，最长 99）
   maxConcurrentBuilds: 2, // 最大施工量：每人最多同时施工的建筑数（1-20）
   marchMsPerTile: 1000, // 城外移动速度：进攻时不在出发城领地内的格子，每格毫秒（1-60000）
@@ -195,11 +194,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   traitCommercePercent: 1,
   traitMilitaryPercent: 1,
   daySeconds: 10, // 产出周期（游戏内一天多少秒，1-600）：服务端对局时钟按它推进，每天结算一次产出
-  // 招兵（城池面板按城招兵，不再作为商店商品）：开放 / 结算货币 / 单位价格 / 单位数量 / 冷却
-  recruitEnabled: true,
+  // 招兵（城池面板按城招兵，不再作为商店商品）：每人价格 / 招兵时长
   recruitPayKind: 'money', // 结算货币：money / food / troops / premium / honor；创建新规则时默认「钱」
-  recruitPrice: 1, // 招 1 份花多少结算货币（1-99999）
-  recruitAmount: 10, // 1 份给多少兵（1-99999）
+  recruitPrice: 1, // 每招 1 人花费的结算货币（1-99999），显示为「钱/人」等
   recruitCooldownMs: 10000, // 每个兵的倒计时（毫秒，0 = 马上入账）。默认 10000，相当于旧规则「1 天」且一天 10 秒
   transportCooldownMs: 10000, // 运输冷却：同一座源城两次运输之间的最小间隔（真实毫秒，0 = 不冷却）。默认 10000，相当于旧规则「1 天」且一天 10 秒
   capitalMoveCooldownMs: 10000, // 迁都耗时（真实毫秒，0 = 马上完成）。进行中不能再次迁都
@@ -894,6 +891,18 @@ export function rebelPriceUpgradeCost(config, kind, nextLevel) {
 }
 
 /** 归一化房间规则：永远输出一份完整、合法的配置对象（不改动入参） */
+/** 每人价格。旧规则还存着单位数量时，按价格 ÷ 数量折成每人价格。 */
+function recruitPricePerPerson(src, fallbackPrice) {
+  const row = src && typeof src === 'object' ? src : {};
+  const price = row.recruitPrice ?? fallbackPrice;
+  const stored = row.recruitAmount;
+  if (stored === undefined || stored === null || stored === '') {
+    return clampInt(price, 1, 99999, fallbackPrice ?? DEFAULT_CONFIG.recruitPrice);
+  }
+  const unit = Math.max(1, Math.round(Number(stored) || 1));
+  return clampInt(Math.round(Number(price) / unit), 1, 99999, fallbackPrice ?? DEFAULT_CONFIG.recruitPrice);
+}
+
 export function normalizeConfig(input, base) {
   const baseConfig = base && typeof base === 'object' ? base : {};
   const fallback = { ...DEFAULT_CONFIG, ...baseConfig };
@@ -968,7 +977,6 @@ export function normalizeConfig(input, base) {
     startHonor: clampInt(src.startHonor ?? fallback.startHonor, 0, 9999, fallback.startHonor),
     buildingLimit: clampInt(src.buildingLimit ?? fallback.buildingLimit, 0, 50, fallback.buildingLimit),
     familyMax: clampInt(src.familyMax ?? fallback.familyMax, 1, 99, fallback.familyMax ?? 12),
-    npcPostLimit: clampInt(src.npcPostLimit ?? fallback.npcPostLimit, 0, 99, fallback.npcPostLimit ?? DEFAULT_CONFIG.npcPostLimit ?? 3),
     captiveMax: clampInt(src.captiveMax ?? fallback.captiveMax, 0, 99, fallback.captiveMax ?? 12),
     maxConcurrentBuilds: clampInt(src.maxConcurrentBuilds ?? fallback.maxConcurrentBuilds, 1, 20, fallback.maxConcurrentBuilds),
     marchMsPerTile: marchMsPerTileOf(src, baseConfig),
@@ -998,17 +1006,13 @@ export function normalizeConfig(input, base) {
     traitCommercePercent: clampInt(src.traitCommercePercent ?? fallback.traitCommercePercent, 0, 100, DEFAULT_CONFIG.traitCommercePercent),
     traitMilitaryPercent: clampInt(src.traitMilitaryPercent ?? fallback.traitMilitaryPercent, 0, 100, DEFAULT_CONFIG.traitMilitaryPercent),
     daySeconds,
-    // 招兵（随游戏规则保存）：开放、结算货币、单位价格、单位数量、按城冷却
-    recruitEnabled: src.recruitEnabled === undefined
-      ? fallback.recruitEnabled !== false
-      : Boolean(src.recruitEnabled),
+    // 招兵（随游戏规则保存）：结算货币、每人价格、招兵时长
     recruitPayKind: ['money', 'food', 'troops', 'premium', 'honor'].includes(src.recruitPayKind)
       ? src.recruitPayKind
       : ['money', 'food', 'troops', 'premium', 'honor'].includes(fallback.recruitPayKind)
         ? fallback.recruitPayKind
         : DEFAULT_CONFIG.recruitPayKind,
-    recruitPrice: clampInt(src.recruitPrice ?? fallback.recruitPrice, 1, 99999, DEFAULT_CONFIG.recruitPrice),
-    recruitAmount: clampInt(src.recruitAmount ?? fallback.recruitAmount, 1, 99999, DEFAULT_CONFIG.recruitAmount),
+    recruitPrice: recruitPricePerPerson(src, fallback.recruitPrice ?? DEFAULT_CONFIG.recruitPrice),
     // 每个兵的倒计时毫秒。旧规则里的游戏天数按「一天多少秒」换算，避免已有规则突然变成 1 毫秒
     recruitCooldownMs: recruitCooldownMsOf(src, baseConfig, daySeconds),
     // 运输冷却毫秒。旧规则里的游戏天数按「一天多少秒」换算，避免已有规则突然变成 1 毫秒

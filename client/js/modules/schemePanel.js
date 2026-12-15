@@ -27,7 +27,7 @@ import {
   tileIndexOfCode,
 } from './state.js';
 import { focusBuildConstruct } from './buildPanel.js';
-import { chineseOrdinal, registerCityView, selectedCity } from './playerPanel.js';
+import { chineseOrdinal, cityOpsOpen, registerCityView, selectedCity } from './playerPanel.js';
 import { showNotice } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 
@@ -78,9 +78,8 @@ let visibleResultId = '';
 function viewVisible() {
   return Boolean(
     refs.schemePanel &&
-      refs.playerPanel &&
       !refs.schemePanel.classList.contains('hidden') &&
-      !refs.playerPanel.classList.contains('hidden'),
+      cityOpsOpen(),
   );
 }
 
@@ -965,6 +964,7 @@ function openTargetModal(skill) {
     node.className = 'faction-badge';
     node.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
     node.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
+    if (node.textContent.length > 1) node.style.fontSize = '9px';
     return node;
   };
 
