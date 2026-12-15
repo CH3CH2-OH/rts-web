@@ -17,6 +17,7 @@ import {
   DEFAULT_GROWTH_DAYS,
   emptyActionCost,
 } from './npc.js';
+import { UNIT_TYPES } from './unitTypes.js';
 
 export const VICTORY_MODES = ['honor', 'survival', 'timeout', 'blood'];
 
@@ -221,8 +222,16 @@ export const DEFAULT_CONFIG = Object.freeze({
   // 旧版单一税率范围：仅用于读取旧规则时拆成钱 / 粮两组
   vassalTaxMin: 0,
   vassalTaxMax: 100,
-  // 无主城池：本局没有分配到玩家的 1 级城，开局守军与可持有建筑
-  neutralCity: Object.freeze({ troops: 0, buildings: Object.freeze([]) }),
+  // 无主城池：本局没有分配到玩家的 1 级城。fixed 用固定守军和建筑，random 按每座城单独抽，两种不能同时生效
+  neutralCity: Object.freeze({
+    mode: 'fixed',
+    troops: 0,
+    buildings: Object.freeze([]),
+    randomBuildings: Object.freeze([]),
+    randomBuildingCount: 0,
+    randomTroopTypes: Object.freeze([]),
+    randomTroopCount: 0,
+  }),
   depriveCost: Object.freeze({ ...emptyVassalCost(), money: 100 }), // 宗主「剥夺」附庸身份的消耗（五种货币各自填数量，0 = 不消耗）
   defyCost: Object.freeze({ ...emptyVassalCost(), money: 50 }), // 附庸「抗命」不驰援的消耗
   rebelCost: Object.freeze({ ...emptyVassalCost(), money: 150 }), // 旧字段：等于附庸叛乱代价 0 级，保存时由等级表写回
@@ -730,7 +739,19 @@ export function normalizeSchemeConfig(input, base, daySeconds = DEFAULT_CONFIG.d
   };
 }
 
-/** 归一化「无主 1 级城池」配置：守军与可持有建筑 */
+function normalizeNeutralIdList(list, validIds) {
+  const out = [];
+  const seen = new Set();
+  for (const entry of Array.isArray(list) ? list : []) {
+    const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
+    if (!validIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** 归一化「无主 1 级城池」配置。mode 为 random 时只留随机项，否则只留固定守军和建筑。 */
 function normalizeNeutralCity(input, fallback) {
   const src = input && typeof input === 'object' ? input : {};
   const fb = fallback && typeof fallback === 'object' ? fallback : {};
@@ -745,9 +766,27 @@ function normalizeNeutralCity(input, fallback) {
     seen.add(id);
     buildings.push({ id, count });
   }
+  const unitIds = new Set(UNIT_TYPES);
+  const mode = src.mode === 'random' ? 'random' : 'fixed';
+  if (mode === 'random') {
+    return {
+      mode,
+      troops: 0,
+      buildings: [],
+      randomBuildings: normalizeNeutralIdList(src.randomBuildings ?? fb.randomBuildings, validIds),
+      randomBuildingCount: clampInt(src.randomBuildingCount ?? fb.randomBuildingCount, 0, 99, 0),
+      randomTroopTypes: normalizeNeutralIdList(src.randomTroopTypes ?? fb.randomTroopTypes, unitIds),
+      randomTroopCount: clampInt(src.randomTroopCount ?? fb.randomTroopCount, 0, 9999, 0),
+    };
+  }
   return {
+    mode,
     troops: clampInt(src.troops ?? fb.troops, 0, 9999, 0),
     buildings,
+    randomBuildings: [],
+    randomBuildingCount: 0,
+    randomTroopTypes: [],
+    randomTroopCount: 0,
   };
 }
 

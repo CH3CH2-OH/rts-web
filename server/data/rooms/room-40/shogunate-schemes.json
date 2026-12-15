@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-40",
-  "roomName": "666",
+  "roomName": "1234的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-12-09T10:52:56.917Z",
+  "generatedAt": "2026-12-15T12:10:54.840Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -35,13 +35,13 @@
       "key": "fire",
       "name": "放火",
       "cost": {
-        "money": 40,
+        "money": 400,
         "food": 0,
         "troops": 0,
         "premium": 0,
         "honor": 0
       },
-      "cooldownMs": 120000,
+      "cooldownMs": 60000,
       "durationMs": 0,
       "successRate": 100
     },
@@ -49,7 +49,7 @@
       "key": "incite",
       "name": "策反",
       "cost": {
-        "money": 30,
+        "money": 1000,
         "food": 0,
         "troops": 0,
         "premium": 0,
@@ -58,13 +58,13 @@
       "cooldownMs": 120000,
       "durationMs": 0,
       "successRate": 100,
-      "amount": 2
+      "amount": 4
     },
     {
       "key": "steal",
       "name": "盗窃",
       "cost": {
-        "money": 30,
+        "money": 1000,
         "food": 0,
         "troops": 0,
         "premium": 0,
@@ -73,7 +73,7 @@
       "cooldownMs": 120000,
       "durationMs": 0,
       "successRate": 100,
-      "percent": 10,
+      "percent": 25,
       "kinds": [
         "money",
         "food"
@@ -83,20 +83,7 @@
       "key": "intel",
       "name": "情报",
       "cost": {
-        "money": 10,
-        "food": 0,
-        "troops": 0,
-        "premium": 0,
-        "honor": 0
-      },
-      "cooldownMs": 60000,
-      "durationMs": 0
-    },
-    {
-      "key": "block",
-      "name": "阻断",
-      "cost": {
-        "money": 20,
+        "money": 100,
         "food": 0,
         "troops": 0,
         "premium": 0,
@@ -106,10 +93,23 @@
       "durationMs": 0
     },
     {
+      "key": "block",
+      "name": "阻断",
+      "cost": {
+        "money": 300,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownMs": 60000,
+      "durationMs": 180000
+    },
+    {
       "key": "publicity",
       "name": "宣传",
       "cost": {
-        "money": 0,
+        "money": 1000,
         "food": 0,
         "troops": 0,
         "premium": 0,

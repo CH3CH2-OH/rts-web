@@ -52,7 +52,7 @@ import {
 import { net } from '../net.js';
 import { meleeStartRemainMinutes } from '../meleeStart.js';
 import { schedulePaint } from './panelBus.js';
-import { invalidateStaticMap, playOpeningTour, pulseCity, refreshCityInfoTag } from './view.js';
+import { beginOpeningInputLock, invalidateStaticMap, playOpeningTour, pulseCity, refreshCityInfoTag } from './view.js';
 import { isMatchLoading, startMatchLoad } from './matchLoad.js';
 import { renderBuildPanel } from './buildPanel.js';
 import { renderTroopPanel } from './troopPanel.js';
@@ -1329,6 +1329,7 @@ export function initSession() {
         showGameToast(cityName ? `已回到对局，你的主城是「${cityName}」` : '已回到对局');
         pulseCity(myCity);
       } else {
+        beginOpeningInputLock();
         showCityAssignment(assignedCity ? [assignedCity] : []);
         // 分配弹窗盖住地图。关掉之后再推近自己的城、拉回全图，并闪高级城池。
         const startTour = () => {

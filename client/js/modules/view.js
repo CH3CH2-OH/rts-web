@@ -14,6 +14,7 @@ import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
 import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
+import { openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
@@ -497,6 +498,19 @@ const OPENING_ZOOM_OUT_MS = 1500;
 const OPENING_FLASH_MS = 6400;
 let openingTour = null;
 let highCityBannerTimer = 0;
+let openingInputLock = false;
+
+function endOpeningInputLock() {
+  if (!openingInputLock) return;
+  openingInputLock = false;
+  document.body.classList.remove('opening-input-lock');
+}
+
+/** 新鲜开局：胜利提醒出现前不接受鼠标。断线重连不走这里。 */
+export function beginOpeningInputLock() {
+  openingInputLock = true;
+  document.body.classList.add('opening-input-lock');
+}
 
 function openingMotion() {
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -511,20 +525,25 @@ function openingMotion() {
   return { zoomIn: ZOOM_ANIM_MS, hold: 200, zoomOut: ZOOM_ANIM_MS, flash: 2400 };
 }
 
-function hideHighCityBanner() {
+function hideHighCityBanner(options) {
+  const fly = !!(options && options.fly);
+  const el = document.getElementById('highCityBanner');
+  const visible = !!(el && !el.classList.contains('hidden'));
   if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
   highCityBannerTimer = 0;
-  document.getElementById('highCityBanner')?.classList.add('hidden');
+  el?.classList.add('hidden');
+  if (fly && visible && inGameView()) flyOpeningHighCities();
+  else if (!fly) clearHighCityFlies();
 }
 
 function showHighCityBanner(ms) {
   const el = document.getElementById('highCityBanner');
   if (!el) return;
+  endOpeningInputLock();
   el.classList.remove('hidden');
   if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
   highCityBannerTimer = setTimeout(() => {
-    highCityBannerTimer = 0;
-    el.classList.add('hidden');
+    hideHighCityBanner({ fly: true });
   }, ms);
 }
 
@@ -535,7 +554,7 @@ function cancelOpeningTour() {
   focusCityRequest = null;
 }
 
-/** 玩家拖地图时停掉还没演完的开局镜头，停在当前画面。 */
+/** 开局镜头已经结束后，拖地图停在当前画面。镜头还在演时不走这里。 */
 function releaseOpeningCamera() {
   cancelOpeningTour();
   if (!cameraAnimating) return;
@@ -550,7 +569,7 @@ function mapCityLevel(city) {
   return Math.max(1, Math.round(Number(city && city.level) || 1));
 }
 
-function flashOpeningHighCities(ms) {
+function openingHighCities() {
   const gameMap = getGameMap();
   const cities = gameMap && Array.isArray(gameMap.cities) ? gameMap.cities : [];
   let top = 1;
@@ -558,14 +577,132 @@ function flashOpeningHighCities(ms) {
     const level = mapCityLevel(city);
     if (level > top) top = level;
   }
-  if (top <= 1) return;
-  const ids = [];
-  for (const city of cities) {
-    if (!city || mapCityLevel(city) < top) continue;
-    const id = String(city.id || '');
-    if (id) ids.push(id);
+  if (top <= 1) return [];
+  return cities.filter((city) => city && mapCityLevel(city) >= top && String(city.id || ''));
+}
+
+function cityScreenPoint(city) {
+  const canvas = refs.canvas;
+  const gameMap = getGameMap();
+  if (!canvas || !gameMap || !city) return null;
+  const found = resolveFocusCity(city, gameMap) || city;
+  const core = found.core && Number.isFinite(found.core.x) && Number.isFinite(found.core.y) ? found.core : found;
+  if (!Number.isFinite(core.x) || !Number.isFinite(core.y)) return null;
+  const rect = canvas.getBoundingClientRect();
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (w < 2 || h < 2 || rect.width < 2 || rect.height < 2) return null;
+  const layout = mapLayout(w, h, gameMap);
+  const worldX = layout.ox + layout.hex.centerX(core.x, core.y);
+  const worldY = layout.oy + layout.hex.centerY(core.y);
+  const px = worldX * camera.scale + camera.panX;
+  const py = worldY * camera.scale + camera.panY;
+  return {
+    x: rect.left + px * (rect.width / w),
+    y: rect.top + py * (rect.height / h),
+  };
+}
+
+function boxOf(node) {
+  if (!node || node.hidden) return null;
+  const rect = node.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  return rect;
+}
+
+function victoryCityTarget(cityId) {
+  const id = String(cityId || '');
+  const panel = document.getElementById('goalPanel');
+  if (panel) panel.hidden = false;
+  const card = document.querySelector('#goalPanelList [data-victory-city]');
+  if (card) card.classList.add('is-pinned');
+  if (card && id) {
+    const button = [...card.querySelectorAll('.goal-victory-item button[data-city-id]')]
+      .find((node) => node.dataset.cityId === id);
+    if (boxOf(button)) return button;
+    if (boxOf(card)) return card;
   }
-  if (!ids.length) return;
+  if (boxOf(panel)) return panel;
+  return null;
+}
+
+function clearHighCityFlies() {
+  document.querySelectorAll('.high-city-fly').forEach((node) => node.remove());
+}
+
+function placeHighCityFly(from, to, delay, duration) {
+  const node = document.createElement('span');
+  node.className = 'high-city-fly';
+  node.style.left = '0px';
+  node.style.top = '0px';
+  document.body.append(node);
+  const x0 = from.x;
+  const y0 = from.y;
+  const x1 = x0 + (to.x - x0) * 0.42;
+  const y1 = y0 + (to.y - y0) * 0.18 - 42;
+  const anim = node.animate([
+    { transform: `translate(${x0}px, ${y0}px) translate(-50%, -50%) scale(0.4)`, opacity: 0.2 },
+    { transform: `translate(${x1}px, ${y1}px) translate(-50%, -50%) scale(1)`, opacity: 1, offset: 0.42 },
+    { transform: `translate(${to.x}px, ${to.y}px) translate(-50%, -50%) scale(0.35)`, opacity: 0 },
+  ], {
+    duration,
+    delay,
+    easing: 'cubic-bezier(.22,.7,.2,1)',
+    fill: 'forwards',
+  });
+  anim.finished.catch(() => {}).finally(() => node.remove());
+}
+
+/** 提醒收起后，每座高级城池飞出金色光点，落到目标面板「取得胜利」里对应的城。 */
+function flyOpeningHighCities() {
+  document.dispatchEvent(new CustomEvent('rts-sync-goals', { detail: { expand: true } }));
+  const cities = openingHighCities();
+  if (!cities.length || !inGameView()) return;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const duration = reduce ? 280 : 900;
+  cityGroupHighlight.ids = new Set(cities.map((city) => String(city.id)));
+  cityGroupHighlight.startedAt = performance.now();
+  cityGroupHighlight.duration = duration + 180;
+  cityGroupHighlight.strong = true;
+  sceneDirty = true;
+  window.requestAnimationFrame(() => {
+    if (!inGameView()) return;
+    const card = document.querySelector('#goalPanelList [data-victory-city]');
+    const wasPinned = !!(card && card.classList.contains('is-pinned'));
+    cities.forEach((city, cityIndex) => {
+      const from = cityScreenPoint(city);
+      const target = victoryCityTarget(city.id);
+      if (!from || !target) return;
+      const rect = target.getBoundingClientRect();
+      const to = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const dots = reduce ? 1 : 5;
+      for (let i = 0; i < dots; i += 1) {
+        const ox = (i - (dots - 1) / 2) * 8;
+        const oy = ((i % 2) - 0.5) * 10;
+        placeHighCityFly(
+          { x: from.x + ox, y: from.y + oy },
+          to,
+          cityIndex * 36 + i * 48,
+          duration,
+        );
+      }
+      target.classList.add('is-goal-lit');
+      window.setTimeout(() => target.classList.remove('is-goal-lit'), duration + 160 + cityIndex * 36);
+    });
+    window.setTimeout(() => {
+      const current = document.querySelector('#goalPanelList [data-victory-city]');
+      if (current && !wasPinned) current.classList.remove('is-pinned');
+      if (inGameView()) document.dispatchEvent(new CustomEvent('rts-sync-goals'));
+    }, duration + 220);
+  });
+}
+
+function flashOpeningHighCities(ms) {
+  const ids = openingHighCities().map((city) => String(city.id));
+  if (!ids.length) {
+    endOpeningInputLock();
+    return;
+  }
   cityGroupHighlight.ids = new Set(ids);
   cityGroupHighlight.startedAt = performance.now();
   cityGroupHighlight.duration = ms;
@@ -612,6 +749,7 @@ function onOpeningZoomedIn() {
 /** 新开一局：镜头先放大到自己的城，再缩回整张地图，并提示占领高级城池。 */
 export function playOpeningTour(city) {
   hideHighCityBanner();
+  beginOpeningInputLock();
   if (openingTour && openingTour.timer) clearTimeout(openingTour.timer);
   const motion = openingMotion();
   openingTour = {
@@ -745,6 +883,7 @@ function nearestZoomIndex(scale) {
 
 /** 以窗口中心为锚点缩放到指定倍率，目标状态经过边界限制 */
 function zoomTo(nextScale) {
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
   cancelOpeningTour();
   const gameMap = getGameMap();
   if (!gameMap || !inGameView()) return;
@@ -792,6 +931,7 @@ function releaseOutdoorPick() {
 
 /** 数字键 2-5 触发操作区按钮；输入框、可编辑区域、攻打面板和组合键不拦截 */
 function onOpsShortcutKeydown(e) {
+  if (openingInputLock) return;
   if (e.key === 'Escape' && fortressPick.active) {
     releaseOutdoorPick();
     return;
@@ -829,6 +969,7 @@ function onOpsShortcutKeydown(e) {
 function onCanvasWheel(e) {
   if (!inGameView() || !getGameMap()) return;
   e.preventDefault();
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
   if (e.deltaY === 0) return;
   const now = performance.now();
   if (now < zoomWheelLockUntil) return;
@@ -3297,6 +3438,24 @@ function cityInfoFoodByType(roster, owner) {
   return splitFoodByWeight(total, estimated > 0 ? weights : counts);
 }
 
+function neutralInfoTroops(city) {
+  const neutral = (neutralCities.list || []).find((row) => row && String(row.cityId) === String(city && city.id));
+  if (!neutral) return { infantry: 0, archer: 0, cavalry: 0 };
+  const typed = neutral.infantry !== undefined || neutral.archer !== undefined || neutral.cavalry !== undefined;
+  if (typed) {
+    return {
+      infantry: Math.max(0, Math.floor(Number(neutral.infantry) || 0)),
+      archer: Math.max(0, Math.floor(Number(neutral.archer) || 0)),
+      cavalry: Math.max(0, Math.floor(Number(neutral.cavalry) || 0)),
+    };
+  }
+  return {
+    infantry: Math.max(0, Math.floor(Number(neutral.troops) || 0)),
+    archer: 0,
+    cavalry: 0,
+  };
+}
+
 function cityInfoTroops(roster) {
   const resources = (roster && roster.resources) || {};
   const typed = resources.infantry !== undefined || resources.archer !== undefined || resources.cavalry !== undefined;
@@ -3374,7 +3533,7 @@ function showCityInfoTag(city) {
   const defense = cityInfoDefenseNow(city);
   const daily = (roster && roster.daily) || {};
   const resources = (roster && roster.resources) || {};
-  const troops = cityInfoTroops(roster);
+  const troops = roster ? cityInfoTroops(roster) : neutralInfoTroops(city);
   const foodByType = cityInfoFoodByType(roster, owner);
   const setText = (id, text) => {
     const el = document.getElementById(id);
@@ -4664,6 +4823,7 @@ export function drawScene(now) {
     cityPulse.pending = false;
     cancelOpeningTour();
     hideHighCityBanner();
+    endOpeningInputLock();
     drawGrid(w, h);
   }
 
@@ -4931,6 +5091,10 @@ function marchMarkerAtPointer(clientX, clientY) {
 }
 
 function onCanvasClick(e) {
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) {
+    ignoreNextClick = false;
+    return;
+  }
   if (ignoreNextClick) {
     ignoreNextClick = false;
     return;
@@ -5024,6 +5188,7 @@ function onCanvasClick(e) {
 function onCanvasPointerDown(e) {
   const gameMap = getGameMap();
   if (!gameMap || !inGameView()) return;
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
   if (e.button === 2) {
     releaseOutdoorPick();
     if (schemeCityPick.active) window.dispatchEvent(new Event('rts:scheme-city-cancel'));
@@ -5059,26 +5224,35 @@ function onCanvasPointerDown(e) {
 
 function onCanvasPointerMove(e) {
   const gameMap = getGameMap();
+  if (openingInputLock) {
+    drag = null;
+    refs.canvas.style.cursor = 'default';
+    return;
+  }
 
   if (drag && drag.pointerId === e.pointerId) {
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) {
-      drag.moved = true;
-      releaseOpeningCamera();
-    }
-    if (!drag.moved) return;
+    if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) {
+      drag = null;
+    } else {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 4) {
+        drag.moved = true;
+        releaseOpeningCamera();
+      }
+      if (!drag.moved) return;
 
-    const w = refs.canvas.clientWidth;
-    const h = refs.canvas.clientHeight;
-    const layout = mapLayout(w, h, gameMap);
-    const clamped = clampCamera(drag.panX + dx, drag.panY + dy, camera.scale, w, h, layout);
-    camera.panX = clamped.panX;
-    camera.panY = clamped.panY;
-    camera.targetPanX = camera.panX;
-    camera.targetPanY = camera.panY;
-    markSceneDirty();
-    return;
+      const w = refs.canvas.clientWidth;
+      const h = refs.canvas.clientHeight;
+      const layout = mapLayout(w, h, gameMap);
+      const clamped = clampCamera(drag.panX + dx, drag.panY + dy, camera.scale, w, h, layout);
+      camera.panX = clamped.panX;
+      camera.panY = clamped.panY;
+      camera.targetPanX = camera.panX;
+      camera.targetPanY = camera.panY;
+      markSceneDirty();
+      return;
+    }
   }
 
   if (!gameMap || !inGameView()) {
@@ -5192,6 +5366,31 @@ export function initView() {
   g = refs.canvas.getContext('2d');
 
   refs.canvas.addEventListener('click', onCanvasClick);
+  if (document.body.dataset.openingInputLock !== '1') {
+    document.body.dataset.openingInputLock = '1';
+    const swallowOpeningPointer = (event) => {
+      if (!openingPointerBlocked(openingInputLock, event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    for (const type of ['pointerdown', 'pointerup', 'pointermove', 'click', 'dblclick', 'contextmenu', 'wheel', 'mousedown', 'mouseup', 'touchstart']) {
+      window.addEventListener(type, swallowOpeningPointer, true);
+    }
+  }
+  const highCityBanner = document.getElementById('highCityBanner');
+  if (highCityBanner && highCityBanner.dataset.bound !== '1') {
+    highCityBanner.dataset.bound = '1';
+    const dismissHighCityBanner = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      hideHighCityBanner({ fly: true });
+    };
+    highCityBanner.addEventListener('click', dismissHighCityBanner);
+    highCityBanner.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      dismissHighCityBanner(event);
+    });
+  }
   const cityInfoCard = document.querySelector('#cityInfoTag .city-info-card');
   if (cityInfoCard && cityInfoCard.dataset.badgeWatch !== '1' && typeof ResizeObserver === 'function') {
     cityInfoCard.dataset.badgeWatch = '1';

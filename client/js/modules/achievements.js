@@ -456,6 +456,11 @@ async function refreshGoals() {
 }
 
 export function initAchievements() {
+  document.addEventListener('rts-sync-goals', (event) => {
+    if (!inGameView()) return;
+    if (event.detail && event.detail.expand) collapsed = false;
+    syncGoalPanel();
+  });
   el('goalPanelList')?.addEventListener('click', (event) => {
     const lordBtn = event.target.closest('button[data-lord-id]');
     if (lordBtn && lordBtn.closest('[data-victory-city]')) {

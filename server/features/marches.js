@@ -3766,7 +3766,15 @@ function finishBattle(battle, attackerTroops, defenderTroops, now, options) {
   } else if (battle.neutral) {
     // 无主城的守军是城池自带的兵：战败后要把剩余守军写回城里，不能永远保持满兵
     const neutral = state.neutralCities.get(battle.cityId);
-    if (neutral) neutral.troops = Math.max(0, defenderShare);
+    if (neutral) {
+      const units = { infantry: 0, archer: 0, cavalry: 0 };
+      for (const stack of garrisonStacksLeft) {
+        const type = unitTypeOf(stack.unitType) || 'infantry';
+        units[type] += stack.troops;
+      }
+      neutral.units = units;
+      neutral.troops = units.infantry + units.archer + units.cavalry;
+    }
   }
   if (
     attackerWon
@@ -4539,6 +4547,19 @@ function joinPassingBattles(now) {
 function garrisonStacks(cityId, defender, total) {
   const fallback = Math.max(0, Math.round(Number(total) || 0));
   if (!defender) {
+    const units = typeof api.neutralCityUnits === 'function' ? api.neutralCityUnits(cityId) : null;
+    if (units) {
+      const ranks = { infantry: 0, archer: 1, cavalry: 2 };
+      return ['infantry', 'archer', 'cavalry']
+        .filter((type) => (units[type] || 0) > 0)
+        .map((type) => ({
+          marchId: '',
+          garrison: true,
+          unitType: type,
+          joinedAt: ranks[type],
+          initial: units[type],
+        }));
+    }
     return fallback > 0
       ? [{ marchId: '', garrison: true, unitType: 'infantry', joinedAt: 0, initial: fallback }]
       : [];

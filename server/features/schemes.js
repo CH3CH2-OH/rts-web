@@ -1151,6 +1151,15 @@ function pickInciteFromCity(cityId, want) {
 }
 
 function pickInciteNeutral(neutral, want) {
+  const units = neutral && neutral.units && typeof neutral.units === 'object' ? neutral.units : null;
+  if (units) {
+    const candidates = UNIT_TYPES.filter((type) => Math.max(0, Math.round(Number(units[type]) || 0)) > 0);
+    if (!candidates.length || want < 1) return null;
+    const unitType = candidates[Math.floor(Math.random() * candidates.length)];
+    const amount = Math.min(want, Math.max(0, Math.round(Number(units[unitType]) || 0)));
+    if (amount < 1) return null;
+    return { unitType, amount };
+  }
   const available = Math.max(0, Math.round(Number(neutral && neutral.troops) || 0));
   const amount = Math.min(available, want);
   if (amount < 1) return null;
@@ -1308,7 +1317,14 @@ function runSchemeAction(p, kind, msg) {
       } else {
         const label = UNIT_LABELS[picked.unitType] || '兵';
         if (target) api.addCityTroopKind(city.id, picked.unitType, -picked.amount);
-        else neutral.troops = Math.max(0, Number(neutral.troops) || 0) - picked.amount;
+        else if (neutral.units && typeof neutral.units === 'object') {
+          const type = picked.unitType;
+          neutral.units[type] = Math.max(0, Math.round(Number(neutral.units[type]) || 0) - picked.amount);
+          neutral.troops = UNIT_TYPES.reduce(
+            (sum, key) => sum + Math.max(0, Math.round(Number(neutral.units[key]) || 0)),
+            0,
+          );
+        } else neutral.troops = Math.max(0, Number(neutral.troops) || 0) - picked.amount;
         api.broadcastResources();
         result = {
           kind,

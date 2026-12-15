@@ -647,6 +647,12 @@ textarea,
   50% { box-shadow: 0 0 28px rgba(255, 210, 74, 0.62); }
 }
 
+/* 胜利提醒弹出前，对局画面不接收鼠标。城池分配弹窗挂在 body 上，仍可点确定。 */
+body.opening-input-lock .stage {
+  pointer-events: none;
+  cursor: default;
+}
+
 /* 开局拉回全图后，提示玩家去占高级城池。 */
 .high-city-banner {
   position: absolute;
@@ -660,7 +666,8 @@ textarea,
   gap: 6px;
   min-width: 280px;
   padding: 16px 28px 14px;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   border: 2px solid rgba(255, 214, 90, 0.95);
   border-radius: 12px;
   background: rgba(28, 16, 4, 0.9);
@@ -686,6 +693,29 @@ textarea,
   color: #f5d785;
   font-size: 14px;
   letter-spacing: 0.08em;
+}
+
+.high-city-banner .high-city-banner-dismiss {
+  color: rgba(245, 215, 133, 0.72);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.high-city-fly {
+  position: fixed;
+  z-index: 80;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff8dc 0%, #ffd45a 42%, rgba(255, 186, 48, 0) 72%);
+  box-shadow: 0 0 12px rgba(255, 210, 74, 0.95);
+}
+
+.goal-victory-item button.is-goal-lit,
+.goal-card.goal-victory.is-goal-lit,
+.goal-panel.is-goal-lit {
+  box-shadow: 0 0 16px rgba(255, 210, 74, 0.85);
 }
 
 @keyframes high-city-banner-pulse {

@@ -1952,6 +1952,7 @@ input[type="number"] { font-family: var(--mono); }
 .level-card-head .danger { margin-left: auto; }
 .level-badge { font-size: 10px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--border-dim); color: var(--dim); }
 .level-badge.assignable { color: var(--accent); border-color: rgba(63, 224, 200, 0.45); background: rgba(63, 224, 200, 0.08); }
+.neutral-mode-tabs { display: flex; gap: 8px; margin-top: 8px; }
 .level-troops { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--dim); }
 .level-troops input { width: 74px; }
 .level-count { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--dim); }

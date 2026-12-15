@@ -1089,6 +1089,37 @@ test('占领无主城时留守兵按兵种转入，城里原有兵仍是步兵',
   });
 });
 
+test('占领无主城时按随机兵种转入库存', () => {
+  const state = createRoomState();
+  gate.fallbackState = state;
+  const player = { uid: 1, id: 'P-001', name: '甲', cityId: 'home', homeCityId: 'home', cityIds: ['home'] };
+  roomContext.run(state, () => {
+    state.players.set(1, player);
+    state.neutralCities.set('wild', {
+      cityId: 'wild',
+      troops: 9,
+      units: { infantry: 3, archer: 6, cavalry: 0 },
+      money: 0,
+      food: 0,
+    });
+    api.roomMap = () => ({ cities: [{ id: 'wild', name: '野城', x: 0, y: 0, level: 1 }] });
+    api.playerCities = () => [{ id: 'home', name: '主城' }, { id: 'wild', name: '野城' }];
+    api.settleNpcPostsOnCityTaken = () => {};
+    api.syncPlayerResources = () => {};
+    api.dailyProductionOf = () => ({});
+    api.cityMultiplierFor = () => 1;
+    api.cityDecayPercent = () => 0;
+    api.sendTo = () => {};
+    api.roundPlayerList = () => [];
+    api.saveRoundSnapshotNow = () => {};
+    api.checkHegemonyVictory = () => {};
+    api.captureNeutralCity('wild', 1, { garrison: 0, garrisonStacks: [] });
+    assert.deepEqual(api.troopCountsOfCity('wild'), {
+      infantry: 3, archer: 6, cavalry: 0, troops: 9,
+    });
+  });
+});
+
 test('城防升级和修复只扣对应城池的账本', () => {
   const state = createRoomState();
   state.phase = 'playing';

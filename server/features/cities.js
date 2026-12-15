@@ -4,6 +4,7 @@ import {
 } from '../runtime.js';
 import { replayNote } from '../replayFormat.js';
 import { BARRACKS_OF_TYPE, typeOfBarracks, unitTypeOf } from '../unitTypes.js';
+import { rollNeutralCitySetup } from '../neutralCityRoll.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -192,18 +193,32 @@ function expandLevelBuildings(profile) {
   return out;
 }
 
+function unitCountsOf(units) {
+  const src = units && typeof units === 'object' ? units : null;
+  if (!src) return null;
+  const counts = {
+    infantry: Math.max(0, Math.floor(Number(src.infantry) || 0)),
+    archer: Math.max(0, Math.floor(Number(src.archer) || 0)),
+    cavalry: Math.max(0, Math.floor(Number(src.cavalry) || 0)),
+  };
+  counts.troops = counts.infantry + counts.archer + counts.cavalry;
+  return counts;
+}
+
 function initializeCityLevels() {
   state.neutralCities.clear();
   const map = api.roomMap();
   for (const city of mapCities()) {
     if (state.cityOwners.has(city.id)) continue;
     const level = cityLevelOf(city);
-    const profile = level === 1 ? neutralCityProfile() : cityLevelProfile(level);
+    const rolled = level === 1 ? rollNeutralCitySetup(api.cfg().neutralCity || {}) : null;
+    const profile = rolled || cityLevelProfile(level);
     state.neutralCities.set(city.id, {
       cityId: city.id,
       name: city.name,
       level,
       troops: Math.max(0, Number(profile.troops) || 0),
+      units: rolled ? { ...rolled.units } : null,
       money: 0,
       food: 0,
       buildings: expandLevelBuildings(profile),
@@ -219,11 +234,21 @@ function initializeCityLevels() {
 }
 
 function neutralCitiesPayload() {
-  return [...state.neutralCities.values()].map((item) => ({
+  return [...state.neutralCities.values()].map((item) => {
+    const units = unitCountsOf(item.units) || {
+      infantry: Math.max(0, Math.floor(Number(item.troops) || 0)),
+      archer: 0,
+      cavalry: 0,
+      troops: Math.max(0, Math.floor(Number(item.troops) || 0)),
+    };
+    return {
     cityId: item.cityId,
     name: item.name,
     level: item.level,
-    troops: item.troops,
+    troops: units.troops,
+    infantry: units.infantry,
+    archer: units.archer,
+    cavalry: units.cavalry,
     money: Math.max(0, Number(item.money) || 0),
     food: Math.max(0, Number(item.food) || 0),
     buildings: (Array.isArray(item.buildings) ? item.buildings : []).map((b, index) => ({
@@ -232,7 +257,8 @@ function neutralCitiesPayload() {
       name: b.name,
     })),
     defense: publicCityDefense(item.cityId),
-  }));
+  };
+  });
 }
 
 function neutralCityTroops(cityId) {
@@ -254,7 +280,15 @@ function captureNeutralCity(cityId, attackerUid, options = {}) {
       capturedStock[key] = Math.max(0, Math.floor(Number(neutral[key]) || 0));
       seized[key] = capturedStock[key];
     }
-    capturedStock.troops = Math.max(0, Math.floor(Number(neutral.troops) || 0));
+    const units = unitCountsOf(neutral.units);
+    if (units) {
+      capturedStock.infantry = units.infantry;
+      capturedStock.archer = units.archer;
+      capturedStock.cavalry = units.cavalry;
+      capturedStock.troops = units.troops;
+    } else {
+      capturedStock.troops = Math.max(0, Math.floor(Number(neutral.troops) || 0));
+    }
   }
   const garrison = Math.max(0, Math.round(Number(options.garrison) || 0));
   const garrisonStacks = (Array.isArray(options.garrisonStacks) ? options.garrisonStacks : [])
@@ -1869,6 +1903,10 @@ Object.assign(api, {
   initializeCityLevels,
   neutralCitiesPayload,
   neutralCityTroops,
+  neutralCityUnits(cityId) {
+    const neutral = state.neutralCities.get(String(cityId || ''));
+    return neutral ? unitCountsOf(neutral.units) : null;
+  },
   captureNeutralCity,
   announceOccupiedCity,
   syncRoundProfileCities,

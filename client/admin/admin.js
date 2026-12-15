@@ -4285,7 +4285,20 @@ let ruleLevelDraft = [];
 let ruleIncomeDecayPercent = 0;
 let ruleIncomeDecayFrom = 4;
 let ruleMapCityCount = 0;
-let ruleNeutralCityDraft = { troops: 0, buildings: [] };
+let ruleNeutralCityDraft = {
+  mode: 'fixed',
+  troops: 0,
+  buildings: [],
+  randomBuildings: [],
+  randomBuildingCount: 0,
+  randomTroopTypes: [],
+  randomTroopCount: 0,
+};
+const NEUTRAL_TROOP_TYPES = [
+  ['infantry', '步兵'],
+  ['archer', '弓兵'],
+  ['cavalry', '骑兵'],
+];
 // 「单局时长 / 胜利条件 / 荣誉目标」已从规则表单移除，保存规则时沿用草稿里的原值，避免提交 undefined
 let ruleRoundSeconds = 0;
 let ruleVictoryMode = 'honor';
@@ -4379,6 +4392,16 @@ function syncRuleIncomeDecayPreview() {
 if (refs.fCityDecay) refs.fCityDecay.addEventListener('input', syncRuleIncomeDecayPreview);
 if (refs.fCityDecayFrom) refs.fCityDecayFrom.addEventListener('input', syncRuleIncomeDecayPreview);
 
+function normalizeNeutralIdDraft(list, allowed) {
+  const out = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
+    if (!id || (allowed && !allowed.has(id)) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
 function normalizeNeutralCityDraft(seed) {
   const src = seed && typeof seed === 'object' ? seed : {};
   const buildings = [];
@@ -4389,9 +4412,27 @@ function normalizeNeutralCityDraft(seed) {
     if (buildings.some((b) => b.id === id)) continue;
     buildings.push({ id, count });
   }
+  const troopIds = new Set(NEUTRAL_TROOP_TYPES.map(([id]) => id));
+  const mode = src.mode === 'random' ? 'random' : 'fixed';
+  if (mode === 'random') {
+    return {
+      mode,
+      troops: 0,
+      buildings: [],
+      randomBuildings: normalizeNeutralIdDraft(src.randomBuildings),
+      randomBuildingCount: Math.max(0, Math.min(99, Math.floor(Number(src.randomBuildingCount) || 0))),
+      randomTroopTypes: normalizeNeutralIdDraft(src.randomTroopTypes, troopIds),
+      randomTroopCount: Math.max(0, Math.min(9999, Math.floor(Number(src.randomTroopCount) || 0))),
+    };
+  }
   return {
+    mode,
     troops: Math.max(0, Math.min(9999, Math.floor(Number(src.troops) || 0))),
     buildings,
+    randomBuildings: [],
+    randomBuildingCount: 0,
+    randomTroopTypes: [],
+    randomTroopCount: 0,
   };
 }
 
@@ -4419,6 +4460,37 @@ function renderRuleNeutralCity() {
   head.append(title, badge);
   card.append(head);
 
+  const tabs = document.createElement('div');
+  tabs.className = 'neutral-mode-tabs';
+  tabs.setAttribute('role', 'tablist');
+  for (const [id, name] of [['fixed', '固定配置'], ['random', '随机配置']]) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = `rule-entry-btn${rowData.mode === id ? ' is-active' : ''}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', rowData.mode === id ? 'true' : 'false');
+    tab.textContent = name;
+    tab.addEventListener('click', () => {
+      if (rowData.mode === id) return;
+      rowData.mode = id;
+      ruleNeutralCityDraft = rowData;
+      renderRuleNeutralCity();
+    });
+    tabs.append(tab);
+  }
+  card.append(tabs);
+
+  if (rowData.mode === 'random') {
+    appendNeutralRandom(card, rowData, defs);
+  } else {
+    appendNeutralFixed(card, rowData, defs);
+  }
+
+  list.append(card);
+  paintMapLevelPager();
+}
+
+function appendNeutralFixed(card, rowData, defs) {
   const troopsRow = document.createElement('label');
   troopsRow.className = 'level-troops';
   const troopsLabel = document.createElement('span');
@@ -4484,8 +4556,96 @@ function renderRuleNeutralCity() {
     buildingList.append(empty);
   }
   card.append(buildingList);
-  list.append(card);
-  paintMapLevelPager();
+}
+
+function appendNeutralRandom(card, rowData, defs) {
+  const randomHead = document.createElement('div');
+  randomHead.className = 'level-buildings-title';
+  randomHead.textContent = '随机初始化建筑';
+  card.append(randomHead);
+  const randomCountRow = document.createElement('label');
+  randomCountRow.className = 'level-troops';
+  const randomCountLabel = document.createElement('span');
+  randomCountLabel.textContent = '建筑数量';
+  const randomCount = document.createElement('input');
+  randomCount.type = 'number';
+  randomCount.min = '0';
+  randomCount.max = '99';
+  randomCount.step = '1';
+  randomCount.value = String(rowData.randomBuildingCount);
+  randomCount.addEventListener('input', () => {
+    rowData.randomBuildingCount = Math.max(0, Math.min(99, Math.floor(Number(randomCount.value) || 0)));
+  });
+  randomCountRow.append(randomCountLabel, randomCount);
+  card.append(randomCountRow);
+  const randomBuildings = document.createElement('div');
+  randomBuildings.className = 'level-buildings';
+  for (const def of defs) {
+    const item = document.createElement('label');
+    item.className = 'level-building-row';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = rowData.randomBuildings.includes(def.id);
+    const label = document.createElement('span');
+    label.className = 'level-building-name';
+    label.textContent = def.name || def.id;
+    check.addEventListener('change', () => {
+      if (check.checked) {
+        if (!rowData.randomBuildings.includes(def.id)) rowData.randomBuildings.push(def.id);
+      } else {
+        rowData.randomBuildings = rowData.randomBuildings.filter((id) => id !== def.id);
+      }
+    });
+    item.append(check, label);
+    randomBuildings.append(item);
+  }
+  card.append(randomBuildings);
+
+  const troopHead = document.createElement('div');
+  troopHead.className = 'level-buildings-title';
+  troopHead.textContent = '随机兵种';
+  card.append(troopHead);
+  const troopCountRow = document.createElement('label');
+  troopCountRow.className = 'level-troops';
+  const troopCountLabel = document.createElement('span');
+  troopCountLabel.textContent = '兵种数量';
+  const troopCount = document.createElement('input');
+  troopCount.type = 'number';
+  troopCount.min = '0';
+  troopCount.max = '9999';
+  troopCount.step = '1';
+  troopCount.value = String(rowData.randomTroopCount);
+  troopCount.addEventListener('input', () => {
+    rowData.randomTroopCount = Math.max(0, Math.min(9999, Math.floor(Number(troopCount.value) || 0)));
+  });
+  troopCountRow.append(troopCountLabel, troopCount);
+  card.append(troopCountRow);
+  const troopTypes = document.createElement('div');
+  troopTypes.className = 'level-buildings';
+  for (const [id, name] of NEUTRAL_TROOP_TYPES) {
+    const item = document.createElement('label');
+    item.className = 'level-building-row';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = rowData.randomTroopTypes.includes(id);
+    const label = document.createElement('span');
+    label.className = 'level-building-name';
+    label.textContent = name;
+    check.addEventListener('change', () => {
+      if (check.checked) {
+        if (!rowData.randomTroopTypes.includes(id)) rowData.randomTroopTypes.push(id);
+      } else {
+        rowData.randomTroopTypes = rowData.randomTroopTypes.filter((type) => type !== id);
+      }
+    });
+    item.append(check, label);
+    troopTypes.append(item);
+  }
+  card.append(troopTypes);
+  const tip = document.createElement('p');
+  tip.className = 'level-empty';
+  tip.textContent = '每座无主 1 级城开局单独抽：从勾选的建筑里随机放上「建筑数量」座，每种最多一座。从勾选的兵种里随机一种，放入「兵种数量」名。数量填 0 表示这项不抽。';
+  card.append(tip);
 }
 
 function normalizeRuleLevelDraft(map, seeds) {
@@ -5205,7 +5365,32 @@ function renderRuleView(rule) {
   });
   const neutral = d.neutralCity || {};
   const neutralBlds = buildingText(neutral.buildings);
-  levelRows.push(['无主 1 级城', `守军 ${neutral.troops ?? 0} 兵${neutralBlds ? ` · 建筑 ${neutralBlds}` : ''}`]);
+  const randomBuildingNames = (neutral.randomBuildings || [])
+    .map((id) => {
+      const def = levelDefs.find((item) => item.id === id);
+      return def ? def.name : id;
+    })
+    .filter(Boolean)
+    .join('、');
+  const randomTroopNames = (neutral.randomTroopTypes || [])
+    .map((id) => {
+      const found = NEUTRAL_TROOP_TYPES.find(([key]) => key === id);
+      return found ? found[1] : '';
+    })
+    .filter(Boolean)
+    .join('、');
+  const randomText = [
+    Number(neutral.randomBuildingCount) > 0
+      ? `随机建筑 ${neutral.randomBuildingCount} 座${randomBuildingNames ? `（${randomBuildingNames}）` : ''}`
+      : '',
+    Number(neutral.randomTroopCount) > 0
+      ? `随机兵种 ${neutral.randomTroopCount}${randomTroopNames ? `（${randomTroopNames}）` : ''}`
+      : '',
+  ].filter(Boolean).join(' · ');
+  const neutralText = neutral.mode === 'random'
+    ? `随机配置${randomText ? ` · ${randomText}` : ''}`
+    : `固定配置 · 守军 ${neutral.troops ?? 0} 兵${neutralBlds ? ` · 建筑 ${neutralBlds}` : ''}`;
+  levelRows.push(['无主 1 级城', neutralText]);
   sec('城池配置', levelRows);
   sec('匹配', [
     ['匹配主公倒计时', `${match.matchLordSeconds || 30} 秒`],
