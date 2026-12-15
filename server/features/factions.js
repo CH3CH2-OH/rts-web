@@ -167,11 +167,11 @@ function effectiveFactionBadgeOf(uid) {
 function onFactionBadgeSet(p, msg) {
   if (!p) return;
   if (state.phase !== 'playing') {
-    send(p.ws, { t: 'toast', text: '对局中才能设置势力标签' });
+    send(p.ws, { t: 'toast', text: '对局中才能设置势力国徽' });
     return;
   }
   if (factionRootUid(p.uid) !== p.uid) {
-    send(p.ws, { t: 'toast', text: '只有领主，或未加入附庸和内阁的玩家，可以设置势力标签' });
+    send(p.ws, { t: 'toast', text: '只有领主，或未加入附庸和内阁的玩家，可以设置势力国徽' });
     return;
   }
   const rawText = String((msg && msg.text) || '').replace(/\s+/g, '');
@@ -201,7 +201,7 @@ function onFactionBadgeSet(p, msg) {
   }
   broadcastRelations();
   if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
-  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor ? '势力标签已更新' : '势力标签已恢复默认' });
+  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor ? '势力国徽已更新' : '势力国徽已恢复默认' });
 }
 
 function detachDirectVassals(uid) {
