@@ -1949,10 +1949,39 @@ input[type="number"] { font-family: var(--mono); }
 .level-card.level-one { border-color: rgba(63, 224, 200, 0.35); }
 .level-card-head { display: flex; align-items: center; gap: 8px; }
 .level-card-head strong { font-size: 13px; color: var(--text); }
-.level-card-head .danger { margin-left: auto; }
+.level-card-head .danger,
+.level-card.level-neutral .level-card-head .btn { margin-left: auto; }
 .level-badge { font-size: 10px; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--border-dim); color: var(--dim); }
 .level-badge.assignable { color: var(--accent); border-color: rgba(63, 224, 200, 0.45); background: rgba(63, 224, 200, 0.08); }
-.neutral-mode-tabs { display: flex; gap: 8px; margin-top: 8px; }
+.neutral-plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.neutral-plan-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.neutral-plan-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--border-dim);
+  border-radius: 4px;
+  background: rgba(6, 14, 14, 0.8);
+}
+.neutral-plan-cell.is-editing { border-color: rgba(63, 224, 200, 0.45); }
+.neutral-plan-name { min-width: 0; color: var(--text); font-size: 13px; }
+.neutral-plan-editor { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-dim); }
+.neutral-plan-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+.neutral-plan-pager[hidden] { display: none; }
+#rulesForm .rule-city-levels-wrap .level-card.level-neutral {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
 .level-troops { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--dim); }
 .level-troops input { width: 74px; }
 .level-count { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--dim); }
@@ -1960,6 +1989,30 @@ input[type="number"] { font-family: var(--mono); }
 .city-level-note { font-size: 11px; color: var(--dim); white-space: nowrap; }
 .level-buildings-title { margin-top: 8px; font-size: 12px; color: var(--dim); }
 .level-buildings { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.level-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.level-pick-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+  background: rgba(6, 14, 14, 0.72);
+  color: var(--dim);
+  text-align: center;
+}
+.level-pick-card.is-on {
+  border-color: rgba(63, 224, 200, 0.55);
+  color: var(--text);
+}
+.level-pick-card strong { font-size: 12px; font-weight: 600; line-height: 1.3; }
+.level-pick-card input { width: 100%; min-width: 0; text-align: center; }
 .level-building-row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .level-building-name { flex: 1 1 auto; }
 .level-building-count { width: 58px; }
@@ -2003,10 +2056,10 @@ input[type="number"] { font-family: var(--mono); }
   border-radius: 6px;
 }
 #rulesForm .rule-city-levels-wrap .level-card[hidden] { display: none; }
-#rulesForm .level-buildings {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+#rulesForm .level-buildings.level-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .btn.tiny { padding: 2px 7px; font-size: 11px; }

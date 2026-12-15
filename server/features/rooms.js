@@ -176,6 +176,22 @@ function cityLevelRowsFromCities(cities) {
   return [...levels].sort((a, b) => a - b).map((level) => ({ level }));
 }
 
+function cityLevelUnits(item, level, fallbackTroops) {
+  const units = { infantry: 0, archer: 0, cavalry: 0 };
+  const src = item && item.units && typeof item.units === 'object' ? item.units : null;
+  if (src) {
+    units.infantry = clampInt(src.infantry, 0, 9999, 0);
+    units.archer = clampInt(src.archer, 0, 9999, 0);
+    units.cavalry = clampInt(src.cavalry, 0, 9999, 0);
+    return units;
+  }
+  const legacy = item && item.troops != null
+    ? clampInt(item.troops, 0, 9999, 0)
+    : (level === 1 ? Math.max(0, Number(fallbackTroops) || 0) : 0);
+  units.infantry = legacy;
+  return units;
+}
+
 function normalizeCityLevelDefaults(raw, allowedLevels, fallbackTroops = DEFAULT_CONFIG.startTroops) {
   const fallbackCounts = new Map();
   for (const item of Array.isArray(allowedLevels) ? allowedLevels : []) {
@@ -211,20 +227,25 @@ function normalizeCityLevelDefaults(raw, allowedLevels, fallbackTroops = DEFAULT
       buildings.push({ id, count });
     }
     const hasCount = Object.prototype.hasOwnProperty.call(item, 'count');
+    const units = cityLevelUnits(item, level, fallbackTroops);
     byLevel.set(level, {
       level,
       count: level > 1
         ? (hasCount ? clampInt(item.count, 0, MAX_CITIES, 0) : (fallbackCounts.get(level) || 0))
         : 0,
-      troops: clampInt(item.troops, 0, 9999, 0),
+      troops: units.infantry + units.archer + units.cavalry,
+      units,
       buildings,
     });
   }
   return [...levels].sort((a, b) => a - b).map((level) => {
-    return byLevel.get(level) || {
+    if (byLevel.has(level)) return byLevel.get(level);
+    const units = cityLevelUnits(null, level, fallbackTroops);
+    return {
       level,
       count: level > 1 ? (fallbackCounts.get(level) || 0) : 0,
-      troops: level === 1 ? Math.max(0, Number(fallbackTroops) || 0) : 0,
+      troops: units.infantry + units.archer + units.cavalry,
+      units,
       buildings: [],
     };
   });

@@ -222,15 +222,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   // 旧版单一税率范围：仅用于读取旧规则时拆成钱 / 粮两组
   vassalTaxMin: 0,
   vassalTaxMax: 100,
-  // 无主城池：本局没有分配到玩家的 1 级城。fixed 用固定守军和建筑，random 按每座城单独抽，两种不能同时生效
+  // 无主城池：本局没有分配到玩家的 1 级城。每套方案写明初始建筑、数量和每种兵的数量。只有一套时每座城都用它；有多套时等概率抽一套
   neutralCity: Object.freeze({
-    mode: 'fixed',
-    troops: 0,
-    buildings: Object.freeze([]),
-    randomBuildings: Object.freeze([]),
-    randomBuildingCount: 0,
-    randomTroopTypes: Object.freeze([]),
-    randomTroopCount: 0,
+    plans: Object.freeze([]),
   }),
   depriveCost: Object.freeze({ ...emptyVassalCost(), money: 100 }), // 宗主「剥夺」附庸身份的消耗（五种货币各自填数量，0 = 不消耗）
   defyCost: Object.freeze({ ...emptyVassalCost(), money: 50 }), // 附庸「抗命」不驰援的消耗
@@ -751,14 +745,10 @@ function normalizeNeutralIdList(list, validIds) {
   return out;
 }
 
-/** 归一化「无主 1 级城池」配置。mode 为 random 时只留随机项，否则只留固定守军和建筑。 */
-function normalizeNeutralCity(input, fallback) {
-  const src = input && typeof input === 'object' ? input : {};
-  const fb = fallback && typeof fallback === 'object' ? fallback : {};
-  const validIds = new Set(DEFAULT_BUILDINGS.map((item) => item.id));
+function normalizeNeutralBuildings(list, validIds) {
   const buildings = [];
   const seen = new Set();
-  for (const entry of Array.isArray(src.buildings) ? src.buildings : []) {
+  for (const entry of Array.isArray(list) ? list : []) {
     const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
     if (!validIds.has(id) || seen.has(id)) continue;
     const count = clampInt(entry && typeof entry === 'object' ? entry.count : 1, 0, 99, 0);
@@ -766,28 +756,70 @@ function normalizeNeutralCity(input, fallback) {
     seen.add(id);
     buildings.push({ id, count });
   }
-  const unitIds = new Set(UNIT_TYPES);
-  const mode = src.mode === 'random' ? 'random' : 'fixed';
-  if (mode === 'random') {
-    return {
-      mode,
-      troops: 0,
-      buildings: [],
-      randomBuildings: normalizeNeutralIdList(src.randomBuildings ?? fb.randomBuildings, validIds),
-      randomBuildingCount: clampInt(src.randomBuildingCount ?? fb.randomBuildingCount, 0, 99, 0),
-      randomTroopTypes: normalizeNeutralIdList(src.randomTroopTypes ?? fb.randomTroopTypes, unitIds),
-      randomTroopCount: clampInt(src.randomTroopCount ?? fb.randomTroopCount, 0, 9999, 0),
-    };
+  return buildings;
+}
+
+/** 旧的固定配置或随机初始化，收成一套写明建筑和兵种的方案。 */
+function legacyNeutralPlans(src) {
+  if (src.mode === 'random') {
+    return [{
+      buildings: normalizeNeutralIdList(src.randomBuildings, new Set(DEFAULT_BUILDINGS.map((item) => item.id)))
+        .map((id) => ({ id, count: 1 })),
+      units: unitsFromLegacyTroop(
+        (Array.isArray(src.randomTroopTypes) ? src.randomTroopTypes : []).find((id) => UNIT_TYPES.includes(id)) || 'infantry',
+        src.randomTroopCount,
+      ),
+    }];
   }
-  return {
-    mode,
-    troops: clampInt(src.troops ?? fb.troops, 0, 9999, 0),
-    buildings,
-    randomBuildings: [],
-    randomBuildingCount: 0,
-    randomTroopTypes: [],
-    randomTroopCount: 0,
-  };
+  if (src.troops != null || Array.isArray(src.buildings) || src.mode === 'fixed') {
+    return [{
+      buildings: src.buildings,
+      units: unitsFromLegacyTroop('infantry', src.troops),
+    }];
+  }
+  return null;
+}
+
+function unitsFromLegacyTroop(type, count) {
+  const units = { infantry: 0, archer: 0, cavalry: 0 };
+  const troopType = UNIT_TYPES.includes(type) ? type : 'infantry';
+  units[troopType] = clampInt(count, 0, 9999, 0);
+  return units;
+}
+
+function normalizeNeutralUnits(row) {
+  const src = row && typeof row === 'object' ? row : {};
+  if (src.units && typeof src.units === 'object') {
+    const units = { infantry: 0, archer: 0, cavalry: 0 };
+    for (const type of UNIT_TYPES) units[type] = clampInt(src.units[type], 0, 9999, 0);
+    return units;
+  }
+  return unitsFromLegacyTroop(src.troopType, src.troops);
+}
+
+/** 归一化「无主 1 级城池」方案。每套方案是初始建筑、建筑数量，以及每种兵的数量。 */
+function normalizeNeutralCity(input, fallback) {
+  const src = input && typeof input === 'object' ? input : null;
+  const fb = fallback && typeof fallback === 'object' ? fallback : {};
+  const validIds = new Set(DEFAULT_BUILDINGS.map((item) => item.id));
+  const raw = src
+    ? (Array.isArray(src.plans) ? src.plans : (legacyNeutralPlans(src) || []))
+    : (Array.isArray(fb.plans) ? fb.plans : (legacyNeutralPlans(fb) || []));
+  const used = new Set();
+  const plans = [];
+  for (const entry of raw.slice(0, 20)) {
+    const row = entry && typeof entry === 'object' ? entry : {};
+    let id = String(row.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!id || used.has(id)) id = `plan-${plans.length + 1}`;
+    while (used.has(id)) id = `plan-${plans.length + 1}-${used.size}`;
+    used.add(id);
+    plans.push({
+      id,
+      buildings: normalizeNeutralBuildings(row.buildings, validIds),
+      units: normalizeNeutralUnits(row),
+    });
+  }
+  return { plans };
 }
 
 function normalizeDefenseLevel(src, level, fallback, sharedRepair) {

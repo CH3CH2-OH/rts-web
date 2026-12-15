@@ -4285,15 +4285,11 @@ let ruleLevelDraft = [];
 let ruleIncomeDecayPercent = 0;
 let ruleIncomeDecayFrom = 4;
 let ruleMapCityCount = 0;
-let ruleNeutralCityDraft = {
-  mode: 'fixed',
-  troops: 0,
-  buildings: [],
-  randomBuildings: [],
-  randomBuildingCount: 0,
-  randomTroopTypes: [],
-  randomTroopCount: 0,
-};
+let ruleNeutralCityDraft = { plans: [] };
+let neutralPlanEditingId = '';
+let neutralPlanSeq = 0;
+let neutralPlanPage = 0;
+const NEUTRAL_PLAN_PAGE_SIZE = 3;
 const NEUTRAL_TROOP_TYPES = [
   ['infantry', '步兵'],
   ['archer', '弓兵'],
@@ -4392,48 +4388,94 @@ function syncRuleIncomeDecayPreview() {
 if (refs.fCityDecay) refs.fCityDecay.addEventListener('input', syncRuleIncomeDecayPreview);
 if (refs.fCityDecayFrom) refs.fCityDecayFrom.addEventListener('input', syncRuleIncomeDecayPreview);
 
-function normalizeNeutralIdDraft(list, allowed) {
-  const out = [];
+function normalizeNeutralBuildingsDraft(list) {
+  const buildings = [];
   for (const entry of Array.isArray(list) ? list : []) {
     const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
-    if (!id || (allowed && !allowed.has(id)) || out.includes(id)) continue;
-    out.push(id);
+    if (!id || buildings.some((row) => row.id === id)) continue;
+    const count = Math.max(1, Math.min(99, Math.floor(Number(entry && entry.count) || 1)));
+    buildings.push({ id, count });
   }
-  return out;
+  return buildings;
+}
+
+function emptyNeutralUnits() {
+  return { infantry: 0, archer: 0, cavalry: 0 };
+}
+
+function normalizeNeutralUnitsDraft(row) {
+  const src = row && typeof row === 'object' ? row : {};
+  const units = emptyNeutralUnits();
+  if (src.units && typeof src.units === 'object') {
+    for (const [id] of NEUTRAL_TROOP_TYPES) {
+      units[id] = Math.max(0, Math.min(9999, Math.floor(Number(src.units[id]) || 0)));
+    }
+    return units;
+  }
+  const type = NEUTRAL_TROOP_TYPES.some(([id]) => id === src.troopType) ? src.troopType : 'infantry';
+  units[type] = Math.max(0, Math.min(9999, Math.floor(Number(src.troops) || 0)));
+  return units;
+}
+
+function legacyNeutralPlansDraft(src) {
+  const troopIds = new Set(NEUTRAL_TROOP_TYPES.map(([id]) => id));
+  if (src.mode === 'random') {
+    const type = Array.isArray(src.randomTroopTypes)
+      ? src.randomTroopTypes.find((id) => troopIds.has(id))
+      : '';
+    const units = emptyNeutralUnits();
+    units[type || 'infantry'] = Math.max(0, Math.min(9999, Math.floor(Number(src.randomTroopCount) || 0)));
+    return [{
+      buildings: (Array.isArray(src.randomBuildings) ? src.randomBuildings : [])
+        .map((id) => ({ id: String(id || ''), count: 1 })),
+      units,
+    }];
+  }
+  if (src.troops != null || Array.isArray(src.buildings) || src.mode === 'fixed') {
+    const units = emptyNeutralUnits();
+    units.infantry = Math.max(0, Math.min(9999, Math.floor(Number(src.troops) || 0)));
+    return [{ buildings: src.buildings, units }];
+  }
+  return null;
+}
+
+function nextNeutralPlanId() {
+  neutralPlanSeq += 1;
+  return `plan-${Date.now().toString(36)}-${neutralPlanSeq}`;
 }
 
 function normalizeNeutralCityDraft(seed) {
   const src = seed && typeof seed === 'object' ? seed : {};
-  const buildings = [];
-  for (const entry of Array.isArray(src.buildings) ? src.buildings : []) {
-    const id = String(entry && typeof entry === 'object' ? entry.id : entry || '');
-    if (!id) continue;
-    const count = Math.max(1, Math.min(99, Math.floor(Number(entry.count) || 1)));
-    if (buildings.some((b) => b.id === id)) continue;
-    buildings.push({ id, count });
+  const raw = Array.isArray(src.plans) ? src.plans : (legacyNeutralPlansDraft(src) || []);
+  const used = new Set();
+  const plans = [];
+  for (const entry of raw.slice(0, 20)) {
+    const row = entry && typeof entry === 'object' ? entry : {};
+    let id = String(row.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!id || used.has(id)) id = nextNeutralPlanId();
+    used.add(id);
+    plans.push({
+      id,
+      buildings: normalizeNeutralBuildingsDraft(row.buildings),
+      units: normalizeNeutralUnitsDraft(row),
+    });
   }
-  const troopIds = new Set(NEUTRAL_TROOP_TYPES.map(([id]) => id));
-  const mode = src.mode === 'random' ? 'random' : 'fixed';
-  if (mode === 'random') {
-    return {
-      mode,
-      troops: 0,
-      buildings: [],
-      randomBuildings: normalizeNeutralIdDraft(src.randomBuildings),
-      randomBuildingCount: Math.max(0, Math.min(99, Math.floor(Number(src.randomBuildingCount) || 0))),
-      randomTroopTypes: normalizeNeutralIdDraft(src.randomTroopTypes, troopIds),
-      randomTroopCount: Math.max(0, Math.min(9999, Math.floor(Number(src.randomTroopCount) || 0))),
-    };
-  }
-  return {
-    mode,
-    troops: Math.max(0, Math.min(9999, Math.floor(Number(src.troops) || 0))),
-    buildings,
-    randomBuildings: [],
-    randomBuildingCount: 0,
-    randomTroopTypes: [],
-    randomTroopCount: 0,
-  };
+  return { plans };
+}
+
+function neutralPlanSummary(plan, defs) {
+  const units = plan.units || emptyNeutralUnits();
+  const troops = NEUTRAL_TROOP_TYPES
+    .filter(([id]) => Number(units[id]) > 0)
+    .map(([id, name]) => `${name} ${units[id]}`);
+  const names = (plan.buildings || []).map((row) => {
+    const def = defs.find((item) => item.id === row.id);
+    const name = def ? def.name : row.id;
+    return `${name}×${row.count}`;
+  });
+  const troopText = troops.length ? troops.join('、') : '无守军';
+  const buildings = names.length ? names.join('、') : '无建筑';
+  return `${troopText} · ${buildings}`;
 }
 
 function readRuleNeutralCity() {
@@ -4447,6 +4489,7 @@ function renderRuleNeutralCity() {
   const defs = cityLevelBuildingDefs();
   const rowData = normalizeNeutralCityDraft(ruleNeutralCityDraft);
   ruleNeutralCityDraft = rowData;
+  if (!rowData.plans.some((plan) => plan.id === neutralPlanEditingId)) neutralPlanEditingId = '';
 
   const card = document.createElement('div');
   card.className = 'level-card level-neutral';
@@ -4454,198 +4497,171 @@ function renderRuleNeutralCity() {
   head.className = 'level-card-head';
   const title = document.createElement('strong');
   title.textContent = '无主 1 级城';
-  const badge = document.createElement('span');
-  badge.className = 'level-badge';
-  badge.textContent = '未分配到玩家的 1 级城';
-  head.append(title, badge);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'btn ghost small';
+  add.textContent = '增加方案';
+  add.addEventListener('click', () => {
+    const plan = {
+      id: nextNeutralPlanId(),
+      buildings: [],
+      units: emptyNeutralUnits(),
+    };
+    rowData.plans.push(plan);
+    neutralPlanEditingId = plan.id;
+    neutralPlanPage = Math.floor((rowData.plans.length - 1) / NEUTRAL_PLAN_PAGE_SIZE);
+    ruleNeutralCityDraft = rowData;
+    renderRuleNeutralCity();
+  });
+  head.append(title, add);
   card.append(head);
 
-  const tabs = document.createElement('div');
-  tabs.className = 'neutral-mode-tabs';
-  tabs.setAttribute('role', 'tablist');
-  for (const [id, name] of [['fixed', '固定配置'], ['random', '随机配置']]) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = `rule-entry-btn${rowData.mode === id ? ' is-active' : ''}`;
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', rowData.mode === id ? 'true' : 'false');
-    tab.textContent = name;
-    tab.addEventListener('click', () => {
-      if (rowData.mode === id) return;
-      rowData.mode = id;
+  const planPages = Math.max(1, Math.ceil(rowData.plans.length / NEUTRAL_PLAN_PAGE_SIZE));
+  if (neutralPlanPage > planPages - 1) neutralPlanPage = planPages - 1;
+  if (neutralPlanPage < 0) neutralPlanPage = 0;
+  const planStart = neutralPlanPage * NEUTRAL_PLAN_PAGE_SIZE;
+  const visiblePlans = rowData.plans.slice(planStart, planStart + NEUTRAL_PLAN_PAGE_SIZE);
+
+  const plans = document.createElement('div');
+  plans.className = 'neutral-plan-list';
+  visiblePlans.forEach((plan, offset) => {
+    const index = planStart + offset;
+    const cell = document.createElement('div');
+    cell.className = `neutral-plan-cell${plan.id === neutralPlanEditingId ? ' is-editing' : ''}`;
+    const label = document.createElement('span');
+    label.className = 'neutral-plan-name';
+    label.textContent = `方案 ${index + 1} · ${neutralPlanSummary(plan, defs)}`;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn ghost small';
+    edit.textContent = plan.id === neutralPlanEditingId ? '收起' : '编辑';
+    edit.addEventListener('click', () => {
+      neutralPlanEditingId = neutralPlanEditingId === plan.id ? '' : plan.id;
+      renderRuleNeutralCity();
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn ghost small';
+    remove.textContent = '删除';
+    remove.addEventListener('click', () => {
+      rowData.plans = rowData.plans.filter((row) => row.id !== plan.id);
+      if (neutralPlanEditingId === plan.id) neutralPlanEditingId = '';
       ruleNeutralCityDraft = rowData;
       renderRuleNeutralCity();
     });
-    tabs.append(tab);
-  }
-  card.append(tabs);
+    cell.append(label, edit, remove);
+    plans.append(cell);
+  });
+  card.append(plans);
 
-  if (rowData.mode === 'random') {
-    appendNeutralRandom(card, rowData, defs);
+  const editing = visiblePlans.find((plan) => plan.id === neutralPlanEditingId);
+  if (editing) appendNeutralPlanEditor(card, editing, defs);
+
+  const pager = document.createElement('div');
+  pager.className = 'neutral-plan-pager';
+  if (rowData.plans.length > NEUTRAL_PLAN_PAGE_SIZE) {
+    paintLevelPager(pager, neutralPlanPage, planPages, '方案');
+    pager.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-page-step]');
+      if (!button || button.disabled) return;
+      const nextPage = neutralPlanPage + Number(button.dataset.pageStep);
+      neutralPlanPage = Math.max(0, Math.min(planPages - 1, nextPage));
+      const shown = rowData.plans.slice(
+        neutralPlanPage * NEUTRAL_PLAN_PAGE_SIZE,
+        neutralPlanPage * NEUTRAL_PLAN_PAGE_SIZE + NEUTRAL_PLAN_PAGE_SIZE,
+      );
+      if (!shown.some((plan) => plan.id === neutralPlanEditingId)) neutralPlanEditingId = '';
+      renderRuleNeutralCity();
+    });
   } else {
-    appendNeutralFixed(card, rowData, defs);
+    pager.hidden = true;
   }
+  card.append(pager);
 
   list.append(card);
   paintMapLevelPager();
 }
 
-function appendNeutralFixed(card, rowData, defs) {
-  const troopsRow = document.createElement('label');
-  troopsRow.className = 'level-troops';
-  const troopsLabel = document.createElement('span');
-  troopsLabel.textContent = '默认兵数';
-  const troopsInput = document.createElement('input');
-  troopsInput.type = 'number';
-  troopsInput.min = '0';
-  troopsInput.max = '9999';
-  troopsInput.step = '1';
-  troopsInput.value = String(rowData.troops);
-  troopsInput.addEventListener('input', () => {
-    rowData.troops = Math.max(0, Math.min(9999, Math.floor(Number(troopsInput.value) || 0)));
-  });
-  troopsRow.append(troopsLabel, troopsInput);
-  card.append(troopsRow);
+/** 标题在上、数量在下。填 0 表示不选。 */
+function appendCountCards(list, rows) {
+  list.classList.add('level-pick-grid');
+  for (const row of rows) {
+    const max = row.max;
+    const card = document.createElement('label');
+    card.className = 'level-pick-card';
+    const title = document.createElement('strong');
+    title.textContent = row.title;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = String(max);
+    input.step = '1';
+    input.value = String(Math.max(0, Math.min(max, Math.floor(Number(row.value) || 0))));
+    input.setAttribute('aria-label', row.title);
+    const paint = () => {
+      const value = Math.max(0, Math.min(max, Math.floor(Number(input.value) || 0)));
+      card.classList.toggle('is-on', value > 0);
+      row.onInput(value);
+    };
+    input.addEventListener('input', paint);
+    paint();
+    card.append(title, input);
+    list.append(card);
+  }
+}
+
+function appendNeutralPlanEditor(card, plan, defs) {
+  const editor = document.createElement('div');
+  editor.className = 'neutral-plan-editor';
+
+  const troopHead = document.createElement('div');
+  troopHead.className = 'level-buildings-title';
+  troopHead.textContent = '部队兵种';
+  editor.append(troopHead);
+  const troopList = document.createElement('div');
+  troopList.className = 'level-buildings';
+  appendCountCards(troopList, NEUTRAL_TROOP_TYPES.map(([id, name]) => ({
+    title: name,
+    value: plan.units[id],
+    max: 9999,
+    onInput(value) {
+      plan.units[id] = value;
+    },
+  })));
+  editor.append(troopList);
 
   const buildingHead = document.createElement('div');
   buildingHead.className = 'level-buildings-title';
-  buildingHead.textContent = '可持有建筑';
-  card.append(buildingHead);
+  buildingHead.textContent = '初始建筑';
+  editor.append(buildingHead);
 
   const buildingList = document.createElement('div');
   buildingList.className = 'level-buildings';
-  for (const def of defs) {
-    const existing = rowData.buildings.find((b) => b.id === def.id) || null;
-    const item = document.createElement('div');
-    item.className = 'level-building-row';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.checked = !!existing;
-    const label = document.createElement('span');
-    label.className = 'level-building-name';
-    label.textContent = def.name || def.id;
-    const count = document.createElement('input');
-    count.type = 'number';
-    count.className = 'level-building-count';
-    count.min = '1';
-    count.max = '99';
-    count.step = '1';
-    count.value = String(existing ? existing.count : 1);
-    count.disabled = !existing;
-    check.addEventListener('change', () => {
-      if (check.checked) {
-        const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
-        rowData.buildings.push({ id: def.id, count: value });
-      } else {
-        rowData.buildings = rowData.buildings.filter((b) => b.id !== def.id);
-      }
-      count.disabled = !check.checked;
-    });
-    count.addEventListener('input', () => {
-      const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
-      const entry = rowData.buildings.find((b) => b.id === def.id);
-      if (entry) entry.count = value;
-    });
-    item.append(check, label, count);
-    buildingList.append(item);
-  }
+  appendCountCards(buildingList, defs.map((def) => {
+    const existing = plan.buildings.find((row) => row.id === def.id) || null;
+    return {
+      title: def.name || def.id,
+      value: existing ? existing.count : 0,
+      max: 99,
+      onInput(value) {
+        if (value <= 0) {
+          plan.buildings = plan.buildings.filter((row) => row.id !== def.id);
+          return;
+        }
+        const entry = plan.buildings.find((row) => row.id === def.id);
+        if (entry) entry.count = value;
+        else plan.buildings.push({ id: def.id, count: value });
+      },
+    };
+  }));
   if (!defs.length) {
     const empty = document.createElement('span');
     empty.className = 'level-empty';
     empty.textContent = '建筑配置暂不可用';
     buildingList.append(empty);
   }
-  card.append(buildingList);
-}
-
-function appendNeutralRandom(card, rowData, defs) {
-  const randomHead = document.createElement('div');
-  randomHead.className = 'level-buildings-title';
-  randomHead.textContent = '随机初始化建筑';
-  card.append(randomHead);
-  const randomCountRow = document.createElement('label');
-  randomCountRow.className = 'level-troops';
-  const randomCountLabel = document.createElement('span');
-  randomCountLabel.textContent = '建筑数量';
-  const randomCount = document.createElement('input');
-  randomCount.type = 'number';
-  randomCount.min = '0';
-  randomCount.max = '99';
-  randomCount.step = '1';
-  randomCount.value = String(rowData.randomBuildingCount);
-  randomCount.addEventListener('input', () => {
-    rowData.randomBuildingCount = Math.max(0, Math.min(99, Math.floor(Number(randomCount.value) || 0)));
-  });
-  randomCountRow.append(randomCountLabel, randomCount);
-  card.append(randomCountRow);
-  const randomBuildings = document.createElement('div');
-  randomBuildings.className = 'level-buildings';
-  for (const def of defs) {
-    const item = document.createElement('label');
-    item.className = 'level-building-row';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.checked = rowData.randomBuildings.includes(def.id);
-    const label = document.createElement('span');
-    label.className = 'level-building-name';
-    label.textContent = def.name || def.id;
-    check.addEventListener('change', () => {
-      if (check.checked) {
-        if (!rowData.randomBuildings.includes(def.id)) rowData.randomBuildings.push(def.id);
-      } else {
-        rowData.randomBuildings = rowData.randomBuildings.filter((id) => id !== def.id);
-      }
-    });
-    item.append(check, label);
-    randomBuildings.append(item);
-  }
-  card.append(randomBuildings);
-
-  const troopHead = document.createElement('div');
-  troopHead.className = 'level-buildings-title';
-  troopHead.textContent = '随机兵种';
-  card.append(troopHead);
-  const troopCountRow = document.createElement('label');
-  troopCountRow.className = 'level-troops';
-  const troopCountLabel = document.createElement('span');
-  troopCountLabel.textContent = '兵种数量';
-  const troopCount = document.createElement('input');
-  troopCount.type = 'number';
-  troopCount.min = '0';
-  troopCount.max = '9999';
-  troopCount.step = '1';
-  troopCount.value = String(rowData.randomTroopCount);
-  troopCount.addEventListener('input', () => {
-    rowData.randomTroopCount = Math.max(0, Math.min(9999, Math.floor(Number(troopCount.value) || 0)));
-  });
-  troopCountRow.append(troopCountLabel, troopCount);
-  card.append(troopCountRow);
-  const troopTypes = document.createElement('div');
-  troopTypes.className = 'level-buildings';
-  for (const [id, name] of NEUTRAL_TROOP_TYPES) {
-    const item = document.createElement('label');
-    item.className = 'level-building-row';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.checked = rowData.randomTroopTypes.includes(id);
-    const label = document.createElement('span');
-    label.className = 'level-building-name';
-    label.textContent = name;
-    check.addEventListener('change', () => {
-      if (check.checked) {
-        if (!rowData.randomTroopTypes.includes(id)) rowData.randomTroopTypes.push(id);
-      } else {
-        rowData.randomTroopTypes = rowData.randomTroopTypes.filter((type) => type !== id);
-      }
-    });
-    item.append(check, label);
-    troopTypes.append(item);
-  }
-  card.append(troopTypes);
-  const tip = document.createElement('p');
-  tip.className = 'level-empty';
-  tip.textContent = '每座无主 1 级城开局单独抽：从勾选的建筑里随机放上「建筑数量」座，每种最多一座。从勾选的兵种里随机一种，放入「兵种数量」名。数量填 0 表示这项不抽。';
-  card.append(tip);
+  editor.append(buildingList);
+  card.append(editor);
 }
 
 function normalizeRuleLevelDraft(map, seeds) {
@@ -4663,21 +4679,33 @@ function normalizeRuleLevelDraft(map, seeds) {
   if (!levels.length) levels = [1];
   return levels.map((level) => {
     const seed = seedRows.find((item) => Number(item.level) === level);
-    if (seed) {
-      return {
-        level,
-        troops: Math.max(0, Math.min(9999, Number(seed.troops) || 0)),
-        buildings: (Array.isArray(seed.buildings) ? seed.buildings : [])
-          .filter((b) => b && b.id && Number(b.count) > 0)
-          .map((b) => ({ id: String(b.id), count: Math.max(1, Number(b.count) || 1) })),
-      };
-    }
+    const units = levelUnitsDraft(seed, level);
     return {
       level,
-      troops: level === 1 ? Math.max(0, Number(refs.fTroops?.value) || 0) : 0,
-      buildings: [],
+      units,
+      troops: units.infantry + units.archer + units.cavalry,
+      buildings: seed
+        ? (Array.isArray(seed.buildings) ? seed.buildings : [])
+          .filter((b) => b && b.id && Number(b.count) > 0)
+          .map((b) => ({ id: String(b.id), count: Math.max(1, Number(b.count) || 1) }))
+        : [],
     };
   });
+}
+
+function levelUnitsDraft(seed, level) {
+  const units = { infantry: 0, archer: 0, cavalry: 0 };
+  if (seed && seed.units && typeof seed.units === 'object') {
+    for (const [id] of NEUTRAL_TROOP_TYPES) {
+      units[id] = Math.max(0, Math.min(9999, Math.floor(Number(seed.units[id]) || 0)));
+    }
+    return units;
+  }
+  const troops = seed
+    ? Math.max(0, Math.min(9999, Number(seed.troops) || 0))
+    : (level === 1 ? Math.max(0, Number(refs.fTroops?.value) || 0) : 0);
+  units.infantry = troops;
+  return units;
 }
 
 function renderRuleMapOptions(state, mapId) {
@@ -4700,11 +4728,15 @@ function renderRuleMapOptions(state, mapId) {
 }
 
 function readRuleCityLevels() {
-  return ruleLevelDraft.map((row) => ({
-    level: row.level,
-    troops: Math.max(0, Math.min(9999, Math.floor(Number(row.troops) || 0))),
-    buildings: row.buildings.map((b) => ({ id: b.id, count: Math.max(1, Math.min(99, Math.floor(Number(b.count) || 1))) })),
-  }));
+  return ruleLevelDraft.map((row) => {
+    const units = levelUnitsDraft(row, row.level);
+    return {
+      level: row.level,
+      units,
+      troops: units.infantry + units.archer + units.cavalry,
+      buildings: row.buildings.map((b) => ({ id: b.id, count: Math.max(1, Math.min(99, Math.floor(Number(b.count) || 1))) })),
+    };
+  });
 }
 
 function removeRuleCityLevel(level) {
@@ -4718,7 +4750,7 @@ function addRuleCityLevel() {
   let next = 1;
   while (ruleLevelDraft.some((row) => row.level === next)) next += 1;
   if (next > 10) return toast('最多 10 级城池', 'error');
-  ruleLevelDraft.push({ level: next, count: 0, troops: 0, buildings: [] });
+  ruleLevelDraft.push({ level: next, count: 0, units: { infantry: 0, archer: 0, cavalry: 0 }, troops: 0, buildings: [] });
   ruleLevelDraft.sort((a, b) => a.level - b.level);
   renderRuleCityLevels();
 }
@@ -4758,21 +4790,19 @@ function renderRuleCityLevels() {
     head.append(title, badge);
     card.append(head);
 
-    const troopsRow = document.createElement('label');
-    troopsRow.className = 'level-troops';
-    const troopsLabel = document.createElement('span');
-    troopsLabel.textContent = '默认兵数';
-    const troopsInput = document.createElement('input');
-    troopsInput.type = 'number';
-    troopsInput.min = '0';
-    troopsInput.max = '9999';
-    troopsInput.step = '1';
-    troopsInput.value = String(rowData.troops);
-    troopsInput.addEventListener('input', () => {
-      rowData.troops = Math.max(0, Math.min(9999, Math.floor(Number(troopsInput.value) || 0)));
-    });
-    troopsRow.append(troopsLabel, troopsInput);
-    card.append(troopsRow);
+    if (!rowData.units) rowData.units = levelUnitsDraft(rowData, rowData.level);
+    const troopList = document.createElement('div');
+    troopList.className = 'level-buildings';
+    appendCountCards(troopList, NEUTRAL_TROOP_TYPES.map(([id, name]) => ({
+      title: name,
+      value: rowData.units[id],
+      max: 9999,
+      onInput(value) {
+        rowData.units[id] = value;
+        rowData.troops = NEUTRAL_TROOP_TYPES.reduce((sum, [type]) => sum + (Number(rowData.units[type]) || 0), 0);
+      },
+    })));
+    card.append(troopList);
 
     const buildingHead = document.createElement('div');
     buildingHead.className = 'level-buildings-title';
@@ -4781,41 +4811,23 @@ function renderRuleCityLevels() {
 
     const buildingList = document.createElement('div');
     buildingList.className = 'level-buildings';
-    for (const def of defs) {
+    appendCountCards(buildingList, defs.map((def) => {
       const existing = rowData.buildings.find((b) => b.id === def.id) || null;
-      const item = document.createElement('div');
-      item.className = 'level-building-row';
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = !!existing;
-      const label = document.createElement('span');
-      label.className = 'level-building-name';
-      label.textContent = def.name || def.id;
-      const count = document.createElement('input');
-      count.type = 'number';
-      count.className = 'level-building-count';
-      count.min = '1';
-      count.max = '99';
-      count.step = '1';
-      count.value = String(existing ? existing.count : 1);
-      count.disabled = !existing;
-      check.addEventListener('change', () => {
-        if (check.checked) {
-          const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
-          rowData.buildings.push({ id: def.id, count: value });
-        } else {
-          rowData.buildings = rowData.buildings.filter((b) => b.id !== def.id);
-        }
-        count.disabled = !check.checked;
-      });
-      count.addEventListener('input', () => {
-        const value = Math.max(1, Math.min(99, Math.floor(Number(count.value) || 1)));
-        const entry = rowData.buildings.find((b) => b.id === def.id);
-        if (entry) entry.count = value;
-      });
-      item.append(check, label, count);
-      buildingList.append(item);
-    }
+      return {
+        title: def.name || def.id,
+        value: existing ? existing.count : 0,
+        max: 99,
+        onInput(value) {
+          if (value <= 0) {
+            rowData.buildings = rowData.buildings.filter((b) => b.id !== def.id);
+            return;
+          }
+          const entry = rowData.buildings.find((b) => b.id === def.id);
+          if (entry) entry.count = value;
+          else rowData.buildings.push({ id: def.id, count: value });
+        },
+      };
+    }));
     if (!defs.length) {
       const empty = document.createElement('span');
       empty.className = 'level-empty';
@@ -5361,35 +5373,22 @@ function renderRuleView(rule) {
 
   const levelRows = (rule.cityLevels || []).map((row) => {
     const blds = buildingText(row.buildings);
-    return [`${row.level} 级城`, `守军 ${row.troops ?? 0} 兵${blds ? ` · 建筑 ${blds}` : ''}`];
+    const units = row.units && typeof row.units === 'object' ? row.units : null;
+    const troopText = units
+      ? (NEUTRAL_TROOP_TYPES
+        .filter(([id]) => Number(units[id]) > 0)
+        .map(([id, name]) => `${name} ${units[id]}`)
+        .join('、') || '无守军')
+      : `守军 ${row.troops ?? 0} 兵`;
+    return [`${row.level} 级城`, `${troopText}${blds ? ` · 建筑 ${blds}` : ''}`];
   });
   const neutral = d.neutralCity || {};
-  const neutralBlds = buildingText(neutral.buildings);
-  const randomBuildingNames = (neutral.randomBuildings || [])
-    .map((id) => {
-      const def = levelDefs.find((item) => item.id === id);
-      return def ? def.name : id;
-    })
-    .filter(Boolean)
-    .join('、');
-  const randomTroopNames = (neutral.randomTroopTypes || [])
-    .map((id) => {
-      const found = NEUTRAL_TROOP_TYPES.find(([key]) => key === id);
-      return found ? found[1] : '';
-    })
-    .filter(Boolean)
-    .join('、');
-  const randomText = [
-    Number(neutral.randomBuildingCount) > 0
-      ? `随机建筑 ${neutral.randomBuildingCount} 座${randomBuildingNames ? `（${randomBuildingNames}）` : ''}`
-      : '',
-    Number(neutral.randomTroopCount) > 0
-      ? `随机兵种 ${neutral.randomTroopCount}${randomTroopNames ? `（${randomTroopNames}）` : ''}`
-      : '',
-  ].filter(Boolean).join(' · ');
-  const neutralText = neutral.mode === 'random'
-    ? `随机配置${randomText ? ` · ${randomText}` : ''}`
-    : `固定配置 · 守军 ${neutral.troops ?? 0} 兵${neutralBlds ? ` · 建筑 ${neutralBlds}` : ''}`;
+  const neutralPlans = Array.isArray(neutral.plans) ? neutral.plans : [];
+  const neutralText = !neutralPlans.length
+    ? '空城，没有建筑和兵'
+    : neutralPlans.length === 1
+      ? `固定方案 · ${neutralPlanSummary(neutralPlans[0], levelDefs)}`
+      : neutralPlans.map((plan, index) => `方案 ${index + 1} ${neutralPlanSummary(plan, levelDefs)}`).join('；');
   levelRows.push(['无主 1 级城', neutralText]);
   sec('城池配置', levelRows);
   sec('匹配', [

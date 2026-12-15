@@ -683,31 +683,6 @@ function cityIncomeMultiplierForCount(count) {
   return multiplierForDecaySteps(cityDecaySteps(count));
 }
 
-function cityLevelValue(city) {
-  if (typeof api.cityLevelOf === 'function') return api.cityLevelOf(city);
-  const level = Math.round(Number(city && city.level) || 1);
-  return level >= 1 ? level : 1;
-}
-
-function mapTopCityLevel() {
-  const listed = typeof api.mapCities === 'function' ? api.mapCities() : [];
-  let top = 1;
-  for (const city of listed) {
-    const level = cityLevelValue(city);
-    if (level > top) top = level;
-  }
-  return top;
-}
-
-/** 地图最高等级大于 1 时，这一档城是高级城池。和城池卡片上的「高级城池」是同一档。 */
-function cityIsAdvanced(city) {
-  const top = mapTopCityLevel();
-  if (top <= 1 || !city) return false;
-  const listed = typeof api.mapCities === 'function' ? api.mapCities() : [];
-  const record = listed.find((item) => item && city && item.id === city.id) || city;
-  return cityLevelValue(record) >= top;
-}
-
 function cityMultiplierFor(p, city) {
   const cities = playerCities(p);
   const mainId = api.designatedMainCityId(p);
@@ -716,9 +691,8 @@ function cityMultiplierFor(p, city) {
   const position = index >= 0 ? index + 1 : 0;
   if (position <= 0) return 1;
   const steps = cityDecaySteps(cities.length);
-  // 主城不衰减。起点之前的普通城不衰减；起点及之后的城共用同一档。
-  // 高级城池也计入城池总数，并且不受起点保护：还没到起点时按 1 档衰减。
-  if (cityIsAdvanced(city)) return multiplierForDecaySteps(Math.max(steps, 1));
+  // 主城不衰减。起点之前的城都不衰减，高级城池也一样。
+  // 高级城池仍计入城池总数，所以会把起点及之后的城推到更高一档。
   if (position < cityDecayFrom()) return 1;
   return multiplierForDecaySteps(steps);
 }
@@ -973,10 +947,17 @@ function resetRoundResources() {
     const seededBuildings = profile
       ? api.expandLevelBuildings(profile).map((entry) => ({ ...entry, cityId: city ? city.id : '' }))
       : [];
+    const openingTroops = profile
+      ? Math.max(0, Number(profile.troops) || 0)
+      : Math.max(0, Number(api.cfg().startTroops) || 0);
+    const openingUnits = profile && profile.units && typeof profile.units === 'object' ? profile.units : null;
     const startStock = {
       money: Math.max(0, Math.floor(Number(api.cfg().startMoney) || 0)),
       food: Math.max(0, Math.floor(Number(api.cfg().startFood) || 0)),
-      troops: profile ? Math.max(0, Number(profile.troops) || 0) : Math.max(0, Number(api.cfg().startTroops) || 0),
+      troops: openingTroops,
+      infantry: openingUnits ? Math.max(0, Math.floor(Number(openingUnits.infantry) || 0)) : openingTroops,
+      archer: openingUnits ? Math.max(0, Math.floor(Number(openingUnits.archer) || 0)) : 0,
+      cavalry: openingUnits ? Math.max(0, Math.floor(Number(openingUnits.cavalry) || 0)) : 0,
     };
     // 开局时每位玩家只有主城；初始钱粮兵全部放在主城，之后由每城产出/运输/战利品分别记账。
     if (city) {

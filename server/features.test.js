@@ -330,10 +330,12 @@ test('创建规则按基础、城池、建筑、战斗、计谋、势力、人�
   assert.doesNotMatch(ruleList, /id="matchRoomRuleSelect"/);
   assert.match(ruleEdit, /data-rule-tab="economy"/);
   assert.match(ruleEdit, /data-rule-group="economy"[\s\S]*data-rule-entry="map"/);
-  assert.match(admin, /固定配置/);
-  assert.match(admin, /随机配置/);
-  assert.match(admin, /随机初始化建筑/);
-  assert.match(admin, /随机兵种/);
+  assert.match(admin, /增加方案/);
+  assert.match(admin, /部队兵种/);
+  assert.match(admin, /步兵/);
+  assert.match(admin, /弓兵/);
+  assert.match(admin, /骑兵/);
+  assert.match(admin, /初始建筑/);
   assert.doesNotMatch(ruleEdit, /data-rule-tab="map"/);
   assert.match(ruleEdit, /data-rule-tab="city"/);
   assert.match(ruleEdit, /data-rule-tab="building"/);

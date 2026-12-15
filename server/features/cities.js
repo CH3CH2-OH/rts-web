@@ -211,14 +211,25 @@ function initializeCityLevels() {
   for (const city of mapCities()) {
     if (state.cityOwners.has(city.id)) continue;
     const level = cityLevelOf(city);
+    // 每座无主 1 级城单独抽。只有一套方案时不随机，所有城都用这一套。
     const rolled = level === 1 ? rollNeutralCitySetup(api.cfg().neutralCity || {}) : null;
     const profile = rolled || cityLevelProfile(level);
+    const profileUnits = !rolled && profile.units && typeof profile.units === 'object'
+      ? {
+        infantry: Math.max(0, Math.floor(Number(profile.units.infantry) || 0)),
+        archer: Math.max(0, Math.floor(Number(profile.units.archer) || 0)),
+        cavalry: Math.max(0, Math.floor(Number(profile.units.cavalry) || 0)),
+      }
+      : null;
+    const profileTroops = profileUnits
+      ? profileUnits.infantry + profileUnits.archer + profileUnits.cavalry
+      : Math.max(0, Number(profile.troops) || 0);
     state.neutralCities.set(city.id, {
       cityId: city.id,
       name: city.name,
       level,
-      troops: Math.max(0, Number(profile.troops) || 0),
-      units: rolled ? { ...rolled.units } : null,
+      troops: rolled ? Math.max(0, Number(profile.troops) || 0) : profileTroops,
+      units: rolled ? { ...rolled.units } : profileUnits,
       money: 0,
       food: 0,
       buildings: expandLevelBuildings(profile),

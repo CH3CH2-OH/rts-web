@@ -6,17 +6,6 @@ function clampCount(value, max) {
   return Math.max(0, Math.min(max, n));
 }
 
-function shuffle(list, random) {
-  const copy = list.slice();
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.min(i, Math.floor(random() * (i + 1)));
-    const tmp = copy[i];
-    copy[i] = copy[j];
-    copy[j] = tmp;
-  }
-  return copy;
-}
-
 function addBuilding(buildings, id, count) {
   const n = clampCount(count, 99);
   if (!id || n <= 0) return;
@@ -26,35 +15,36 @@ function addBuilding(buildings, id, count) {
 }
 
 /**
- * 每座无主 1 级城开局用一种方式。
- * fixed：只放固定建筑和默认步兵。
- * random：从勾选建筑里不重复抽「建筑数量」座，每种一座；从勾选兵种里抽一种，放入「兵种数量」名。
+ * 每座无主 1 级城开局抽一套方案。
+ * 只有一套时就是这套固定方案；有多套时等概率抽一套。
+ * 方案写明初始建筑、每种建筑的数量，以及每种兵的数量。
  */
+function unitsOfPlan(plan) {
+  const units = { infantry: 0, archer: 0, cavalry: 0 };
+  const src = plan && plan.units && typeof plan.units === 'object' ? plan.units : null;
+  if (src) {
+    for (const type of UNIT_TYPES) units[type] = clampCount(src[type], 9999);
+    return units;
+  }
+  const troopType = UNIT_TYPES.includes(plan && plan.troopType) ? plan.troopType : 'infantry';
+  units[troopType] = clampCount(plan && plan.troops, 9999);
+  return units;
+}
+
 export function rollNeutralCitySetup(config, random = Math.random) {
   const src = config && typeof config === 'object' ? config : {};
   const roll = typeof random === 'function' ? random : Math.random;
+  const plans = Array.isArray(src.plans) ? src.plans.filter((row) => row && typeof row === 'object') : [];
   const buildings = [];
-  const units = { infantry: 0, archer: 0, cavalry: 0 };
-  if (src.mode === 'random') {
-    const pool = [...new Set((Array.isArray(src.randomBuildings) ? src.randomBuildings : []).map((id) => String(id || '')).filter(Boolean))];
-    const want = clampCount(src.randomBuildingCount, 99);
-    if (want > 0 && pool.length) {
-      const picked = shuffle(pool, roll).slice(0, Math.min(want, pool.length));
-      for (const id of picked) addBuilding(buildings, id, 1);
-    }
-    const types = [...new Set((Array.isArray(src.randomTroopTypes) ? src.randomTroopTypes : []).filter((type) => UNIT_TYPES.includes(type)))];
-    const troopCount = clampCount(src.randomTroopCount, 9999);
-    if (troopCount > 0 && types.length) {
-      const index = Math.min(types.length - 1, Math.floor(roll() * types.length));
-      units[types[index]] += troopCount;
-    }
-  } else {
-    for (const entry of Array.isArray(src.buildings) ? src.buildings : []) {
-      const id = String(entry && entry.id || '');
-      addBuilding(buildings, id, entry && entry.count);
-    }
-    units.infantry = clampCount(src.troops, 9999);
+  if (!plans.length) {
+    return { buildings, units: { infantry: 0, archer: 0, cavalry: 0 }, troops: 0 };
   }
+  const index = plans.length === 1 ? 0 : Math.min(plans.length - 1, Math.floor(roll() * plans.length));
+  const plan = plans[index];
+  for (const entry of Array.isArray(plan.buildings) ? plan.buildings : []) {
+    addBuilding(buildings, String(entry && entry.id || ''), entry && entry.count);
+  }
+  const units = unitsOfPlan(plan);
   return {
     buildings,
     units,

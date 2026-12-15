@@ -70,7 +70,7 @@ test('vassal income decay starts at the configured city and spares earlier citie
   }
 });
 
-test('advanced cities decay even before the decay start and share the later tier', async () => {
+test('advanced cities follow the same decay start as other cities', async () => {
   await import('./features/resources.js');
   const previous = gate.fallbackState;
   const room = createRoomState();
@@ -97,18 +97,26 @@ test('advanced cities decay even before the decay start and share the later tier
     api.ownedCityIdsOf = () => ids.slice();
   };
   try {
+    api.cfg = () => ({ cityDecayPercent: 100, cityDecayFrom: 3 });
+    own(['a', 'high']);
+    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 1);
+
+    own(['a', 'high', 'b', 'd', 'e']);
+    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'b' }), 0);
+    assert.equal(api.cityMultiplierFor(player, { id: 'd' }), 0);
+    assert.equal(api.cityMultiplierFor(player, { id: 'e' }), 0);
+
     api.cfg = () => ({ cityDecayPercent: 10, cityDecayFrom: 4 });
     own(['a', 'b', 'high']);
-    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
-    assert.equal(api.cityMultiplierFor(player, { id: 'b' }), 1);
-    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 0.9);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 1);
 
-    own(['a', 'b', 'high', 'd', 'e']);
-    assert.equal(api.cityMultiplierFor(player, { id: 'a' }), 1);
+    own(['a', 'b', 'd', 'high']);
     assert.equal(api.cityMultiplierFor(player, { id: 'b' }), 1);
-    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 0.8);
-    assert.equal(api.cityMultiplierFor(player, { id: 'd' }), 0.8);
-    assert.equal(api.cityMultiplierFor(player, { id: 'e' }), 0.8);
+    assert.equal(api.cityMultiplierFor(player, { id: 'd' }), 1);
+    assert.equal(api.cityMultiplierFor(player, { id: 'high' }), 0.9);
 
     api.cfg = () => ({ cityDecayPercent: 0, cityDecayFrom: 4 });
     own(['a', 'high']);

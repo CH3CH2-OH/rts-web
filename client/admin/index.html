@@ -391,7 +391,7 @@
           <div class="rule-city-levels" id="ruleCityLevels"></div>
           <div class="rule-neutral-city-head">
             <h3>无主城池</h3>
-            <span class="hint">未被本局玩家分配到的 1 级城视为无主城池。固定配置和随机配置只能选一种，保存时只保留当前标签。</span>
+            <span class="hint">没有方案时，无主 1 级城是空城，没有建筑也没有兵。</span>
           </div>
           <div class="rule-neutral-city" id="ruleNeutralCity"></div>
         </div>
@@ -548,7 +548,7 @@
           <label for="fCityDecay">副城收益衰减</label>
           <input id="fCityDecay" type="number" min="0" max="100" step="1" />
           <span class="unit">％ / 座</span>
-          <p class="field-tip">主城算第 1 座，其后的城按获得顺序排列。默认从第 4 座开始：主城和前 2 座普通城不衰减，第 4 座及之后的城统一衰减。高级城池也计入城池总数，并且不受起点保护：还没到起点时也按 1 档衰减，到了起点后和衰减区用同一档。每多 1 座城，衰减区再加上面的百分比。填 10、从第 4 座开始：持有 3 座普通城时全部 100%；持有 4 座时第 4 座衰减 10%；持有 5 座时第 4、5 座都衰减 20%。城池减少后自动回落。主城始终 100%；衰减填 0 表示不衰减。</p>
+          <p class="field-tip">主城算第 1 座，其后的城按获得顺序排列。默认从第 4 座开始：主城和前 2 座城不衰减，第 4 座及之后的城统一衰减。高级城池同样按这个顺序，起点之前不衰减，只是会计入城池总数。每多 1 座城，衰减区再加上面的百分比。填 10、从第 4 座开始：持有 3 座时全部 100%；持有 4 座时第 4 座衰减 10%；持有 5 座时第 4、5 座都衰减 20%。城池减少后自动回落。主城始终 100%；衰减填 0 表示不衰减。</p>
         </div>
         <div class="field">
           <label for="fCityDecayFrom">从第几座城开始衰减</label>
