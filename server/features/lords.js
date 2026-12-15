@@ -283,7 +283,10 @@ function pushPick(uid) {
     if (!room.state.players.has(uid)) continue;
     inRoom(room, () => {
       const live = state.players.get(uid);
-      if (live) live.lordId = lordId;
+      if (live) {
+        live.lordId = lordId;
+        live.lordRandom = false;
+      }
       if (typeof api.broadcastLobby === 'function') api.broadcastLobby();
     });
   }
@@ -1693,6 +1696,18 @@ export function handleHttp(req, res, url) {
         const acc = accountOf(body && body.token);
         if (!acc) {
           sendJson(res, 401, { ok: false, error: '账号无效或不存在，请重新登录' });
+          return;
+        }
+        if (body && body.random === true) {
+          if (typeof api.lordChangeBlocked === 'function' && api.lordChangeBlocked(acc.uid)) {
+            sendJson(res, 400, { ok: false, error: '准备后不能更换主公' });
+            return;
+          }
+          if (typeof api.markRoomLordRandom !== 'function' || !api.markRoomLordRandom(acc.uid)) {
+            sendJson(res, 400, { ok: false, error: '当前不在可以选择主公的房间里' });
+            return;
+          }
+          sendJson(res, 200, publicPayload(acc.uid));
           return;
         }
         const lord = lordById(body && body.lordId);

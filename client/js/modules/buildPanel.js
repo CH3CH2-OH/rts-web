@@ -1,7 +1,7 @@
 /**
  * 建筑子视图（城池面板内）
- * 「城内建造」是开工列表，「城内已建」是这座城已落成和正在施工的城内建筑。
- * 子标签只有一层：城内建造、城外建造、城内已建、城外已建、城防。
+ * 顶部是这座城正在建造的建筑。下面两个子标签：建造、已建造。
+ * 建造按城防、内城建造、外城建造三块排。已建造只排内城和外城。
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
@@ -309,10 +309,17 @@ function clearBuildNoteTimers() {
   buildNoteFadeTimer = 0;
 }
 
+/** 成功提示挂在「内城建造」标题右侧。 */
+function buildNoteHost() {
+  const pane = document.getElementById('ppBuildInnerPane');
+  const head = pane && pane.parentElement && pane.parentElement.querySelector('.pp-build-block-head');
+  return head || buildModalMask;
+}
+
 /** 成功提示先停 1.5 秒，再淡出。失败提示留着，直到下一次结果盖掉。 */
 function showBuildSuccessNote() {
-  setManageModalNote(buildModalMask, '已成功创建建造', true);
-  const note = buildModalMask && buildModalMask.querySelector('[data-manage-note]');
+  setManageModalNote(buildNoteHost(), '已成功创建建造', true);
+  const note = buildNoteHost() && buildNoteHost().querySelector('[data-manage-note]');
   if (!note) return;
   note.classList.remove('is-fading');
   clearBuildNoteTimers();
@@ -339,10 +346,7 @@ let buildSubTabListener = null;
 
 const BUILD_SUB_TABS = [
   ['construct', 'ppBuildTabConstruct', 'ppBuildConstructPane'],
-  ['outdoor', 'ppOutdoorTabBuild', 'ppOutdoorBuildPane'],
   ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
-  ['outdoorBuilt', 'ppBuildTabOutdoorBuilt', 'ppBuildOutdoorBuiltPane'],
-  ['defense', 'ppOpenDefenseBtn', 'ppBuildDefensePane'],
 ];
 
 export function currentBuildSubTab() {
@@ -388,14 +392,14 @@ function syncBuildSubTab() {
   }
 }
 
-/** 幕府页「在本城建造幕府」直接落到建筑页的城内建造。 */
+/** 幕府页「在本城建造幕府」直接落到建筑页的建造标签，内城建造在这一页里。 */
 export function focusBuildConstruct() {
   setBuildSubTab('construct');
   showCityView('build');
 }
 
 function presentBuildForm(mask) {
-  const pane = document.getElementById('ppBuildConstructPane');
+  const pane = document.getElementById('ppBuildInnerPane');
   if (!pane) return;
   mask.classList.add('pp-manage-embedded');
   mask.addEventListener('click', (event) => {
@@ -409,6 +413,11 @@ function presentBuildForm(mask) {
     }
   }
   pane.replaceChildren(mask);
+  const head = pane.parentElement && pane.parentElement.querySelector('.pp-build-block-head');
+  if (!head) return;
+  head.querySelectorAll('[data-manage-note]').forEach((node) => node.remove());
+  const note = mask.querySelector('[data-manage-note]');
+  if (note) head.append(note);
 }
 
 function ensureConstructForm() {
@@ -417,7 +426,7 @@ function ensureConstructForm() {
     closeBuildModal();
     return;
   }
-  const stamp = `${current.id}|${catalogStamp()}`;
+  const stamp = `${current.id}|${catalogStamp()}|cards-note`;
   if (buildModalMask && buildModalMask.isConnected && buildModalMask.dataset.stamp === stamp) {
     if (typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
     return;
@@ -433,58 +442,17 @@ export function openBuildModal() {
   const catalog = (Array.isArray(lobby.buildings) ? lobby.buildings : []).filter((item) => item && item.enabled !== false);
   const mask = document.createElement('div');
   mask.id = 'buildModalMask';
-  mask.dataset.stamp = `${current.id}|${catalogStamp()}`;
+  mask.dataset.stamp = `${current.id}|${catalogStamp()}|cards-note`;
   mask.className = 'modal-mask map-modal-mask';
   mask.setAttribute('role', 'dialog');
   const card = document.createElement('form');
   card.className = 'modal-card transport-task-form build-modal manage-action-modal';
   card.addEventListener('submit', (event) => event.preventDefault());
   const slots = buildSlots(current);
-  const hintText = slots.maxBuilds > 0
-    ? slots.concurrentLeft > 0
-      ? `数量是同时开工的座数。当前还可建造 ${slots.left} 座，最多同时施工 ${slots.maxBuilds} 座。`
-      : `数量是同时开工的座数。已达最多同时施工 ${slots.maxBuilds} 座，不能再增加。`
-    : `数量是同时开工的座数。当前还可建造 ${slots.left} 座。`;
-  const head = document.createElement('div');
-  head.className = 'build-modal-head';
-  const titleBox = document.createElement('div');
-  titleBox.className = 'build-modal-title';
-  const titleLine = document.createElement('div');
-  titleLine.className = 'build-modal-title-line';
-  const title = document.createElement('h3');
-  title.textContent = `在「${current.name || '城池'}」建造`;
-  const count = document.createElement('span');
-  count.className = 'build-modal-count';
-  count.textContent = cityBuildCountText(current);
-  titleLine.append(title, count);
-  const block = document.createElement('p');
-  block.className = 'build-modal-block';
-  const help = document.createElement('span');
-  help.className = 'pp-help';
-  const helpBtn = document.createElement('button');
-  helpBtn.type = 'button';
-  helpBtn.className = 'pp-help-btn';
-  helpBtn.setAttribute('aria-label', '建造说明');
-  helpBtn.textContent = '?';
-  const tip = document.createElement('span');
-  tip.className = 'pp-help-tip';
-  tip.setAttribute('role', 'tooltip');
-  const hintLine = document.createElement('span');
-  hintLine.textContent = hintText;
-  tip.append(hintLine);
-  for (const building of catalog) {
-    const name = document.createElement('b');
-    name.textContent = building.name || '建筑';
-    const detail = document.createElement('span');
-    detail.textContent = `消耗 ${costItems(building).map(itemLabel).join(' · ')}；耗时 ${formatDuration(building.buildSeconds)}`;
-    tip.append(name, detail);
-  }
-  help.append(helpBtn, tip);
-  titleBox.append(titleLine, block);
-  head.append(titleBox, help, manageModalNote());
+  const note = manageModalNote();
   const list = document.createElement('div');
   list.className = 'build-modal-list manage-modal-body';
-  const inputs = [];
+  const rows = [];
   if (!catalog.length) {
     const empty = document.createElement('p');
     empty.className = 'pp-empty';
@@ -498,46 +466,22 @@ export function openBuildModal() {
     troops: Math.max(0, Math.floor(numberOrZero(stock.troops))),
     honor: Math.max(0, Math.floor(numberOrZero(myResources.honor))),
   };
-  const qtyOf = (input) => {
-    const n = Math.floor(Number(input.value));
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  };
-  const rowCap = (index) => {
-    let others = 0;
-    inputs.forEach((row, i) => {
-      if (i !== index) others += qtyOf(row.amount);
-    });
-    const room = Math.max(0, slots.left - others);
-    const building = inputs[index].building;
-    const typeMax = Math.max(0, numberOrZero(building.maxCount));
-    const owned = countInCity(myBuildings.completed, current.id, building.id)
-      + countInCity(myBuildings.pending, current.id, building.id);
-    const typeLeft = typeMax > 0 ? Math.max(0, typeMax - owned) : 99;
-    const pool = { ...poolBase };
-    inputs.forEach((row, i) => {
-      if (i === index) return;
+  const syncBuildButtons = () => {
+    const concurrentFull = slots.maxBuilds > 0 && slots.concurrentLeft <= 0;
+    for (const row of rows) {
+      const typeMax = Math.max(0, numberOrZero(row.building.maxCount));
+      const owned = countInCity(myBuildings.completed, current.id, row.building.id)
+        + countInCity(myBuildings.pending, current.id, row.building.id);
+      const typeFull = typeMax > 0 && owned >= typeMax;
       const cost = costOf(row.building);
-      const n = qtyOf(row.amount);
-      for (const kind of RESOURCE_KINDS) pool[kind] -= cost[kind] * n;
-    });
-    let afford = 99;
-    const cost = costOf(building);
-    for (const kind of RESOURCE_KINDS) {
-      if (cost[kind] <= 0) continue;
-      afford = pool[kind] <= 0 ? 0 : Math.min(afford, Math.floor(pool[kind] / cost[kind]));
-    }
-    return Math.max(0, Math.min(99, room, typeLeft, afford));
-  };
-  const syncQtyControls = () => {
-    for (let i = 0; i < inputs.length; i += 1) {
-      const row = inputs[i];
-      const cap = rowCap(i);
-      const qty = Math.min(qtyOf(row.amount), cap);
-      row.amount.value = String(qty);
-      const locked = cap <= 0;
-      row.amount.disabled = locked;
-      row.minus.disabled = locked || qty <= 0;
-      row.plus.disabled = locked || qty >= cap;
+      const poor = RESOURCE_KINDS.some((kind) => cost[kind] > 0 && poolBase[kind] < cost[kind]);
+      const locked = row.busy || concurrentFull || slots.left <= 0 || typeFull || poor;
+      row.go.disabled = locked;
+      if (concurrentFull) row.go.title = `最多同时施工 ${slots.maxBuilds} 座`;
+      else if (typeFull) row.go.title = '这种建筑已达上限';
+      else if (poor) row.go.title = '资源不足';
+      else if (slots.left <= 0) row.go.title = '这座城的建筑数量已达上限';
+      else row.go.title = '建造一座';
     }
   };
   for (const building of catalog) {
@@ -554,59 +498,35 @@ export function openBuildModal() {
     quota.className = 'build-type-quota';
     paintTypeQuota(quota, current, building);
     title.append(quota);
-    const stepper = document.createElement('div');
-    stepper.className = 'build-qty';
-    const minus = document.createElement('button');
-    minus.type = 'button';
-    minus.className = 'build-qty-step';
-    minus.textContent = '−';
-    minus.setAttribute('aria-label', `减少${building.name || '建筑'}`);
-    const amount = document.createElement('input');
-    amount.type = 'text';
-    amount.inputMode = 'numeric';
-    amount.value = '0';
-    amount.autocomplete = 'off';
-    amount.setAttribute('aria-label', `${building.name || '建筑'}同时建造数量`);
-    const plus = document.createElement('button');
-    plus.type = 'button';
-    plus.className = 'build-qty-step';
-    plus.textContent = '+';
-    plus.setAttribute('aria-label', `增加${building.name || '建筑'}`);
-    const entry = { building, amount, minus, plus, quota };
-    minus.addEventListener('click', () => {
-      amount.value = String(Math.max(0, qtyOf(amount) - 1));
-      syncQtyControls();
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'build-go';
+    go.textContent = '建造';
+    const entry = { building, quota, go, busy: false };
+    go.addEventListener('click', () => {
+      if (go.disabled || entry.busy) return;
+      entry.busy = true;
+      entry.pendingAt = pendingBuildings().length;
+      go.disabled = true;
+      setManageModalNote(buildNoteHost(), '', true);
+      net.send({ t: 'build', cityId: current.id, orders: [{ id: building.id, qty: 1 }] });
+      setTimeout(() => {
+        if (!entry.busy) return;
+        entry.busy = false;
+        if (typeof mask.refreshConstruct === 'function') mask.refreshConstruct();
+      }, 2000);
     });
-    plus.addEventListener('click', () => {
-      const cap = rowCap(inputs.indexOf(entry));
-      amount.value = String(Math.min(cap, qtyOf(amount) + 1));
-      syncQtyControls();
-    });
-    amount.addEventListener('input', () => {
-      amount.value = amount.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-      syncQtyControls();
-    });
-    inputs.push(entry);
-    stepper.append(minus, amount, plus);
+    rows.push(entry);
     row.append(
       title,
       labeledLine('cost', costItems(building)),
       labeledLine('time', [{ kind: '', text: formatDuration(building.buildSeconds) }]),
-      stepper,
+      go,
     );
     bindCardBonusTip(row, buildingCityBonusText(building));
     list.append(row);
   }
-  syncQtyControls();
-  const blocked = buildBlockedText(current, catalog, slots, poolBase);
-  block.textContent = blocked;
-  const constructHint = () => (
-    slots.maxBuilds > 0
-      ? slots.concurrentLeft > 0
-        ? `数量是同时开工的座数。当前还可建造 ${slots.left} 座，最多同时施工 ${slots.maxBuilds} 座。`
-        : `数量是同时开工的座数。已达最多同时施工 ${slots.maxBuilds} 座，不能再增加。`
-      : `数量是同时开工的座数。当前还可建造 ${slots.left} 座。`
-  );
+  syncBuildButtons();
   mask.refreshConstruct = () => {
     const city = selectedCity();
     if (!city || city.id !== current.id) return;
@@ -622,56 +542,13 @@ export function openBuildModal() {
     slots.pending = next.pending;
     slots.left = next.left;
     slots.concurrentLeft = next.concurrentLeft;
-    hintLine.textContent = constructHint();
-    count.textContent = cityBuildCountText(city);
-    for (const row of inputs) paintTypeQuota(row.quota, city, row.building);
-    const nextBlocked = buildBlockedText(city, catalog, slots, poolBase);
-    block.textContent = nextBlocked;
-    syncQtyControls();
-    if (ok.dataset.submitting === '1') return;
-    ok.disabled = !!nextBlocked;
+    for (const row of rows) {
+      if (row.busy && pendingBuildings().length !== row.pendingAt) row.busy = false;
+      paintTypeQuota(row.quota, city, row.building);
+    }
+    syncBuildButtons();
   };
-  const error = document.createElement('p');
-  error.className = 'transport-task-error';
-  const actions = document.createElement('div');
-  actions.className = 'modal-actions';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.textContent = '关闭';
-  cancel.addEventListener('click', closeBuildModal);
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.dataset.buildOk = '1';
-  ok.textContent = '确定';
-  ok.disabled = !!blocked;
-  ok.addEventListener('click', () => {
-    const orders = [];
-    for (const row of inputs) {
-      const qty = Math.floor(Number(row.amount.value));
-      if (!Number.isFinite(qty) || qty < 1) continue;
-      if (qty > 99) {
-        setManageModalNote(mask, `${row.building.name || '建筑'}的同时建造数量不能超过 99。`, false);
-        return;
-      }
-      orders.push({ id: row.building.id, qty });
-    }
-    if (!orders.length) {
-      setManageModalNote(mask, '请至少填写一种建筑的建造数量。', false);
-      return;
-    }
-    error.textContent = '';
-    setManageModalNote(mask, '', true);
-    ok.dataset.submitting = '1';
-    ok.disabled = true;
-    net.send({ t: 'build', cityId: current.id, orders });
-    setTimeout(() => {
-      if (!buildModalMask) return;
-      delete ok.dataset.submitting;
-      if (typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
-    }, 4000);
-  });
-  actions.append(cancel, ok);
-  card.append(head, list, error, actions);
+  card.append(note, list);
   mask.append(card);
   mask.addEventListener('click', (event) => {
     if (event.target === mask) closeBuildModal();
@@ -680,7 +557,7 @@ export function openBuildModal() {
   buildModalMask = mask;
 }
 
-const BUILD_PAGE_SIZE = 8;
+const BUILD_PAGE_SIZE = 3;
 let queuePage = 0;
 let queuePageCityId = '';
 
@@ -703,7 +580,7 @@ function bindPager(pager, prev, next, page, pages, onStep) {
   }
 }
 
-/** 正在建造：一行两列，最多四行，超出后用标题旁的三角翻页 */
+/** 正在建造：固定一行三格，超出后用标题旁的三角翻页 */
 function renderWorksites() {
   if (!refs.buildQueue) return;
   const cityId = selectedCityForBuild();
@@ -716,10 +593,14 @@ function renderWorksites() {
     queuePageCityId = cityId;
     queuePage = 0;
   }
-  if (refs.buildQueueSection) refs.buildQueueSection.classList.toggle('hidden', pending.length === 0);
   if (!pending.length) {
     releaseCardBonusTips(refs.buildQueue);
     refs.buildQueue.replaceChildren();
+    const empty = document.createElement('li');
+    empty.className = 'pp-empty';
+    empty.textContent = '暂无正在建造';
+    refs.buildQueue.append(empty);
+    if (refs.queuePager) refs.queuePager.classList.add('hidden');
     return;
   }
   const pages = Math.max(1, Math.ceil(pending.length / BUILD_PAGE_SIZE));
@@ -793,7 +674,6 @@ function renderWorksites() {
 export function renderBuildPanel() {
   if (!refs.buildPanel) return;
   const cityName = (selectedCity() && selectedCity().name) || '本城';
-  if (refs.builtCityName) refs.builtCityName.textContent = cityName;
   if (refs.queueCityName) refs.queueCityName.textContent = cityName;
   syncBuildSubTab();
   if (buildSubTab === 'construct') ensureConstructForm();
@@ -836,16 +716,15 @@ export function initBuildPanel() {
   });
   net.on('build-started', () => {
     showBuildSuccessNote();
-    const button = buildModalMask && buildModalMask.querySelector('[data-build-ok]');
-    if (button) button.disabled = false;
+    if (buildModalMask && typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
   });
   net.on('build-result', (msg) => {
+    if (buildModalMask && typeof buildModalMask.refreshConstruct === 'function') buildModalMask.refreshConstruct();
     if (msg && msg.ok !== false) return;
     clearBuildNoteTimers();
-    const note = buildModalMask && buildModalMask.querySelector('[data-manage-note]');
+    const host = buildNoteHost();
+    const note = host && host.querySelector('[data-manage-note]');
     if (note) note.classList.remove('is-fading');
-    setManageModalNote(buildModalMask, (msg && msg.text) || '建造没有开始', false);
-    const button = buildModalMask && buildModalMask.querySelector('[data-build-ok]');
-    if (button) button.disabled = false;
+    setManageModalNote(host, (msg && msg.text) || '建造没有开始', false);
   });
 }

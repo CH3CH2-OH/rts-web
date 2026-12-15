@@ -127,6 +127,8 @@ export const refs = {
   schemeState: document.getElementById('schemeState'),
   schemeBlockBanner: document.getElementById('schemeBlockBanner'),
   schemeSkills: document.getElementById('schemeSkills'),
+  schemeOpsSection: document.getElementById('schemeOpsSection'),
+  schemeOpsBody: document.getElementById('schemeOpsBody'),
   schemeFootSection: document.getElementById('schemeFootSection'),
   schemeOutput: document.getElementById('schemeOutput'),
   schemeHint: document.getElementById('schemeHint'),
@@ -404,6 +406,20 @@ export const lordHexPick = { active: false };
 
 /** 图穷匕见：点地图上的城池核心后直接发动 */
 export const daggerCityPick = { active: false, sourceCityId: '', buildingKey: '' };
+
+/** 放火、策反、盗窃、情报：点技能后在地图上选非己方城池。放火再在操作区选建筑。 */
+export const schemeCityPick = {
+  active: false,
+  skill: '',
+  sourceCityId: '',
+  buildingKey: '',
+  ids: new Set(),
+  targetCityId: '',
+  targetCityName: '',
+  targetOwnerId: '',
+  buildingId: '',
+  buildingName: '',
+};
 
 /** 城防里建造堡垒：点当前城的非核心领地格 */
 export const fortressPick = { active: false, cityId: '', kind: '' };

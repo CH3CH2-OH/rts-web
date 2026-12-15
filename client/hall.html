@@ -147,7 +147,6 @@
         </div>
         </div>
         <div id="liveOps" class="ops-actions" role="group" aria-label="游戏操作">
-          <button class="ghost small" type="button" data-action="me" title="快捷键 1" aria-keyshortcuts="1">城池<span class="pp-tab-dot" hidden></span></button>
           <button class="ghost small" type="button" data-action="attack" title="快捷键 2" aria-keyshortcuts="2">攻打</button>
           <button class="ghost small" type="button" data-action="subordinate" title="快捷键 3" aria-keyshortcuts="3">势力</button>
           <button class="ghost small" type="button" data-action="tasks" title="快捷键 4" aria-keyshortcuts="4">任务<span class="ops-task-badge" hidden>0</span></button>
@@ -162,14 +161,6 @@
           <button id="estatePlunderBtn" type="button">劫掠</button>
         </div>
         <div id="cityInfoTag" class="city-info-tag" hidden>
-          <div id="cityInfoHead" class="city-info-head">
-            <div id="cityInfoTools" class="city-info-tools">
-              <button type="button" data-city-view="detail">管理</button>
-              <button type="button" data-city-view="transport">运输</button>
-              <button type="button" data-city-view="build">建筑</button>
-              <button type="button" data-city-view="scheme">计谋</button>
-            </div>
-          </div>
           <div class="city-info-body">
             <div id="cityInfoBadge" class="faction-badge city-info-badge" aria-hidden="true"></div>
             <div class="city-info-card">
@@ -193,6 +184,14 @@
                   <span><span class="city-info-troop-line"><em>骑兵</em><b id="cityInfoCavalry">0</b></span><i id="cityInfoCavalryFood">-0粮</i></span>
                 </div>
               </div>
+            </div>
+          </div>
+          <div id="cityInfoHead" class="city-info-head">
+            <div id="cityInfoTools" class="city-info-tools">
+              <button type="button" data-city-view="detail">管理</button>
+              <button type="button" data-city-view="transport">运输</button>
+              <button type="button" data-city-view="build">建筑</button>
+              <button type="button" data-city-view="scheme">计谋</button>
             </div>
           </div>
         </div>
@@ -221,13 +220,6 @@
         </div>
 
         <aside id="playerPanel" class="player-panel hidden" aria-label="城池信息" aria-hidden="true">
-          <div id="ppViewTabs" class="pp-view-tabs pp-city-tabs hidden" role="tablist" aria-label="城池操作">
-          <button type="button" class="pp-view-tab active" data-view="detail" role="tab" aria-selected="true" aria-controls="ppCityDetail">管理</button>
-          <button type="button" class="pp-view-tab" data-view="transport" role="tab" aria-selected="false" aria-controls="ppViewTransport">运输</button>
-          <button type="button" class="pp-view-tab" data-view="build" role="tab" aria-selected="false" aria-controls="ppViewBuild">建筑<span class="pp-tab-dot" hidden></span></button>
-          <button type="button" class="pp-view-tab" data-view="scheme" role="tab" aria-selected="false" aria-controls="ppViewScheme">计谋</button>
-          </div>
-          
           <section id="ppCityDetail" class="pp-view pp-city-detail" aria-label="城池管理">
           <div class="pp-manage-layout">
           <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
@@ -251,10 +243,6 @@
           <h2>官员</h2>
           </div>
           <div id="ppOfficeRoster" class="office-roster"></div>
-          <div class="office-appoint-actions">
-          <button id="ppOfficeAppointBtn" type="button" disabled>任职</button>
-          <button id="ppOfficeDismissBtn" type="button" disabled>免职</button>
-          </div>
           </section>
           </div>
           </div>
@@ -277,34 +265,9 @@
           </div>
           </section>
           
-          <!-- 建筑只有一层子标签：城内建造、城外建造、城内已建、城外已建、城防。 -->
+          <!-- 建筑：顶部是正在建造。建造按城防、内城、外城三块排。已建造只排内城和外城。 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
-          <div class="pp-manage-layout">
-          <div class="pp-manage-tabs pp-build-tabs" role="tablist" aria-label="建筑">
-          <button id="ppBuildTabConstruct" class="pp-transport-btn pp-build-branch-btn is-active" type="button" role="tab" aria-selected="true">城内建造</button>
-          <button id="ppOutdoorTabBuild" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外建造</button>
-          <button id="ppBuildTabBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城内已建</button>
-          <button id="ppBuildTabOutdoorBuilt" class="pp-transport-btn pp-build-branch-btn" type="button" role="tab" aria-selected="false">城外已建</button>
-          <button id="ppOpenDefenseBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">城防<span class="pp-tab-dot" hidden></span></button>
-          </div>
-          <div id="ppBuildConstructPane" class="pp-manage-pane"></div>
-          <div id="ppOutdoorBuildPane" class="pp-manage-pane hidden"></div>
-          <div id="ppBuildDefensePane" class="pp-manage-pane hidden"></div>
-          <div id="ppBuildBuiltPane" class="pp-build-built hidden">
-          <section class="pp-section">
-          <div class="build-section-head">
-          <h2>「<span id="builtCityName" class="pp-view-city">—</span>」城内已建</h2>
-          <div id="builtPager" class="build-pager hidden">
-          <button id="builtPrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-          <button id="builtNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-          </div>
-          </div>
-          <ul id="ppBuildings" class="defense-fort-list">
-          <li class="pp-empty">暂无建筑</li>
-          </ul>
-          </section>
-          
-          <section id="buildQueueSection" class="pp-section hidden">
+          <section id="buildQueueSection" class="pp-build-queue" aria-label="正在建造">
           <div class="build-section-head">
           <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
           <div id="queuePager" class="build-pager hidden">
@@ -314,12 +277,42 @@
           </div>
           <ul id="buildQueue" class="build-list"></ul>
           </section>
+          <div class="pp-build-branch-tabs" role="tablist" aria-label="建筑">
+          <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造<span class="pp-tab-dot" hidden></span></button>
+          <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
           </div>
-          <div id="ppBuildOutdoorBuiltPane" class="pp-manage-pane pp-outdoor-built hidden">
+          <div id="ppBuildConstructPane" class="pp-build-branch-pane">
+          <section class="pp-build-block" aria-label="城防">
+          <h3>城防</h3>
+          <div id="ppBuildDefensePane" class="pp-build-slot"></div>
+          </section>
+          <section class="pp-build-block" aria-label="内城建造">
+          <div class="pp-build-block-head">
+          <h3>内城建造</h3>
+          </div>
+          <div id="ppBuildInnerPane" class="pp-build-slot"></div>
+          </section>
+          <section class="pp-build-block" aria-label="外城建造">
+          <h3>外城建造</h3>
+          <div id="ppOutdoorBuildPane" class="pp-build-slot"></div>
+          </section>
+          </div>
+          <div id="ppBuildBuiltPane" class="pp-build-branch-pane hidden">
+          <section class="pp-build-block" aria-label="内城建造">
+          <h3>内城建造</h3>
+          <ul id="ppBuildings" class="defense-fort-list">
+          <li class="pp-empty">暂无建筑</li>
+          </ul>
+          </section>
+          <section class="pp-build-block" aria-label="外城建造">
+          <h3>外城建造</h3>
+          <p id="ppBuiltOutdoorEmpty" class="pp-empty">暂无外城建筑</p>
+          <div id="ppBuildOutdoorBuiltPane" class="pp-outdoor-built">
           <div id="ppBuildFortressPane" class="pp-outdoor-built-slot"></div>
           <div id="ppBuildFarmPane" class="pp-outdoor-built-slot"></div>
           <div id="ppBuildMarketPane" class="pp-outdoor-built-slot"></div>
           </div>
+          </section>
           </div>
           </section>
           
@@ -330,7 +323,7 @@
           <div class="pp-manage-pane">
           <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
           <h2>尚未建成幕府</h2>
-          <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」的城内建造中建造幕府。</p>
+          <p id="schemeLockHint" class="scheme-hint">尚未建造幕府，无法调用幕府技能。请先在「建筑」的内城建造中建造幕府。</p>
           <button id="schemeBuildBtn" class="pp-exit-btn scheme-build-btn" type="button">在本城建造幕府</button>
           </section>
           
@@ -342,6 +335,12 @@
           <div id="schemeSkills" class="scheme-skills">
           <div class="pp-empty">暂无可用的幕府技能</div>
           </div>
+          </section>
+          <section id="schemeOpsSection" class="pp-section scheme-ops-section">
+          <div class="pp-city-head">
+          <h2>操作</h2>
+          </div>
+          <div id="schemeOpsBody" class="scheme-ops-body"></div>
           </section>
           </div>
           </div>
@@ -610,8 +609,6 @@
                   </span>
                 </span>
               </div>
-              <button id="apActionBtn" class="ap-confirm-btn" type="button">选择目标</button>
-              <p id="apError" class="ap-error hidden"></p>
               <div class="ap-target-cards">
                 <div id="apHoverBox" class="ap-target-box ap-target-hover is-empty">
                   <span class="ap-target-kicker">当前目标</span>
@@ -630,6 +627,8 @@
                   <span id="apTargetMeta" class="ap-target-meta"></span>
                 </div>
               </div>
+              <button id="apActionBtn" class="ap-confirm-btn" type="button">选择目标</button>
+              <p id="apError" class="ap-error hidden"></p>
             </section>
             <section class="pp-section ap-source-head">
               <h2>部队</h2>
@@ -1068,13 +1067,21 @@
               <ul id="roomInviteList" class="room-invite-list"></ul>
             </aside>
             <div id="lobbyBody" class="lobby-body" hidden>
-              <ul id="playerList" class="seat-grid">
-                <li class="empty">还没有玩家</li>
-              </ul>
-              <div id="roomSeatActions" class="room-nav-actions room-seat-actions" hidden>
-                <button id="pickGeneralBtn" class="hall-menu-btn room-action-btn room-btn-lord" type="button">选择主公</button>
-                <button id="readyBtn" class="hall-menu-btn room-action-btn room-btn-ready hidden" type="button">准备</button>
-                <button id="startGameBtn" class="hall-menu-btn room-action-btn room-btn-start hidden" type="button">开始对局</button>
+              <div class="room-pick-stage">
+                <ul id="playerList" class="seat-grid room-seat-rail">
+                  <li class="empty">还没有玩家</li>
+                </ul>
+                <div class="room-pick-lords">
+                  <div id="roomSeatLordBoard" class="room-lord-board"></div>
+                </div>
+                <aside id="roomSeatLordDetail" class="room-pick-detail lord-hall" aria-label="主公"></aside>
+              </div>
+              <div class="room-pick-bar">
+                <div id="roomSeatActions" class="room-nav-actions room-seat-actions" hidden>
+                  <button id="roomLordSelectBtn" class="hall-menu-btn room-action-btn room-btn-lord" type="button">选择</button>
+                  <button id="readyBtn" class="hall-menu-btn room-action-btn room-btn-ready hidden" type="button">准备</button>
+                  <button id="startGameBtn" class="hall-menu-btn room-action-btn room-btn-start hidden" type="button">开始对局</button>
+                </div>
               </div>
             </div>
           </div>

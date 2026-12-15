@@ -1,9 +1,9 @@
 {
   "version": 1,
   "roomId": "room-17",
-  "roomName": "????的房间",
+  "roomName": "345的房间",
   "source": "scheme-management",
-  "generatedAt": "2026-11-25T03:33:09.288Z",
+  "generatedAt": "2026-12-15T09:11:34.635Z",
   "shogunateSkills": [
     {
       "key": "fire",
@@ -24,6 +24,10 @@
     {
       "key": "block",
       "name": "阻断"
+    },
+    {
+      "key": "publicity",
+      "name": "宣传"
     }
   ],
   "schemes": [
@@ -37,7 +41,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 30000,
+      "durationMs": 0,
       "successRate": 100
     },
     {
@@ -50,7 +55,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 30000,
+      "durationMs": 0,
       "successRate": 100,
       "amount": 2
     },
@@ -64,7 +70,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 2,
+      "cooldownMs": 20000,
+      "durationMs": 0,
       "successRate": 100,
       "percent": 10,
       "kinds": [
@@ -82,7 +89,8 @@
         "premium": 0,
         "honor": 0
       },
-      "cooldownDays": 1
+      "cooldownMs": 20000,
+      "durationMs": 0
     },
     {
       "key": "block",
@@ -93,7 +101,22 @@
         "troops": 0,
         "premium": 0,
         "honor": 0
-      }
+      },
+      "cooldownMs": 0,
+      "durationMs": 0
+    },
+    {
+      "key": "publicity",
+      "name": "宣传",
+      "cost": {
+        "money": 0,
+        "food": 0,
+        "troops": 0,
+        "premium": 0,
+        "honor": 0
+      },
+      "cooldownMs": 20000,
+      "honor": 5
     }
   ]
 }

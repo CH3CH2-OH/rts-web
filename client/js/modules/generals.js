@@ -1044,7 +1044,7 @@ function shownSkillCost(skill) {
   return named ? '消耗：无' : '';
 }
 
-function paintHallLordDetail(box, lord, data) {
+function paintHallLordDetail(box, lord) {
   const wrap = document.createElement('div');
   wrap.className = 'lord-sheet-detail';
   const top = document.createElement('div');
@@ -1060,17 +1060,6 @@ function paintHallLordDetail(box, lord, data) {
     img.src = figure;
     img.alt = lord.name || '主公';
     portrait.append(img);
-  }
-  if (typeof data.onPick === 'function') {
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.className = 'lord-sheet-pick';
-    const selected = Number(data.activeId) === Number(lord.id);
-    pick.textContent = selected ? '已选择' : '选择';
-    pick.disabled = selected || !lord.owned;
-    if (!lord.owned) pick.title = '尚未拥有这位主公';
-    pick.addEventListener('click', () => data.onPick(lord));
-    portrait.append(pick);
   }
   const stats = document.createElement('div');
   stats.className = 'lord-sheet-stats';
@@ -1174,7 +1163,7 @@ function paintLordDetail(data) {
     return;
   }
   if (!onRoomLordPick()) {
-    paintHallLordDetail(box, lord, data);
+    paintHallLordDetail(box, lord);
     paintLordScene(lord);
     return;
   }
@@ -1581,10 +1570,7 @@ function renderRoomLordBoard() {
     paintLordScene(null);
     return;
   }
-  paintHallLordDetail(box, lord, {
-    activeId,
-    onPick: (picked) => confirmRoomLord(picked.id),
-  });
+  paintHallLordDetail(box, lord);
   paintLordScene(lord);
 }
 
@@ -1606,6 +1592,10 @@ function roomLordCard(lord, activeId) {
   name.textContent = lord.name || '主公';
   card.addEventListener('click', () => {
     roomLordFocusId = Number(lord.id) || 0;
+    if (lord.owned) {
+      confirmRoomLord(lord.id);
+      return;
+    }
     renderRoomLordBoard();
   });
   card.append(stars, name);
@@ -1641,6 +1631,7 @@ export function closeRoomLordScreen() {
 }
 
 export async function openRoomLordScreen(origin) {
+  if (lobby.origin === 'match' || lobby.origin === 'ranked') return;
   roomLordOrigin = origin === 'match' ? 'match' : 'room';
   roomLordOpen = true;
   roomLordOwnFilter = 'all';
@@ -1960,6 +1951,181 @@ async function draw(count) {
   } finally {
     drawing = false;
     setDrawBusy(false);
+  }
+}
+
+let roomSeatLordData = null;
+let roomSeatLordLoad = null;
+let roomSeatLordsShown = false;
+let roomSeatFocus = 'random';
+let roomSeatFocusDirty = false;
+
+function roomSeatChoiceKey() {
+  const mine = (lobby.players || []).find((player) => player && player.id === me.id);
+  if (!mine || mine.lordRandom || mine.lordName === '随机' || !(Number(mine.lordId) > 0)) return 'random';
+  return String(mine.lordId);
+}
+
+function roomSeatLocked() {
+  return !!(me.ready || lobby.phase === 'countdown' || lobby.phase === 'playing' || lobby.phase === 'result');
+}
+
+function focusRoomSeatLord(id) {
+  roomSeatFocus = id;
+  roomSeatFocusDirty = true;
+  paintRoomSeatLords();
+}
+
+function roomLordTile({ id, name, art, focus, onClick }) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = `room-lord-tile${id === 'random' ? ' is-random' : ''}${focus ? ' is-focus' : ''}`;
+  card.dataset.lordId = id;
+  if (art) {
+    const img = document.createElement('img');
+    img.src = art;
+    img.alt = '';
+    img.draggable = false;
+    card.append(img);
+  } else {
+    const mark = document.createElement('span');
+    mark.className = 'room-lord-random-mark';
+    mark.textContent = '?';
+    card.append(mark);
+  }
+  const label = document.createElement('strong');
+  label.textContent = name;
+  card.append(label);
+  card.addEventListener('click', onClick);
+  return card;
+}
+
+function paintRandomLordDetail(box) {
+  const wrap = document.createElement('div');
+  wrap.className = 'lord-sheet-detail room-random-detail';
+  const mark = document.createElement('div');
+  mark.className = 'room-random-mark';
+  mark.textContent = '?';
+  const name = document.createElement('div');
+  name.className = 'lord-sheet-vname';
+  name.textContent = '随机';
+  const note = document.createElement('p');
+  note.className = 'room-random-note';
+  note.textContent = '开局时从已拥有的主公中随机一位';
+  wrap.append(mark, name, note);
+  box.append(wrap);
+}
+
+function paintRoomSeatSelect(confirmed) {
+  const button = el('roomLordSelectBtn');
+  if (!button) return;
+  const same = String(roomSeatFocus) === String(confirmed);
+  button.textContent = same ? '已选择' : '选择';
+  button.disabled = roomSeatLocked() || same;
+}
+
+function paintRoomSeatLordDetail(owned) {
+  const box = el('roomSeatLordDetail');
+  if (!box) return;
+  box.replaceChildren();
+  if (String(roomSeatFocus) === 'random') {
+    paintRandomLordDetail(box);
+    return;
+  }
+  const lord = owned.find((row) => String(row.id) === String(roomSeatFocus));
+  if (!lord) return;
+  paintHallLordDetail(box, lord);
+}
+
+function paintRoomSeatLords() {
+  const board = el('roomSeatLordBoard');
+  const data = roomSeatLordData;
+  if (!board || !data) return;
+  const owned = (Array.isArray(data.lords) ? data.lords : []).filter((row) => row && row.owned);
+  const confirmed = roomSeatChoiceKey();
+  if (!roomSeatFocusDirty) roomSeatFocus = confirmed;
+  else if (String(roomSeatFocus) === String(confirmed)) roomSeatFocusDirty = false;
+  if (roomSeatFocus !== 'random' && !owned.some((row) => String(row.id) === String(roomSeatFocus))) {
+    roomSeatFocus = 'random';
+  }
+  const scroll = board.scrollTop;
+  board.replaceChildren(roomLordTile({
+    id: 'random',
+    name: '随机',
+    focus: String(roomSeatFocus) === 'random',
+    onClick: () => focusRoomSeatLord('random'),
+  }));
+  for (const lord of owned) {
+    board.append(roomLordTile({
+      id: String(lord.id),
+      name: lord.name || '主公',
+      art: lord.avatarUrl || lord.portraitUrl,
+      focus: String(roomSeatFocus) === String(lord.id),
+      onClick: () => focusRoomSeatLord(String(lord.id)),
+    }));
+  }
+  board.scrollTop = scroll;
+  paintRoomSeatLordDetail(owned);
+  paintRoomSeatSelect(confirmed);
+}
+
+/** 房间里中间一排已拥有的主公。离开房间后再进来会重新读一次。 */
+export function syncRoomSeatLords() {
+  const body = el('lobbyBody');
+  const board = el('roomSeatLordBoard');
+  if (!body || body.hidden || !board) {
+    roomSeatLordsShown = false;
+    return;
+  }
+  if (!roomSeatLordsShown) {
+    roomSeatLordsShown = true;
+    roomSeatLordData = null;
+    roomSeatFocusDirty = false;
+    roomSeatFocus = roomSeatChoiceKey();
+  }
+  if (!roomSeatLordData) {
+    if (!roomSeatLordLoad) {
+      board.replaceChildren(emptyLine('正在读取主公…'));
+      roomSeatLordLoad = loadRoomLords()
+        .then((data) => {
+          roomSeatLordData = data;
+          roomSeatLordLoad = null;
+          paintRoomSeatLords();
+        })
+        .catch((err) => {
+          roomSeatLordLoad = null;
+          board.replaceChildren(emptyLine(err.message || '主公数据加载失败'));
+        });
+    }
+    return;
+  }
+  paintRoomSeatLords();
+}
+
+export async function confirmRoomSeatLord() {
+  if (roomSeatLocked()) return;
+  const focus = String(roomSeatFocus);
+  if (focus === String(roomSeatChoiceKey())) return;
+  const button = el('roomLordSelectBtn');
+  if (button) button.disabled = true;
+  try {
+    const body = focus === 'random'
+      ? { token: net.token, random: true }
+      : { token: net.token, lordId: Number(focus) };
+    const res = await fetch('/api/lords/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '选择主公失败');
+    if (focus !== 'random') roomSeatLordData = data;
+    roomSeatFocus = focus;
+    roomSeatFocusDirty = true;
+    paintRoomSeatLords();
+  } catch (err) {
+    showGameToast(err.message || '选择主公失败', 'danger');
+    paintRoomSeatLords();
   }
 }
 

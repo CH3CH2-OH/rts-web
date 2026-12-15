@@ -450,14 +450,15 @@ function clearInSheetWait() {
   inSheetEnd = null;
 }
 
-/** 局内聊天区展开后，顶边停在屏幕竖直中心，和目标面板底边对齐。 */
+/** 局内聊天区展开后，顶边停在屏幕中线偏下，和目标面板底边之间留出空隙。 */
 function fitInChatSheet() {
   const panel = document.getElementById('inChatPanel');
   const dock = document.getElementById('inChatDock');
   if (!panel || !dock || panel.hidden) return;
   const dockRect = dock.getBoundingClientRect();
   if (!dockRect.height) return;
-  const limit = window.innerHeight / 2;
+  const split = parseFloat(getComputedStyle(panel).getPropertyValue('--goal-chat-gap')) || 0;
+  const limit = window.innerHeight / 2 + split / 2;
   const gap = parseFloat(getComputedStyle(panel).rowGap || getComputedStyle(panel).gap) || 0;
   const max = Math.max(0, Math.floor(dockRect.top - gap - limit));
   panel.style.setProperty('--in-chat-sheet-max', `${max}px`);

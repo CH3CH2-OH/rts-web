@@ -39,7 +39,9 @@ import {
 } from './state.js';
 import { pushInGameToast } from './gameToast.js';
 import { applyAvatar } from './avatar.js';
-import { buildAidButton, createReliefButton, prepareAidCancelButton } from './vassal.js';
+import { beginCityAid, buildAidButton, closeCityAidMenu, createReliefButton, prepareAidCancelButton } from './vassal.js';
+
+export { beginCityAid, closeCityAidMenu };
 
 let dialog = null;
 
@@ -2392,18 +2394,34 @@ export function attackTargetPicking() {
   return !!(attackState.active && (attackPanelState.picking || attackPanelState.target));
 }
 
-/** 城池信息标签上的按钮：己方城被攻打时左上角是助战，已在攻打的城是助战，其余非己方城是攻打。 */
+/** 城池信息标签上的按钮：自己的城被攻打时左上角是求援，同势力其他城被攻打或己方正在攻打的城是助战，其余非己方城是攻打。 */
 export function cityMapActionLabel(city) {
   if (!city) return '';
   const owner = ownerOfCity(city.id);
+  if (owner && String(owner.id) === String(me.id) && cityInBattle(city.id)) return '求援';
   if (owner && factionPlayerIds().has(owner.id)) return cityInBattle(city.id) ? '助战' : '';
   if (ownFactionAttacking(city)) return '助战';
   return '攻打';
 }
 
+/** 攻打或助战被挡住时的原因。求援不走这里。 */
+export function cityMapActionBlock(city) {
+  if (!city) return '无法攻打';
+  if (!ownCities().length) return '你还没有城池，无法出征';
+  return attackCoreBlockReason(city, ownerOfCity(city.id)) || '';
+}
+
+/** 城池信息上的攻打、助战现在就能发出。求援单独判断，不算可攻打。 */
+export function cityMapActionReady(city) {
+  const label = cityMapActionLabel(city);
+  if (label !== '攻打' && label !== '助战') return false;
+  return !cityMapActionBlock(city);
+}
+
 /** 从城池信息标签进入攻打，并把这座城写成已选目标。 */
 export function beginCityMapAction(city) {
   if (!inGameView() || !city || !Number.isInteger(city.x) || !Number.isInteger(city.y)) return;
+  if (!cityMapActionReady(city)) return;
   attackPanelState.picking = true;
   if (!attackState.active) setAttackMode(true);
   else if (refs.canvas) refs.canvas.style.cursor = 'crosshair';

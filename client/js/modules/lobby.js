@@ -12,6 +12,7 @@ import { closeBuildPanel } from './buildPanel.js';
 import { closeTroopPanel } from './troopPanel.js';
 import { cancelAttackMode } from './march.js';
 import { hideRoundResultPanel } from './modals.js';
+import { confirmRoomSeatLord, syncRoomSeatLords } from './generals.js';
 import { createRoomEmptySeat, createRoomSeatCard } from './seatCard.js';
 import { openRoomFriendInvite } from './roomPicker.js';
 import { inGameView, lobby, me, refs, roundClock } from './state.js';
@@ -61,6 +62,7 @@ export function renderLobby() {
   paintRoomHeading();
   renderSeats();
   renderActions();
+  syncRoomSeatLords();
 
   if (inGame) updateGamePhase();
 
@@ -146,7 +148,7 @@ function renderActions() {
   const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
   const settingsBtn = document.getElementById('roomSettingsBtn');
   if (settingsBtn && assembly) settingsBtn.hidden = true;
-  // 玩家自建房：房主只看开始，准备只给其他玩家。匹配和排位房间全员显示选择主公和准备。
+  // 玩家自建房：房主只看开始，准备只给其他玩家。匹配和排位房间全员在房间里选主公，再点准备。
   refs.readyBtn.classList.toggle('hidden', !isPlayer || (!assembly && isHost));
   refs.startGameBtn?.classList.toggle('hidden', assembly || !isHost);
 
@@ -203,11 +205,6 @@ function renderActions() {
           ? '已准备后不能取消'
           : '';
   refs.readyBtn.disabled = waitingNext || counting || (assembly && me.ready) || (noLord && !me.ready);
-  const pick = document.getElementById('pickGeneralBtn');
-  if (pick) {
-    pick.disabled = !!me.ready || counting;
-    pick.title = me.ready ? (assembly ? '已准备后不能更换主公' : '取消准备后才能更换主公') : '';
-  }
   const back = document.getElementById('switchRoomBtn');
   const inRoom = document.getElementById('lobbyBody') && !document.getElementById('lobbyBody').hidden;
   if (back && inRoom) {
@@ -235,5 +232,8 @@ export function initLobbyActions() {
   });
   refs.startGameBtn?.addEventListener('click', () => {
     net.send({ t: 'start-room' });
+  });
+  document.getElementById('roomLordSelectBtn')?.addEventListener('click', () => {
+    confirmRoomSeatLord();
   });
 }

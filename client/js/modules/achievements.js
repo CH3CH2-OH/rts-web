@@ -298,7 +298,6 @@ function syncGoalPanel() {
   node.hidden = !show;
   node.classList.toggle('is-collapsed', collapsed);
   document.dispatchEvent(new CustomEvent('rts-goal-layout'));
-  if (show && !collapsed) document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
   const toggle = el('goalPanelToggle');
   if (toggle) {
     toggle.textContent = collapsed ? '展开' : '收起';
@@ -477,14 +476,6 @@ export function initAchievements() {
   });
   el('goalPanelToggle')?.addEventListener('click', () => {
     collapsed = !collapsed;
-    if (!collapsed) document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
-    syncGoalPanel();
-  });
-  document.addEventListener('rts-in-chat-open', (event) => {
-    if (event.detail) {
-      const panel = el('goalPanel');
-      if (panel && !panel.hidden) collapsed = true;
-    }
     syncGoalPanel();
   });
   document.addEventListener('rts-collapse-goal', () => {

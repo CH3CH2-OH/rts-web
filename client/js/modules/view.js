@@ -15,7 +15,7 @@ import { marchKindLabel } from '../unitKinds.js';
 import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { net } from '../net.js';
-import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityMapAction, beginEstatePlunder, cityMapActionLabel, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
@@ -28,6 +28,7 @@ import {
   inGameView,
   lobby,
   daggerCityPick,
+  schemeCityPick,
   lordHexPick,
   fortressPick,
   myAmbushes,
@@ -43,6 +44,7 @@ import {
   roundRoster,
   neutralCities,
   myBuildings,
+  myCities,
   territoryOutline,
 } from './state.js';
 
@@ -208,7 +210,6 @@ const ZOOM_ANIM_MS = 180;
 const ZOOM_WHEEL_GAP_MS = 180;
 /** 操作区按钮快捷键：数字键直接触发对应按钮 */
 const OPS_SHORTCUTS = {
-  1: 'me',
   2: 'attack',
   3: 'subordinate',
   4: 'tasks',
@@ -789,7 +790,7 @@ function releaseOutdoorPick() {
   window.dispatchEvent(new Event('rts:redraw'));
 }
 
-/** 数字键 1-7 触发操作区按钮；输入框、可编辑区域、攻打面板和组合键不拦截 */
+/** 数字键 2-5 触发操作区按钮；输入框、可编辑区域、攻打面板和组合键不拦截 */
 function onOpsShortcutKeydown(e) {
   if (e.key === 'Escape' && fortressPick.active) {
     releaseOutdoorPick();
@@ -2519,14 +2520,35 @@ function playerById(id) {
   return roundRoster.players.find((p) => p && p.id === id) || null;
 }
 
+function samePlayer(player) {
+  if (!player) return false;
+  if (me.id != null && player.id != null && String(player.id) === String(me.id)) return true;
+  if (me.uid != null && player.uid != null && String(player.uid) === String(me.uid)) return true;
+  const name = String(me.name || '').trim();
+  return name.length > 0 && String(player.name || '').trim() === name;
+}
+
+function playerHoldsCity(player, cityId) {
+  const id = String(cityId || '');
+  if (!player || !id) return false;
+  if (Array.isArray(player.cities) && player.cities.some((item) => item && String(item.id) === id)) return true;
+  return !!(player.city && String(player.city.id) === id);
+}
+
 function ownerOfCity(city) {
-  if (!city || !city.id) return null;
-  for (const p of roundRoster.players) {
-    if (!p || !p.id) continue;
-    if (Array.isArray(p.cities) && p.cities.some((c) => c && c.id === city.id)) return p;
-    if (p.city && p.city.id === city.id) return p;
-  }
-  return null;
+  if (!city || city.id == null || city.id === '') return null;
+  const players = roundRoster.players || [];
+  const self = players.find((player) => samePlayer(player) && playerHoldsCity(player, city.id));
+  if (self) return self;
+  return players.find((player) => playerHoldsCity(player, city.id)) || null;
+}
+
+/** 主城、副城、自己占领的高级城池都算自己的城。名册里自己排在别人前面，避免旧归属把城算到别人头上。 */
+function cityHeldByMe(city) {
+  if (!city || city.id == null || city.id === '') return false;
+  const id = String(city.id);
+  if ((myCities.list || []).some((item) => item && String(item.id) === id && item.isVassal !== true)) return true;
+  return (roundRoster.players || []).some((player) => samePlayer(player) && playerHoldsCity(player, id));
 }
 
 function lordOf(player) {
@@ -3124,6 +3146,8 @@ function hideEstatePlunderTag() {
 function hideCityInfoTag() {
   const tag = document.getElementById('cityInfoTag');
   if (!tag || tag.hidden) return;
+  closeCityAidMenu();
+  window.dispatchEvent(new CustomEvent('rts:city-info-hidden'));
   tag.classList.remove('is-open');
   const finish = () => {
     if (!tag || tag.classList.contains('is-open')) return;
@@ -3345,7 +3369,7 @@ function showCityInfoTag(city) {
   if (!tag || !city) return;
   const roster = rosterCityRecord(city.id);
   const owner = ownerOfCity(city);
-  const own = !!(owner && me.id != null && String(owner.id) === String(me.id));
+  const own = cityHeldByMe(city) || !!(owner && me.id != null && String(owner.id) === String(me.id));
   const badge = owner ? badgeForPlayer(owner) : NEUTRAL_BADGE;
   const defense = cityInfoDefenseNow(city);
   const daily = (roster && roster.daily) || {};
@@ -3392,13 +3416,23 @@ function showCityInfoTag(city) {
   const label = cityMapActionLabel(city);
   const button = document.getElementById('cityInfoAction');
   if (button) {
+    const attackLabel = label === '攻打' || label === '助战';
+    const ready = attackLabel && cityMapActionReady(city);
     button.hidden = !label;
     button.textContent = label || '攻打';
+    button.disabled = attackLabel && !ready;
+    button.classList.toggle('is-ready', ready);
+    button.title = button.disabled ? (cityMapActionBlock(city) || '无法攻打') : '';
+    if (label === '求援') button.dataset.cityAction = 'aid';
+    else delete button.dataset.cityAction;
+    if (label !== '求援') closeCityAidMenu();
   }
   const head = document.getElementById('cityInfoHead');
   const tools = document.getElementById('cityInfoTools');
+  // 自己的城，包括占领来的高级城池，卡片下方都留管理、运输、建筑、计谋。
   if (tools) tools.hidden = !own;
   if (head) head.hidden = !own && !label;
+  tag.classList.toggle('has-ops', own);
   tag.dataset.cityId = String(city.id || '');
   const opening = tag.hidden || !tag.classList.contains('is-open');
   tag.hidden = false;
@@ -4317,6 +4351,7 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawCityHighlight(gameMap, radius, ox, oy, hex, now);
   drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now);
   drawGiftCityFlash(gameMap, radius, ox, oy, hex, now);
+  drawSchemeCityFlash(gameMap, radius, ox, oy, hex, now);
 
   // 选中的格子：只有城池格可选中；半透明琥珀填充 + 亮边，压在地形之上、不遮住城池星标
   if (
@@ -4398,6 +4433,30 @@ function drawGiftCityFlash(gameMap, radius, ox, oy, hex, now) {
       ? `rgba(255, 244, 190, ${0.35 + 0.65 * blink})`
       : 'rgba(180, 255, 196, 0.9)';
     g.lineWidth = (selected ? 2.2 + 1.6 * blink : 2.4) / camera.scale;
+    g.stroke();
+  });
+}
+
+/** 计谋选城：非己方城池核心绿色闪烁，结束后由 schemeCityPick 清空。 */
+function drawSchemeCityFlash(gameMap, radius, ox, oy, hex, now) {
+  if (!schemeCityPick.active || !schemeCityPick.ids.size) return;
+  const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
+  const blink = 0.5 - 0.5 * Math.cos(now / 220);
+  cities.forEach((city) => {
+    if (!city || !schemeCityPick.ids.has(String(city.id))) return;
+    const core = city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y)
+      ? city.core
+      : city;
+    if (!Number.isFinite(core.x) || !Number.isFinite(core.y)) return;
+    if (core.x < 0 || core.y < 0 || core.x >= gameMap.width || core.y >= gameMap.height) return;
+    const cx = ox + hex.centerX(core.x, core.y);
+    const cy = oy + hex.centerY(core.y);
+    hexPath(g, cx, cy, radius, 1.04);
+    g.fillStyle = `rgba(61, 214, 110, ${0.16 + 0.42 * blink})`;
+    g.fill();
+    hexPath(g, cx, cy, radius, 1.05);
+    g.strokeStyle = `rgba(186, 255, 198, ${0.4 + 0.6 * blink})`;
+    g.lineWidth = (2.2 + 1.4 * blink) / camera.scale;
     g.stroke();
   });
 }
@@ -4767,6 +4826,7 @@ function sceneMoving(now) {
   if (fortressHighlight.key && now - fortressHighlight.startedAt < (fortressHighlight.duration || 1500)) return true;
   if (fireWallFlashLive(now)) return true;
   if (giftFlash.active && giftFlash.selectedId) return true;
+  if (schemeCityPick.active) return true;
   if (attackFlashCells().length) return true;
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
   for (let i = 0; i < marches.length; i += 1) {
@@ -4875,6 +4935,14 @@ function onCanvasClick(e) {
     ignoreNextClick = false;
     return;
   }
+  if (schemeCityPick.active) {
+    const picked = cellFromPointer(e.clientX, e.clientY, true);
+    window.dispatchEvent(new CustomEvent('rts:scheme-city', {
+      detail: picked ? { x: picked.x, y: picked.y } : { missing: true },
+    }));
+    markSceneDirty();
+    return;
+  }
   if (daggerCityPick.active) {
     const picked = cellFromPointer(e.clientX, e.clientY, true);
     window.dispatchEvent(new CustomEvent('rts:dagger-city', {
@@ -4958,10 +5026,11 @@ function onCanvasPointerDown(e) {
   if (!gameMap || !inGameView()) return;
   if (e.button === 2) {
     releaseOutdoorPick();
+    if (schemeCityPick.active) window.dispatchEvent(new Event('rts:scheme-city-cancel'));
     if (daggerCityPick.active) window.dispatchEvent(new Event('rts:dagger-city-cancel'));
     return;
   }
-  if (attackTargetPicking() || daggerCityPick.active) {
+  if (attackTargetPicking() || daggerCityPick.active || schemeCityPick.active) {
     refs.canvas.style.cursor = 'crosshair';
     return;
   }
@@ -5016,7 +5085,7 @@ function onCanvasPointerMove(e) {
     refs.canvas.style.cursor = 'default';
     return;
   }
-  if (daggerCityPick.active) {
+  if (daggerCityPick.active || schemeCityPick.active) {
     clearAmbushHover();
     refs.canvas.style.cursor = 'crosshair';
     return;
@@ -5147,7 +5216,9 @@ export function initView() {
       event.stopPropagation();
       if (button.id === 'cityInfoAction') {
         const city = cityFromMapId(cityInfoTag.dataset.cityId);
-        if (city) beginCityMapAction(city);
+        if (!city) return;
+        if (button.dataset.cityAction === 'aid') beginCityAid(button);
+        else beginCityMapAction(city);
         return;
       }
       const view = button.dataset.cityView;

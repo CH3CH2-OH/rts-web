@@ -1186,24 +1186,32 @@ function runSchemeAction(p, kind, msg) {
   if (targetRef.own) return schemeFailToast(p, '计谋不能对自己的城池使用');
   const { city, target, neutral } = targetRef;
   const targetName = target ? target.name : '中立城';
-  // 放火必须指定目标城中的一座建筑；先校验，避免无效请求白扣资源与冷却
+  // 玩家指定建筑种类。目标城有这座就烧，没有也照常释放，只是不造成影响。
   let fireCityList = null;
   let fireFullList = null;
   let fireBuildingIndex = -1;
+  let fireRequestedId = '';
   if (kind === 'fire') {
     fireFullList = target ? api.buildingsOf(target) : Array.isArray(neutral && neutral.buildings) ? neutral.buildings : [];
     fireCityList = target
       ? api.buildingsOfCity(target, city.id)
       : fireFullList;
-    fireBuildingIndex = Math.floor(Number(msg.buildingIndex));
-    if (!fireCityList.length) {
-      return schemeFailToast(p, `${city.name} 没有可焚毁的建筑`);
-    }
-    if (lordFree && msg.lordRandomFire && fireCityList.length) {
+    if (lordFree && msg.lordRandomFire) {
+      if (!fireCityList.length) {
+        return schemeFailToast(p, `${city.name} 没有可焚毁的建筑`);
+      }
       fireBuildingIndex = Math.floor(Math.random() * fireCityList.length);
-    }
-    if (!Number.isInteger(fireBuildingIndex) || fireBuildingIndex < 0 || fireBuildingIndex >= fireCityList.length) {
-      return schemeFailToast(p, '请选择要焚毁的建筑');
+    } else if (String(msg.buildingId || '').trim()) {
+      fireRequestedId = String(msg.buildingId).trim();
+      fireBuildingIndex = fireCityList.findIndex((entry) => api.buildingIdOf(entry) === fireRequestedId);
+    } else {
+      fireBuildingIndex = Math.floor(Number(msg.buildingIndex));
+      if (!fireCityList.length) {
+        return schemeFailToast(p, `${city.name} 没有可焚毁的建筑`);
+      }
+      if (!Number.isInteger(fireBuildingIndex) || fireBuildingIndex < 0 || fireBuildingIndex >= fireCityList.length) {
+        return schemeFailToast(p, '请选择要焚毁的建筑');
+      }
     }
   }
   let cost = null;
@@ -1319,7 +1327,22 @@ function runSchemeAction(p, kind, msg) {
   } else if (kind === 'fire') {
     const conf = schemeConfigOf('fire');
     const list = fireCityList || [];
-    const success = !blocked && rollPercent(conf.successRate) && list.length > 0;
+    const chosen = fireBuildingIndex >= 0 ? list[fireBuildingIndex] : null;
+    if (fireRequestedId && !chosen) {
+      const def = api.roomBuildings().find((item) => item && item.id === fireRequestedId);
+      const buildingName = (def && def.name) || '建筑';
+      result = {
+        kind,
+        ok: false,
+        title: '放火已释放',
+        text: `已对 ${cityName} 释放放火，目标没有「${buildingName}」，未造成影响`,
+        cityName,
+        targetName,
+        targetCityId: city.id,
+        claimable: false,
+      };
+    } else {
+    const success = !blocked && rollPercent(conf.successRate) && !!chosen;
     if (!success) {
       result = failureResult(
         kind,
@@ -1373,6 +1396,7 @@ function runSchemeAction(p, kind, msg) {
         }
         if (extra && extra.fireWallSpent) result.fireWallSpent = true;
       }
+    }
     }
   } else {
     return schemeFailToast(p, `未知计谋：${kind}`);

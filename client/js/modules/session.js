@@ -738,17 +738,11 @@ function leaveMatch() {
   location.replace('/login?switch=1');
 }
 
-/** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的建造 / 攻打 / 计谋 / 附属 / 部队 / 城池 */
+/** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的攻打、势力、任务 */
 function applyDeprivedLock() {
   const noCity = me.hasCity === false;
   const locked = Boolean(me.deprived || noCity);
   for (const btn of refs.gameOps ? refs.gameOps.querySelectorAll('.ops-actions button[data-action]') : []) {
-    // 无城池时仍允许打开「城池」面板查看空态；其余操作继续禁用
-    if (noCity && !me.deprived && btn.dataset.action === 'me') {
-      btn.disabled = false;
-      btn.title = '你还没有城池';
-      continue;
-    }
     if (btn.dataset.action === 'notice') {
       btn.disabled = false;
       continue;

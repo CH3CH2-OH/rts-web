@@ -189,7 +189,7 @@ async function fetchReconnectInfo() {
 }
 
 export function showMatchLordScreen() {
-  openRoomLordScreen();
+  revealGameRoom();
 }
 
 function hideMatchLordReturn() {
@@ -306,10 +306,14 @@ export function enterRoom(room) {
   net.connect();
 }
 
-/** 匹配或排位已经由服务器开出正式房间，这时才铺开房间和对局。 */
+/** 匹配或排位已经由服务器开出正式房间。留在房间里选主公，不打开选择主公页。 */
 export function revealGameRoom() {
-  if (roomLordIsOpen()) return;
-  if (gameRoomRevealed && el('roomPicker')?.hidden) return;
+  const lordWasOpen = roomLordIsOpen();
+  if (lordWasOpen) closeRoomLordScreen();
+  closeRoomGeneralBoard();
+  const body = el('lobbyBody');
+  const roomVisible = !!(body && !body.hidden && el('roomPicker')?.hidden);
+  if (gameRoomRevealed && roomVisible && !lordWasOpen) return;
   gameRoomRevealed = true;
   hidePicker();
   if (lobby.roomName || lobby.roomCode) setCurrentRoomName(lobby.roomName, lobby.roomCode);
@@ -1195,6 +1199,7 @@ export function initRoomPicker() {
     hideRoomCatalog();
   });
   el('pickGeneralBtn')?.addEventListener('click', () => {
+    if (lobby.origin === 'match' || lobby.origin === 'ranked') return;
     if (me.ready) {
       showGameToast('取消准备后才能更换主公', 'danger');
       return;

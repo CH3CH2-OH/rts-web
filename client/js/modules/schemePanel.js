@@ -10,6 +10,7 @@
 import { net } from '../net.js';
 import {
   daggerCityPick,
+  schemeCityPick,
   getGameMap,
   hasEnteredGame,
   lobby,
@@ -33,6 +34,9 @@ import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 
 let selectedOfficeCityId = '';
 let selectedOfficeSlot = 0;
+/** 阻断、宣传点开后，内容显示在操作区，不再弹窗。 */
+let schemeOpsSkill = '';
+let blockOpsText = null;
 
 const COST_LABELS = {
   money: '钱',
@@ -571,6 +575,7 @@ function updateCooldownUI() {
     if (node.duration) node.duration.textContent = `持续 ${formatSpanDays(configuredDurationMs(kind))}`;
     node.cost.textContent = `消耗 ${costText(costOf(kind))}`;
   }
+  syncBlockOpsText();
 }
 
 let skillTipEl = null;
@@ -632,6 +637,248 @@ function renderOfficeSwitch(offices) {
   }
 }
 
+function fireBuildingChoices() {
+  return (Array.isArray(lobby.buildings) ? lobby.buildings : [])
+    .filter((item) => item && item.id && item.enabled !== false);
+}
+
+function renderSchemeOps() {
+  const section = refs.schemeOpsSection;
+  const body = refs.schemeOpsBody;
+  if (!section || !body) return;
+  const usable = !!(refs.schemeSkillsSection && !refs.schemeSkillsSection.classList.contains('hidden'));
+  section.classList.toggle('hidden', !usable);
+  body.replaceChildren();
+  blockOpsText = null;
+  for (const [key, node] of skillNodes) {
+    const picking = (schemeCityPick.active && schemeCityPick.skill === key) || schemeOpsSkill === key;
+    node.button.classList.toggle('is-picking', picking);
+  }
+  if (!usable) return;
+  if (schemeCityPick.active && schemeCityPick.skill === 'fire') {
+    renderFireOps(body);
+    return;
+  }
+  if (schemeOpsSkill === 'block') {
+    renderBlockOps(body);
+    return;
+  }
+  if (schemeOpsSkill === 'publicity') renderPublicityOps(body);
+}
+
+function renderFireOps(body) {
+  const hint = document.createElement('p');
+  hint.className = 'scheme-ops-hint';
+  const pickedName = schemeCityPick.buildingName || '建筑';
+  const cityName = schemeCityPick.targetCityName || '';
+  if (schemeCityPick.buildingId && cityName) hint.textContent = `已选择「${pickedName}」，目标「${cityName}」`;
+  else if (schemeCityPick.buildingId) hint.textContent = `已选择「${pickedName}」，请点击地图上的城池`;
+  else if (cityName) hint.textContent = `已选择「${cityName}」，选择要烧毁的建筑`;
+  else hint.textContent = '选择要烧毁的建筑，再在地图上点选城池';
+  body.append(hint);
+  const buildings = fireBuildingChoices();
+  if (!buildings.length) {
+    const empty = document.createElement('p');
+    empty.className = 'scheme-ops-hint';
+    empty.textContent = '本局没有可选择的建筑';
+    body.append(empty);
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'scheme-ops-list';
+  for (const building of buildings) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'scheme-ops-building';
+    if (schemeCityPick.buildingId === building.id) button.classList.add('is-selected');
+    button.textContent = building.name || building.id;
+    button.addEventListener('click', () => chooseFireBuilding(building));
+    list.append(button);
+  }
+  body.append(list);
+}
+
+function blockStatusText(clock) {
+  if (clock.needsPay) return '冷却已结束。这座城的库存不够再次开启，阻断已暂停。补足后再次开启会支付消耗，并开始新的持续时间。';
+  if (clock.phase === 'duration') {
+    return clock.running
+      ? `持续时间还剩 ${Math.ceil(clock.left)} 毫秒，阻断生效中。`
+      : `持续时间已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走。`;
+  }
+  if (clock.phase === 'cooldown') {
+    return clock.running
+      ? `持续时间已结束，冷却还剩 ${Math.ceil(clock.left)} 毫秒。冷却期间阻断不生效。`
+      : `冷却已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走完冷却。`;
+  }
+  return clock.blocking
+    ? '这座幕府的阻断已开启：其他玩家对你城池使用的计谋会失败。'
+    : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
+}
+
+function blockCostText(clock) {
+  const resume = !clock.needsPay && (clock.phase === 'duration' || clock.phase === 'cooldown');
+  return resume ? '接着走剩余时间，不重复扣除开启消耗。' : `开启消耗：${costText(costOf('block'))}`;
+}
+
+function blockHintText() {
+  const blockDuration = Math.max(0, Math.round(Number(configOf('block').durationMs) || 0));
+  const blockCooldown = Math.max(0, Math.round(Number(configOf('block').cooldownMs) || 0));
+  const durationHint = blockDuration > 0
+    ? `持续时间 ${blockDuration} 毫秒，这段时间用正常进度显示，阻断生效。`
+    : '没有持续时间，开启后一直有效，直到手动关闭或资源不足。';
+  const cooldownHint = blockDuration > 0 && blockCooldown > 0
+    ? `持续时间结束后进入冷却 ${blockCooldown} 毫秒，用灰色进度显示，阻断不再生效。`
+    : '没有接在持续时间后面的冷却。';
+  return `关闭只停止阻断，并暂停当前的持续时间或冷却；再次开启会把剩下的时间走完。冷却走完后，若这座城的库存够开启消耗，会自动再开一轮；不够则暂停。${durationHint}${cooldownHint}`;
+}
+
+function syncBlockOpsText() {
+  if (!blockOpsText || !blockOpsText.status.isConnected) return;
+  const clock = blockClock();
+  const on = blockSwitchOn(clock);
+  blockOpsText.status.textContent = blockStatusText(clock);
+  blockOpsText.cost.textContent = blockCostText(clock);
+  blockOpsText.action.textContent = on ? '关闭阻断' : '开启阻断';
+  blockOpsText.action.className = on ? 'ghost scheme-danger' : 'primary';
+}
+
+function renderBlockOps(body) {
+  const status = document.createElement('p');
+  status.className = 'scheme-modal-tip';
+  const cost = document.createElement('p');
+  cost.className = 'scheme-modal-cost';
+  const hint = document.createElement('p');
+  hint.className = 'scheme-modal-hint';
+  hint.textContent = blockHintText();
+  const actions = document.createElement('div');
+  actions.className = 'scheme-ops-actions';
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.addEventListener('click', sendBlockFromOps);
+  actions.append(action);
+  body.append(status, cost, hint, actions);
+  blockOpsText = { status, cost, action };
+  syncBlockOpsText();
+}
+
+function renderPublicityOps(body) {
+  const office = selectedOffice();
+  const conf = configOf('publicity');
+  const known = conf && (conf.cooldownMs !== undefined || conf.cooldownDays !== undefined || conf.honor !== undefined);
+  const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
+  const ms = publicityConfiguredMs(conf);
+  const intro = document.createElement('p');
+  intro.className = 'scheme-modal-tip';
+  intro.textContent = `对「${office ? office.cityName : '这座城'}」的这座幕府使用宣传。`;
+  const costLine = document.createElement('p');
+  costLine.className = 'scheme-modal-cost';
+  costLine.textContent = !known
+    ? '立即获得荣誉'
+    : `立即获得荣誉 ${honor}${ms > 0 ? `，${ms} 毫秒内不能再次使用` : ''}`;
+  body.append(intro, costLine);
+  const pay = costText(costOf('publicity'));
+  if (pay !== '免费') {
+    const payLine = document.createElement('p');
+    payLine.className = 'scheme-modal-hint';
+    payLine.textContent = `执行消耗：${pay}`;
+    body.append(payLine);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'scheme-ops-actions';
+  const start = document.createElement('button');
+  start.type = 'button';
+  start.className = 'primary';
+  start.textContent = '开始';
+  start.addEventListener('click', sendPublicityFromOps);
+  actions.append(start);
+  body.append(actions);
+}
+
+function showBlockOps() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  const next = schemeOpsSkill === 'block' ? '' : 'block';
+  cancelSchemeCityPick(true);
+  schemeOpsSkill = next;
+  renderSchemeOps();
+}
+
+function showPublicityOps() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  if (cooldownLeftMs('publicity') > 0) {
+    showNotice(`宣传冷却中，还需 ${Math.ceil(cooldownLeftMs('publicity'))} 毫秒`);
+    return;
+  }
+  const next = schemeOpsSkill === 'publicity' ? '' : 'publicity';
+  cancelSchemeCityPick(true);
+  schemeOpsSkill = next;
+  renderSchemeOps();
+}
+
+function sendBlockFromOps() {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  schemeOpsSkill = '';
+  renderSchemeOps();
+  net.send({ t: 'scheme-block', sourceCityId: office.cityId, buildingKey: office.key });
+}
+
+function sendPublicityFromOps() {
+  const current = selectedOffice();
+  if (!current) {
+    showNotice('这座幕府已经不在了');
+    return;
+  }
+  if (cooldownLeftMs('publicity') > 0) {
+    showNotice(`宣传冷却中，还需 ${Math.ceil(cooldownLeftMs('publicity'))} 毫秒`);
+    return;
+  }
+  schemeOpsSkill = '';
+  renderSchemeOps();
+  net.send({ t: 'scheme-publicity', sourceCityId: current.cityId, buildingKey: current.key });
+  showNotice('宣传已结算');
+}
+
+function chooseFireBuilding(building) {
+  if (!schemeCityPick.active || schemeCityPick.skill !== 'fire' || !building || !building.id) return;
+  schemeCityPick.buildingId = String(building.id);
+  schemeCityPick.buildingName = building.name || building.id;
+  if (!schemeCityPick.targetCityId) {
+    renderSchemeOps();
+    showNotice(`已选择「${schemeCityPick.buildingName}」，请点击绿色闪烁的城池`);
+    return;
+  }
+  tryCastFire();
+}
+
+function tryCastFire() {
+  if (!schemeCityPick.active || schemeCityPick.skill !== 'fire') return;
+  if (!schemeCityPick.buildingId || !schemeCityPick.targetCityId) {
+    renderSchemeOps();
+    return;
+  }
+  const payload = {
+    t: 'scheme-fire',
+    cityId: schemeCityPick.targetCityId,
+    sourceCityId: schemeCityPick.sourceCityId,
+    buildingKey: schemeCityPick.buildingKey,
+    buildingId: schemeCityPick.buildingId,
+  };
+  cancelSchemeCityPick(true);
+  net.send(payload);
+  showNotice('已执行放火，结果已结算，冷却结束前不能再次使用');
+}
+
 /** 只列出当前城池的幕府，并用左侧竖排名称切换 */
 export function renderSchemePanel() {
   if (!refs.schemePanel) return;
@@ -650,16 +897,18 @@ export function renderSchemePanel() {
     if (refs.schemeLockHint) {
       refs.schemeLockHint.textContent = pending
         ? '幕府正在建造中，建成后才能使用幕府技能。'
-        : '还没有幕府，不能使用幕府技能。请先在「建筑」的城内建造中建造幕府。';
+        : '还没有幕府，不能使用幕府技能。请先在「建筑」的内城建造中建造幕府。';
     }
     if (refs.schemeBuildBtn) refs.schemeBuildBtn.textContent = '建造幕府';
     if (refs.schemeSkillCount) refs.schemeSkillCount.textContent = '0';
+    renderSchemeOps();
     return;
   }
 
   const skills = panelSkills();
   if (refs.schemeSkillCount) refs.schemeSkillCount.textContent = String(skills.length);
   renderSkillCards(skills);
+  renderSchemeOps();
   ensureCooldownPump();
 }
 
@@ -747,6 +996,147 @@ function onDaggerCityKey(event) {
   showNotice('已取消图穷匕见');
 }
 
+const MAP_SCHEME_KEYS = new Set(['fire', 'incite', 'steal', 'intel']);
+
+function factionPlayerIds() {
+  const parent = new Map();
+  for (const row of relations.list || []) {
+    if (row && row.vassalId && row.lordId) parent.set(String(row.vassalId), String(row.lordId));
+  }
+  const rootOf = (id) => {
+    let cursor = String(id || '');
+    const seen = new Set();
+    while (cursor && parent.has(cursor) && !seen.has(cursor)) {
+      seen.add(cursor);
+      cursor = parent.get(cursor);
+    }
+    return cursor;
+  };
+  const mine = rootOf(me.id);
+  const ids = new Set([mine]);
+  for (const player of roundRoster.players || []) {
+    if (player && rootOf(player.id) === mine) ids.add(String(player.id));
+  }
+  return ids;
+}
+
+/** 非己方势力：中立城，以及不属于同一宗主链的玩家城。 */
+function schemeMapTargets() {
+  const faction = factionPlayerIds();
+  return targetCities().filter((city) => !city.ownerId || !faction.has(String(city.ownerId)));
+}
+
+function cancelSchemeCityPick(silent) {
+  if (!schemeCityPick.active) return;
+  const name = (SKILL_META[schemeCityPick.skill] && SKILL_META[schemeCityPick.skill].name) || '计谋';
+  schemeCityPick.active = false;
+  schemeCityPick.skill = '';
+  schemeCityPick.sourceCityId = '';
+  schemeCityPick.buildingKey = '';
+  schemeCityPick.ids.clear();
+  schemeCityPick.targetCityId = '';
+  schemeCityPick.targetCityName = '';
+  schemeCityPick.targetOwnerId = '';
+  schemeCityPick.buildingId = '';
+  schemeCityPick.buildingName = '';
+  if (refs.canvas) refs.canvas.style.cursor = '';
+  if (refs.opsHint) refs.opsHint.textContent = '';
+  document.removeEventListener('keydown', onSchemeCityKey);
+  window.dispatchEvent(new Event('rts:redraw'));
+  renderSchemeOps();
+  if (!silent) showNotice(`已取消${name}`);
+}
+
+function onSchemeCityKey(event) {
+  if (event.key !== 'Escape' || !schemeCityPick.active) return;
+  cancelSchemeCityPick(false);
+}
+
+function beginSchemeCityPick(skill) {
+  const office = selectedOffice();
+  if (!office) {
+    showNotice('只有建造了幕府才能使用幕府技能');
+    return;
+  }
+  if (cooldownLeftMs(skill.key) > 0) {
+    showNotice(`${skill.name}冷却中，还需 ${Math.ceil(cooldownLeftMs(skill.key))} 毫秒`);
+    return;
+  }
+  const targets = schemeMapTargets();
+  if (!targets.length) {
+    showNotice('没有可选择的城池');
+    return;
+  }
+  if (schemeCityPick.active && schemeCityPick.skill === skill.key) {
+    cancelSchemeCityPick(false);
+    return;
+  }
+  cancelSchemeCityPick(true);
+  cancelDaggerCityPick();
+  schemeCityPick.active = true;
+  schemeCityPick.skill = skill.key;
+  schemeCityPick.sourceCityId = String(office.cityId);
+  schemeCityPick.buildingKey = String(office.key);
+  schemeCityPick.ids = new Set(targets.map((city) => String(city.cityId)));
+  if (lordHexPick.active) lordHexPick.active = false;
+  if (refs.canvas) refs.canvas.style.cursor = 'crosshair';
+  if (refs.opsHint) {
+    refs.opsHint.textContent = skill.key === 'fire'
+      ? '放火：在操作里选择建筑，再点击绿色闪烁的城池核心（Esc 取消）'
+      : `${skill.name}：点击绿色闪烁的城池核心（Esc 取消）`;
+  }
+  document.removeEventListener('keydown', onSchemeCityKey);
+  document.addEventListener('keydown', onSchemeCityKey);
+  window.dispatchEvent(new Event('rts:redraw'));
+  renderSchemeOps();
+  showNotice(skill.key === 'fire'
+    ? '请在操作中选择要烧毁的建筑，再点击绿色闪烁的城池'
+    : `请点击绿色闪烁的城池核心，发动「${skill.name}」`);
+}
+
+function onSchemeMapCity(event) {
+  if (!schemeCityPick.active) return;
+  if (!hasEnteredGame()) {
+    cancelSchemeCityPick(true);
+    return;
+  }
+  const detail = event.detail || {};
+  const target = cityTargetAt(Number(detail.x), Number(detail.y));
+  if (!target || detail.missing) {
+    showNotice('请点击城池核心');
+    return;
+  }
+  if (!target.core) {
+    showNotice(`请点击「${target.cityName}」的核心格`);
+    return;
+  }
+  const allowed = schemeCityPick.ids.has(String(target.cityId));
+  if (!allowed) {
+    showNotice('只能对非己方势力的城池使用');
+    return;
+  }
+  if (schemeCityPick.skill === 'fire') {
+    schemeCityPick.targetCityId = String(target.cityId);
+    schemeCityPick.targetCityName = target.cityName || '';
+    schemeCityPick.targetOwnerId = target.ownerId || '';
+    if (!schemeCityPick.buildingId) {
+      renderSchemeOps();
+      showNotice(`已选择「${target.cityName}」，请在操作中选择要烧毁的建筑`);
+      return;
+    }
+    tryCastFire();
+    return;
+  }
+  const skillKey = schemeCityPick.skill;
+  const skillName = (SKILL_META[skillKey] && SKILL_META[skillKey].name) || '计谋';
+  const sourceCityId = schemeCityPick.sourceCityId;
+  const buildingKey = schemeCityPick.buildingKey;
+  const payload = { t: `scheme-${skillKey}`, cityId: target.cityId, sourceCityId, buildingKey };
+  cancelSchemeCityPick(true);
+  net.send(payload);
+  showNotice(`已执行${skillName}，结果已结算，冷却结束前不能再次使用`);
+}
+
 function beginDaggerCityPick() {
   const office = selectedOffice();
   if (!office) {
@@ -757,6 +1147,7 @@ function beginDaggerCityPick() {
     showNotice('这座城的幕府没有「图穷匕见」');
     return;
   }
+  cancelSchemeCityPick(true);
   daggerCityPick.active = true;
   daggerCityPick.sourceCityId = String(office.cityId);
   daggerCityPick.buildingKey = String(office.key);
@@ -1183,130 +1574,25 @@ function openTargetModal(skill) {
   openSchemeModal(title, body, actions);
 }
 
-function openBlockModal() {
-  const office = selectedOffice();
-  if (!office) {
-    showNotice('只有建造了幕府才能使用幕府技能');
-    return;
-  }
-  const body = document.createElement('div');
-  const status = document.createElement('p');
-  status.className = 'scheme-modal-tip';
-  const clock = blockClock();
-  const blockDuration = Math.max(0, Math.round(Number(configOf('block').durationMs) || 0));
-  status.textContent = clock.needsPay
-    ? '冷却已结束。这座城的库存不够再次开启，阻断已暂停。补足后再次开启会支付消耗，并开始新的持续时间。'
-    : clock.phase === 'duration'
-    ? (clock.running
-      ? `持续时间还剩 ${Math.ceil(clock.left)} 毫秒，阻断生效中。`
-      : `持续时间已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走。`)
-    : clock.phase === 'cooldown'
-      ? (clock.running
-        ? `持续时间已结束，冷却还剩 ${Math.ceil(clock.left)} 毫秒。冷却期间阻断不生效。`
-        : `冷却已暂停，还剩 ${Math.ceil(clock.left)} 毫秒。再次开启会接着走完冷却。`)
-      : clock.blocking
-        ? '这座幕府的阻断已开启：其他玩家对你城池使用的计谋会失败。'
-        : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
-  body.append(status);
-
-  const cost = document.createElement('p');
-  cost.className = 'scheme-modal-cost';
-  const resume = !clock.needsPay && (clock.phase === 'duration' || clock.phase === 'cooldown');
-  cost.textContent = resume
-    ? '接着走剩余时间，不重复扣除开启消耗。'
-    : `开启消耗：${costText(costOf('block'))}`;
-  body.append(cost);
-
-  const hint = document.createElement('p');
-  hint.className = 'scheme-modal-hint';
-  const blockCooldown = Math.max(0, Math.round(Number(configOf('block').cooldownMs) || 0));
-  const durationHint = blockDuration > 0
-    ? `持续时间 ${blockDuration} 毫秒，这段时间用正常进度显示，阻断生效。`
-    : '没有持续时间，开启后一直有效，直到手动关闭或资源不足。';
-  const cooldownHint = blockDuration > 0 && blockCooldown > 0
-    ? `持续时间结束后进入冷却 ${blockCooldown} 毫秒，用灰色进度显示，阻断不再生效。`
-    : '没有接在持续时间后面的冷却。';
-  hint.textContent = `关闭只停止阻断，并暂停当前的持续时间或冷却；再次开启会把剩下的时间走完。冷却走完后，若这座城的库存够开启消耗，会自动再开一轮；不够则暂停。${durationHint}${cooldownHint}`;
-  body.append(hint);
-
-  openSchemeModal('阻断', body, [
-    { label: '取消', className: 'ghost', onClick: closeSchemeModal },
-    {
-      label: blockSwitchOn(clock) ? '关闭阻断' : '开启阻断',
-      className: blockSwitchOn(clock) ? 'ghost scheme-danger' : 'primary',
-      onClick: () => {
-        if (!selectedOffice()) {
-          showNotice('只有建造了幕府才能使用幕府技能');
-          return;
-        }
-        closeSchemeModal();
-        net.send({ t: 'scheme-block', sourceCityId: office.cityId, buildingKey: office.key });
-      },
-    },
-  ]);
-}
-
-function openPublicityModal() {
-  const office = selectedOffice();
-  if (!office) {
-    showNotice('只有建造了幕府才能使用幕府技能');
-    return;
-  }
-  if (cooldownLeftMs('publicity') > 0) {
-    showNotice(`宣传冷却中，还需 ${Math.ceil(cooldownLeftMs('publicity'))} 毫秒`);
-    return;
-  }
-  const conf = configOf('publicity');
-  const known = conf && (conf.cooldownMs !== undefined || conf.cooldownDays !== undefined || conf.honor !== undefined);
-  const honor = Math.max(0, Math.round(Number(conf.honor) || 0));
-  const ms = publicityConfiguredMs(conf);
-  const body = document.createElement('div');
-  const intro = document.createElement('p');
-  intro.className = 'scheme-modal-tip';
-  intro.textContent = `对「${office.cityName}」的这座幕府使用宣传。`;
-  const costLine = document.createElement('p');
-  costLine.className = 'scheme-modal-cost';
-  costLine.textContent = !known
-    ? '立即获得荣誉'
-    : `立即获得荣誉 ${honor}${ms > 0 ? `，${ms} 毫秒内不能再次使用` : ''}`;
-  body.append(intro, costLine);
-  const pay = costText(costOf('publicity'));
-  if (pay !== '免费') {
-    const payLine = document.createElement('p');
-    payLine.className = 'scheme-modal-hint';
-    payLine.textContent = `执行消耗：${pay}`;
-    body.append(payLine);
-  }
-  openSchemeModal('宣传', body, [
-    { label: '取消', className: 'ghost', onClick: closeSchemeModal },
-    {
-      label: '开始',
-      className: 'primary',
-      onClick: () => {
-        const current = selectedOffice();
-        if (!current || current.key !== office.key) {
-          showNotice('这座幕府已经不在了');
-          return;
-        }
-        closeSchemeModal();
-        net.send({ t: 'scheme-publicity', sourceCityId: current.cityId, buildingKey: current.key });
-        showNotice('宣传已结算');
-      },
-    },
-  ]);
-}
-
 function onSkillClick(skill) {
   if (skill.key === 'publicity') {
-    openPublicityModal();
+    showPublicityOps();
     return;
   }
   if (skill.key === 'block') {
-    openBlockModal();
+    showBlockOps();
     return;
+  }
+  if (schemeOpsSkill) {
+    schemeOpsSkill = '';
+    renderSchemeOps();
   }
   if (skill.key === 'dagger') {
     beginDaggerCityPick();
+    return;
+  }
+  if (MAP_SCHEME_KEYS.has(skill.key)) {
+    beginSchemeCityPick(skill);
     return;
   }
   openTargetModal(skill);
@@ -1417,8 +1703,11 @@ function closeResultModal() {
 /** 离开对局时由城池面板统一收起，这里只需要让视图回到不可见 */
 export function closeSchemePanel() {
   if (refs.schemePanel) refs.schemePanel.classList.add('hidden');
+  schemeOpsSkill = '';
+  blockOpsText = null;
   closeSchemeModal();
   cancelDaggerCityPick();
+  cancelSchemeCityPick(true);
 }
 
 function pumpCooldown() {
@@ -1475,9 +1764,17 @@ export function initSchemePanel() {
     if (viewVisible()) renderSchemePanel();
   });
 
-  net.on('round-end', () => cancelDaggerCityPick());
-  net.on('game-start', () => {
+  net.on('round-end', () => {
+    schemeOpsSkill = '';
+    blockOpsText = null;
     cancelDaggerCityPick();
+    cancelSchemeCityPick(true);
+  });
+  net.on('game-start', () => {
+    schemeOpsSkill = '';
+    blockOpsText = null;
+    cancelDaggerCityPick();
+    cancelSchemeCityPick(true);
     runtime.config = null;
     runtime.cooldowns = {};
     runtime.block = { active: false, since: 0, paidDay: 0 };
@@ -1493,6 +1790,8 @@ export function initSchemePanel() {
     closeResultModal();
   });
 
+  window.addEventListener('rts:scheme-city', onSchemeMapCity);
+  window.addEventListener('rts:scheme-city-cancel', () => cancelSchemeCityPick(false));
   window.addEventListener('rts:dagger-city', onDaggerMapCity);
   window.addEventListener('rts:dagger-city-cancel', () => {
     if (!daggerCityPick.active) return;

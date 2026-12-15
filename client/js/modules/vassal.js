@@ -2898,6 +2898,72 @@ export function buildAidButton(targetId) {
   return btn;
 }
 
+/** 求援对象：自己的领主，以及同一领主下的内阁。 */
+function aidRequestTargets() {
+  const mine = (relations.list || []).find((row) => row && String(row.vassalId) === String(me.id));
+  if (!mine || !mine.lordId) return [];
+  const targets = [{ id: String(mine.lordId), name: mine.lordName || '领主', role: '领主' }];
+  const seen = new Set([String(mine.lordId), String(me.id)]);
+  for (const row of relations.list || []) {
+    if (!row || row.cabinet !== true || String(row.lordId) !== String(mine.lordId)) continue;
+    const id = String(row.vassalId || '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    targets.push({ id, name: row.vassalName || '内阁', role: '内阁' });
+  }
+  return targets;
+}
+
+let cityAidMenuCloser = null;
+
+export function closeCityAidMenu() {
+  const menu = document.getElementById('cityInfoAidMenu');
+  if (cityAidMenuCloser) {
+    document.removeEventListener('click', cityAidMenuCloser);
+    cityAidMenuCloser = null;
+  }
+  if (menu) menu.remove();
+}
+
+function openCityAidMenu(anchor, targets) {
+  closeCityAidMenu();
+  const menu = document.createElement('div');
+  menu.id = 'cityInfoAidMenu';
+  menu.className = 'city-info-aid-menu';
+  for (const target of targets) {
+    const row = document.createElement('div');
+    row.className = 'city-info-aid-row';
+    const name = document.createElement('span');
+    name.textContent = `${target.role} · ${target.name}`;
+    row.append(name, buildAidButton(target.id));
+    menu.append(row);
+  }
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, rect.left)}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+  cityAidMenuCloser = (event) => {
+    if (event.target instanceof Element && event.target.closest('#cityInfoAidMenu, #cityInfoAction')) return;
+    closeCityAidMenu();
+  };
+  setTimeout(() => document.addEventListener('click', cityAidMenuCloser), 0);
+}
+
+/** 自己的城被攻打时，从城池信息标签发起求援。只有领主就直接发，还有内阁时先选人。 */
+export function beginCityAid(anchor) {
+  const targets = aidRequestTargets();
+  if (!targets.length) {
+    showNotice('只有附庸或内阁可以向领主或内阁求援');
+    return;
+  }
+  if (targets.length === 1) {
+    closeCityAidMenu();
+    net.send({ t: 'aid-request', targetId: targets[0].id });
+    return;
+  }
+  openCityAidMenu(anchor, targets);
+}
+
 function paintAidCancelButton(btn, targetId) {
   const row = aidByTarget.get(String(targetId || '')) || null;
   const active = !!(row && (row.status === 'pending' || row.status === 'aiding'));

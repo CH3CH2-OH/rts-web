@@ -1332,10 +1332,11 @@ function playerRow(p) {
       const code = equippedAvatarFrame(p.uid);
       return isAvatarFrame(code) ? code : '';
     })(),
-    lordId: Number(p.lordId) || 0,
+    lordId: lord ? Number(p.lordId) || 0 : 0,
     lordPortrait: typeof api.lordPortraitUrlOf === 'function' ? api.lordPortraitUrlOf(p.lordId) : '',
-    lordName: lord && lord.name ? lord.name : '',
-    lordAvatar: lord && lord.avatarUrl ? lord.avatarUrl : '',
+    lordName: !lord && p.lordRandom ? '随机' : (lord && lord.name ? lord.name : ''),
+    lordAvatar: !lord && p.lordRandom ? '' : (lord && lord.avatarUrl ? lord.avatarUrl : ''),
+    lordRandom: !lord && !!p.lordRandom,
     badge: badge.glyph,
     badgeColor: badge.color,
     badgeKey: badge.key,
@@ -1567,7 +1568,7 @@ function gameStartPayload(extra = {}) {
 
 function broadcastLobby() {
   for (const p of seatedPlayers()) {
-    if (p.ready && !chosenLordId(p)) p.ready = false;
+    if (p.ready && !hasLordChoice(p)) p.ready = false;
   }
   for (const p of state.players.values()) send(p.ws, lobbyPayload(p));
 }
@@ -1579,6 +1580,8 @@ function readyPlayers() {
 function chosenLordId(p) {
   const direct = Number(p && p.lordId) || 0;
   if (direct && (typeof api.lordPublicOf !== 'function' || api.lordPublicOf(direct))) return direct;
+  // 房间里默认「随机」：还没点成某一位主公之前，不沿用账号上的主公。
+  if (p && p.lordRandom) return 0;
   const room = currentRoom();
   // 自建房、匹配房、排位房都不沿用账号上的主公。没在这个房间里点过选择，就不算已选。
   const choosing = state.phase === 'lobby' || state.phase === 'countdown';
@@ -1588,8 +1591,25 @@ function chosenLordId(p) {
   return 0;
 }
 
+function hasLordChoice(p) {
+  if (chosenLordId(p)) return true;
+  return !!(p && p.lordRandom);
+}
+
 function playersMissingLord(list) {
-  return (list || []).filter((p) => !chosenLordId(p));
+  return (list || []).filter((p) => !hasLordChoice(p));
+}
+
+/** 倒计时结束、真正开局前，把还停在「随机」上的人落成一位已拥有的主公。 */
+function resolveRandomLords(list) {
+  for (const p of list || []) {
+    if (!p || chosenLordId(p) || !p.lordRandom) continue;
+    const lordId = typeof api.randomOwnedLordId === 'function' ? api.randomOwnedLordId(p.uid) : 0;
+    if (!lordId) continue;
+    p.lordRandom = false;
+    if (typeof api.assignLordPick === 'function') api.assignLordPick(p.uid, lordId);
+    else p.lordId = lordId;
+  }
 }
 
 function lordStartBlockText(missing) {
@@ -1744,6 +1764,7 @@ function sendTo(list, msg) {
 }
 
 function beginGame() {
+  resolveRandomLords(readyPlayers());
   // 开局分配城池时先不结算目标，等本局荣誉账本写好再判。本局进度从零开始。
   state.achievementChecks = false;
   state.goalProgress = new Map();
@@ -2771,7 +2792,10 @@ function cancelCountdown(reason) {
 function releasePlayerRoomLords() {
   const room = currentRoom();
   if (!room || room.playerCreated !== true) return;
-  for (const p of allPlayers()) p.lordId = 0;
+  for (const p of allPlayers()) {
+    p.lordId = 0;
+    p.lordRandom = true;
+  }
 }
 
 function backToLobby() {
@@ -3340,14 +3364,19 @@ function handleRoomConnection(ws, req) {
     api.saveAccounts();
   }
 
+  const roomChoosing = (room.playerCreated || isMatchOrigin(room))
+    && (state.phase === 'lobby' || state.phase === 'countdown')
+    && !inGame;
+  const roomLordId = roomChoosing
+    ? (parkedOffline ? Number(parkedOffline.lordId) || 0 : 0)
+    : (typeof api.lordPickOf === 'function' ? api.lordPickOf(acc.uid) : 0);
   const client = {
     uid: acc.uid,
     id: acc.id,
     name: acc.name,
     avatar: acc.avatar || '',
-    lordId: (room.playerCreated || isMatchOrigin(room)) && state.phase === 'lobby' && !inGame
-      ? (parkedOffline ? Number(parkedOffline.lordId) || 0 : 0)
-      : (typeof api.lordPickOf === 'function' ? api.lordPickOf(acc.uid) : 0),
+    lordId: roomLordId,
+    lordRandom: roomChoosing && !roomLordId,
     role: 'player',
     seat,
     color,
@@ -3613,7 +3642,7 @@ function onReady(p, msg) {
     return;
   }
   if (isMatchOrigin(currentRoom()) && p.ready) return;
-  if (!chosenLordId(p)) {
+  if (!hasLordChoice(p)) {
     p.ready = false;
     broadcastLobby();
     return send(p.ws, { t: 'toast', text: '选择主公后才能准备' });
@@ -3640,7 +3669,7 @@ function onStartRoom(p) {
   if (waiting.some((x) => !x.ready)) {
     return send(p.ws, { t: 'toast', text: '其他在座玩家准备后才能开始' });
   }
-  if (!chosenLordId(p)) {
+  if (!hasLordChoice(p)) {
     return send(p.ws, { t: 'toast', text: '选择主公后才能开始' });
   }
   const missing = playersMissingLord(seated);
@@ -3846,7 +3875,7 @@ function tryMatchEarlyStart() {
   if (!roster.length) return false;
   const ready = roster.every((item) => {
     const player = state.players.get(Number(item.uid));
-    return player && player.role === 'player' && socketOpen(player.ws) && player.ready && chosenLordId(player);
+    return player && player.role === 'player' && socketOpen(player.ws) && player.ready && hasLordChoice(player);
   });
   if (!ready) return false;
   forceMatchPreload(room);
@@ -3862,7 +3891,7 @@ function forceMatchPreload(room, options = {}) {
     const player = state.players.get(Number(item.uid));
     if (!player || player.role !== 'player') return false;
     if (requireSocket && !socketOpen(player.ws)) return false;
-    return player.ready && chosenLordId(player);
+    return player.ready && hasLordChoice(player);
   });
   if (!ready) return;
   room.matchFlowPhase = 'starting';
@@ -4094,6 +4123,7 @@ Object.assign(api, {
   nextSeat,
   answerRoomInvite: (client, msg) => onRoomInviteAnswer(client, msg),
   lordChangeBlocked,
+  markRoomLordRandom,
   promoteOverflow,
   freeColor,
   canonicalColor,
@@ -4441,6 +4471,19 @@ function onRoomSettings(p, msg) {
   saveRoomsConfig();
   broadcastLobby();
   send(p.ws, { t: 'toast', text: '房间设置已更新' });
+}
+
+function markRoomLordRandom(uid) {
+  let found = false;
+  forEachRoom(() => {
+    const live = state.players.get(Number(uid));
+    if (!live || live.role !== 'player' || state.phase !== 'lobby') return;
+    live.lordId = 0;
+    live.lordRandom = true;
+    found = true;
+    broadcastLobby();
+  });
+  return found;
 }
 
 function lordChangeBlocked(uid) {
