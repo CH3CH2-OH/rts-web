@@ -9,6 +9,7 @@
  */
 
 import { net } from '../net.js';
+import { RESOURCE_LABELS, paintResourceValues, resourceIconHtml } from '../resourceKinds.js';
 import { cityTroopLines, marchKindLabel } from '../unitKinds.js';
 import { manageModalNote, mountMapModal, setManageModalNote } from './modals.js';
 import { buildingCityBonusText, closeBuildModal, currentBuildSubTab, onBuildSubTabChange } from './buildPanel.js';
@@ -1123,6 +1124,19 @@ function presentBuildSubPane(mask, paneId) {
   }, true);
   stripEmbeddedDismiss(mask);
   pane.replaceChildren(mask);
+  if (paneId !== 'ppBuildDefensePane') return;
+  const head = pane.parentElement && pane.parentElement.querySelector('.pp-build-block-head');
+  if (!head) return;
+  head.querySelectorAll('[data-manage-note]').forEach((node) => node.remove());
+  const note = mask.querySelector('[data-manage-note]');
+  if (note) head.append(note);
+}
+
+function defenseNoteHost() {
+  const pane = document.getElementById('ppBuildDefensePane');
+  const head = pane && pane.parentElement && pane.parentElement.querySelector('.pp-build-block-head');
+  if (head && head.querySelector('[data-manage-note]')) return head;
+  return document.getElementById('cityDefenseMask');
 }
 
 function ensureBuildSubModal(city) {
@@ -1417,15 +1431,18 @@ function renderCityCards() {
     stock.className = 'pp-city-card-stock';
     const resources = city.resources || {};
     const daily = shownCityOutput(city);
-    const stockRow = (label, amount, delta) => {
+    const stockRow = (kind, amount, delta) => {
       const row = document.createElement('span');
       const title = document.createElement('em');
-      title.textContent = label;
+      title.className = `res-kind-icon ${kind}`;
+      title.setAttribute('role', 'img');
+      title.setAttribute('aria-label', RESOURCE_LABELS[kind] || '');
       const num = document.createElement('b');
+      num.className = `res-value ${kind}`;
       num.append(document.createTextNode(String(numberOrZero(amount))));
       if (delta !== undefined) {
         const plus = document.createElement('i');
-        plus.className = 'pp-city-card-delta';
+        plus.className = `pp-city-card-delta res-value ${kind}`;
         plus.textContent = ` +${numberOrZero(delta)}/天`;
         num.append(plus);
       }
@@ -1446,8 +1463,8 @@ function renderCityCards() {
       troopCards.append(cell);
     }
     stock.append(
-      stockRow('钱', resources.money, daily.money),
-      stockRow('粮', resources.food, daily.food),
+      stockRow('money', resources.money, daily.money),
+      stockRow('food', resources.food, daily.food),
       troopCards,
     );
 
@@ -1854,10 +1871,15 @@ function openTransportTaskModal() {
     field.className = 'transport-task-resource';
     const name = document.createElement('span');
     name.className = 'transport-amount-name';
-    name.textContent = label;
     const have = document.createElement('em');
     have.className = 'transport-amount-have';
     have.textContent = String(cap);
+    if (RESOURCE_LABELS[kind] && !extra.unitType) {
+      name.insertAdjacentHTML('beforeend', resourceIconHtml(kind));
+      have.classList.add('res-value', kind);
+    } else {
+      name.append(document.createTextNode(label));
+    }
     have.title = `可运出 ${cap}`;
     name.append(have);
     const amount = document.createElement('input');
@@ -2352,10 +2374,23 @@ function recruitKindUnlocked(cityId, unitType) {
   return true;
 }
 
-function recruitCostText(product) {
-  if (!product) return '';
-  const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '资源';
-  return `${product.price}${payLabel}/人`;
+function paintRecruitCost(cost, product, unlocked) {
+  if (!cost) return;
+  const kind = product && product.payKind;
+  const price = product ? Math.max(0, Math.round(Number(product.price) || 0)) : 0;
+  const show = !!(unlocked && product);
+  cost.hidden = !show;
+  if (!show) return;
+  const stamp = `${kind}:${price}`;
+  if (cost.dataset.resStamp === stamp) return;
+  cost.dataset.resStamp = stamp;
+  cost.classList.remove('res-value', 'money', 'food', 'troops', 'honor');
+  if (RESOURCE_LABELS[kind]) {
+    cost.classList.add('res-value', kind);
+    cost.innerHTML = `${resourceIconHtml(kind)}${price}/人`;
+    return;
+  }
+  cost.textContent = `${price}${RECRUIT_PAY_LABELS[kind] || '资源'}/人`;
 }
 
 function openRecruitModal() {
@@ -2445,12 +2480,7 @@ function openRecruitModal() {
     lock.textContent = lockText;
     const cost = document.createElement('span');
     cost.className = 'recruit-kind-cost';
-    if (enabled && product) {
-      const payLabel = RECRUIT_PAY_LABELS[product.payKind] || '资源';
-      cost.textContent = `${product.price}${payLabel}/人`;
-    } else {
-      cost.hidden = true;
-    }
+    paintRecruitCost(cost, product, enabled);
     const amountLabel = document.createElement('label');
     amountLabel.className = 'recruit-amount';
     const amount = document.createElement('input');
@@ -3124,12 +3154,7 @@ function paintRecruitProgress(city) {
     card.classList.toggle('is-locked', !unlocked);
     const lock = card.querySelector('.recruit-kind-lock');
     if (lock) lock.hidden = unlocked;
-    const cost = card.querySelector('.recruit-kind-cost');
-    if (cost) {
-      const text = unlocked ? recruitCostText(product) : '';
-      cost.hidden = !text;
-      if (text && cost.textContent !== text) cost.textContent = text;
-    }
+    paintRecruitCost(card.querySelector('.recruit-kind-cost'), product, unlocked);
     if (amount) amount.hidden = !oneShot;
     if (input) {
       input.disabled = !unlocked || !!job || !open;
@@ -3916,17 +3941,17 @@ function officeRosterActions(city, entry) {
   return actions;
 }
 
-function defenseCostText(cost) {
-  if (!cost || typeof cost !== 'object') return '不消耗';
-  const parts = [
-    ['money', '钱'],
-    ['food', '粮'],
-    ['troops', '兵'],
-    ['honor', '荣誉'],
-    ['premium', '元宝'],
-  ].filter(([key]) => Math.round(Number(cost[key]) || 0) > 0)
-    .map(([key, label]) => `${label} ${Math.round(Number(cost[key]) || 0)}`);
-  return parts.length ? parts.join(' · ') : '不消耗';
+function defenseCostParts(cost) {
+  if (!cost || typeof cost !== 'object') return [];
+  const extra = { premium: '元宝' };
+  return ['money', 'food', 'troops', 'honor', 'premium']
+    .map((key) => ({ key, amount: Math.round(Number(cost[key]) || 0) }))
+    .filter((part) => part.amount > 0)
+    .map((part) => (
+      RESOURCE_LABELS[part.key]
+        ? { kind: part.key, text: String(part.amount) }
+        : { kind: '', text: `${extra[part.key] || part.key} ${part.amount}` }
+    ));
 }
 
 function defenseAffordable(cost, city) {
@@ -4509,7 +4534,7 @@ function refreshOutdoorBuildCards(city) {
     const kind = row.dataset.kind || '';
     const offer = outdoorOffer(kind, city);
     const cost = row.querySelector('.build-card-values b');
-    if (cost && cost.textContent !== offer.cost) cost.textContent = offer.cost;
+    paintResourceValues(cost, [{ kind: 'money', text: String(offer.money) }]);
     let picking = !noLand && fortressPick.active === true && fortressPick.kind === kind && String(fortressPick.cityId) === String(city.id);
     const full = offer.enabled && noLand;
     const poor = offer.enabled && !full && cityLedgerMoney(city) < offer.money;
@@ -4640,12 +4665,33 @@ function refreshDefenseModal(city) {
       ? `${next.level}级 · 抵消 ${next.absorb || 0}`
       : '已满级';
   }
-  if (costLine) costLine.textContent = next ? defenseCostText(next.cost) : '—';
+  if (costLine) {
+    if (next) {
+      const parts = defenseCostParts(next.cost);
+      paintResourceValues(costLine, parts.length ? parts : [{ kind: '', text: '不消耗' }]);
+    } else if (costLine.dataset.resStamp !== 'none') {
+      costLine.dataset.resStamp = 'none';
+      costLine.textContent = '—';
+    }
+  }
   if (repairLine) {
     repairLine.hidden = !damaged;
-    repairLine.textContent = damaged
-      ? `修复 ${defenseCostText(defense.repairCost)} · 损失 ${Math.max(0, max - hp)}/${max}`
-      : '';
+    if (damaged) {
+      const parts = defenseCostParts(defense.repairCost);
+      const loss = `· 损失 ${Math.max(0, max - hp)}/${max}`;
+      const stamp = `repair|${parts.map((part) => `${part.kind}:${part.text}`).join('|')}|${loss}`;
+      if (repairLine.dataset.resStamp !== stamp) {
+        repairLine.dataset.resStamp = stamp;
+        repairLine.replaceChildren();
+        const prefix = document.createElement('span');
+        prefix.textContent = '修复';
+        const values = document.createElement('span');
+        paintResourceValues(values, parts.length ? parts : [{ kind: '', text: '不消耗' }]);
+        const tail = document.createElement('span');
+        tail.textContent = loss;
+        repairLine.append(prefix, values, tail);
+      }
+    }
   }
   if (upgradeBtn) {
     const blocked = !next || defense.inBattle === true || !defenseAffordable(next && next.cost, current);
@@ -5126,7 +5172,7 @@ export function initPlayerPanel() {
     const text = ok
       ? (repair ? '已成功修复城防' : '已成功提升城防')
       : String((msg && msg.text) || (repair ? '城防没有修复' : '城防没有提升'));
-    setManageModalNote(mask, text, ok);
+    setManageModalNote(defenseNoteHost(), text, ok);
     refreshDefenseModal(selectedCity());
   });
   net.on('fortress-result', (msg) => {

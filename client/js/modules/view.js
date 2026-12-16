@@ -16,6 +16,7 @@ import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopM
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
+import { resourceIconHtml } from '../resourceKinds.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { handleLordHexPick } from './minePanel.js';
@@ -3523,6 +3524,16 @@ function paintCityInfoDaily(id, value, silent) {
   el.classList.toggle('is-down', n < 0);
 }
 
+function paintCityInfoFoodCost(id, amount) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const text = `-${Math.max(0, Math.round(Number(amount) || 0))}`;
+  if (el.dataset.resStamp === text && el.querySelector('.res-kind-icon')) return;
+  el.dataset.resStamp = text;
+  el.classList.add('res-value', 'food');
+  el.innerHTML = `${resourceIconHtml('food')}${text}`;
+}
+
 function showCityInfoTag(city) {
   const tag = document.getElementById('cityInfoTag');
   if (!tag || !city) return;
@@ -3569,9 +3580,9 @@ function showCityInfoTag(city) {
   setText('cityInfoInfantry', String(troops.infantry));
   setText('cityInfoArcher', String(troops.archer));
   setText('cityInfoCavalry', String(troops.cavalry));
-  setText('cityInfoInfantryFood', `-${foodByType.infantry}粮`);
-  setText('cityInfoArcherFood', `-${foodByType.archer}粮`);
-  setText('cityInfoCavalryFood', `-${foodByType.cavalry}粮`);
+  paintCityInfoFoodCost('cityInfoInfantryFood', foodByType.infantry);
+  paintCityInfoFoodCost('cityInfoArcherFood', foodByType.archer);
+  paintCityInfoFoodCost('cityInfoCavalryFood', foodByType.cavalry);
   const label = cityMapActionLabel(city);
   const button = document.getElementById('cityInfoAction');
   if (button) {
@@ -3588,7 +3599,7 @@ function showCityInfoTag(city) {
   }
   const head = document.getElementById('cityInfoHead');
   const tools = document.getElementById('cityInfoTools');
-  // 自己的城，包括占领来的高级城池，卡片下方都留管理、运输、建筑、计谋。
+  // 自己的城，包括占领来的高级城池，卡片下方都留建筑、管理、运输、计谋。
   if (tools) tools.hidden = !own;
   if (head) head.hidden = !own && !label;
   tag.classList.toggle('has-ops', own);

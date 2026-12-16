@@ -5,13 +5,12 @@
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
 
+import { RESOURCE_KINDS, RESOURCE_LABELS, resourceIconHtml } from '../resourceKinds.js';
 import { lobby, myBuildBoost, myBuildings, myCities, myResources, refs, roundClock } from './state.js';
 import { bindCardBonusTip, buildingInstanceName, cityOpsOpen, registerCityView, releaseCardBonusTips, selectedCity, selectedCityForBuild, showCityView } from './playerPanel.js';
 import { manageModalNote, setManageModalNote } from './modals.js';
 import { net } from '../net.js';
 
-const KIND_LABELS = { money: '钱', food: '粮', troops: '兵', honor: '荣誉' };
-const RESOURCE_KINDS = ['money', 'food', 'troops', 'honor'];
 let worksiteTimer = null;
 const cancelingKeys = new Set();
 
@@ -38,18 +37,12 @@ function costOf(building) {
   };
 }
 
-const RESOURCE_ICON_SVG = {
-  money: '<svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg>',
-  food: '<svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg>',
-  troops: '<svg class="res-kind-icon troops" viewBox="0 0 24 24" role="img" aria-label="兵"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M12 7v10M8.5 10.5h7"/></svg>',
-};
-
 function resourceItem(kind, text) {
-  return { kind: RESOURCE_ICON_SVG[kind] ? kind : '', text: kind === 'honor' ? `荣誉 ${text}` : text };
+  return { kind: RESOURCE_LABELS[kind] ? kind : '', text };
 }
 
 function itemLabel(item) {
-  return item.kind ? `${KIND_LABELS[item.kind]} ${item.text}` : item.text;
+  return item.kind ? `${RESOURCE_LABELS[item.kind]} ${item.text}` : item.text;
 }
 
 /** 开工要花的资源，不含建造时长。 */
@@ -131,10 +124,9 @@ function labeledLine(kind, items) {
   values.className = 'build-card-values';
   for (const item of items) {
     const bit = document.createElement('b');
-    if (item.kind && RESOURCE_ICON_SVG[item.kind]) {
-      const holder = document.createElement('span');
-      holder.innerHTML = RESOURCE_ICON_SVG[item.kind];
-      if (holder.firstChild) bit.append(holder.firstChild);
+    if (item.kind && RESOURCE_LABELS[item.kind]) {
+      bit.classList.add('res-value', item.kind);
+      bit.insertAdjacentHTML('afterbegin', resourceIconHtml(item.kind));
     }
     bit.append(document.createTextNode(item.text));
     values.append(bit);
@@ -234,8 +226,10 @@ function cityBuildCountText(city) {
 }
 
 function paintBuildCount(city) {
-  const node = document.querySelector('#ppBuildConstructPane .build-modal-count');
-  if (node) node.textContent = cityBuildCountText(city);
+  const node = document.getElementById('ppInnerBuildCount');
+  if (!node) return;
+  const text = cityBuildCountText(city);
+  if (node.textContent !== text) node.textContent = text;
 }
 
 /** 这座城现在还能新开工多少座：同时施工空位、城池上限、单种上限里最紧的那个。 */

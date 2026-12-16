@@ -1,4 +1,5 @@
 import { net } from '../net.js';
+import { paintResourceValues } from '../resourceKinds.js';
 import { followActions, followCamera, worldAt } from '../replayPlayback.js';
 import { listSaved, rememberSave, watchButtonVisible } from '../replayLibrary.js';
 import { aimReplayCamera, hasReplayGrid, paintReplayFrame } from '../replayStage.js';
@@ -262,7 +263,17 @@ function present(file, ms) {
   }
   const row = (world.resources || []).find((item) => Number(item.uid) === Number(playing.uid)) || {};
   const res = el('replayRes');
-  if (res) res.textContent = `钱 ${row.money || 0}  粮 ${row.food || 0}  兵 ${row.troops || 0}  荣誉 ${row.honor || 0}`;
+  if (res) {
+    paintResourceValues(res, [
+      { kind: 'money', text: String(row.money || 0) },
+      { kind: '', text: '  ' },
+      { kind: 'food', text: String(row.food || 0) },
+      { kind: '', text: '  ' },
+      { kind: 'troops', text: String(row.troops || 0) },
+      { kind: '', text: '  ' },
+      { kind: 'honor', text: String(row.honor || 0) },
+    ]);
+  }
   const day = el('replayDay');
   if (day) day.textContent = `第 ${world.day || 1} 天`;
   const clock = el('replayClock');

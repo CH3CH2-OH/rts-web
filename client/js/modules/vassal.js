@@ -6,6 +6,7 @@
  */
 
 import { net } from '../net.js';
+import { RESOURCE_LABELS } from '../resourceKinds.js';
 import { avatarElement } from './avatar.js';
 import { collectMobilizeSources, openConscriptClaim, refreshAttackRoleTabs, showNotice } from './march.js';
 import { notifyPanelOpen, onPanelOpen, registerFactionOpener, schedulePaint } from './panelBus.js';
@@ -16,7 +17,7 @@ import { invalidateStaticMap, setGiftCityFlash } from './view.js';
 
 let mask = null;
 let offer = null;
-let vassalTab = 'vassals';
+let vassalTab = 'self';
 let activeModal = null; // { kind: 'tax'|'deprive'|'order'|'defy'|'offer-tax', error }
 let currentOrder = null;
 let panelOpen = false;
@@ -440,12 +441,19 @@ function buildRosterStats(row) {
   const cabinet = row.cabinet === true;
   const line = document.createElement('div');
   line.className = 'vassal-stat-row';
-  const cell = (label, value, tax, flash) => {
+  const cell = (label, value, tax, flash, kind) => {
     const item = document.createElement('div');
     item.className = tax ? 'vassal-stat is-tax' : 'vassal-stat';
     const name = document.createElement('span');
-    name.textContent = label;
     const main = document.createElement('b');
+    if (kind && RESOURCE_LABELS[kind]) {
+      name.className = `res-kind-icon ${kind}`;
+      name.setAttribute('role', 'img');
+      name.setAttribute('aria-label', RESOURCE_LABELS[kind]);
+      main.classList.add('res-value', kind);
+    } else {
+      name.textContent = label;
+    }
     main.textContent = value;
     if (flash) main.classList.add('is-flash');
     item.append(name, main);
@@ -454,9 +462,9 @@ function buildRosterStats(row) {
   const shown = cardTaxRates(row);
   const flash = !cabinet && !!(levyTaxRates(row) && levyTaxRates(row).blink);
   cell('主城', row.cityName || '无');
-  cell('钱', String(numberOrZero(row.money)));
-  cell('粮', String(numberOrZero(row.food)));
-  cell('兵', String(numberOrZero(row.troops)));
+  cell('钱', String(numberOrZero(row.money)), false, false, 'money');
+  cell('粮', String(numberOrZero(row.food)), false, false, 'food');
+  cell('兵', String(numberOrZero(row.troops)), false, false, 'troops');
   cell('钱税', cabinet ? '0%' : `${shown.money}%`, true, flash);
   cell('粮税', cabinet ? '0%' : `${shown.food}%`, true, flash);
   return line;
@@ -773,8 +781,8 @@ function buildOwnCabinetCard(row) {
 }
 
 function normalizeVassalTab(tab) {
-  if (tab === 'diplomacy' || tab === 'cabinet' || tab === 'self' || tab === 'badge') return tab;
-  return 'vassals';
+  if (tab === 'self' || tab === 'cabinet' || tab === 'vassals' || tab === 'diplomacy' || tab === 'badge') return tab;
+  return 'self';
 }
 
 function myRosterRow() {
@@ -1231,6 +1239,10 @@ function ensureCabinetApplyTimer() {
 
 function setPanelOpen(open) {
   if (!refs.vassalPanel) return;
+  if (open && !panelOpen) {
+    vassalTab = 'self';
+    document.dispatchEvent(new CustomEvent('rts-mine-roster-reset'));
+  }
   if (open) notifyPanelOpen('vassal');
   panelOpen = open;
   syncSlit(refs.vassalPanel, open);
@@ -1249,14 +1261,7 @@ function setPanelOpen(open) {
 export function toggleVassalPanel() {
   if (!refs.vassalPanel) return;
   if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
-  const open = isSlitOpen(refs.vassalPanel);
-  if (!open) {
-    const lordRow = (relations.list || []).find((row) => row && row.vassalId === me.id) || null;
-    if (lordRow && (vassalTab === 'vassals' || vassalTab === 'cabinet')) {
-      vassalTab = lordRow.cabinet === true ? 'cabinet' : 'vassals';
-    }
-  }
-  setPanelOpen(!open);
+  setPanelOpen(!isSlitOpen(refs.vassalPanel));
 }
 
 /* --------------------------- 战后附庸 / 劫掠 --------------------------- */
@@ -2190,20 +2195,27 @@ function buildGiftCard(kind, row) {
   } else {
     const facts = document.createElement('div');
     facts.className = 'vassal-stat-row is-gift';
-    const cell = (label, value) => {
+    const cell = (label, value, kind) => {
       const item = document.createElement('div');
       item.className = 'vassal-stat';
       const title = document.createElement('span');
-      title.textContent = label;
       const main = document.createElement('b');
+      if (kind && RESOURCE_LABELS[kind]) {
+        title.className = `res-kind-icon ${kind}`;
+        title.setAttribute('role', 'img');
+        title.setAttribute('aria-label', RESOURCE_LABELS[kind]);
+        main.classList.add('res-value', kind);
+      } else {
+        title.textContent = label;
+      }
       main.textContent = value;
       item.append(title, main);
       facts.append(item);
     };
     cell('城池', city.name || '城池');
-    cell('钱', stockNumber(city, 'money'));
-    cell('粮', stockNumber(city, 'food'));
-    cell('兵', stockNumber(city, 'troops'));
+    cell('钱', stockNumber(city, 'money'), 'money');
+    cell('粮', stockNumber(city, 'food'), 'food');
+    cell('兵', stockNumber(city, 'troops'), 'troops');
     cell('城防', defenseNumber(city));
     const confirm = document.createElement('button');
     confirm.type = 'button';

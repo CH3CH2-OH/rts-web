@@ -50,6 +50,7 @@ import {
   tradeKinds,
 } from './state.js';
 import { net } from '../net.js';
+import { paintResourceValues } from '../resourceKinds.js';
 import { meleeStartRemainMinutes } from '../meleeStart.js';
 import { schedulePaint } from './panelBus.js';
 import { beginOpeningInputLock, invalidateStaticMap, playOpeningTour, pulseCity, refreshCityInfoTag } from './view.js';
@@ -119,9 +120,7 @@ function renderGameResources() {
   set('shopPremium', rewardShown('premium', myPremium.value));
   set('resDailyMoney', myTotalDailyOutput.money);
   set('resDailyFood', myTotalDailyOutput.food);
-  const cap = document.getElementById('resCityCap');
-  const capText = cityCapLabel();
-  if (cap && capText) cap.textContent = capText;
+  paintCityCap(document.getElementById('resCityCap'));
   renderDayCountdown();
   paintStockTip();
 }
@@ -162,13 +161,25 @@ function ownCapCities() {
   return (myCities.list || []).filter((city) => city && city.isVassal !== true);
 }
 
-function cityCapLabel() {
+function paintCityCap(el) {
+  if (!el) return;
+  let earn = el.querySelector('.city-cap-earn');
+  let silent = el.querySelector('.city-cap-silent');
+  if (!earn || !silent) {
+    earn = document.createElement('span');
+    earn.className = 'city-cap-earn';
+    silent = document.createElement('span');
+    silent.className = 'city-cap-silent';
+    el.replaceChildren(earn, silent);
+  }
   const cities = ownCapCities();
   const earning = cities.filter(cityEarnsIncome).length;
-  const silent = cities.length - earning;
+  const extra = cities.length - earning;
   const cap = incomeCityCap();
-  if (cap <= 0) return '';
-  return `${earning}/${cap}+${silent}`;
+  const earnText = cap > 0 ? `${earning}/${cap}` : '';
+  const silentText = cap > 0 ? `+${extra}` : '';
+  if (earn.textContent !== earnText) earn.textContent = earnText;
+  if (silent.textContent !== silentText) silent.textContent = silentText;
 }
 
 const RES_TIP_MARGIN = 8;
@@ -616,7 +627,15 @@ function resultPlayerCard(row, role) {
   city.textContent = row.city && row.city.name ? row.city.name : '无城池';
   const stats = document.createElement('span');
   stats.className = 'round-result-stats';
-  stats.textContent = `荣誉 ${row.honor} · 钱 ${row.money} · 粮 ${row.food} · 兵 ${row.troops}`;
+  paintResourceValues(stats, [
+    { kind: 'honor', text: String(row.honor) },
+    { kind: '', text: ' · ' },
+    { kind: 'money', text: String(row.money) },
+    { kind: '', text: ' · ' },
+    { kind: 'food', text: String(row.food) },
+    { kind: '', text: ' · ' },
+    { kind: 'troops', text: String(row.troops) },
+  ]);
   card.append(avatar, name, tag, city, stats);
   if (row.rankLine) {
     const rankLine = document.createElement('span');

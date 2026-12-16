@@ -8,6 +8,7 @@
  */
 
 import { net } from '../net.js';
+import { RESOURCE_LABELS, paintResourceValues } from '../resourceKinds.js';
 import {
   daggerCityPick,
   schemeCityPick,
@@ -268,12 +269,38 @@ function configOf(kind) {
   return item && typeof item === 'object' ? item : {};
 }
 
-function costText(cost) {
-  if (!cost || typeof cost !== 'object') return '免费';
-  const parts = Object.keys(COST_LABELS)
+function costParts(cost) {
+  if (!cost || typeof cost !== 'object') return [];
+  return Object.keys(COST_LABELS)
     .filter((key) => Number(cost[key]) > 0)
-    .map((key) => `${COST_LABELS[key]} ${Number(cost[key])}`);
-  return parts.length ? parts.join('、') : '免费';
+    .map((key) => (
+      RESOURCE_LABELS[key]
+        ? { kind: key, text: String(Number(cost[key])) }
+        : { kind: '', text: `${COST_LABELS[key]} ${Number(cost[key])}` }
+    ));
+}
+
+function costText(cost) {
+  const parts = costParts(cost);
+  return parts.length ? parts.map((part) => part.text && part.kind ? `${COST_LABELS[part.kind]} ${part.text}` : part.text).join('、') : '免费';
+}
+
+/** 消耗或所得。prefix 是前面的说明，四种资源用图标和对应颜色。 */
+function paintCostLine(el, prefix, cost) {
+  if (!el) return;
+  const parts = costParts(cost);
+  const stamp = `${prefix}|${parts.map((part) => `${part.kind}:${part.text}`).join(',')}`;
+  if (el.dataset.resStamp === stamp) return;
+  el.dataset.resStamp = stamp;
+  el.replaceChildren();
+  if (prefix) el.append(document.createTextNode(prefix));
+  if (!parts.length) {
+    el.append(document.createTextNode('免费'));
+    return;
+  }
+  const values = document.createElement('span');
+  paintResourceValues(values, parts);
+  el.append(values);
 }
 
 function costOf(kind) {
@@ -514,7 +541,7 @@ function renderSkillCards(skills) {
     duration.className = 'scheme-skill-meta';
     const cost = document.createElement('span');
     cost.className = 'scheme-skill-cost';
-    cost.textContent = `消耗 ${costText(costOf(skill.key))}`;
+    paintCostLine(cost, '消耗 ', costOf(skill.key));
     body.append(head, cooldown, duration, cost);
     button.dataset.desc = skill.desc || '';
 
@@ -573,7 +600,7 @@ function updateCooldownUI() {
     node.button.disabled = cooling;
     if (node.cooldown) node.cooldown.textContent = `冷却 ${formatSpanDays(configuredCooldownMs(kind))}`;
     if (node.duration) node.duration.textContent = `持续 ${formatSpanDays(configuredDurationMs(kind))}`;
-    node.cost.textContent = `消耗 ${costText(costOf(kind))}`;
+    paintCostLine(node.cost, '消耗 ', costOf(kind));
   }
   syncBlockOpsText();
 }
@@ -715,11 +742,6 @@ function blockStatusText(clock) {
     : '这座幕府的阻断已关闭。开启后其他玩家对你城池使用的计谋会失败。';
 }
 
-function blockCostText(clock) {
-  const resume = !clock.needsPay && (clock.phase === 'duration' || clock.phase === 'cooldown');
-  return resume ? '接着走剩余时间，不重复扣除开启消耗。' : `开启消耗：${costText(costOf('block'))}`;
-}
-
 function blockHintText() {
   const blockDuration = Math.max(0, Math.round(Number(configOf('block').durationMs) || 0));
   const blockCooldown = Math.max(0, Math.round(Number(configOf('block').cooldownMs) || 0));
@@ -737,7 +759,15 @@ function syncBlockOpsText() {
   const clock = blockClock();
   const on = blockSwitchOn(clock);
   blockOpsText.status.textContent = blockStatusText(clock);
-  blockOpsText.cost.textContent = blockCostText(clock);
+  const resumeCost = !clock.needsPay && (clock.phase === 'duration' || clock.phase === 'cooldown');
+  if (resumeCost) {
+    if (blockOpsText.cost.dataset.resStamp !== 'resume') {
+      blockOpsText.cost.dataset.resStamp = 'resume';
+      blockOpsText.cost.textContent = '接着走剩余时间，不重复扣除开启消耗。';
+    }
+  } else {
+    paintCostLine(blockOpsText.cost, '开启消耗：', costOf('block'));
+  }
   blockOpsText.action.textContent = on ? '关闭阻断' : '开启阻断';
   blockOpsText.action.className = on ? 'ghost scheme-danger' : 'primary';
 }
@@ -780,7 +810,7 @@ function renderPublicityOps(body) {
   if (pay !== '免费') {
     const payLine = document.createElement('p');
     payLine.className = 'scheme-modal-hint';
-    payLine.textContent = `执行消耗：${pay}`;
+    paintCostLine(payLine, '执行消耗：', costOf('publicity'));
     body.append(payLine);
   }
   const actions = document.createElement('div');
@@ -1315,6 +1345,13 @@ function infoRow(label, value) {
   return row;
 }
 
+function resourceInfoRow(label, parts) {
+  const row = infoRow(label, '');
+  const val = row.querySelector('strong');
+  paintResourceValues(val, parts);
+  return row;
+}
+
 function openTargetModal(skill) {
   const office = selectedOffice();
   if (!office) {
@@ -1338,7 +1375,7 @@ function openTargetModal(skill) {
 
   const costLine = document.createElement('p');
   costLine.className = 'scheme-modal-cost';
-  costLine.textContent = `执行消耗：${costText(costOf(skill.key))}`;
+  paintCostLine(costLine, '执行消耗：', costOf(skill.key));
   body.append(costLine);
 
   const field = document.createElement('div');
@@ -1616,8 +1653,20 @@ function renderResultBody(result) {
       infoRow('城池', `${city.name || result.cityName || '-'} · ${city.owner || result.targetName || '-'}`),
       infoRow('城池类型', city.role === '主城' || city.role === '副城' ? city.role : '中立'),
       infoRow('坐标', Number.isFinite(Number(city.x)) && Number.isFinite(Number(city.y)) ? `${city.x}, ${city.y}` : '-'),
-      infoRow('资源', `钱 ${resources.money || 0} · 粮 ${resources.food || 0} · 守军 ${resources.troops || 0} · 荣誉 ${resources.honor || 0}`),
-      infoRow('每日产出', `钱 ${daily.money || 0} · 粮 ${daily.food || 0} · 兵 ${daily.troops || 0}`),
+      resourceInfoRow('资源', [
+        { kind: 'money', text: String(resources.money || 0) },
+        { kind: '', text: ' · ' },
+        { kind: 'food', text: String(resources.food || 0) },
+        { kind: '', text: ` · 守军 ${resources.troops || 0} · ` },
+        { kind: 'honor', text: String(resources.honor || 0) },
+      ]),
+      resourceInfoRow('每日产出', [
+        { kind: 'money', text: String(daily.money || 0) },
+        { kind: '', text: ' · ' },
+        { kind: 'food', text: String(daily.food || 0) },
+        { kind: '', text: ' · ' },
+        { kind: 'troops', text: String(daily.troops || 0) },
+      ]),
       infoRow('建筑数量', String(result.intel.buildingCount || 0)),
       infoRow('建筑', buildings.map((item) => item.name || item.id).join('、') || '暂无建筑'),
       infoRow('阻断', result.intel.blockActive ? '已开启' : '未开启'),
@@ -1628,7 +1677,7 @@ function renderResultBody(result) {
   if (result.reward && Object.keys(result.reward).length) {
     const reward = document.createElement('p');
     reward.className = 'scheme-result-reward';
-    reward.textContent = `所得：${costText(result.reward)}`;
+    paintCostLine(reward, '所得：', result.reward);
     body.append(reward);
   }
   if (result.building && result.building.name) {

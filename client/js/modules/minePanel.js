@@ -1,6 +1,6 @@
 /**
  * 「人物」面板：点击操作区头像和昵称打开。
- * 显示人物属性、主公技能、获取NPC。人才、俘虏和城池分三个标签页。
+ * 显示人物属性、主公技能、获取NPC。城池、人才、俘虏分三个标签页。每次打开势力面板停在城池。
  */
 
 import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
@@ -1815,7 +1815,7 @@ function interactPanel(entry) {
 }
 
 function setMineRosterTab(tab) {
-  const name = tab === 'captive' || tab === 'city' ? tab : 'family';
+  const name = tab === 'family' || tab === 'captive' ? tab : 'city';
   const panes = {
     family: document.getElementById('mineFamilySection'),
     captive: document.getElementById('mineCaptiveSection'),
@@ -2583,6 +2583,7 @@ export function initMinePanel() {
     refs.npcDrawClose.dataset.bound = '1';
     refs.npcDrawClose.addEventListener('click', closeDrawStage);
   }
+  document.addEventListener('rts-mine-roster-reset', () => setMineRosterTab('city'));
   for (const button of document.querySelectorAll('#mineRosterSection [data-mine-tab]')) {
     if (button.dataset.bound === '1') continue;
     button.dataset.bound = '1';

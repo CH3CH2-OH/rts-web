@@ -119,23 +119,23 @@
           </button>
           <span class="res-chip daily-output-chip">
             <em title="总库存：各城钱、粮、兵之和，以及荣誉">总库存</em>
-            <span class="daily-output-item" data-stock="money"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b id="resMoney">--</b></span>
+            <span class="daily-output-item" data-stock="money"><span class="res-kind" data-label="钱"><span class="res-kind-icon money" role="img" aria-label="钱"></span></span><b id="resMoney" class="res-value money">--</b></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item" data-stock="food"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b id="resFood">--</b></span>
+            <span class="daily-output-item" data-stock="food"><span class="res-kind" data-label="粮"><span class="res-kind-icon food" role="img" aria-label="粮"></span></span><b id="resFood" class="res-value food">--</b></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item" data-stock="troops"><span class="res-kind" data-label="兵"><svg class="res-kind-icon troops" viewBox="0 0 24 24" role="img" aria-label="兵"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M12 7v10M8.5 10.5h7"/></svg></span><b id="resTroops">--</b></span>
+            <span class="daily-output-item" data-stock="troops"><span class="res-kind" data-label="兵"><span class="res-kind-icon troops" role="img" aria-label="兵"></span></span><b id="resTroops" class="res-value troops">--</b></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item"><span class="res-kind" data-label="荣誉"><svg class="res-kind-icon honor" viewBox="0 0 24 24" role="img" aria-label="荣誉"><path d="M12 3l2.2 4.6L19 8.2l-3.5 3.4.8 4.9L12 14.8 7.7 16.5l.8-4.9L5 8.2l4.8-.6L12 3Z"/></svg></span><b id="resHonor">--</b></span>
+            <span class="daily-output-item"><span class="res-kind" data-label="荣誉"><span class="res-kind-icon honor" role="img" aria-label="荣誉"></span></span><b id="resHonor" class="res-value honor">--</b></span>
           </span>
           <span class="res-chip daily-output-chip">
             <em title="每日总产出：各城（每日最低系统产出 + 建筑产出）之和 + 附庸税款">总产出</em>
-            <span class="daily-output-item"><span class="res-kind" data-label="钱"><svg class="res-kind-icon money" viewBox="0 0 24 24" role="img" aria-label="钱"><circle cx="12" cy="12" r="9"/><path d="M9 8.5h6M8.5 12h7M12 8.5v8"/></svg></span><b><span id="resDailyMoney">--</span><i>/天</i></b></span>
+            <span class="daily-output-item"><span class="res-kind" data-label="钱"><span class="res-kind-icon money" role="img" aria-label="钱"></span></span><b><span id="resDailyMoney" class="res-value money">--</span><i class="res-value money">/天</i></b></span>
             <i class="daily-output-sep">，</i>
-            <span class="daily-output-item"><span class="res-kind" data-label="粮"><svg class="res-kind-icon food" viewBox="0 0 24 24" role="img" aria-label="粮"><path d="M12 21V9"/><path d="M12 9c0-3 2-5 5-5 0 3-2 5-5 5Z"/><path d="M12 9c0-3-2-5-5-5 0 3 2 5 5 5Z"/><path d="M12 14c0-2 1.5-3.5 4-3.5 0 2-1.5 3.5-4 3.5Z"/><path d="M12 14c0-2-1.5-3.5-4-3.5 0 2 1.5 3.5 4 3.5Z"/></svg></span><b><span id="resDailyFood">--</span><i>/天</i></b></span>
+            <span class="daily-output-item"><span class="res-kind" data-label="粮"><span class="res-kind-icon food" role="img" aria-label="粮"></span></span><b><span id="resDailyFood" class="res-value food">--</span><i class="res-value food">/天</i></b></span>
           </span>
           <span id="resCityCapChip" class="res-chip daily-output-chip city-cap-chip" data-city-cap="1">
             <em title="当前还有钱粮收益的城池 / 按城池衰减算出的最多座数 + 钱粮已被衰减打成 0 的城池">城池上限</em>
-            <b id="resCityCap">--</b>
+            <b id="resCityCap"><span class="city-cap-earn">--</span><span class="city-cap-silent"></span></b>
           </span>
           <span class="res-chip latency-chip" title="到服务器的往返延迟。沿用已有心跳，大约每 2 秒刷新一次">
             <em>延迟</em>
@@ -147,9 +147,9 @@
         </div>
         </div>
         <div id="liveOps" class="ops-actions" role="group" aria-label="游戏操作">
-          <button class="ghost small" type="button" data-action="attack" title="快捷键 2" aria-keyshortcuts="2">攻打</button>
+          <button class="ghost small" type="button" data-action="attack" title="快捷键 2" aria-keyshortcuts="2">军事</button>
           <button class="ghost small" type="button" data-action="subordinate" title="快捷键 3" aria-keyshortcuts="3">势力</button>
-          <button class="ghost small" type="button" data-action="tasks" title="快捷键 4" aria-keyshortcuts="4">任务<span class="ops-task-badge" hidden>0</span></button>
+          <button class="ghost small" type="button" data-action="tasks" title="快捷键 4" aria-keyshortcuts="4">进程<span class="ops-task-badge" hidden>0</span></button>
           <button class="ghost small" type="button" data-action="notice" title="快捷键 5" aria-keyshortcuts="5">通知<span class="ops-task-badge" hidden>0</span></button>
         </div>
       </div>
@@ -174,8 +174,8 @@
               <div id="cityInfoStock" class="city-info-stock">
                 <span id="cityInfoLord" hidden></span>
                 <div class="city-info-yields">
-                  <div class="city-info-yield city-info-yield-money"><em>钱</em><b id="cityInfoMoney">0</b><i id="cityInfoMoneyDaily">+0/天</i></div>
-                  <div class="city-info-yield city-info-yield-food"><em>粮</em><b id="cityInfoFood">0</b><i id="cityInfoFoodDaily">+0/天</i></div>
+                  <div class="city-info-yield city-info-yield-money"><em class="res-kind-icon money" role="img" aria-label="钱"></em><b id="cityInfoMoney" class="res-value money">0</b><i id="cityInfoMoneyDaily" class="res-value money">+0/天</i></div>
+                  <div class="city-info-yield city-info-yield-food"><em class="res-kind-icon food" role="img" aria-label="粮"></em><b id="cityInfoFood" class="res-value food">0</b><i id="cityInfoFoodDaily" class="res-value food">+0/天</i></div>
                 </div>
                 <button id="cityInfoAction" type="button">攻打</button>
                 <div class="city-info-troops">
@@ -188,9 +188,9 @@
           </div>
           <div id="cityInfoHead" class="city-info-head">
             <div id="cityInfoTools" class="city-info-tools">
+              <button type="button" data-city-view="build">建筑</button>
               <button type="button" data-city-view="detail">管理</button>
               <button type="button" data-city-view="transport">运输</button>
-              <button type="button" data-city-view="build">建筑</button>
               <button type="button" data-city-view="scheme">计谋</button>
             </div>
           </div>
@@ -284,12 +284,14 @@
           </div>
           <div id="ppBuildConstructPane" class="pp-build-branch-pane">
           <section class="pp-build-block" aria-label="城防">
+          <div class="pp-build-block-head">
           <h3>城防</h3>
+          </div>
           <div id="ppBuildDefensePane" class="pp-build-slot"></div>
           </section>
           <section class="pp-build-block" aria-label="内城建造">
           <div class="pp-build-block-head">
-          <h3>内城建造</h3>
+          <h3>内城建造 <span id="ppInnerBuildCount" class="build-modal-count" title="这座城已建成的建筑 / 建筑上限">0/0</span></h3>
           </div>
           <div id="ppBuildInnerPane" class="pp-build-slot"></div>
           </section>
@@ -378,10 +380,10 @@
           </section>
         </aside>
 
-        <aside id="taskPanel" class="player-panel task-panel hidden" aria-label="任务" aria-hidden="true">
+        <aside id="taskPanel" class="player-panel task-panel hidden" aria-label="进程" aria-hidden="true">
           <section class="pp-section">
             <div class="pp-city-head">
-              <h2>任务</h2>
+              <h2>进程</h2>
               <label class="pp-task-city">城池
                 <select id="ppTaskCity">
                   <option value="">全部</option>
@@ -400,7 +402,7 @@
           </section>
         </aside>
 
-        <!-- 势力：外交、附庸、内阁、自己、国徽 -->
+        <!-- 势力：自己、内阁、附庸、外交、国徽。每次打开停在「自己」。 -->
         <aside id="vassalPanel" class="player-panel vassal-panel hidden" aria-label="势力" aria-hidden="true">
           <div class="vassal-scroll">
             <section id="vassalLordSection" class="pp-section vassal-lord-section hidden">
@@ -413,10 +415,10 @@
             </section>
 
             <div id="vassalTabs" class="pp-view-tabs vassal-tabs" role="tablist" aria-label="势力">
-              <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy">外交</button>
-              <button id="vassalTabVassalsBtn" class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-vassal-tab="vassals">附庸</button>
+              <button id="vassalTabSelfBtn" class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-vassal-tab="self">自己</button>
               <button id="vassalTabCabinetBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="cabinet">内阁</button>
-              <button id="vassalTabSelfBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="self">自己</button>
+              <button id="vassalTabVassalsBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="vassals">附庸</button>
+              <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy">外交</button>
               <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge">国徽</button>
             </div>
 
@@ -425,7 +427,7 @@
               <ul id="pmPlayerList" class="pm-player-list"></ul>
             </section>
 
-            <section id="vassalTabVassals" class="pp-section">
+            <section id="vassalTabVassals" class="pp-section hidden">
               <div class="vassal-tab-actions">
                 <button id="raiseVassalRebelBtn" class="vassal-raise-btn" type="button">提升附庸叛乱代价</button>
               </div>
@@ -468,7 +470,7 @@
               <ul id="vassalMemberList" class="vassal-list"></ul>
             </section>
 
-            <section id="minePanel" class="mine-panel hidden" aria-label="自己">
+            <section id="minePanel" class="mine-panel" aria-label="自己">
           <section class="pp-section">
             <div class="pp-city-head mine-trait-head">
               <h2>主公<span class="pp-help">
@@ -498,12 +500,12 @@
             <div id="mineSkillList" class="mine-skill-list"></div>
           </section>
           <section class="pp-section" id="mineRosterSection">
-            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="人才、俘虏和城池">
-              <button id="mineTabFamily" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="family">人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
+            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="城池、人才和俘虏">
+              <button id="mineTabCity" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="city">城池</button>
+              <button id="mineTabFamily" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="family">人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
               <button id="mineTabCaptive" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="captive">俘虏 <span id="mineCaptiveCount" class="pp-city-count">0/12</span></button>
-              <button id="mineTabCity" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="city">城池</button>
             </div>
-            <div id="mineFamilySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabFamily">
+            <div id="mineFamilySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabFamily" hidden>
               <div class="mine-family-bar">
                 <button id="mineDrawBtn" class="mine-draw-btn" type="button">招募人才</button>
                 <span id="mineFamilyHelp"></span>
@@ -527,7 +529,7 @@
                 <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
               </div>
             </div>
-            <div id="mineCitySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCity" hidden>
+            <div id="mineCitySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCity">
                         <div id="ppCityListView" class="pp-city-list-view">
               <section class="pp-section pp-city-picker">
                 <div class="pp-city-head">

@@ -11,6 +11,7 @@ import { notifyPanelOpen, onPanelOpen } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
 import { showGameToast } from './modals.js';
 import { net } from '../net.js';
+import { RESOURCE_LABELS, resourceIconHtml } from '../resourceKinds.js';
 
 const pendingPurchases = new Set();
 const purchaseButtons = new Map();
@@ -26,10 +27,30 @@ function numberOrZero(value) {
 /** 购买类型 → 显示名：钱 / 粮 / 兵 / 元宝 / 荣誉 */
 const PAY_LABELS = { money: '钱', food: '粮', troops: '兵', premium: '元宝', honor: '荣誉' };
 
-/** 价格文案：单位数量 / 单位价格（例：100 钱 / 10 元宝） */
-function priceTextOf(item) {
-  const pay = PAY_LABELS[item.payKind] || '元宝';
-  return `${amountOf(item)} ${item.name || item.id} / ${priceOf(item)} ${pay}`;
+/** 价格：得到的资源和花费的货币。四种资源用统一图标和颜色，元宝仍用文字。 */
+function paintShopPrice(el, item) {
+  el.replaceChildren();
+  const gainKind = RESOURCE_LABELS[item.id] ? item.id : '';
+  if (gainKind) {
+    const gain = document.createElement('span');
+    gain.className = `res-value ${gainKind}`;
+    gain.insertAdjacentHTML('beforeend', resourceIconHtml(gainKind));
+    gain.append(document.createTextNode(String(amountOf(item))));
+    el.append(gain);
+  } else {
+    el.append(document.createTextNode(`${amountOf(item)} ${item.name || item.id}`));
+  }
+  el.append(document.createTextNode(' / '));
+  const payKind = RESOURCE_LABELS[item.payKind] ? item.payKind : '';
+  if (payKind) {
+    const pay = document.createElement('span');
+    pay.className = `res-value ${payKind}`;
+    pay.insertAdjacentHTML('beforeend', resourceIconHtml(payKind));
+    pay.append(document.createTextNode(String(priceOf(item))));
+    el.append(pay);
+  } else {
+    el.append(document.createTextNode(`${priceOf(item)} ${PAY_LABELS[item.payKind] || '元宝'}`));
+  }
 }
 
 /** 玩家在某购买类型下的余额：元宝看账号余额，其余看本局资源 */
@@ -90,7 +111,7 @@ function productCard(item) {
 
   const icon = document.createElement('div');
   icon.className = 'shop-card-icon';
-  icon.innerHTML = iconSvg(item.id);
+  icon.innerHTML = RESOURCE_LABELS[item.id] ? resourceIconHtml(item.id) : iconSvg(item.id);
   card.append(icon);
 
   const name = document.createElement('div');
@@ -100,7 +121,7 @@ function productCard(item) {
 
   const price = document.createElement('div');
   price.className = 'shop-card-price';
-  price.textContent = priceTextOf(item);
+  paintShopPrice(price, item);
   card.append(price);
 
   const qty = document.createElement('input');
@@ -258,7 +279,7 @@ export function renderShopPanel() {
         const item = shopOnly[index];
         card.className = `shop-card${shop.open ? '' : ' closed'}${item.enabled === false ? ' off' : ''}`;
         const price = card.querySelector('.shop-card-price');
-        if (price) price.textContent = priceTextOf(item);
+        if (price) paintShopPrice(price, item);
         const qty = card.querySelector('.shop-card-qty');
         const pending = pendingPurchases.has(item.id);
         const btn = card.querySelector('.shop-card-btn');
