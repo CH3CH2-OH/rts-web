@@ -1460,6 +1460,7 @@ function openChoice(msg) {
   vassal.type = 'button';
   vassal.className = 'primary';
   vassal.textContent = canVassal ? '附庸' : '占领';
+  if (!canVassal) vassal.dataset.tutorialOccupy = '';
 
   raid.addEventListener('click', () => {
     const npcs = Array.isArray(offer && offer.npcs) ? offer.npcs : [];
@@ -1675,6 +1676,7 @@ function openSeizeGarrison(current) {
   confirm.type = 'button';
   confirm.className = 'primary';
   confirm.textContent = '确定占领';
+  confirm.dataset.tutorialOccupy = '';
 
   let seizeSent = false;
   const ui = {

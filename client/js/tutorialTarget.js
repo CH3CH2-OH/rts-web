@@ -23,7 +23,7 @@ export function tutorialClicks(step, sub, ctx) {
     if (sub === 3) return { kind: 'node', selector: '#apSources [data-tutorial-troop="infantry"] .ap-stepper' };
     return { kind: 'node', selector: '#apActionBtn' };
   }
-  if (step === 'occupy') return { kind: 'free' };
+  if (step === 'occupy') return { kind: 'none' };
   if (step === 'cabinet') {
     if (sub <= 0) return { kind: 'node', selector: '#gameOps [data-action="subordinate"]' };
     if (sub === 1) return { kind: 'node', selector: '#vassalTabDiplomacyBtn' };

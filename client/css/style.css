@@ -18588,7 +18588,20 @@ button.tiny {
   z-index: 12000;
   pointer-events: none;
 }
+/* 城破提示、玩家操作要盖在引导上面，避免被引导窗和蒙版挡住。 */
+#vassalMask,
+#playerActionMask {
+  z-index: 12100;
+}
 #tutorialMask[hidden] { display: none; }
+/* 邀请内阁和城破提示要压在蒙版下面，只露出当前那一个按钮和手指。 */
+#tutorialMask.is-over-dialog {
+  z-index: 12200;
+}
+#tutorialMask.is-over-dialog #tutorialIntro {
+  top: 72px;
+  transform: translate(-50%, 0);
+}
 #tutorialDim {
   position: absolute;
   inset: 0;
@@ -18608,39 +18621,33 @@ button.tiny {
   height: 260px;
   pointer-events: none;
 }
-#tutorialHint {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  margin: 0;
-  padding: 10px 16px;
-  color: #f6edd4;
-  background: rgba(28, 22, 14, 0.92);
-  border: 1px solid #f2d48a;
-  border-radius: 8px;
-  pointer-events: none;
-}
-#tutorialSkip,
-#tutorialIntro {
-  pointer-events: auto;
-}
-#tutorialSkip {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-}
 #tutorialIntro {
   position: fixed;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  z-index: 4;
   width: min(420px, calc(100vw - 32px));
   padding: 20px;
   color: #f6edd4;
   background: #1c160e;
   border: 1px solid #f2d48a;
   border-radius: 12px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
+#tutorialIntro[hidden] { display: none; }
 #tutorialIntro p { margin: 0 0 12px; }
-#tutorialIntroOk { display: block; margin-left: auto; }
+#tutorialHintText[hidden],
+#tutorialIntroCabinet[hidden],
+#tutorialIntroVassal[hidden],
+#tutorialSkip[hidden],
+#tutorialIntroOk[hidden] { display: none; }
+#tutorialIntroActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#tutorialSkip,
+#tutorialIntroOk {
+  pointer-events: auto;
+}

@@ -14,3 +14,15 @@ test('教学规则编号单独保存，空字符串表示不启用', () => {
   writeTutorialRuleId(database, '');
   assert.equal(readTutorialRuleId(database), '');
 });
+
+test('还没有匹配设置时，保存教学规则会先补上这一行', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(`CREATE TABLE match_settings (
+    id INTEGER PRIMARY KEY,
+    match_rule_id TEXT NOT NULL DEFAULT '',
+    ranked_rule_id TEXT NOT NULL DEFAULT ''
+  )`);
+  ensureTutorialRuleColumn(database);
+  writeTutorialRuleId(database, 'rule-1');
+  assert.equal(readTutorialRuleId(database), 'rule-1');
+});

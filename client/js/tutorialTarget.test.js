@@ -15,6 +15,7 @@ test('四步各自只指向当前目标', () => {
   assert.equal(tutorialClicks('march', 0, ctx).cityId, 'n');
   assert.equal(tutorialClicks('march', 3, ctx).selector, '#apSources [data-tutorial-troop="infantry"] .ap-stepper');
   assert.equal(tutorialClicks('march', 4, ctx).selector, '#apActionBtn');
+  assert.equal(tutorialClicks('occupy', 0, ctx).kind, 'none');
   assert.match(tutorialClicks('cabinet', 2, ctx).selector, /data-id="bot"/);
   assert.equal(tutorialClicks('cabinet', 3, ctx).selector, '#playerActionMask [data-vassal-kind="invite"]');
 });

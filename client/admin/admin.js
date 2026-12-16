@@ -10916,9 +10916,10 @@ if (el('saveTutorialRuleBtn')) {
       snapshot = data;
       tutorialRuleDirty = false;
       renderServerRoomRules(data);
+      const savedRuleId = data && data.matchSettings ? String(data.matchSettings.tutorialRuleId || '') : '';
       if (status) {
         status.className = 'status-line ok';
-        status.textContent = el('tutorialRuleSelect') && el('tutorialRuleSelect').value
+        status.textContent = savedRuleId
           ? '已保存。新的未完成账号下次登录进入教学对局。'
           : '已保存。新手引导当前不启用。';
       }

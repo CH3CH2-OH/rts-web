@@ -448,7 +448,13 @@ export function readTutorialRuleId(database) {
 }
 
 export function writeTutorialRuleId(database, ruleId) {
-  database.prepare('UPDATE match_settings SET tutorial_rule_id = ? WHERE id = 1').run(String(ruleId || ''));
+  const value = String(ruleId || '');
+  const row = database.prepare('SELECT id FROM match_settings WHERE id = 1').get();
+  if (!row) {
+    database.prepare('INSERT INTO match_settings (id, tutorial_rule_id) VALUES (1, ?)').run(value);
+    return;
+  }
+  database.prepare('UPDATE match_settings SET tutorial_rule_id = ? WHERE id = 1').run(value);
 }
 
 export function setTutorialRuleId(ruleId) {

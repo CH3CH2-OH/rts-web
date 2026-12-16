@@ -155,6 +155,18 @@ export function showFactionCities(cities, durationMs) {
   startCameraTicker();
 }
 
+/** 教学出征：按城池 id 把镜头移过去并闪一下。id 用字符串比较，避免数字和字符串对不上。 */
+export function focusTutorialCity(cityId) {
+  const gameMap = getGameMap();
+  const city = gameMap && Array.isArray(gameMap.cities)
+    ? gameMap.cities.find((item) => item && String(item.id) === String(cityId))
+    : null;
+  if (!city) return false;
+  panToCity(city);
+  pulseCity(city);
+  return true;
+}
+
 /** 保持当前缩放，把镜头移到这座城，方便看见随后的高亮。 */
 export function panToCity(city) {
   const canvas = refs.canvas;
@@ -1409,6 +1421,107 @@ export function cityClientPoint(cityId) {
   if (!gameMap || !Array.isArray(gameMap.cities)) return null;
   const city = gameMap.cities.find((item) => item && String(item.id) === String(cityId));
   return city ? cityScreenPoint(city) : null;
+}
+
+/** 城池建筑在屏幕上的范围，用来在新手引导遮罩上挖洞。 */
+export function cityClientBox(cityId) {
+  const canvas = refs.canvas;
+  const gameMap = getGameMap();
+  if (!canvas || !gameMap || !Array.isArray(gameMap.cities)) return null;
+  const city = gameMap.cities.find((item) => item && String(item.id) === String(cityId));
+  if (!city) return null;
+  const rect = canvas.getBoundingClientRect();
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (w < 2 || h < 2 || rect.width < 2 || rect.height < 2) return null;
+  const found = resolveFocusCity(city, gameMap) || city;
+  const core = found.core && Number.isFinite(found.core.x) && Number.isFinite(found.core.y) ? found.core : found;
+  if (!Number.isFinite(core.x) || !Number.isFinite(core.y)) return null;
+  const layout = mapLayout(w, h, gameMap);
+  const cx = layout.ox + layout.hex.centerX(core.x, core.y);
+  const cy = layout.oy + layout.hex.centerY(core.y);
+  const radius = layout.radius;
+  const level = Math.max(1, Math.min(10, Math.round(Number(found.level) || 1)));
+  let worldLeft = cx;
+  let worldTop = cy;
+  let worldW = radius;
+  let worldH = radius;
+  if (cityMarkerCode(found, level)) {
+    worldW = Math.sqrt(3) * radius * 1.2;
+    worldH = radius * 2.15;
+    worldLeft = cx - worldW / 2;
+    worldTop = cy + radius * 0.72 - worldH;
+  } else {
+    const marker = cityMarkerMetrics(radius, level, found);
+    worldW = marker.r * 2.6;
+    worldH = worldW;
+    worldLeft = cx - worldW / 2;
+    worldTop = cy - worldH / 2;
+  }
+  const scale = camera.scale || 1;
+  const sx = rect.width / w;
+  const sy = rect.height / h;
+  const toX = (worldX) => rect.left + (worldX * scale + camera.panX) * sx;
+  const toY = (worldY) => rect.top + (worldY * scale + camera.panY) * sy;
+  const pad = 8;
+  const left = toX(worldLeft) - pad;
+  const top = toY(worldTop) - pad;
+  const width = Math.max(28, toX(worldLeft + worldW) - toX(worldLeft) + pad * 2);
+  const height = Math.max(28, toY(worldTop + worldH) - toY(worldTop) + pad * 2);
+  return { left, top, width, height };
+}
+
+/** 自己正在走的行军路线在屏幕上的范围，用来给占领提示留出亮带。 */
+export function ownMarchClientBox(cityId) {
+  const canvas = refs.canvas;
+  const gameMap = getGameMap();
+  if (!canvas || !gameMap) return null;
+  const rect = canvas.getBoundingClientRect();
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (w < 2 || h < 2 || rect.width < 2 || rect.height < 2) return null;
+  const layout = mapLayout(w, h, gameMap);
+  const wanted = String(cityId || '');
+  const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
+  const geoms = [];
+  for (const march of marches) {
+    if (!march || Math.max(0, Number(march.troops) || 0) <= 0) continue;
+    const own = march.isOwn === true || (me.id && String(march.playerId) === String(me.id));
+    if (!own) continue;
+    if (march.status !== 'marching' && march.status !== 'returning') continue;
+    const geom = marchPathGeom(marchRoute(march), layout);
+    if (!geom || !geom.points.length) continue;
+    geoms.push({
+      geom,
+      match: !wanted || String(march.targetCityId || '') === wanted,
+    });
+  }
+  const picked = geoms.filter((row) => row.match);
+  const rows = picked.length ? picked : geoms;
+  if (!rows.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const row of rows) {
+    const geom = row.geom;
+    if (geom.minX < minX) minX = geom.minX;
+    if (geom.minY < minY) minY = geom.minY;
+    if (geom.maxX > maxX) maxX = geom.maxX;
+    if (geom.maxY > maxY) maxY = geom.maxY;
+  }
+  const padX = layout.radius * 1.35;
+  const padY = layout.radius * 2.4;
+  const scale = camera.scale || 1;
+  const sx = rect.width / w;
+  const sy = rect.height / h;
+  const toX = (worldX) => rect.left + (worldX * scale + camera.panX) * sx;
+  const toY = (worldY) => rect.top + (worldY * scale + camera.panY) * sy;
+  const left = toX(minX - padX);
+  const top = toY(minY - padY);
+  const width = Math.max(28, toX(maxX + padX) - left);
+  const height = Math.max(28, toY(maxY + padY) - top);
+  return { left, top, width, height };
 }
 
 /** 部队不站在核心格上。核心格是城本身；城下驻军落在同一座城的领地格。 */

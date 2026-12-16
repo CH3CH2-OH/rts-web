@@ -1387,12 +1387,14 @@
     <div id="tutorialDim"></div>
     <div id="tutorialHole" hidden></div>
     <canvas id="tutorialFinger" width="260" height="260" hidden></canvas>
-    <p id="tutorialHint"></p>
-    <button type="button" id="tutorialSkip">跳过</button>
     <div id="tutorialIntro" hidden>
-      <p id="tutorialIntroCabinet">内阁成员和你共享胜利。</p>
-      <p id="tutorialIntroVassal">附庸不共享胜利。</p>
-      <button type="button" id="tutorialIntroOk">知道了</button>
+      <p id="tutorialHintText"></p>
+      <p id="tutorialIntroCabinet" hidden>内阁成员和你共享胜利。</p>
+      <p id="tutorialIntroVassal" hidden>附庸不共享胜利。</p>
+      <div id="tutorialIntroActions">
+        <button type="button" id="tutorialSkip">跳过</button>
+        <button type="button" id="tutorialIntroOk" hidden>知道了</button>
+      </div>
     </div>
   </div>
   <script type="module" src="/js/main.js"></script>
