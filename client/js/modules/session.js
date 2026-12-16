@@ -809,7 +809,7 @@ function rosterVisualKey() {
     if (!player) return '';
     const ids = Array.isArray(player.cities) ? player.cities.map((city) => (city && city.id) || '').join(',') : '';
     const lord = player.lord || {};
-    return `${player.id}:${player.avatar || ''}:${player.avatarFrame || ''}:${player.badge || ''}:${player.badgeColor || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
+    return `${player.id}:${player.avatar || ''}:${player.avatarFrame || ''}:${player.badge || ''}:${player.badgeColor || ''}:${player.badgeTextColor || ''}:${lord.avatarUrl || ''}:${lord.name || ''}:${ids}`;
   }).join('|');
 }
 
@@ -866,6 +866,7 @@ function applyMyResources(players, patch = false) {
     if (p.color) row.color = p.color;
     if ('badge' in p) row.badge = p.badge || '';
     if ('badgeColor' in p) row.badgeColor = p.badgeColor || '';
+    if ('badgeTextColor' in p) row.badgeTextColor = p.badgeTextColor || '';
     if ('badgeKey' in p) row.badgeKey = p.badgeKey || '';
     if (typeof p.online === 'boolean') row.online = p.online;
     if (typeof p.outOfRound === 'boolean') row.outOfRound = p.outOfRound;

@@ -1391,6 +1391,7 @@ function openTargetModal(skill) {
     const node = document.createElement('span');
     node.className = 'faction-badge';
     node.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
+    node.style.setProperty('--badge-text', badge.textColor || NEUTRAL_BADGE.textColor);
     node.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
     if (node.textContent.length > 1) node.style.fontSize = '9px';
     return node;

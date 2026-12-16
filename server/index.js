@@ -143,6 +143,7 @@ import * as lords from './features/lords.js';
 import * as drawRates from './features/drawRates.js';
 import * as achievements from './features/achievements.js';
 import * as friends from './features/friends.js';
+import * as tutorial from './features/tutorial.js';
 import * as cityIcons from './features/cityIcons.js';
 import * as troopIcons from './features/troopIcons.js';
 import * as avatarFrames from './features/avatarFrames.js';
@@ -157,7 +158,7 @@ import {
 export const wsHandlers = mergeWsHandlers([
   accounts.wsHandlers, replay.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
-  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, admin.wsHandlers,
+  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
@@ -176,6 +177,7 @@ export const httpClaims = mergeHttpClaims([
   troopIcons.httpClaims,
   avatarFrames.httpClaims,
   shop.httpClaims,
+  tutorial.httpClaims,
   versionFeature.httpClaims,
   admin.httpClaims,
   [{ method: 'GET', pathname: '/api/health' }],
@@ -668,6 +670,7 @@ const HOST = args.host || process.env.HOST || '0.0.0.0';
         // 旧规则没有建筑配置：按当前建筑模板补齐，保持原有创建房间的行为
         buildings: api.normalizeRuleBuildings(item.buildings),
         match: item.match && typeof item.match === 'object' ? item.match : null,
+        hiddenFromPlayers: item.hiddenFromPlayers === true,
       });
       const m = /^rule-set-(\d+)$/.exec(item.id);
       if (m) gate.nextRuleSetSeq = Math.max(gate.nextRuleSetSeq, Number(m[1]) + 1);
@@ -2666,6 +2669,7 @@ const server = http.createServer((req, res) => {
   if (troopIcons.handleHttp(req, res, url)) return;
   if (avatarFrames.handleHttp(req, res, url)) return;
   if (shop.handleHttp(req, res, url)) return;
+  if (tutorial.handleHttp(req, res, url)) return;
   if (versionFeature.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
 

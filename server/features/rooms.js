@@ -6,7 +6,7 @@ import {
 import { replayBeginInput } from '../replaySession.js';
 import { replayMapSnapshot } from '../replayMap.js';
 import { dispatchMessage } from '../registry.js';
-import { presetError, settlesRank } from '../matchmakingTable.js';
+import { tutorialLayout, tutorialRuleError } from '../tutorialRules.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -559,7 +559,7 @@ function addRoom(name, options = {}) {
     dissolveAfterRound: options.dissolveAfterRound === true,
     // 房主中途退出后暂时不算该账号的房间，结算接管前可以另开新房间
     systemHosted: options.systemHosted === true,
-    origin: options.origin === 'ranked' ? 'ranked' : (options.origin === 'match' ? 'match' : ''),
+    origin: options.origin === 'ranked' ? 'ranked' : (options.origin === 'match' ? 'match' : (options.origin === 'tutorial' ? 'tutorial' : '')),
     matchRoster: Array.isArray(options.matchRoster) ? options.matchRoster : [],
     // 房主关掉的座位。只记空座编号，有人的座位不会留在这里。
     closedSeats: normalizeClosedSeats(options.closedSeats, fixed.capacity),
@@ -637,6 +637,7 @@ function ruleSetRow(ruleSet) {
     // 建筑配置随规则保存，创建房间时写进房间快照
     buildings: api.normalizeRuleBuildings(ruleSet.buildings),
     match: ruleSet.match && typeof ruleSet.match === 'object' ? ruleSet.match : null,
+    hiddenFromPlayers: ruleSet.hiddenFromPlayers === true,
     brief: ruleFixedBrief(ruleSet.fixed, map ? map.name : ''),
   };
 }
@@ -651,6 +652,7 @@ function saveRuleSetsConfig() {
     cityLevels: item.cityLevels || [],
     buildings: item.buildings || [],
     match: item.match && typeof item.match === 'object' ? item.match : null,
+    hiddenFromPlayers: item.hiddenFromPlayers === true,
   })));
 }
 
@@ -660,6 +662,26 @@ function removeRuleSet(id) {
   const [ruleSet] = ruleSets.splice(index, 1);
   saveRuleSetsConfig();
   return ruleSet;
+}
+
+function tutorialSnapshot(ruleId) {
+  const built = roomCreationConfig(ruleId);
+  if (!built || !built.config) return null;
+  const map = built.config.fixedMap;
+  const fixed = built.config.fixed || {};
+  return {
+    map,
+    cityIndexAt: (x, y) => tileIndexOfCode(tileCodeAt(map && map.grid && map.grid[y], x)),
+    buildings: built.config.runtime && built.config.runtime.buildings,
+    lords: api.lordCatalog || [],
+    fixed: {
+      startMoney: fixed.startMoney,
+      startFood: fixed.startFood,
+      recruitPayKind: fixed.recruitPayKind,
+      recruitPrice: fixed.recruitPrice,
+      cabinetMax: fixed.cabinetMax,
+    },
+  };
 }
 
 function roomCreationConfig(ruleId) {
@@ -1243,7 +1265,7 @@ function ownedPlayerRoomOf(uid) {
 
 function saveRoomsConfig() {
   dbSaveRooms(
-    [...rooms.values()].map((r) => ({
+    [...rooms.values()].filter((r) => r.origin !== 'tutorial').map((r) => ({
       id: r.id,
       name: r.name,
       createdAt: r.createdAt,
@@ -1360,6 +1382,7 @@ function playerRow(p) {
     lordRandom: !lord && !!p.lordRandom,
     badge: badge.glyph,
     badgeColor: badge.color,
+    badgeTextColor: badge.textColor || '#061312',
     badgeKey: badge.key,
     factionName: factionRootNameOf(p.uid),
     online: socketOpen(p.ws),
@@ -1781,7 +1804,7 @@ function stopRoundTimer() {
 
 function sendTo(list, msg) {
   const data = JSON.stringify(msg);
-  for (const p of list) if (p.ws.readyState === 1) p.ws.send(data);
+  for (const p of list) if (p && p.ws && p.ws.readyState === 1) p.ws.send(data);
 }
 
 function beginGame() {
@@ -1832,6 +1855,7 @@ function beginGame() {
       avatar: p.avatar || '',
       badgeText: String(p.badgeText || ''),
       badgeColor: String(p.badgeColor || ''),
+      badgeTextColor: String(p.badgeTextColor || ''),
       lordId: Number(p.lordId) || (isMatchOrigin(currentRoom()) ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0)),
       cityId: api.playerCity(p)?.id || state.cityAssignments.get(p.uid) || '',
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',
@@ -2330,6 +2354,12 @@ function leaveRound(p, source = '退出本局', options = {}) {
   api.broadcastResources();
   if (settlement && (settlement.type === 'vassal' || settlement.type === 'lord')) api.broadcastRelations();
   saveRoundSnapshotNow();
+
+  if (room && room.origin === 'tutorial' && room.tutorial && Number(room.tutorial.uid) === Number(p.uid)) {
+    dissolveTutorialRoom(room);
+    console.log(`[教学] ${p.name} 中途退出，教学对局已结束，下次登录重新开始`);
+    return replayMatchId;
+  }
 
   if (mode === 'hegemony') {
     if (!api.checkHegemonyVictory()) {
@@ -3340,7 +3370,7 @@ function handleRoomConnection(ws, req) {
     !allPlayers().some((other) => other.uid !== acc.uid && other.seat === profile.seat);
   const roster = Array.isArray(room.matchRoster) ? room.matchRoster : [];
   const reservedSeat = roster.find((item) => Number(item.uid) === Number(acc.uid));
-  if ((room.origin === 'match' || room.origin === 'ranked') && !reservedSeat) {
+  if ((room.origin === 'match' || room.origin === 'ranked' || room.origin === 'tutorial') && !reservedSeat) {
     send(ws, { t: 'toast', text: '不能进入这间房间' });
     try {
       ws.close(4004, 'not-roster');
@@ -3420,6 +3450,9 @@ function handleRoomConnection(ws, req) {
     windowCount: 0,
   };
   state.players.set(acc.uid, client);
+  if (room.origin === 'tutorial' && room.tutorial && Number(room.tutorial.uid) === Number(acc.uid)) {
+    sendTutorialStep(ws, room);
+  }
   placeHostOnFirstSeat();
   sessions.set(acc.uid, { ws, roomId: currentRoomId() });
   clearPlayerOffline(room, acc.uid);
@@ -3964,6 +3997,163 @@ function matchRuleSummary(ruleId) {
   };
 }
 
+function tutorialCityPlan() {
+  const room = currentRoom();
+  if (!room || room.origin !== 'tutorial' || !room.tutorial) return null;
+  return room.tutorial;
+}
+
+function nextTutorialBotUid() {
+  let uid = -1;
+  for (const room of rooms.values()) {
+    const bot = room && room.tutorial ? Number(room.tutorial.botUid) : 0;
+    if (bot && bot <= uid) uid = bot - 1;
+  }
+  return uid;
+}
+
+function seatTutorialPlayer(user, seat, lordId) {
+  const badge = typeof api.factionBadgeForColor === 'function'
+    ? api.factionBadgeForColor('')
+    : { glyph: '', color: '', key: '' };
+  const player = {
+    uid: Number(user.uid),
+    id: user.id,
+    name: user.name,
+    avatar: user.avatar || '',
+    lordId: Number(lordId) || 0,
+    lordRandom: false,
+    role: 'player',
+    seat,
+    color: '',
+    badge: badge.glyph || '',
+    badgeColor: badge.color || '',
+    badgeKey: badge.key || '',
+    ready: true,
+    ip: '',
+    ws: null,
+    token: '',
+    inGame: false,
+    cityId: '',
+    homeCityId: '',
+    cityIds: [],
+    joinedAt: Date.now(),
+    seq: state.nextSeq++,
+    windowStart: Date.now(),
+    windowCount: 0,
+  };
+  state.players.set(player.uid, player);
+  if (typeof api.assignLordPick === 'function') api.assignLordPick(player.uid, player.lordId);
+  return player;
+}
+
+function sendTutorialStep(ws, room) {
+  if (!ws || !room || !room.tutorial) return;
+  send(ws, {
+    t: 'tutorial-step',
+    step: room.tutorial.step,
+    cityA: room.tutorial.cityA,
+    cityN: room.tutorial.cityN,
+    botId: 'bot',
+    botName: '教习',
+  });
+}
+
+function dissolveTutorialFor(uid) {
+  for (const room of [...rooms.values()]) {
+    if (!room || room.origin !== 'tutorial' || !room.tutorial) continue;
+    if (Number(room.tutorial.uid) !== Number(uid)) continue;
+    dissolveTutorialRoom(room);
+  }
+}
+
+function dissolveTutorialRoom(room) {
+  if (!room || !rooms.has(room.id)) return;
+  inRoom(room, () => {
+    for (const p of [...state.players.values()]) {
+      if (p && p.ws && p.ws.readyState === 1) send(p.ws, { t: 'hall-return', text: '', origin: 'tutorial' });
+    }
+  });
+  removeRoomById(room.id, { notify: false, closeReason: 'tutorial-done' });
+}
+
+function tutorialRoomJoinable(room) {
+  const uid = Number(room && room.tutorial && room.tutorial.uid);
+  if (!uid) return false;
+  let joinable = false;
+  inRoom(room, () => {
+    if (state.roundLeft.has(uid)) return;
+    if (state.phase === 'playing' || state.phase === 'result') {
+      joinable = state.roundPlayers.has(uid);
+      return;
+    }
+    joinable = true;
+  });
+  return joinable;
+}
+
+function tutorialReady(user) {
+  if (!user || user.tutorialDone === true) return false;
+  const settings = getMatchSettings();
+  const snapshot = tutorialSnapshot(settings.tutorialRuleId);
+  if (!snapshot || tutorialRuleError(snapshot)) return false;
+  return !!tutorialLayout(snapshot);
+}
+
+function openTutorialRoom(user) {
+  if (!user || user.tutorialDone === true) return null;
+  for (const room of [...rooms.values()]) {
+    if (!room || room.origin !== 'tutorial' || !room.tutorial || Number(room.tutorial.uid) !== Number(user.uid)) continue;
+    if (tutorialRoomJoinable(room)) {
+      return { roomId: room.id, roomName: room.name, roomCode: room.code };
+    }
+    dissolveTutorialRoom(room);
+    console.log(`[教学] ${user.name} 的上一局教学已经不能继续，下次登录重新开始`);
+  }
+  const settings = getMatchSettings();
+  const snapshot = tutorialSnapshot(settings.tutorialRuleId);
+  if (!snapshot || tutorialRuleError(snapshot)) return null;
+  const layout = tutorialLayout(snapshot);
+  const built = roomCreationConfig(settings.tutorialRuleId);
+  const lords = snapshot.lords || [];
+  if (!layout || !built || lords.length < 2) return null;
+  built.config.fixed.capacity = 2;
+  const botUid = nextTutorialBotUid();
+  const room = addRoom('教学', {
+    fixed: built.config.fixed,
+    fixedMap: built.config.fixedMap,
+    cityLevels: built.cityLevels,
+    runtime: built.config.runtime,
+    ruleId: built.ruleId,
+    ruleLabel: built.ruleLabel,
+    mode: 'hegemony',
+    listed: false,
+    playerCreated: false,
+    systemHosted: true,
+    origin: 'tutorial',
+    matchRoster: [
+      { uid: Number(user.uid), seat: 1 },
+      { uid: botUid, seat: 2 },
+    ],
+  });
+  room.name = `教学${room.code}`.slice(0, 12);
+  room.tutorial = {
+    uid: Number(user.uid),
+    botUid,
+    step: 'farm',
+    cityA: layout.cityA,
+    cityB: layout.cityB,
+    cityN: layout.cityN,
+  };
+  inRoom(room, () => {
+    seatTutorialPlayer(user, 1, lords[0].id);
+    seatTutorialPlayer({ uid: botUid, id: 'bot', name: '教习', avatar: '' }, 2, lords[1].id);
+    api.assignCities();
+    beginGame();
+  });
+  return { roomId: room.id, roomName: room.name, roomCode: room.code };
+}
+
 function openMatchRoom({ origin, members, parties }) {
   const mode = origin === 'ranked' ? 'ranked' : 'match';
   const settings = getMatchSettings();
@@ -4070,6 +4260,11 @@ Object.assign(api, {
   accountInRoom,
   inviteeBlock,
   openMatchRoom,
+  openTutorialRoom,
+  tutorialReady,
+  dissolveTutorialRoom,
+  dissolveTutorialFor,
+  tutorialCityPlan,
   matchRuleSummary,
   ruleMatchOf: (ruleId) => {
     const rule = ruleSets.find((item) => item.id === String(ruleId || ''));
@@ -4104,6 +4299,7 @@ Object.assign(api, {
   saveRuleSetsConfig,
   removeRuleSet,
   roomCreationConfig,
+  tutorialSnapshot,
   mapLevelOneCount,
   roomCreationPlayerLimit,
   applyPendingRule,
@@ -4465,6 +4661,8 @@ function onRoomSettings(p, msg) {
   const ruleId = String((msg && msg.ruleId) || room.ruleId || '').trim();
   let built = null;
   if (ruleId && ruleId !== room.ruleId) {
+    const chosen = ruleSets.find((item) => item.id === ruleId);
+    if (chosen && chosen.hiddenFromPlayers === true) return send(p.ws, { t: 'toast', text: '这套规则对玩家不可见' });
     built = roomCreationConfig(ruleId);
     if (!built) return send(p.ws, { t: 'toast', text: '这套规则不能用' });
   }
@@ -4552,7 +4750,7 @@ function handleRoomRoutes(req, res, url) {
       return;
     }
     const found = findRoomByCode(code);
-    if (!found || found.origin === 'match' || found.origin === 'ranked') {
+    if (!found || found.origin === 'match' || found.origin === 'ranked' || found.origin === 'tutorial') {
       sendJson(res, 404, { ok: false, error: '房间不存在' });
       return;
     }
@@ -4567,7 +4765,7 @@ function handleRoomRoutes(req, res, url) {
 
   if (url.pathname === '/api/rooms') {
     const list = [...rooms.values()]
-      .filter((room) => room.listed !== false && room.origin !== 'match' && room.origin !== 'ranked')
+      .filter((room) => room.listed !== false && room.origin !== 'match' && room.origin !== 'ranked' && room.origin !== 'tutorial')
       .map((room) =>
         inRoom(room, () => ({
           id: room.id,
@@ -4604,7 +4802,7 @@ function handleRoomRoutes(req, res, url) {
     const rules = ruleSets
       .map((rs) => {
         const built = roomCreationConfig(rs.id);
-        if (!built) return null;
+        if (!built || rs.hiddenFromPlayers === true) return null;
         const limit = roomCreationPlayerLimit(built);
         // 没有 1 级城的规则无法给玩家分起始城，不进入大厅建房候选
         if (limit.limit < 1) return null;
@@ -4674,6 +4872,11 @@ function handleRoomRoutes(req, res, url) {
           return;
         }
         const ruleId = String(body.ruleId || '').trim();
+        const chosen = ruleSets.find((item) => item.id === ruleId);
+        if (chosen && chosen.hiddenFromPlayers === true) {
+          sendJson(res, 400, { ok: false, error: '这套规则对玩家不可见，无法创建房间' });
+          return;
+        }
         const built = ruleId ? roomCreationConfig(ruleId) : null;
         if (!built) {
           sendJson(res, 400, { ok: false, error: '该游戏规则不存在或没有配置地图，无法创建房间' });

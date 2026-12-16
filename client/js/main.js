@@ -25,7 +25,7 @@ import { initProfilePanel } from './modules/profilePanel.js';
 import { initSchemePanel } from './modules/schemePanel.js';
 import { initSession } from './modules/session.js';
 import { initNotices } from './modules/notices.js';
-import { initRoomPicker, enterRoom, start as startRoomPicker } from './modules/roomPicker.js';
+import { initRoomPicker, enterRoom, offerTutorialIfPending, start as startRoomPicker } from './modules/roomPicker.js';
 import { initMatchmaking } from './modules/matchmaking.js';
 import { initShopPanel } from './modules/shopPanel.js';
 import { initTrade } from './modules/trade.js';
@@ -39,6 +39,7 @@ import { initReplay } from './modules/replay.js';
 import { initAchievements } from './modules/achievements.js';
 import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
+import { initTutorial } from './modules/tutorial.js';
 
 document.addEventListener('selectstart', (event) => {
   const target = event.target;
@@ -66,6 +67,7 @@ initSession();
 initNotices();
 initAchievements();
 initRoomPicker();
+initTutorial();
 initMatchmaking({ enterRoom });
 initProfilePanel();
 // 登录后先进游戏大厅：服务端判定断线重连才弹「回到原房间」，否则显示房间卡片列表
@@ -84,6 +86,7 @@ async function ensureHallQuery() {
     const data = await res.json();
     if (!data || !data.ok) return;
     writeHallQuery(accountUid(data), token);
+    if (data.tutorialOffer) offerTutorialIfPending(true);
     syncHallBackground();
   } catch {
     /* 补不上地址也不影响进大厅 */

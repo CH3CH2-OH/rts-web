@@ -42,7 +42,7 @@ import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
 import { avatarOf } from './avatar.js';
 import { showGameToast } from './modals.js';
 import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
-import { highlightFortress, markSceneDirty, outdoorPlotsLeft, pulseCity, setGiftCityFlash } from './view.js';
+import { highlightFortress, markSceneDirty, onCityInfoPaint, outdoorPlotsLeft, pulseCity, revealCityInfoTag, setGiftCityFlash } from './view.js';
 
 let selectedCityId = '';
 let cityDetailOpen = false;
@@ -786,8 +786,8 @@ function appendTaxTip(tip) {
 }
 
 /** 悬停问号时展示的产出明细。数字来自服务端随城池下发的 daily.detail。 */
-function fillCityOutputTip(selected) {
-  const tip = document.getElementById('ppCtxDetailTip');
+function fillCityOutputTip(selected, host) {
+  const tip = host || document.getElementById('ppCtxDetailTip');
   if (!tip) return;
   tip.replaceChildren();
   const daily = (selected && selected.daily) || {};
@@ -865,6 +865,10 @@ function fillCityOutputTip(selected) {
   appendTaxTip(tip);
   add('粮耗', `每日 ${numberOrZero(daily.foodUpkeep)}。主公军事加成只计入主城的粮耗和招兵时间`);
 }
+
+onCityInfoPaint((city) => {
+  fillCityOutputTip(city, document.getElementById('cityInfoOutputTip'));
+});
 
 function extraDefenseNow(city) {
   const defense = city && city.defense && typeof city.defense === 'object' ? city.defense : {};
@@ -1290,6 +1294,99 @@ function topCityLevel() {
   return top;
 }
 
+const CITY_CARD_FOOD = { 步兵: 'infantry', 弓兵: 'archer', 骑兵: 'cavalry' };
+let cityCardOutputTip = null;
+let cityCardTroopTip = null;
+let cityCardTipAnchor = null;
+let cityCardTipScrollBound = false;
+
+function ensureCityCardTip(kind) {
+  const existing = kind === 'output' ? cityCardOutputTip : cityCardTroopTip;
+  if (existing && document.body.contains(existing)) return existing;
+  const tip = document.createElement('div');
+  tip.className = kind === 'output'
+    ? 'pp-help-tip pp-city-card-output-tip'
+    : 'pp-city-card-troop-tip';
+  tip.setAttribute('role', 'tooltip');
+  document.body.append(tip);
+  if (kind === 'output') {
+    tip.addEventListener('mouseleave', (event) => {
+      if (cityCardTipAnchor && event.relatedTarget && cityCardTipAnchor.contains(event.relatedTarget)) return;
+      hideCityCardTips();
+    });
+    cityCardOutputTip = tip;
+  } else {
+    cityCardTroopTip = tip;
+  }
+  return tip;
+}
+
+function hideCityCardTips() {
+  cityCardTipAnchor = null;
+  if (cityCardOutputTip) cityCardOutputTip.classList.remove('is-open');
+  if (cityCardTroopTip) cityCardTroopTip.classList.remove('is-open');
+}
+
+function bindCityCardTipScroll() {
+  if (cityCardTipScrollBound) return;
+  const scroller = document.querySelector('#vassalPanel .vassal-scroll');
+  if (!scroller) return;
+  cityCardTipScrollBound = true;
+  scroller.addEventListener('scroll', hideCityCardTips, { passive: true });
+}
+
+function cityCardFood(city, key) {
+  const sent = city && city.daily && city.daily.foodByType;
+  return Math.max(0, Math.round(Number(sent && sent[key]) || 0));
+}
+
+function placeCityCardTip(tip, anchor, below) {
+  tip.classList.add('is-open');
+  const rect = anchor.getBoundingClientRect();
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  let left = below ? rect.right - width : rect.left + (rect.width - width) / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+  let top = below ? rect.bottom + 4 : rect.top - height - 4;
+  if (!below && top < 8) top = rect.bottom + 4;
+  if (below && top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 4);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function showCityCardOutputTip(cityId, anchor) {
+  const city = panelCities().find((item) => item && String(item.id) === String(cityId));
+  if (!city) return;
+  const tip = ensureCityCardTip('output');
+  if (cityCardTroopTip) cityCardTroopTip.classList.remove('is-open');
+  cityCardTipAnchor = anchor;
+  fillCityOutputTip(city, tip);
+  placeCityCardTip(tip, anchor, true);
+}
+
+function showCityCardTroopTip(cityId, anchor, label) {
+  const city = panelCities().find((item) => item && String(item.id) === String(cityId));
+  const key = CITY_CARD_FOOD[label];
+  if (!city || !key) return;
+  const counts = cityCardTroopCounts(city).inside;
+  const tip = ensureCityCardTip('troop');
+  if (cityCardOutputTip) cityCardOutputTip.classList.remove('is-open');
+  tip.textContent = `${label}数量:${counts[key]}，每日粮耗${cityCardFood(city, key)}`;
+  placeCityCardTip(tip, anchor, false);
+}
+
+function bindCityCardHover(anchor, show) {
+  anchor.addEventListener('mouseenter', show);
+  anchor.addEventListener('mouseleave', (event) => {
+    const next = event.relatedTarget;
+    if (cityCardOutputTip && next && cityCardOutputTip.contains(next)) return;
+    const card = anchor.closest('.pp-city-card');
+    const nextRow = next && next.closest ? next.closest('.pp-city-card-stock > span') : null;
+    if (card && nextRow && card.contains(nextRow) && nextRow.querySelector('.res-kind-icon')) return;
+    hideCityCardTips();
+  });
+}
+
 /** 主城仍标主城。地图最高等级大于 1 时，这一档城标高级城池，其余非主城标副城。 */
 function cityCardRole(city) {
   if (city && city.isVassal === true) return '附庸';
@@ -1399,6 +1496,8 @@ function renderCityCards() {
     return cities;
   }
 
+  hideCityCardTips();
+  bindCityCardTipScroll();
   refs.ppCityCards.replaceChildren();
   for (const city of pageCities) {
     const isVassal = city.isVassal === true;
@@ -1447,6 +1546,9 @@ function renderCityCards() {
         num.append(plus);
       }
       row.append(title, num);
+      if (kind === 'money' || kind === 'food') {
+        bindCityCardHover(row, () => showCityCardOutputTip(city.id, row));
+      }
       return row;
     };
     const troops = cityCardTroopCounts(city);
@@ -1460,6 +1562,8 @@ function renderCityCards() {
       const num = document.createElement('b');
       num.textContent = String(numberOrZero(line.value));
       cell.append(title, num);
+      const troopLabel = title.textContent;
+      bindCityCardHover(cell, () => showCityCardTroopTip(city.id, cell, troopLabel));
       troopCards.append(cell);
     }
     stock.append(
@@ -1474,6 +1578,7 @@ function renderCityCards() {
       selectedCityId = city.id;
       cityDetailOpen = true;
       pulseCity(city);
+      revealCityInfoTag(city.id);
       renderPlayerPanel();
     });
     refs.ppCityCards.append(card);
@@ -2474,6 +2579,7 @@ function openRecruitModal() {
     ok.dataset.recruitKind = unitType;
     ok.disabled = !enabled || !product;
     ok.textContent = '确定';
+    if (unitType === 'infantry') ok.dataset.recruitConfirm = '';
     const lock = document.createElement('span');
     lock.className = 'recruit-kind-lock';
     lock.hidden = enabled;
@@ -4474,8 +4580,16 @@ function outdoorBuildRow(kind) {
   card.dataset.kind = kind;
   const title = document.createElement('div');
   title.className = 'build-card-title';
+  const icon = document.createElement('img');
+  icon.className = 'build-type-icon';
+  icon.alt = '';
+  icon.src = {
+    fortress: '/assets/ui/buildings/fortress.png',
+    farm: '/assets/ui/buildings/farm.png',
+    market: '/assets/ui/buildings/estate-market.png',
+  }[kind] || '';
   const name = document.createElement('strong');
-  title.append(name);
+  title.append(icon, name);
   const cost = document.createElement('p');
   cost.className = 'build-card-line is-cost';
   const costLabel = document.createElement('em');
@@ -4525,7 +4639,41 @@ function outdoorBuildRow(kind) {
   return card;
 }
 
+function outdoorBuiltCount(city) {
+  if (!city) return 0;
+  return cityFortressItems(city).length
+    + cityEstateItems(city, 'farm').length
+    + cityEstateItems(city, 'market').length;
+}
+
+/** 这座城去掉核心格之后，还能放外城建筑的领地格总数。 */
+function outdoorSlotTotal(city) {
+  const gameMap = getGameMap();
+  if (!gameMap || !city || !Array.isArray(gameMap.grid) || !Array.isArray(gameMap.cities)) return 0;
+  const targetIndex = gameMap.cities.findIndex((item) => item && String(item.id) === String(city.id));
+  if (targetIndex < 0) return 0;
+  const core = gameMap.cities[targetIndex];
+  let total = 0;
+  for (let y = 0; y < gameMap.height; y += 1) {
+    for (let x = 0; x < gameMap.width; x += 1) {
+      const row = gameMap.grid[y];
+      if (!row || tileIndexOfCode(tileCodeAt(row, x)) !== targetIndex) continue;
+      if (core && core.x === x && core.y === y) continue;
+      total += 1;
+    }
+  }
+  return total;
+}
+
+function paintOutdoorBuildCount(city) {
+  const node = document.getElementById('ppOutdoorBuildCount');
+  if (!node) return;
+  const text = `${outdoorBuiltCount(city)}/${outdoorSlotTotal(city)}`;
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function refreshOutdoorBuildCards(city) {
+  paintOutdoorBuildCount(city);
   const list = document.getElementById('ppOutdoorBuildList');
   if (!list || !city) return;
   const noLand = outdoorPlotsLeft(city.id) <= 0;

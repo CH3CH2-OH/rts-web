@@ -156,22 +156,24 @@ function effectiveFactionBadgeOf(uid) {
   const base = factionBadgeForColor(root ? root.color : '');
   const text = root ? normalizeFactionBadgeText(root.badgeText) : '';
   const color = root ? normalizeFactionBadgeColor(root.badgeColor) : '';
-  if (!text && !color) return base;
+  const textColor = root ? normalizeFactionBadgeColor(root.badgeTextColor) : '';
+  if (!text && !color && !textColor) return { ...base, textColor: '#061312' };
   return {
     key: text ? 'custom' : base.key,
     glyph: text || base.glyph,
     color: color || base.color,
+    textColor: textColor || '#061312',
   };
 }
 
 function onFactionBadgeSet(p, msg) {
   if (!p) return;
   if (state.phase !== 'playing') {
-    send(p.ws, { t: 'toast', text: '对局中才能设置势力国徽' });
+    send(p.ws, { t: 'toast', text: '对局中才能设置势力徽章' });
     return;
   }
   if (factionRootUid(p.uid) !== p.uid) {
-    send(p.ws, { t: 'toast', text: '只有领主，或未加入附庸和内阁的玩家，可以设置势力国徽' });
+    send(p.ws, { t: 'toast', text: '只有领主，或未加入附庸和内阁的玩家，可以设置势力徽章' });
     return;
   }
   const rawText = String((msg && msg.text) || '').replace(/\s+/g, '');
@@ -181,15 +183,22 @@ function onFactionBadgeSet(p, msg) {
   }
   const colorInput = String((msg && msg.color) || '').trim();
   if (colorInput && !/^#[0-9a-f]{6}$/i.test(colorInput)) {
-    send(p.ws, { t: 'toast', text: '标签颜色无效' });
+    send(p.ws, { t: 'toast', text: '底色无效' });
+    return;
+  }
+  const textColorInput = String((msg && msg.textColor) || '').trim();
+  if (textColorInput && !/^#[0-9a-f]{6}$/i.test(textColorInput)) {
+    send(p.ws, { t: 'toast', text: '文字颜色无效' });
     return;
   }
   p.badgeText = normalizeFactionBadgeText(rawText);
   p.badgeColor = normalizeFactionBadgeColor(colorInput);
+  p.badgeTextColor = normalizeFactionBadgeColor(textColorInput);
   const profile = relationProfile(p.uid);
   if (profile) {
     profile.badgeText = p.badgeText;
     profile.badgeColor = p.badgeColor;
+    profile.badgeTextColor = p.badgeTextColor;
   }
   if (typeof api.noteDirtyShell === 'function') {
     api.noteDirtyShell(p.uid);
@@ -201,7 +210,7 @@ function onFactionBadgeSet(p, msg) {
   }
   broadcastRelations();
   if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
-  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor ? '势力国徽已更新' : '势力国徽已恢复默认' });
+  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor || p.badgeTextColor ? '势力徽章已更新' : '势力徽章已恢复默认' });
 }
 
 function detachDirectVassals(uid) {
@@ -588,6 +597,7 @@ function relationsPayload() {
       lordAvatar: lord.avatar || '',
       lordBadge: lordBadge.glyph,
       lordBadgeColor: lordBadge.color,
+      lordBadgeTextColor: lordBadge.textColor || '#061312',
       lordBadgeKey: lordBadge.key,
       vassalUid,
       vassalId: vassal.id,
@@ -2213,6 +2223,9 @@ function performSeize(p, offer, msg, reason) {
     const stayText = stayed > 0 ? `，留守 ${stayed} 兵转入该城` : (timeout ? '，超时未设置，默认不驻军' : '');
     const text = `${p.name} 占领无主城「${offer.cityName || '目标城池'}」${stayText}${shieldText}`;
     if (p.ws) send(p.ws, { t: 'vassal-result', ok: true, action: 'seize', text, garrison: stayed });
+    if (typeof api.tutorialNote === 'function') {
+      api.tutorialNote(p.uid, { kind: 'capture', cityId: offer.cityId });
+    }
     api.broadcastMarchState();
     api.broadcastResources();
     return true;
@@ -4380,7 +4393,19 @@ function onEnfeoff(p, msg) {
 }
 
 function onVassalRequest(p, msg) {
-      return requestVassal(p, String(msg.to || msg.playerId || ''), msg && msg.kind);
+  const room = currentRoom();
+  if (room && room.origin === 'tutorial' && room.tutorial && room.tutorial.step === 'cabinet' && Number(room.tutorial.uid) === Number(p.uid)) {
+    send(p.ws, {
+      t: 'tutorial-intro',
+      lines: ['内阁成员和你共享胜利。', '附庸不共享胜利。'],
+    });
+    return;
+  }
+  if (typeof api.tutorialGate === 'function') {
+    const blocked = api.tutorialGate(p.uid, { kind: 'vassal-request' });
+    if (blocked) return send(p.ws, { t: 'toast', text: blocked });
+  }
+  return requestVassal(p, String(msg.to || msg.playerId || ''), msg && msg.kind);
 }
 
 function onVassalResponse(p, msg) {

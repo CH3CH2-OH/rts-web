@@ -496,6 +496,15 @@ function startBuild(p, msg) {
     ? api.playerCities(p).find((item) => item.id === targetCityId)
     : api.playerCity(p);
   if (!city) return fail('你还没有这座城池，不能建造');
+  const tutorialBuildingId = String(
+    (msg && (msg.id || msg.buildingId))
+    || (Array.isArray(msg && msg.orders) && msg.orders[0] && (msg.orders[0].id || msg.orders[0].buildingId))
+    || '',
+  );
+  if (typeof api.tutorialGate === 'function') {
+    const blocked = api.tutorialGate(p.uid, { kind: 'build', cityId: city.id, buildingId: tutorialBuildingId });
+    if (blocked) return fail(blocked);
+  }
   const map = api.roomMap();
   if (map && Number.isInteger(city.x) && Number.isInteger(city.y) && blocksBuild(cellAttrAt(map.cellAttrs, city.x, city.y))) {
     return fail('这座城的核心点格子不能放置建筑');
@@ -609,6 +618,9 @@ function startBuild(p, msg) {
     count: started.length,
     text,
   });
+  if (started[0] && typeof api.tutorialNote === 'function') {
+    api.tutorialNote(p.uid, { kind: 'build', cityId: city.id, buildingId: started[0].id });
+  }
   console.log(`[建造] ${p.name} ${text}`);
 }
 

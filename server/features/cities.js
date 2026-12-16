@@ -886,6 +886,15 @@ function separatedAssignable(cities, takenIds, need) {
 }
 
 function assignCities() {
+  const plan = typeof api.tutorialCityPlan === 'function' ? api.tutorialCityPlan() : null;
+  if (plan) {
+    clearCityAssignments();
+    const human = state.players.get(plan.uid);
+    const bot = state.players.get(plan.botUid);
+    if (human) bindCityToPlayer(human, plan.cityA);
+    if (bot) bindCityToPlayer(bot, plan.cityB);
+    return { assigned: state.cityAssignments.size, cities: assignableCities().length };
+  }
   const participants = api.readyPlayers();
   const cities = assignableCities();
   clearCityAssignments();
@@ -1411,7 +1420,11 @@ function settleRecruitJobs() {
           noteBroke();
           break;
         }
+        const beforeDone = job.done;
         job.done += 1;
+        if (beforeDone < 1 && job.done >= 1 && typeof api.tutorialTroop === 'function') {
+          api.tutorialTroop(job.uid, job.cityId, job.unitType, job.done);
+        }
         touchCity();
         if (!job.continuous && job.done >= job.total) {
           notices.push({
@@ -1480,6 +1493,16 @@ function recruitTroopsOrder(p, msg) {
   const continuous = msg.continuous === true;
   let count = continuous ? 0 : Math.round(Number(msg.qty));
   if (!continuous && (!Number.isFinite(count) || count < 1)) return fail('请填写有效的招兵数量');
+  if (typeof api.tutorialGate === 'function') {
+    const blocked = api.tutorialGate(p.uid, {
+      kind: 'recruit',
+      cityId: city.id,
+      unitType,
+      qty: count,
+      continuous,
+    });
+    if (blocked) return fail(blocked);
+  }
 
   const jobKey = recruitJobKey(city.id, unitType);
   const active = state.recruitJobs.get(jobKey);
@@ -1558,6 +1581,9 @@ function recruitTroopsOrder(p, msg) {
   send(p.ws, { t: 'toast', text });
   replayNote(api.recordReplayAction, p, 'recruit', { city: city.name || '本城', troops: count });
   console.log(`[招兵] ${p.name} 在「${city.name}」${continuous ? '开始持续招兵' : `开始逐个招 ${count} 兵`}`);
+  if (typeof api.tutorialNote === 'function') {
+    api.tutorialNote(p.uid, { kind: 'recruit', cityId: city.id, unitType, qty: count, continuous });
+  }
   if (state.recruitJobs.has(jobKey)) {
     api.broadcastResources();
     api.saveRoundSnapshotNow();

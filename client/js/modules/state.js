@@ -66,6 +66,7 @@ export const refs = {
   npcDrawBoard: document.getElementById('npcDrawBoard'),
   npcDrawHint: document.getElementById('npcDrawHint'),
   npcDrawClose: document.getElementById('npcDrawClose'),
+  npcDrawConfirm: document.getElementById('npcDrawConfirm'),
   npcDrawOpsTitle: document.getElementById('npcDrawOpsTitle'),
   npcChildStage: document.getElementById('npcChildStage'),
   npcChildBoard: document.getElementById('npcChildBoard'),

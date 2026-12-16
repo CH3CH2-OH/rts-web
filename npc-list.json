@@ -1,0 +1,664 @@
+{
+  "npcs": [
+    {
+      "id": "npc-liqingzhao",
+      "name": "李清照",
+      "gender": "female",
+      "quality": "SSR",
+      "politics": 17,
+      "commerce": 20,
+      "military": 15,
+      "portrait": "/assets/npc/liqingzhao.png"
+    },
+    {
+      "id": "npc-caiwenji",
+      "name": "蔡文姬",
+      "gender": "female",
+      "quality": "SSR",
+      "politics": 20,
+      "commerce": 18,
+      "military": 14,
+      "portrait": "/assets/npc/caiwenji.png"
+    },
+    {
+      "id": "npc-huamulan",
+      "name": "花木兰",
+      "gender": "female",
+      "quality": "SSR",
+      "politics": 15,
+      "commerce": 18,
+      "military": 20,
+      "portrait": "/assets/npc/huamulan.png"
+    },
+    {
+      "id": "npc-libai",
+      "name": "李白",
+      "gender": "male",
+      "quality": "SSR",
+      "politics": 15,
+      "commerce": 19,
+      "military": 20,
+      "portrait": "/assets/npc/libai.png"
+    },
+    {
+      "id": "npc-panan",
+      "name": "潘安",
+      "gender": "male",
+      "quality": "SSR",
+      "politics": 18,
+      "commerce": 20,
+      "military": 16,
+      "portrait": "/assets/npc/panan.png"
+    },
+    {
+      "id": "npc-hanfei",
+      "name": "韩非",
+      "gender": "male",
+      "quality": "SSR",
+      "politics": 20,
+      "commerce": 16,
+      "military": 14,
+      "portrait": "/assets/npc/hanfei.png"
+    },
+    {
+      "id": "npc-simaqian",
+      "name": "司马迁",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 18,
+      "commerce": 14,
+      "military": 15,
+      "portrait": "/assets/npc/simaqian.png"
+    },
+    {
+      "id": "npc-zhangheng",
+      "name": "张衡",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 17,
+      "commerce": 19,
+      "military": 13,
+      "portrait": "/assets/npc/zhangheng.png"
+    },
+    {
+      "id": "npc-songyu",
+      "name": "宋玉",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 16,
+      "commerce": 18,
+      "military": 13,
+      "portrait": "/assets/npc/songyu.png"
+    },
+    {
+      "id": "npc-weijie",
+      "name": "卫玠",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 17,
+      "commerce": 14,
+      "military": 14,
+      "portrait": "/assets/npc/weijie.png"
+    },
+    {
+      "id": "npc-gaojianli",
+      "name": "高渐离",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 13,
+      "commerce": 14,
+      "military": 18,
+      "portrait": "/assets/npc/gaojianli.png"
+    },
+    {
+      "id": "npc-niezheng",
+      "name": "聂政",
+      "gender": "male",
+      "quality": "SR",
+      "politics": 10,
+      "commerce": 12,
+      "military": 19,
+      "portrait": "/assets/npc/niezheng.png"
+    },
+    {
+      "id": "npc-banzhao",
+      "name": "班昭",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 18,
+      "commerce": 14,
+      "military": 14,
+      "portrait": "/assets/npc/banzhao.png"
+    },
+    {
+      "id": "npc-huangdaopo",
+      "name": "黄道婆",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 13,
+      "commerce": 19,
+      "military": 13,
+      "portrait": "/assets/npc/huangdaopo.png"
+    },
+    {
+      "id": "npc-xiedaoyun",
+      "name": "谢道韫",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 17,
+      "commerce": 14,
+      "military": 15,
+      "portrait": "/assets/npc/xiedaoyun.png"
+    },
+    {
+      "id": "npc-tanyunxian",
+      "name": "谈允贤",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 15,
+      "commerce": 18,
+      "military": 14,
+      "portrait": "/assets/npc/tanyunxian.png"
+    },
+    {
+      "id": "npc-yuenv",
+      "name": "越女",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 14,
+      "commerce": 13,
+      "military": 19,
+      "portrait": "/assets/npc/yuenv.png"
+    },
+    {
+      "id": "npc-gongsundaniang",
+      "name": "公孙大娘",
+      "gender": "female",
+      "quality": "SR",
+      "politics": 15,
+      "commerce": 14,
+      "military": 18,
+      "portrait": "/assets/npc/gongsundaniang.png"
+    },
+    {
+      "id": "npc-wangzhaojun",
+      "name": "王昭君",
+      "gender": "female",
+      "quality": "R",
+      "politics": 15,
+      "commerce": 12,
+      "military": 13,
+      "portrait": "/assets/npc/wangzhaojun.png"
+    },
+    {
+      "id": "npc-xishi",
+      "name": "西施",
+      "gender": "female",
+      "quality": "R",
+      "politics": 13,
+      "commerce": 15,
+      "military": 12,
+      "portrait": "/assets/npc/xishi.png"
+    },
+    {
+      "id": "npc-daqiao",
+      "name": "大乔",
+      "gender": "female",
+      "quality": "R",
+      "politics": 13,
+      "commerce": 15,
+      "military": 11,
+      "portrait": "/assets/npc/daqiao.png"
+    },
+    {
+      "id": "npc-zhuowenjun",
+      "name": "卓文君",
+      "gender": "female",
+      "quality": "R",
+      "politics": 12,
+      "commerce": 15,
+      "military": 11,
+      "portrait": "/assets/npc/zhuowenjun.png"
+    },
+    {
+      "id": "npc-xuetao",
+      "name": "薛涛",
+      "gender": "female",
+      "quality": "R",
+      "politics": 12,
+      "commerce": 14,
+      "military": 11,
+      "portrait": "/assets/npc/xuetao.png"
+    },
+    {
+      "id": "npc-guandaosheng",
+      "name": "管道升",
+      "gender": "female",
+      "quality": "R",
+      "politics": 14,
+      "commerce": 12,
+      "military": 13,
+      "portrait": "/assets/npc/guandaosheng.png"
+    },
+    {
+      "id": "npc-baqing",
+      "name": "巴清",
+      "gender": "female",
+      "quality": "R",
+      "politics": 12,
+      "commerce": 15,
+      "military": 11,
+      "portrait": "/assets/npc/baqing.png"
+    },
+    {
+      "id": "npc-nieyinniang",
+      "name": "聂隐娘",
+      "gender": "female",
+      "quality": "R",
+      "politics": 11,
+      "commerce": 11,
+      "military": 15,
+      "portrait": "/assets/npc/nieyinniang.png"
+    },
+    {
+      "id": "npc-mozi",
+      "name": "墨子",
+      "gender": "male",
+      "quality": "R",
+      "politics": 13,
+      "commerce": 12,
+      "military": 15,
+      "portrait": "/assets/npc/mozi.png"
+    },
+    {
+      "id": "npc-wangxizhi",
+      "name": "王羲之",
+      "gender": "male",
+      "quality": "R",
+      "politics": 12,
+      "commerce": 12,
+      "military": 15,
+      "portrait": "/assets/npc/wangxizhi.png"
+    },
+    {
+      "id": "npc-zhangqian",
+      "name": "张骞",
+      "gender": "male",
+      "quality": "R",
+      "politics": 12,
+      "commerce": 12,
+      "military": 14,
+      "portrait": "/assets/npc/zhangqian.png"
+    },
+    {
+      "id": "npc-zhenghe",
+      "name": "郑和",
+      "gender": "male",
+      "quality": "R",
+      "politics": 13,
+      "commerce": 11,
+      "military": 15,
+      "portrait": "/assets/npc/zhenghe.png"
+    },
+    {
+      "id": "npc-luyu",
+      "name": "陆羽",
+      "gender": "male",
+      "quality": "R",
+      "politics": 11,
+      "commerce": 14,
+      "military": 11,
+      "portrait": "/assets/npc/luyu.png"
+    },
+    {
+      "id": "npc-gukaizhi",
+      "name": "顾恺之",
+      "gender": "male",
+      "quality": "R",
+      "politics": 14,
+      "commerce": 12,
+      "military": 13,
+      "portrait": "/assets/npc/gukaizhi.png"
+    },
+    {
+      "id": "npc-shenkuo",
+      "name": "沈括",
+      "gender": "male",
+      "quality": "R",
+      "politics": 15,
+      "commerce": 13,
+      "military": 14,
+      "portrait": "/assets/npc/shenkuo.png"
+    },
+    {
+      "id": "npc-zuchongzhi",
+      "name": "祖冲之",
+      "gender": "male",
+      "quality": "R",
+      "politics": 15,
+      "commerce": 13,
+      "military": 14,
+      "portrait": "/assets/npc/zuchongzhi.png"
+    },
+    {
+      "id": "npc-guoshoujing",
+      "name": "郭守敬",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 8,
+      "military": 10,
+      "portrait": "/assets/npc/guoshoujing.png"
+    },
+    {
+      "id": "npc-liuhui",
+      "name": "刘徽",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 8,
+      "military": 8,
+      "portrait": "/assets/npc/liuhui.png"
+    },
+    {
+      "id": "npc-wangzhen",
+      "name": "王祯",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 9,
+      "military": 8,
+      "portrait": "/assets/npc/wangzhen.png"
+    },
+    {
+      "id": "npc-majun",
+      "name": "马钧",
+      "gender": "male",
+      "quality": "N",
+      "politics": 7,
+      "commerce": 9,
+      "military": 12,
+      "portrait": "/assets/npc/majun.png"
+    },
+    {
+      "id": "npc-lichun",
+      "name": "李春",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 8,
+      "military": 8,
+      "portrait": "/assets/npc/lichun.png"
+    },
+    {
+      "id": "npc-lidaoyuan",
+      "name": "郦道元",
+      "gender": "male",
+      "quality": "N",
+      "politics": 11,
+      "commerce": 8,
+      "military": 8,
+      "portrait": "/assets/npc/lidaoyuan.png"
+    },
+    {
+      "id": "npc-xuxiake",
+      "name": "徐霞客",
+      "gender": "male",
+      "quality": "N",
+      "politics": 7,
+      "commerce": 7,
+      "military": 12,
+      "portrait": "/assets/npc/xuxiake.png"
+    },
+    {
+      "id": "npc-tangyin",
+      "name": "唐寅",
+      "gender": "male",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 12,
+      "military": 7,
+      "portrait": "/assets/npc/tangyin.png"
+    },
+    {
+      "id": "npc-wudaozi",
+      "name": "吴道子",
+      "gender": "male",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 12,
+      "military": 6,
+      "portrait": "/assets/npc/wudaozi.png"
+    },
+    {
+      "id": "npc-jikang",
+      "name": "嵇康",
+      "gender": "male",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 8,
+      "military": 12,
+      "portrait": "/assets/npc/jikang.png"
+    },
+    {
+      "id": "npc-chenshou",
+      "name": "陈寿",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 8,
+      "military": 7,
+      "portrait": "/assets/npc/chenshou.png"
+    },
+    {
+      "id": "npc-bisheng",
+      "name": "毕昇",
+      "gender": "male",
+      "quality": "N",
+      "politics": 11,
+      "commerce": 8,
+      "military": 8,
+      "portrait": "/assets/npc/bisheng.png"
+    },
+    {
+      "id": "npc-jiasixie",
+      "name": "贾思勰",
+      "gender": "male",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 8,
+      "military": 9,
+      "portrait": "/assets/npc/jiasixie.png"
+    },
+    {
+      "id": "npc-zhuanzhu",
+      "name": "专诸",
+      "gender": "male",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 7,
+      "military": 12,
+      "portrait": "/assets/npc/zhuanzhu.png"
+    },
+    {
+      "id": "npc-yurang",
+      "name": "豫让",
+      "gender": "male",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 7,
+      "military": 12,
+      "portrait": "/assets/npc/yurang.png"
+    },
+    {
+      "id": "npc-genie",
+      "name": "盖聂",
+      "gender": "male",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 8,
+      "military": 12,
+      "portrait": "/assets/npc/genie.png"
+    },
+    {
+      "id": "npc-fengliao",
+      "name": "冯嫽",
+      "gender": "female",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 7,
+      "military": 8,
+      "portrait": "/assets/npc/fengliao.png"
+    },
+    {
+      "id": "npc-weifuren",
+      "name": "卫夫人",
+      "gender": "female",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 11,
+      "military": 5,
+      "portrait": "/assets/npc/weifuren.png"
+    },
+    {
+      "id": "npc-yuxuanji",
+      "name": "鱼玄机",
+      "gender": "female",
+      "quality": "N",
+      "politics": 7,
+      "commerce": 11,
+      "military": 6,
+      "portrait": "/assets/npc/yuxuanji.png"
+    },
+    {
+      "id": "npc-zhushuzhen",
+      "name": "朱淑真",
+      "gender": "female",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 12,
+      "military": 5,
+      "portrait": "/assets/npc/zhushuzhen.png"
+    },
+    {
+      "id": "npc-huange",
+      "name": "黄娥",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 12,
+      "military": 6,
+      "portrait": "/assets/npc/huange.png"
+    },
+    {
+      "id": "npc-liye",
+      "name": "李冶",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 11,
+      "military": 6,
+      "portrait": "/assets/npc/liye.png"
+    },
+    {
+      "id": "npc-suxiaoxiao",
+      "name": "苏小小",
+      "gender": "female",
+      "quality": "N",
+      "politics": 7,
+      "commerce": 11,
+      "military": 7,
+      "portrait": "/assets/npc/suxiaoxiao.png"
+    },
+    {
+      "id": "npc-xiaoqiao",
+      "name": "小乔",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 12,
+      "military": 8,
+      "portrait": "/assets/npc/xiaoqiao.png"
+    },
+    {
+      "id": "npc-diaochan",
+      "name": "貂蝉",
+      "gender": "female",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 9,
+      "military": 12,
+      "portrait": "/assets/npc/diaochan.png"
+    },
+    {
+      "id": "npc-lvzhu",
+      "name": "绿珠",
+      "gender": "female",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 11,
+      "military": 7,
+      "portrait": "/assets/npc/lvzhu.png"
+    },
+    {
+      "id": "npc-lishishi",
+      "name": "李师师",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 12,
+      "military": 7,
+      "portrait": "/assets/npc/lishishi.png"
+    },
+    {
+      "id": "npc-maxianglan",
+      "name": "马湘兰",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 12,
+      "military": 7,
+      "portrait": "/assets/npc/maxianglan.png"
+    },
+    {
+      "id": "npc-zhenji",
+      "name": "甄姬",
+      "gender": "female",
+      "quality": "N",
+      "politics": 12,
+      "commerce": 7,
+      "military": 9,
+      "portrait": "/assets/npc/zhenji.png"
+    },
+    {
+      "id": "npc-hongxiannv",
+      "name": "红线女",
+      "gender": "female",
+      "quality": "N",
+      "politics": 8,
+      "commerce": 8,
+      "military": 12,
+      "portrait": "/assets/npc/hongxiannv.png"
+    },
+    {
+      "id": "npc-liji",
+      "name": "李寄",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 7,
+      "military": 12,
+      "portrait": "/assets/npc/liji.png"
+    },
+    {
+      "id": "npc-zhaoe",
+      "name": "赵娥",
+      "gender": "female",
+      "quality": "N",
+      "politics": 9,
+      "commerce": 7,
+      "military": 12,
+      "portrait": "/assets/npc/zhaoe.png"
+    }
+  ]
+}

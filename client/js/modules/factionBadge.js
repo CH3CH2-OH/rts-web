@@ -21,7 +21,8 @@ const BADGE_BY_HEX = {
   '#e8f2f0': '⬣',
 };
 
-export const NEUTRAL_BADGE = { glyph: '◇', color: '#7f8b93' };
+export const DEFAULT_BADGE_TEXT = '#061312';
+export const NEUTRAL_BADGE = { glyph: '◇', color: '#7f8b93', textColor: DEFAULT_BADGE_TEXT };
 
 function normalizeHex(raw) {
   const text = String(raw || '');
@@ -32,17 +33,21 @@ export function badgeForColor(color) {
   const hex = normalizeHex(color);
   if (!hex) return NEUTRAL_BADGE;
   const glyph = BADGE_BY_HEX[hex.toLowerCase()];
-  if (glyph) return { glyph, color: hex };
+  if (glyph) return { glyph, color: hex, textColor: DEFAULT_BADGE_TEXT };
   const r = parseInt(hex.slice(1, 3), 16) || 0;
   const g = parseInt(hex.slice(3, 5), 16) || 0;
   const b = parseInt(hex.slice(5, 7), 16) || 0;
-  return { glyph: BADGE_GLYPHS[(r + g + b) % BADGE_GLYPHS.length], color: hex };
+  return { glyph: BADGE_GLYPHS[(r + g + b) % BADGE_GLYPHS.length], color: hex, textColor: DEFAULT_BADGE_TEXT };
 }
 
 function ownBadge(player) {
   if (!player) return NEUTRAL_BADGE;
   if (player.badge) {
-    return { glyph: String(player.badge), color: normalizeHex(player.badgeColor) || normalizeHex(player.color) || NEUTRAL_BADGE.color };
+    return {
+      glyph: String(player.badge),
+      color: normalizeHex(player.badgeColor) || normalizeHex(player.color) || NEUTRAL_BADGE.color,
+      textColor: normalizeHex(player.badgeTextColor) || DEFAULT_BADGE_TEXT,
+    };
   }
   return badgeForColor(player.color);
 }
@@ -64,6 +69,7 @@ export function badgeForPlayer(player) {
       return {
         glyph: String(relation.lordBadge),
         color: normalizeHex(relation.lordBadgeColor) || normalizeHex(current.color) || NEUTRAL_BADGE.color,
+        textColor: normalizeHex(relation.lordBadgeTextColor) || DEFAULT_BADGE_TEXT,
       };
     }
     const lord = (Array.isArray(roundRoster.players) ? roundRoster.players : []).find(

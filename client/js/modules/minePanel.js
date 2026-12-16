@@ -9,6 +9,7 @@ import { net } from '../net.js';
 import { onPanelOpen, openFactionTab, schedulePaint } from './panelBus.js';
 import { motionReduced, runSlit } from './panelMotion.js';
 import { mountMapModal, showGameToast } from './modals.js';
+import { paintResourceValues } from '../resourceKinds.js';
 import { getGameMap, hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
 
 const TRAITS = [
@@ -895,9 +896,27 @@ function familyUsedCount() {
 }
 
 const FAMILY_FULL_TEXT = '人才数量已超限额，需要先放弃一名人才';
+const DRAW_SLOT_NEED = 3;
+const DRAW_SLOT_TEXT = '空位不足 3 个，请先预留出足够的位置才能继续抽卡';
 
 function familyAtLimit() {
   return familyUsedCount() >= (npcState.maxOwned || 12);
+}
+
+function familySlotsLeft() {
+  return (npcState.maxOwned || 12) - familyUsedCount();
+}
+
+function syncDrawRecruitBtn() {
+  if (!refs.mineDrawBtn) return;
+  const poolLeft = Number(npcState.poolLeft) || 0;
+  const pending = Array.isArray(npcState.pending) ? npcState.pending : [];
+  const full = familyAtLimit();
+  const needsRoom = familySlotsLeft() < DRAW_SLOT_NEED;
+  const poolEmpty = poolLeft <= 0 && !pending.length && resolvingIds.size === 0;
+  refs.mineDrawBtn.textContent = '招募人才';
+  refs.mineDrawBtn.disabled = npcKnown && (full || poolEmpty);
+  refs.mineDrawBtn.title = needsRoom ? DRAW_SLOT_TEXT : '';
 }
 
 function progressFraction(start, total) {
@@ -1511,6 +1530,19 @@ function costBox(raw) {
   return box;
 }
 
+function appendPayAmounts(el, rows, field) {
+  rows.forEach((part, index) => {
+    if (index) el.append(document.createTextNode('、'));
+    if (part.key === 'premium') {
+      el.append(document.createTextNode(`${part.name} ${part[field]}`));
+      return;
+    }
+    const values = document.createElement('span');
+    paintResourceValues(values, [{ kind: part.key, text: String(part[field]) }]);
+    el.append(values);
+  });
+}
+
 function openPayModal({ title, who, parts, okText, onOk }) {
   document.getElementById('npcKinshipMask')?.remove();
   const rows = Array.isArray(parts) ? parts : [];
@@ -1526,14 +1558,18 @@ function openPayModal({ title, who, parts, okText, onOk }) {
   line.textContent = who;
   const cost = document.createElement('p');
   const priced = rows.filter((part) => part.need > 0);
-  cost.textContent = priced.length
-    ? `消耗 ${priced.map((part) => `${part.name} ${part.need}`).join('、')}`
-    : '本次不消耗资源';
+  if (priced.length) {
+    cost.append(document.createTextNode('消耗 '));
+    appendPayAmounts(cost, priced, 'need');
+  } else {
+    cost.textContent = '本次不消耗资源';
+  }
   card.append(heading, line, cost);
   for (const part of priced) {
     const row = document.createElement('p');
     row.className = part.need > part.have ? 'is-short' : '';
-    row.textContent = `现有${part.name} ${part.have}`;
+    row.append(document.createTextNode('现有 '));
+    appendPayAmounts(row, [part], 'have');
     card.append(row);
   }
   const actions = document.createElement('div');
@@ -1837,6 +1873,7 @@ function setMineRosterTab(tab) {
 }
 
 function renderFamily() {
+  syncDrawRecruitBtn();
   if (!refs.mineFamilyList) return;
   const members = familyMembers();
   const maxOwned = npcState.maxOwned || 12;
@@ -1888,14 +1925,7 @@ function renderFamily() {
     }
   }
   tickFamilyBars();
-
-  if (refs.mineDrawBtn) {
-    const poolLeft = Number(npcState.poolLeft) || 0;
-    const pending = Array.isArray(npcState.pending) ? npcState.pending : [];
-    refs.mineDrawBtn.textContent = '招募人才';
-    refs.mineDrawBtn.disabled = npcKnown && !pending.length && resolvingIds.size === 0
-      && (used >= maxOwned || poolLeft <= 0);
-  }
+  syncDrawRecruitBtn();
   if (drawOpen) syncDrawBoard();
 }
 
@@ -1914,6 +1944,7 @@ function setOpsActionsHidden(hidden) {
 
 function setDrawOpen(open) {
   drawOpen = open;
+  document.documentElement.classList.toggle('is-npc-draw', open);
   if (!refs.npcDrawStage) return;
   refs.npcDrawStage.classList.toggle('hidden', !open);
   refs.npcDrawStage.setAttribute('aria-hidden', String(!open));
@@ -1927,6 +1958,7 @@ function setDrawOpen(open) {
     if (refs.npcDrawBoard) refs.npcDrawBoard.replaceChildren();
     resolvingIds.clear();
   }
+  syncDrawConfirm();
 }
 
 function closeDrawStage() {
@@ -2034,9 +2066,13 @@ function familyTargetRect() {
   };
 }
 
-function flyAcquire(slot, id) {
-  if (!slot.isConnected) {
+function flyAcquire(slot, id, onDone) {
+  const complete = () => {
     finishResolve(slot, id);
+    if (typeof onDone === 'function') onDone();
+  };
+  if (!slot.isConnected) {
+    complete();
     return;
   }
   focusLandingPage(id);
@@ -2044,7 +2080,7 @@ function flyAcquire(slot, id) {
   const from = slot.getBoundingClientRect();
   const host = refs.gameViewport || document.body;
   if (!target || !from.width || !from.height) {
-    finishResolve(slot, id);
+    complete();
     return;
   }
   const hostRect = host.getBoundingClientRect();
@@ -2075,7 +2111,7 @@ function flyAcquire(slot, id) {
     if (settled) return;
     settled = true;
     flyer.remove();
-    finishResolve(slot, id);
+    complete();
   };
   if (typeof flyer.animate === 'function') {
     const anim = flyer.animate([
@@ -2142,22 +2178,7 @@ function buildDrawCard(npc, index) {
     npcStat('商', npc.commerce),
     npcStat('军', npc.military),
   );
-  const bar = document.createElement('div');
-  bar.className = 'npc-actions';
-  const abandon = document.createElement('button');
-  abandon.type = 'button';
-  abandon.className = 'npc-btn';
-  abandon.textContent = '放弃';
-  abandon.addEventListener('click', () => playResolve(slot, 'abandon'));
-  const acquire = document.createElement('button');
-  acquire.type = 'button';
-  acquire.className = 'npc-btn is-acquire';
-  acquire.textContent = '获取';
-  const full = familyUsedCount() >= (npcState.maxOwned || 12);
-  acquire.disabled = full;
-  acquire.addEventListener('click', () => playResolve(slot, 'acquire'));
-  bar.append(abandon, acquire);
-  front.append(...[head, stand, stats, bar].filter(Boolean));
+  front.append(...[head, stand, stats].filter(Boolean));
   card.append(back, front);
   slot.append(card);
 
@@ -2186,11 +2207,45 @@ function syncDrawBoard() {
   } else if (resolvingIds.size === 0 && !awaitingDraw) {
     setDrawHint('');
   }
+  syncDrawConfirm();
+}
+
+function syncDrawConfirm() {
+  const button = refs.npcDrawConfirm;
+  if (!button) return;
+  const pending = Array.isArray(npcState.pending) ? npcState.pending : [];
+  button.disabled = !drawOpen || !pending.some((npc) => npc && !resolvingIds.has(npc.id));
+}
+
+function confirmDraw() {
+  const board = refs.npcDrawBoard;
+  const slots = board
+    ? [...board.querySelectorAll('.draw-slot')].filter((slot) => slot.dataset.id && slot.dataset.resolved !== '1')
+    : [];
+  if (!slots.length) return;
+  openFactionTab('self');
+  setMineRosterTab('family');
+  if (refs.npcDrawConfirm) refs.npcDrawConfirm.disabled = true;
+  let left = slots.length;
+  const finished = () => {
+    left -= 1;
+    if (left > 0) return;
+    setDrawOpen(false);
+  };
+  slots.forEach((slot, index) => {
+    const id = slot.dataset.id;
+    if (!resolvingIds.has(id)) {
+      resolvingIds.add(id);
+      net.send({ t: 'npc-acquire', id });
+    }
+    window.setTimeout(() => flyAcquire(slot, id, finished), index * 90);
+  });
 }
 
 function closeOverlaysForDraw() {
   document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
   document.dispatchEvent(new CustomEvent('rts-collapse-goal'));
+  document.dispatchEvent(new CustomEvent('rts-hide-city-info'));
 }
 
 function showDrawStage() {
@@ -2231,8 +2286,14 @@ function abandonUnclaimed() {
 }
 
 function requestDraw() {
-  closeOverlaysForDraw();
+  if (familyAtLimit()) return;
   const pending = Array.isArray(npcState.pending) ? npcState.pending : [];
+  const resume = (!drawOpen && pending.length > 0) || resolvingIds.size > 0;
+  if (!resume && familySlotsLeft() < DRAW_SLOT_NEED) {
+    showGameToast(DRAW_SLOT_TEXT, 'warn');
+    return;
+  }
+  closeOverlaysForDraw();
   if (!drawOpen && pending.length) {
     showDrawStage();
     return;
@@ -2582,6 +2643,10 @@ export function initMinePanel() {
   if (refs.npcDrawClose && refs.npcDrawClose.dataset.bound !== '1') {
     refs.npcDrawClose.dataset.bound = '1';
     refs.npcDrawClose.addEventListener('click', closeDrawStage);
+  }
+  if (refs.npcDrawConfirm && refs.npcDrawConfirm.dataset.bound !== '1') {
+    refs.npcDrawConfirm.dataset.bound = '1';
+    refs.npcDrawConfirm.addEventListener('click', confirmDraw);
   }
   document.addEventListener('rts-mine-roster-reset', () => setMineRosterTab('city'));
   for (const button of document.querySelectorAll('#mineRosterSection [data-mine-tab]')) {

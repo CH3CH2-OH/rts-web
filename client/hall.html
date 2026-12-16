@@ -173,15 +173,16 @@
               </div>
               <div id="cityInfoStock" class="city-info-stock">
                 <span id="cityInfoLord" hidden></span>
-                <div class="city-info-yields">
+                <div class="city-info-yields city-info-tip-host">
                   <div class="city-info-yield city-info-yield-money"><em class="res-kind-icon money" role="img" aria-label="钱"></em><b id="cityInfoMoney" class="res-value money">0</b><i id="cityInfoMoneyDaily" class="res-value money">+0/天</i></div>
                   <div class="city-info-yield city-info-yield-food"><em class="res-kind-icon food" role="img" aria-label="粮"></em><b id="cityInfoFood" class="res-value food">0</b><i id="cityInfoFoodDaily" class="res-value food">+0/天</i></div>
+                  <div id="cityInfoOutputTip" class="pp-help-tip city-info-output-tip" role="tooltip"></div>
                 </div>
                 <button id="cityInfoAction" type="button">攻打</button>
                 <div class="city-info-troops">
-                  <span><span class="city-info-troop-line"><em>步兵</em><b id="cityInfoInfantry">0</b></span><i id="cityInfoInfantryFood">-0粮</i></span>
-                  <span><span class="city-info-troop-line"><em>弓兵</em><b id="cityInfoArcher">0</b></span><i id="cityInfoArcherFood">-0粮</i></span>
-                  <span><span class="city-info-troop-line"><em>骑兵</em><b id="cityInfoCavalry">0</b></span><i id="cityInfoCavalryFood">-0粮</i></span>
+                  <span class="city-info-tip-host"><span class="city-info-troop-line"><em>步兵</em><b id="cityInfoInfantry">0</b></span><i id="cityInfoInfantryFood">-0粮</i><span id="cityInfoInfantryTip" class="city-info-troop-tip" role="tooltip"></span></span>
+                  <span class="city-info-tip-host"><span class="city-info-troop-line"><em>弓兵</em><b id="cityInfoArcher">0</b></span><i id="cityInfoArcherFood">-0粮</i><span id="cityInfoArcherTip" class="city-info-troop-tip" role="tooltip"></span></span>
+                  <span class="city-info-tip-host"><span class="city-info-troop-line"><em>骑兵</em><b id="cityInfoCavalry">0</b></span><i id="cityInfoCavalryFood">-0粮</i><span id="cityInfoCavalryTip" class="city-info-troop-tip" role="tooltip"></span></span>
                 </div>
               </div>
             </div>
@@ -214,6 +215,9 @@
           </div>
           <p id="npcDrawHint" class="npc-draw-hint">星门开启中</p>
           <div id="npcDrawBoard" class="npc-draw-board"></div>
+          <div class="npc-draw-foot">
+            <button id="npcDrawConfirm" class="npc-draw-confirm" type="button" disabled>确定</button>
+          </div>
         </div>
         <div id="npcChildStage" class="npc-draw-stage npc-child-stage hidden" aria-hidden="true">
           <div class="npc-child-sky" aria-hidden="true"></div>
@@ -296,7 +300,9 @@
           <div id="ppBuildInnerPane" class="pp-build-slot"></div>
           </section>
           <section class="pp-build-block" aria-label="外城建造">
-          <h3>外城建造</h3>
+          <div class="pp-build-block-head">
+          <h3>外城建造 <span id="ppOutdoorBuildCount" class="build-modal-count" title="这座城已建成的外城建筑 / 去掉核心格后的领地格">0/0</span></h3>
+          </div>
           <div id="ppOutdoorBuildPane" class="pp-build-slot"></div>
           </section>
           </div>
@@ -402,7 +408,7 @@
           </section>
         </aside>
 
-        <!-- 势力：自己、内阁、附庸、外交、国徽。每次打开停在「自己」。 -->
+        <!-- 势力：自己、内阁、附庸、外交、徽章。每次打开停在「自己」。 -->
         <aside id="vassalPanel" class="player-panel vassal-panel hidden" aria-label="势力" aria-hidden="true">
           <div class="vassal-scroll">
             <section id="vassalLordSection" class="pp-section vassal-lord-section hidden">
@@ -419,7 +425,7 @@
               <button id="vassalTabCabinetBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="cabinet">内阁</button>
               <button id="vassalTabVassalsBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="vassals">附庸</button>
               <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy">外交</button>
-              <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge">国徽</button>
+              <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge">徽章</button>
             </div>
 
             <section id="vassalTabDiplomacy" class="pp-section hidden">
@@ -448,18 +454,19 @@
               </ul>
             </section>
 
-            <section id="vassalTabBadge" class="pp-section hidden" aria-label="势力国徽">
-              <h2>势力国徽</h2>
+            <section id="vassalTabBadge" class="pp-section hidden" aria-label="势力徽章">
+              <h2>势力徽章</h2>
               <div class="faction-badge-form">
                 <span id="factionBadgePreview" class="faction-badge" aria-hidden="true">★</span>
-                <label>颜色<input id="factionBadgeColor" type="color" value="#3fe0c8"></label>
+                <label>底色<input id="factionBadgeColor" type="color" value="#3fe0c8"></label>
                 <label>文字<input id="factionBadgeText" type="text" maxlength="2" placeholder="最多两个字" autocomplete="off"></label>
+                <label>文字颜色<input id="factionBadgeTextColor" type="color" value="#061312"></label>
                 <div class="faction-badge-actions">
                   <button id="factionBadgeSave" class="vassal-raise-btn" type="button">保存</button>
                   <button id="factionBadgeReset" class="vassal-raise-btn" type="button">恢复默认</button>
                 </div>
               </div>
-              <p id="factionBadgeHint" class="vassal-hint" hidden>你是附庸或内阁成员，不能修改势力国徽。</p>
+              <p id="factionBadgeHint" class="vassal-hint" hidden>你是附庸或内阁成员，不能修改势力徽章。</p>
             </section>
 
             <section id="vassalMemberSection" class="pp-section hidden">
@@ -1202,6 +1209,17 @@
       </div>
     </div>
 
+    <div id="tutorialOffer" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="tutorialOfferTitle">
+      <div class="modal-card">
+        <h2 id="tutorialOfferTitle">是否跳过新手引导</h2>
+        <p id="tutorialOfferHint" class="match-invite-line">跳过后记为已完成，不再弹出。</p>
+        <div class="modal-actions">
+          <button id="tutorialOfferSkip" class="ghost" type="button">跳过</button>
+          <button id="tutorialOfferGo" class="primary" type="button">继续</button>
+        </div>
+      </div>
+    </div>
+
     <div id="matchInviteModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="matchInviteTitle">
       <div class="modal-card match-invite-card">
         <h2 id="matchInviteTitle">组队邀请</h2>
@@ -1365,6 +1383,18 @@
     <p id="replayStageNote" class="replay-stage-note" hidden></p>
   </div>
 
+  <div id="tutorialMask" hidden>
+    <div id="tutorialDim"></div>
+    <div id="tutorialHole" hidden></div>
+    <canvas id="tutorialFinger" width="260" height="260" hidden></canvas>
+    <p id="tutorialHint"></p>
+    <button type="button" id="tutorialSkip">跳过</button>
+    <div id="tutorialIntro" hidden>
+      <p id="tutorialIntroCabinet">内阁成员和你共享胜利。</p>
+      <p id="tutorialIntroVassal">附庸不共享胜利。</p>
+      <button type="button" id="tutorialIntroOk">知道了</button>
+    </div>
+  </div>
   <script type="module" src="/js/main.js"></script>
     <div id="matchLoad" class="match-load" hidden>
       <div id="matchLoadTop" class="match-load-row"></div>

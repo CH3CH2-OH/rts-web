@@ -1083,6 +1083,9 @@ function broadcastMarchProgress() {
     prev.attacker = row.attackerTroops;
     prev.defender = row.defenderTroops;
     prev.parties = row.parties;
+    prev.defense = row.defenseLeft;
+    prev.extra = row.defenseExtraLeft ?? null;
+    prev.wall = row.defenseWallLeft ?? null;
   }
   return false;
 }
@@ -5551,6 +5554,7 @@ function tickMarchEngine() {
     const same = battle.attackerTroops === counts.attacker
       && battle.defenderTroops === counts.defender
       && partySame;
+    const defenseBefore = defenseFields(battle);
     battle.attackerTroops = counts.attacker;
     battle.defenderTroops = counts.defender;
     if (battle.estate) rememberEstateDefense(battle);
@@ -5559,6 +5563,10 @@ function tickMarchEngine() {
       battle.defenseExtraLeft = Math.max(0, Math.round(Number(counts.extraLeft) || 0));
       battle.defenseWallLeft = Math.max(0, Math.round(Number(counts.wallLeft) || 0));
     }
+    const defenseAfter = defenseFields(battle);
+    const defenseChanged = defenseBefore.defenseLeft !== defenseAfter.defenseLeft
+      || (defenseBefore.defenseExtraLeft ?? null) !== (defenseAfter.defenseExtraLeft ?? null)
+      || (defenseBefore.defenseWallLeft ?? null) !== (defenseAfter.defenseWallLeft ?? null);
     rememberPartyTroops(battle, counts);
     if (battle.estate) grantEstatePlunderIfRuined(battle);
     syncBattleMarchTroops(battle, counts);
@@ -5567,7 +5575,7 @@ function tickMarchEngine() {
     else if (multi && (counts.eliminatedAttacker || counts.eliminatedDefender || (counts.eliminatedParties || []).some(Boolean))) {
       continueMultiBattle(battle, counts, now);
     } else if (counts.done) finishBattle(battle, counts.attacker, counts.defender, now);
-    if (!same || counts.done) changed = true;
+    if (!same || counts.done || defenseChanged) changed = true;
   }
 
   // 4) 兜底清扫：粮耗裁兵、快照导入等路径留下的零兵部队，每秒扫一次出征队列，
@@ -6547,6 +6555,20 @@ function dispatchAttackFromSources(p, ctx) {
     t: 'toast',
     text: `已${verb}「${city.name}」：${dispatched.join('、')} 兵，预计 ${Math.round(longestDuration / 1000)} 秒抵达`,
   });
+  if (verb === '出征' && typeof api.tutorialNote === 'function') {
+    const citySources = (sources || []).filter((item) => item.type === 'city');
+    const from = citySources.length === 1 ? citySources[0] : null;
+    if (from) {
+      api.tutorialNote(p.uid, {
+        kind: 'march',
+        fromCityId: from.cityId,
+        targetCityId: city.id,
+        unitType: from.unitType,
+        qty: from.troops,
+        departed: true,
+      });
+    }
+  }
   api.cancelCapitalMoveOnCityAttack(city.id);
   if (freshAttack) announceMainCityAttack(city, p);
   redirectCaptureReturns(p, city, target, now);
@@ -6920,6 +6942,18 @@ function attackOrder(p, msg) {
   const city = map.cities[targetIndex];
   if (!city || city.id !== targetCityId) {
     return send(p.ws, { t: 'toast', text: '目标城池不匹配' });
+  }
+  const tutorialSources = normalizeAttackSources(msg.sources).filter((item) => item.type === 'city');
+  const tutorialFrom = tutorialSources.length === 1 ? tutorialSources[0] : null;
+  if (typeof api.tutorialGate === 'function') {
+    const blocked = api.tutorialGate(p.uid, {
+      kind: 'march',
+      fromCityId: tutorialFrom ? tutorialFrom.cityId : '',
+      targetCityId: city.id,
+      unitType: tutorialFrom ? tutorialFrom.unitType : '',
+      qty: tutorialFrom ? tutorialFrom.troops : 0,
+    });
+    if (blocked) return send(p.ws, { t: 'toast', text: blocked });
   }
   const core = cityCore(map, city);
   if (!core || core.x !== tx || core.y !== ty) {

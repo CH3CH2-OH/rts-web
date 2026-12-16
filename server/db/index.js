@@ -305,6 +305,7 @@ db.exec(`
     db.exec(`ALTER TABLE match_settings ADD COLUMN ranked_rule_id TEXT NOT NULL DEFAULT ''`);
     console.log('[存储] match_settings 表已补 ranked_rule_id 列');
   }
+  ensureTutorialRuleColumn(db);
   if (columns.length && !columns.includes('match_player_count')) {
     db.exec(`ALTER TABLE match_settings ADD COLUMN match_player_count INTEGER NOT NULL DEFAULT 12`);
     console.log('[存储] match_settings 表已补 match_player_count 列');
@@ -382,6 +383,7 @@ db.exec(`
     console.log('[存储] users 表已补 avatar_custom 列');
   }
   ensureReplayEnabledColumn(db);
+  ensureTutorialColumn(db);
 }
 
 export function ensureReplayEnabledColumn(database) {
@@ -406,6 +408,51 @@ export function getReplayEnabled(uid) {
 
 export function setReplayEnabled(uid, enabled) {
   writeReplayFlag(db, uid, enabled);
+}
+
+export function ensureTutorialColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
+  if (columns.includes('tutorial_done')) return;
+  database.exec('ALTER TABLE users ADD COLUMN tutorial_done INTEGER NOT NULL DEFAULT 0');
+  database.exec('UPDATE users SET tutorial_done = 1');
+  console.log('[存储] users 表已补 tutorial_done 列，已有账号记为已完成引导');
+}
+
+export function readTutorialDone(database, uid) {
+  const row = database.prepare('SELECT tutorial_done FROM users WHERE uid = ?').get(Number(uid));
+  if (!row) return true;
+  return Number(row.tutorial_done) === 1;
+}
+
+export function writeTutorialDone(database, uid, done) {
+  database.prepare('UPDATE users SET tutorial_done = ? WHERE uid = ?').run(done ? 1 : 0, Number(uid));
+}
+
+export function getTutorialDone(uid) {
+  return readTutorialDone(db, uid);
+}
+
+export function setTutorialDone(uid, done) {
+  writeTutorialDone(db, uid, done);
+}
+
+export function ensureTutorialRuleColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(match_settings)').all().map((column) => column.name);
+  if (!columns.length || columns.includes('tutorial_rule_id')) return;
+  database.exec(`ALTER TABLE match_settings ADD COLUMN tutorial_rule_id TEXT NOT NULL DEFAULT ''`);
+}
+
+export function readTutorialRuleId(database) {
+  const row = database.prepare('SELECT tutorial_rule_id FROM match_settings WHERE id = 1').get();
+  return row ? String(row.tutorial_rule_id || '') : '';
+}
+
+export function writeTutorialRuleId(database, ruleId) {
+  database.prepare('UPDATE match_settings SET tutorial_rule_id = ? WHERE id = 1').run(String(ruleId || ''));
+}
+
+export function setTutorialRuleId(ruleId) {
+  writeTutorialRuleId(db, ruleId);
 }
 
 function readJson(file) {
@@ -513,6 +560,7 @@ export function loadAccounts() {
       nameCustom: Number(row.name_custom) === 1,
       avatarCustom: Number(row.avatar_custom) === 1,
       replayEnabled: Number(row.replay_enabled) === 1,
+      tutorialDone: Number(row.tutorial_done) === 1,
     };
   }
 
@@ -538,9 +586,10 @@ export function saveAccounts(accounts) {
       INSERT INTO users (
         username_key, uid, id, name, username, color, created_at, last_seen, last_ip,
         premium, star_disks, avatar, password_hash, login_banned, chat_banned,
-        funloom_user_id, external_user_id, name_custom, avatar_custom, replay_enabled
+        funloom_user_id, external_user_id, name_custom, avatar_custom, replay_enabled,
+        tutorial_done
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -564,6 +613,7 @@ export function saveAccounts(accounts) {
         user.nameCustom ? 1 : 0,
         user.avatarCustom ? 1 : 0,
         user.replayEnabled ? 1 : 0,
+        user.tutorialDone ? 1 : 0,
       );
     }
 
@@ -1764,7 +1814,7 @@ export function queuePlayerCount(value) {
 
 export function getMatchSettings() {
   const row = db.prepare(`
-    SELECT match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id,
+    SELECT match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
            rewards, match_lord_seconds, ranked_lord_seconds,
            match_player_count, ranked_player_count, rank_ladder
     FROM match_settings WHERE id = 1
@@ -1788,6 +1838,7 @@ export function getMatchSettings() {
     rankedDraftId: row ? String(row.ranked_draft_id || '') : '',
     matchRuleId: row ? String(row.match_rule_id || '') : '',
     rankedRuleId: row ? String(row.ranked_rule_id || '') : '',
+    tutorialRuleId: row ? String(row.tutorial_rule_id || '') : '',
     matchLordSeconds: lordSelectSeconds(row && row.match_lord_seconds),
     rankedLordSeconds: lordSelectSeconds(row && row.ranked_lord_seconds),
     matchPlayerCount: queuePlayerCount(row && row.match_player_count),
@@ -1815,16 +1866,17 @@ export function saveMatchSettings(settings) {
   );
   db.prepare(`
     INSERT INTO match_settings (
-      id, match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id,
+      id, match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
       rewards, match_lord_seconds, ranked_lord_seconds,
       match_player_count, ranked_player_count, rank_ladder
     )
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       match_draft_id = excluded.match_draft_id,
       ranked_draft_id = excluded.ranked_draft_id,
       match_rule_id = excluded.match_rule_id,
       ranked_rule_id = excluded.ranked_rule_id,
+      tutorial_rule_id = excluded.tutorial_rule_id,
       rewards = excluded.rewards,
       match_lord_seconds = excluded.match_lord_seconds,
       ranked_lord_seconds = excluded.ranked_lord_seconds,
@@ -1836,6 +1888,7 @@ export function saveMatchSettings(settings) {
     String(current.rankedDraftId != null ? current.rankedDraftId : previous.rankedDraftId),
     String(current.matchRuleId != null ? current.matchRuleId : previous.matchRuleId),
     String(current.rankedRuleId != null ? current.rankedRuleId : previous.rankedRuleId),
+    String(current.tutorialRuleId != null ? current.tutorialRuleId : previous.tutorialRuleId),
     JSON.stringify(current.rewards != null ? current.rewards : (previous.rewards || {})),
     lordSelectSeconds(current.matchLordSeconds != null ? current.matchLordSeconds : previous.matchLordSeconds),
     lordSelectSeconds(current.rankedLordSeconds != null ? current.rankedLordSeconds : previous.rankedLordSeconds),

@@ -9,6 +9,7 @@
  */
 
 import { accountUid, hallPath, readStoredToken } from './accountUrl.js';
+import { hallPathWithTutorial } from './tutorialEntry.js';
 import { decideFunloomEntry } from './funloomEntry.js';
 
 const MODE = {
@@ -422,7 +423,7 @@ async function boot() {
   const acc = token ? await fetchAccount(token) : null;
   const next = decideFunloomEntry({ forceFunloom, account: acc });
   if (next === 'hall') {
-    location.replace(hallPath(accountUid(acc), token));
+    location.replace(hallPathWithTutorial(accountUid(acc), token, null, hallPath, acc.tutorialOffer));
     return;
   }
   if (next === 'blocked') {
@@ -453,7 +454,7 @@ function finish(data) {
   } catch {
     /* 存不下就只靠地址栏 */
   }
-  location.replace(hallPath(accountUid(data), data.token));
+  location.replace(hallPathWithTutorial(accountUid(data), data.token, null, hallPath, data.tutorialOffer));
 }
 
 function markPasswordEmpty(on) {

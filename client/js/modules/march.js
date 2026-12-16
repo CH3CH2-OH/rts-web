@@ -3403,6 +3403,7 @@ function renderAttackSources(reset) {
   for (const src of sources) {
     const row = document.createElement('li');
     row.className = 'ap-source-row';
+    if (src.type === 'city' && src.unitType === 'infantry') row.dataset.tutorialTroop = 'infantry';
 
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';

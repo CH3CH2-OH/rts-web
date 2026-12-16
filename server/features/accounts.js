@@ -467,6 +467,7 @@ function createUser(username, name, avatar = '', avatarDefault = false, password
     avatar: String(avatar || ''),
     avatarDefault: !!avatarDefault,
     passwordHash: String(passwordHash || ''),
+    tutorialDone: false,
   };
   accounts.users[key] = user;
   saveAccounts();
@@ -551,6 +552,7 @@ function openAccountSession(user, ip) {
     username: user.username,
     name: user.name,
     avatar: user.avatar || '',
+    tutorialOffer: typeof api.tutorialReady === 'function' ? api.tutorialReady(user) : false,
     passwordSet: hasPassword(user),
   };
   recentLogins.set(key, { token, at: Date.now(), payload });
@@ -617,6 +619,7 @@ async function handleLoginApi(req, res, url) {
       premium: premiumOfUser(acc),
       starDisks: starDisksOfUser(acc),
       rank: typeof api.accountRank === 'function' ? api.accountRank(acc.uid) : null,
+      tutorialOffer: typeof api.tutorialReady === 'function' ? api.tutorialReady(acc) : false,
     });
   }
 

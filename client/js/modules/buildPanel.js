@@ -92,27 +92,32 @@ function costItems(building) {
 
 const LINE_LABELS = { cost: '消耗', time: '耗时' };
 
-const BUILDING_ICON_SVG = {
-  field: '<path d="M4 8h16M4 13h16M4 18h16M9 5v16M15 5v16"/><path d="M4 5h16v16H4z"/>',
-  market: '<path d="M4 10l2-5h12l2 5"/><path d="M4 10c1.2 1.5 2.8 2.2 4 2.2S10.8 11.5 12 10c1.2 1.5 2.8 2.2 4 2.2S18.8 11.5 20 10"/><path d="M6 12.2V20h12v-7.8"/><path d="M10 20v-4h4v4"/>',
-  barracks: '<path d="M4 20V9l8-5 8 5v11"/><path d="M4 12h16"/><path d="M10 20v-5h4v5"/><path d="M12 4v3"/><path d="M12 5h4l-1 1.2L16 7.5h-4"/>',
-  shogunate: '<path d="M3 9h18"/><path d="M5 9l2-4h10l2 4"/><path d="M7 9v11M17 9v11"/><path d="M7 20h10"/><path d="M10 20v-5h4v5"/>',
+const BUILDING_ICON_SRC = {
+  field: '/assets/ui/buildings/field.png',
+  market: '/assets/ui/buildings/fangshi.png',
+  barracks: '/assets/ui/buildings/barracks.png',
+  archerBarracks: '/assets/ui/buildings/archer-barracks.png',
+  cavalryBarracks: '/assets/ui/buildings/cavalry-barracks.png',
+  shogunate: '/assets/ui/buildings/shogunate.png',
 };
 
-function buildingIconKey(building) {
-  if (building && BUILDING_ICON_SVG[building.id]) return building.id;
-  const name = building && building.name;
-  if (name === '田地') return 'field';
-  if (name === '坊市') return 'market';
-  if (name === '兵营') return 'barracks';
-  if (name === '幕府') return 'shogunate';
-  return 'field';
-}
-
 function buildingIcon(building) {
-  const holder = document.createElement('span');
-  holder.innerHTML = `<svg class="build-type-icon" viewBox="0 0 24 24" role="img" aria-hidden="true">${BUILDING_ICON_SVG[buildingIconKey(building)]}</svg>`;
-  return holder.firstChild;
+  const id = building && building.id;
+  const name = building && building.name;
+  const src = BUILDING_ICON_SRC[id]
+    || (name === '田地' && BUILDING_ICON_SRC.field)
+    || (name === '坊市' && BUILDING_ICON_SRC.market)
+    || (name === '步兵营' && BUILDING_ICON_SRC.barracks)
+    || (name === '弓兵营' && BUILDING_ICON_SRC.archerBarracks)
+    || (name === '骑兵营' && BUILDING_ICON_SRC.cavalryBarracks)
+    || (name === '幕府' && BUILDING_ICON_SRC.shogunate)
+    || '';
+  if (!src) return null;
+  const img = document.createElement('img');
+  img.className = 'build-type-icon';
+  img.alt = '';
+  img.src = src;
+  return img;
 }
 
 function labeledLine(kind, items) {
@@ -481,6 +486,7 @@ export function openBuildModal() {
   for (const building of catalog) {
     const row = document.createElement('div');
     row.className = 'build-modal-row';
+    row.dataset.buildingId = building.id || '';
     const title = document.createElement('div');
     title.className = 'build-card-title';
     const icon = buildingIcon(building);
@@ -496,6 +502,7 @@ export function openBuildModal() {
     go.type = 'button';
     go.className = 'build-go';
     go.textContent = '建造';
+    go.dataset.buildGo = '';
     const entry = { building, quota, go, busy: false };
     go.addEventListener('click', () => {
       if (go.disabled || entry.busy) return;

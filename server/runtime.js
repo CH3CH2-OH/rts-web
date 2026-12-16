@@ -231,7 +231,8 @@ export function send(ws, msg) {
 
 /** 同一份 JSON 发给多名玩家时用，避免每人再序列化一次。 */
 export function sendRaw(ws, data) {
-  if (ws.readyState === 1) ws.send(data);
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(data);
 }
 
 export function broadcast(msg, exceptUid = null) {

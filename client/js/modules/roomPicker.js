@@ -1140,6 +1140,12 @@ async function openRoomSettings() {
           option.textContent = item.name || item.id;
           rule.append(option);
         }
+        if (settings.ruleId && ![...rule.options].some((option) => option.value === settings.ruleId)) {
+          const kept = document.createElement('option');
+          kept.value = settings.ruleId;
+          kept.textContent = settings.ruleLabel || '当前规则';
+          rule.prepend(kept);
+        }
         if (settings.ruleId) rule.value = settings.ruleId;
       } catch (err) {
         console.warn('[rooms] 读取房间规则失败', err);
@@ -1392,7 +1398,100 @@ export function hasRoom() {
   return !!net.roomId;
 }
 
+function tutorialFromQuery() {
+  const params = new URLSearchParams(location.search);
+  const tutorialRoom = params.get('tutorialRoom');
+  const tutorialName = params.get('tutorialName');
+  const tutorialCode = params.get('tutorialCode');
+  if (!tutorialRoom || !tutorialName || !tutorialCode) return null;
+  return { id: tutorialRoom, name: tutorialName, code: tutorialCode };
+}
+
+function clearTutorialQuery() {
+  const url = new URL(location.href);
+  url.searchParams.delete('tutorialOffer');
+  url.searchParams.delete('tutorialRoom');
+  url.searchParams.delete('tutorialName');
+  url.searchParams.delete('tutorialCode');
+  history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+function rememberTutorialRoom(room) {
+  const url = new URL(location.href);
+  url.searchParams.delete('tutorialOffer');
+  url.searchParams.set('tutorialRoom', String(room.roomId));
+  url.searchParams.set('tutorialName', String(room.roomName || ''));
+  url.searchParams.set('tutorialCode', String(room.roomCode || ''));
+  history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+function offerTutorial() {
+  const picker = el('roomPicker');
+  if (picker) picker.hidden = true;
+  const modal = el('tutorialOffer');
+  const skip = el('tutorialOfferSkip');
+  const go = el('tutorialOfferGo');
+  if (!modal || !skip || !go) return;
+  modal.classList.remove('hidden');
+  if (modal.dataset.bound === '1') return;
+  modal.dataset.bound = '1';
+  go.addEventListener('click', async () => {
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const res = await fetch(`/api/tutorial/start?token=${encodeURIComponent(net.token)}`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      const room = data && data.tutorialRoom;
+      if (!res.ok || !data.ok || !room || !room.roomId) throw new Error((data && data.error) || '新手引导暂时不能开始');
+      modal.classList.add('hidden');
+      rememberTutorialRoom(room);
+      enterRoom({ id: room.roomId, name: room.roomName, code: room.roomCode });
+    } catch (err) {
+      go.disabled = false;
+      const hint = el('tutorialOfferHint');
+      if (hint) hint.textContent = (err && err.message) || '新手引导暂时不能开始';
+    }
+  });
+  skip.addEventListener('click', async () => {
+    if (skip.disabled) return;
+    skip.disabled = true;
+    try {
+      const res = await fetch(`/api/tutorial/skip?token=${encodeURIComponent(net.token)}`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error((data && data.error) || '跳过失败');
+      modal.classList.add('hidden');
+      clearTutorialQuery();
+      start();
+    } catch (err) {
+      skip.disabled = false;
+      const hint = el('tutorialOfferHint');
+      if (hint) hint.textContent = (err && err.message) || '跳过失败';
+    }
+  });
+}
+
+export function offerTutorialIfPending(pending) {
+  if (!pending || tutorialFromQuery()) return;
+  const url = new URL(location.href);
+  if (url.searchParams.get('tutorialOffer') !== '1') {
+    url.searchParams.set('tutorialOffer', '1');
+    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+  offerTutorial();
+}
+
 export function start() {
+  if (new URLSearchParams(location.search).get('tutorialOffer') === '1') {
+    offerTutorial();
+    return;
+  }
+  const tutorialRoom = tutorialFromQuery();
+  if (tutorialRoom) {
+    const picker = el('roomPicker');
+    if (picker) picker.hidden = true;
+    enterRoom(tutorialRoom);
+    return;
+  }
   // 登录成功后先判定是不是断线重连。未开局直接回到原来的房间；对局中才弹窗确认。
   showChecking();
   fetchReconnectInfo()

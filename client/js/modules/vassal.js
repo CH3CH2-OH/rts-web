@@ -12,7 +12,7 @@ import { collectMobilizeSources, openConscriptClaim, refreshAttackRoleTabs, show
 import { notifyPanelOpen, onPanelOpen, registerFactionOpener, schedulePaint } from './panelBus.js';
 import { isSlitOpen, syncSlit } from './panelMotion.js';
 import { marchView, me, myCities, myDecoys, myPremium, myResources, refs, relations, roundClock, roundRoster, territoryOutline, vassalCosts, getGameMap, tileCodeAt, tileIndexOfCode } from './state.js';
-import { badgeForPlayer } from './factionBadge.js';
+import { badgeForPlayer, DEFAULT_BADGE_TEXT } from './factionBadge.js';
 import { invalidateStaticMap, setGiftCityFlash } from './view.js';
 
 let mask = null;
@@ -807,46 +807,52 @@ function factionBadgeEchoed(row, current, hold) {
     ? row.badgeKey === 'custom' && String(row.badge || '') === hold.text
     : row.badgeKey !== 'custom';
   const colorOk = !hold.color || String(current.color || '').toLowerCase() === hold.color;
-  return textOk && colorOk;
+  const textColorOk = String(current.textColor || '').toLowerCase() === (hold.textColor || DEFAULT_BADGE_TEXT);
+  return textOk && colorOk && textColorOk;
 }
 
 function paintFactionBadgeForm() {
   const preview = document.getElementById('factionBadgePreview');
   const colorInput = document.getElementById('factionBadgeColor');
   const textInput = document.getElementById('factionBadgeText');
+  const textColorInput = document.getElementById('factionBadgeTextColor');
   const save = document.getElementById('factionBadgeSave');
   const reset = document.getElementById('factionBadgeReset');
   const hint = document.getElementById('factionBadgeHint');
   if (!preview) return;
   const allowed = canEditFactionBadge();
   const row = myRosterRow();
-  const current = badgeForPlayer(row || { id: me.id, color: me.color, badge: me.badge, badgeColor: me.badgeColor });
+  const current = badgeForPlayer(row || { id: me.id, color: me.color, badge: me.badge, badgeColor: me.badgeColor, badgeTextColor: me.badgeTextColor });
   if (factionBadgeHold && factionBadgeEchoed(row, current, factionBadgeHold)) factionBadgeHold = null;
   const hold = factionBadgeHold;
-  const editing = document.activeElement === textInput || document.activeElement === colorInput;
+  const editing = document.activeElement === textInput || document.activeElement === colorInput || document.activeElement === textColorInput;
   if (!editing && !hold) {
     if (colorInput && /^#[0-9a-f]{6}$/i.test(current.color || '')) colorInput.value = current.color;
     if (textInput) textInput.value = row && row.badgeKey === 'custom' ? String(row.badge || '') : '';
+    if (textColorInput) textColorInput.value = current.textColor || DEFAULT_BADGE_TEXT;
   } else if (!editing && hold) {
     if (textInput) textInput.value = hold.text;
     if (colorInput && hold.color) colorInput.value = hold.color;
+    if (textColorInput) textColorInput.value = hold.textColor || DEFAULT_BADGE_TEXT;
   }
   const typed = textInput ? cleanFactionBadgeText(textInput.value) : '';
   preview.textContent = typed || current.glyph || '★';
   preview.style.setProperty('--badge-color', (colorInput && colorInput.value) || current.color || '#7f8b93');
+  preview.style.setProperty('--badge-text', (textColorInput && textColorInput.value) || current.textColor || DEFAULT_BADGE_TEXT);
   preview.style.fontSize = preview.textContent.length > 1 ? '16px' : '22px';
-  for (const el of [colorInput, textInput, save, reset]) {
+  for (const el of [colorInput, textInput, textColorInput, save, reset]) {
     if (el) el.disabled = !allowed;
   }
   if (hint) hint.hidden = allowed;
 }
 
-function sendFactionBadge(text, color) {
+function sendFactionBadge(text, color, textColor) {
   if (!canEditFactionBadge()) return;
   const clean = cleanFactionBadgeText(text);
   const hex = /^#[0-9a-f]{6}$/i.test(String(color || '').trim()) ? String(color).trim().toLowerCase() : '';
-  factionBadgeHold = { text: clean, color: hex };
-  net.send({ t: 'faction-badge-set', text: clean, color: hex });
+  const textHex = /^#[0-9a-f]{6}$/i.test(String(textColor || '').trim()) ? String(textColor).trim().toLowerCase() : '';
+  factionBadgeHold = { text: clean, color: hex, textColor: textHex };
+  net.send({ t: 'faction-badge-set', text: clean, color: hex, textColor: textHex });
   paintFactionBadgeForm();
 }
 
@@ -3386,6 +3392,7 @@ export function initVassal() {
   }
   const badgeColor = document.getElementById('factionBadgeColor');
   const badgeText = document.getElementById('factionBadgeText');
+  const badgeTextColor = document.getElementById('factionBadgeTextColor');
   const badgeSave = document.getElementById('factionBadgeSave');
   const badgeReset = document.getElementById('factionBadgeReset');
   if (badgeColor && badgeColor.dataset.bound !== '1') {
@@ -3396,11 +3403,19 @@ export function initVassal() {
     badgeText.dataset.bound = '1';
     badgeText.addEventListener('input', paintFactionBadgeForm);
   }
+  if (badgeTextColor && badgeTextColor.dataset.bound !== '1') {
+    badgeTextColor.dataset.bound = '1';
+    badgeTextColor.addEventListener('input', paintFactionBadgeForm);
+  }
   if (badgeSave && badgeSave.dataset.bound !== '1') {
     badgeSave.dataset.bound = '1';
     badgeSave.addEventListener('click', () => {
       if (badgeSave.disabled) return;
-      sendFactionBadge(badgeText ? badgeText.value : '', badgeColor ? badgeColor.value : '');
+      sendFactionBadge(
+        badgeText ? badgeText.value : '',
+        badgeColor ? badgeColor.value : '',
+        badgeTextColor ? badgeTextColor.value : '',
+      );
     });
   }
   if (badgeReset && badgeReset.dataset.bound !== '1') {
@@ -3408,7 +3423,8 @@ export function initVassal() {
     badgeReset.addEventListener('click', () => {
       if (badgeReset.disabled) return;
       if (badgeText) badgeText.value = '';
-      sendFactionBadge('', '');
+      if (badgeTextColor) badgeTextColor.value = DEFAULT_BADGE_TEXT;
+      sendFactionBadge('', '', '');
     });
   }
   registerFactionOpener((tab) => {

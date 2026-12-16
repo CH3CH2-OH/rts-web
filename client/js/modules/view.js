@@ -17,7 +17,7 @@ import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameIma
 import { openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
-import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
@@ -1395,6 +1395,22 @@ function cellIsCityCore(gameMap, cell) {
   return city.x === cell.x && city.y === cell.y;
 }
 
+export function hitCityId(clientX, clientY) {
+  const gameMap = getGameMap();
+  const cell = cellFromPointer(clientX, clientY);
+  if (!cellIsCityCore(gameMap, cell)) return '';
+  const index = cellCityIndex(gameMap, cell.x, cell.y);
+  const city = gameMap.cities[index];
+  return city ? String(city.id) : '';
+}
+
+export function cityClientPoint(cityId) {
+  const gameMap = getGameMap();
+  if (!gameMap || !Array.isArray(gameMap.cities)) return null;
+  const city = gameMap.cities.find((item) => item && String(item.id) === String(cityId));
+  return city ? cityScreenPoint(city) : null;
+}
+
 /** 部队不站在核心格上。核心格是城本身；城下驻军落在同一座城的领地格。 */
 function troopStandCell(gameMap, path, index) {
   const cell = path[index];
@@ -2707,6 +2723,7 @@ function lordOf(player) {
       color: rel.lordBadgeColor || '',
       badge: rel.lordBadge || '',
       badgeColor: rel.lordBadgeColor || '',
+      badgeTextColor: rel.lordBadgeTextColor || '',
       badgeKey: rel.lordBadgeKey || '',
     }
   );
@@ -2916,7 +2933,7 @@ function drawLordFactionMark(cx, avatarTop, diameter, badge) {
   g.strokeStyle = 'rgba(6, 13, 14, 0.92)';
   g.stroke();
   if (!glyph) return;
-  g.fillStyle = '#061312';
+  g.fillStyle = (badge && badge.textColor) || '#061312';
   const fontSize = glyph.length > 1 ? r * 0.95 : r * 1.25;
   g.font = `700 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
   g.textAlign = 'center';
@@ -3482,6 +3499,35 @@ function cityFromMapId(cityId) {
 }
 
 let cityOpsMirror = { open: false, view: '', cityId: '' };
+const cityInfoPaintHooks = [];
+
+/** 城池信息标签刷完后通知。产出说明由城池面板模块填，避免画面模块反向引用。 */
+export function onCityInfoPaint(fn) {
+  if (typeof fn === 'function') cityInfoPaintHooks.push(fn);
+}
+
+/** 从非己方城池信息的攻打打开军事面板后，非己方城池信息保持隐藏。关掉面板也不再打开。 */
+let attackCityInfoHold = false;
+
+function cityInfoIsOwn(city) {
+  const owner = ownerOfCity(city);
+  return cityHeldByMe(city) || !!(owner && me.id != null && String(owner.id) === String(me.id));
+}
+
+/** 无主，或城主不在本势力，都算非己方势力。 */
+function cityInfoIsForeignFaction(city) {
+  if (!city || cityInfoIsOwn(city)) return false;
+  const owner = ownerOfCity(city);
+  if (!owner || owner.id == null || owner.id === '') return true;
+  return factionGroupKey(owner.id) !== factionGroupKey(me.id);
+}
+
+function coreCityAt(hit) {
+  const gameMap = getGameMap();
+  if (!cellIsCityCore(gameMap, hit)) return null;
+  const index = cellCityIndex(gameMap, hit.x, hit.y);
+  return gameMap && gameMap.cities ? gameMap.cities[index] || null : null;
+}
 
 function fitCityInfoBadge() {
   const badge = document.getElementById('cityInfoBadge');
@@ -3539,7 +3585,11 @@ function showCityInfoTag(city) {
   if (!tag || !city) return;
   const roster = rosterCityRecord(city.id);
   const owner = ownerOfCity(city);
-  const own = cityHeldByMe(city) || !!(owner && me.id != null && String(owner.id) === String(me.id));
+  const own = cityInfoIsOwn(city);
+  if (attackCityInfoHold && attackState.active && !own) {
+    hideCityInfoTag();
+    return;
+  }
   const badge = owner ? badgeForPlayer(owner) : NEUTRAL_BADGE;
   const defense = cityInfoDefenseNow(city);
   const daily = (roster && roster.daily) || {};
@@ -3554,6 +3604,7 @@ function showCityInfoTag(city) {
   const badgeEl = document.getElementById('cityInfoBadge');
   if (badgeEl) {
     badgeEl.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
+    badgeEl.style.setProperty('--badge-text', badge.textColor || NEUTRAL_BADGE.textColor);
     badgeEl.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
   }
   const role = cityInfoRole(city, roster);
@@ -3583,6 +3634,10 @@ function showCityInfoTag(city) {
   paintCityInfoFoodCost('cityInfoInfantryFood', foodByType.infantry);
   paintCityInfoFoodCost('cityInfoArcherFood', foodByType.archer);
   paintCityInfoFoodCost('cityInfoCavalryFood', foodByType.cavalry);
+  setText('cityInfoInfantryTip', `步兵数量:${troops.infantry}，每日粮耗${foodByType.infantry}`);
+  setText('cityInfoArcherTip', `弓兵数量:${troops.archer}，每日粮耗${foodByType.archer}`);
+  setText('cityInfoCavalryTip', `骑兵数量:${troops.cavalry}，每日粮耗${foodByType.cavalry}`);
+  for (const fn of cityInfoPaintHooks) fn(roster);
   const label = cityMapActionLabel(city);
   const button = document.getElementById('cityInfoAction');
   if (button) {
@@ -3613,6 +3668,17 @@ function showCityInfoTag(city) {
   tag.classList.add('is-open');
   syncCityInfoTools();
   fitCityInfoBadge();
+}
+
+/** 打开这座城的城池信息标签。已经开着同一座城时不再重播弹出。 */
+export function revealCityInfoTag(cityId) {
+  const id = String(cityId || '');
+  if (!id) return;
+  const tag = document.getElementById('cityInfoTag');
+  if (tag && !tag.hidden && tag.classList.contains('is-open') && String(tag.dataset.cityId) === id) return;
+  const city = cityFromMapId(id);
+  if (!city) return;
+  showCityInfoTag(city);
 }
 
 export function refreshCityInfoTag() {
@@ -5158,7 +5224,16 @@ function onCanvasClick(e) {
   }
   if (attackTargetPicking()) {
     handleAttackClick(hit);
-    showCityInfoForHit(hit, true);
+    if (attackCityInfoHold) {
+      const city = coreCityAt(hit);
+      if (city && cityInfoIsOwn(city)) {
+        attackCityInfoHold = false;
+        setAttackMode(false);
+        showCityInfoTag(city);
+      }
+    } else {
+      showCityInfoForHit(hit, true);
+    }
     markSceneDirty();
     return;
   }
@@ -5408,6 +5483,7 @@ export function initView() {
     const badgeObserver = new ResizeObserver(() => fitCityInfoBadge());
     badgeObserver.observe(cityInfoCard);
   }
+  document.addEventListener('rts-hide-city-info', () => hideCityInfoTag());
   window.addEventListener('rts:city-ops-state', (event) => {
     const detail = event.detail || {};
     cityOpsMirror = {
@@ -5428,7 +5504,13 @@ export function initView() {
         const city = cityFromMapId(cityInfoTag.dataset.cityId);
         if (!city) return;
         if (button.dataset.cityAction === 'aid') beginCityAid(button);
-        else beginCityMapAction(city);
+        else {
+          beginCityMapAction(city);
+          if (cityInfoIsForeignFaction(city) && attackState.active) {
+            attackCityInfoHold = true;
+            hideCityInfoTag();
+          }
+        }
         return;
       }
       const view = button.dataset.cityView;
@@ -5488,6 +5570,7 @@ export function initView() {
   new ResizeObserver(resize).observe(refs.canvas);
   window.addEventListener('rts:redraw', () => {
     markSceneDirty();
+    if (!attackState.active) attackCityInfoHold = false;
     refreshCityInfoTag();
   });
   // 内嵌浏览器里动画帧可能停住。只有停住时才由定时器补画，避免平时多画一整帧。

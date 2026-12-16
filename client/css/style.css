@@ -22,6 +22,10 @@
   --res-honor: #9ed2ee;
   --res-honor-icon: url("/assets/ui/res/honor.png");
   --res-honor-plate: url("/assets/ui/res/bg-honor.png");
+  --res-money-plate-sm: url("/assets/ui/res/bg-money-sm.png");
+  --res-food-plate-sm: url("/assets/ui/res/bg-food-sm.png");
+  --res-troops-plate-sm: url("/assets/ui/res/bg-troops-sm.png");
+  --res-honor-plate-sm: url("/assets/ui/res/bg-honor-sm.png");
   --city-cap-plate: url("/assets/ui/res/bg-city-cap.png");
 }
 
@@ -199,6 +203,10 @@ textarea,
 .city-info-tag.is-open {
   transform: translateX(0);
   opacity: 1;
+}
+
+.city-info-tag.is-own {
+  height: 165px;
 }
 
 .city-info-head {
@@ -448,6 +456,10 @@ textarea,
   background: rgba(6, 18, 18, 0.94);
 }
 
+.city-info-tag.is-own .city-info-card {
+  padding-bottom: 0;
+}
+
 .city-info-role {
   position: absolute;
   top: 0;
@@ -531,7 +543,7 @@ textarea,
   width: 176px;
   min-width: 176px;
   max-width: 176px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .city-info-yield,
@@ -548,24 +560,24 @@ textarea,
   box-sizing: border-box;
   width: 100%;
   height: 32px;
-  padding: 0 2px;
+  padding: 0 4px;
   border-style: solid;
-  border-width: 8px;
+  border-width: 4px;
   border-color: transparent;
 }
 .city-info-yield-money {
-  border-image: var(--res-money-plate) 24 fill / 8px / 0 stretch;
+  border-image: var(--res-money-plate-sm) 24 fill / 4px / 0 stretch;
 }
 .city-info-yield-food {
-  border-image: var(--res-food-plate) 24 fill / 8px / 0 stretch;
+  border-image: var(--res-food-plate-sm) 24 fill / 4px / 0 stretch;
 }
 .city-info-yields .res-kind-icon {
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   flex: 0 0 auto;
 }
 .city-info-yields .city-info-yield b {
-  font-size: 15px;
+  font-size: 12px;
 }
 .city-info-yields .city-info-yield i {
   margin-left: auto;
@@ -575,26 +587,32 @@ textarea,
 .city-info-troops em {
   color: #8fb8b0;
   font-style: normal;
-  font-size: 12px;
+  font-size: 10px;
 }
 
 .city-info-yield b,
 .city-info-troops b {
   color: #f6fbf9;
-  font-size: 14px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .city-info-yield i {
   color: #8fb8b0;
   font-style: normal;
-  font-size: 12px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
 .city-info-troops {
   display: flex;
   gap: 4px;
+  margin-top: 6px;
+}
+
+.city-info-tag.is-own .city-info-troops {
+  width: 100%;
+  margin-left: 0;
 }
 
 .city-info-troops > span {
@@ -604,30 +622,120 @@ textarea,
   align-items: stretch;
   justify-content: center;
   gap: 1px;
-  min-width: 52px;
-  padding: 2px 4px 1px;
+  min-width: 0;
+  padding: 2px 2px 1px;
   border: 1px solid rgba(63, 224, 200, 0.28);
 }
 
 .city-info-troop-line {
   justify-content: space-between;
+  padding-right: 6px;
 }
 
 .city-info-troops i {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  align-self: stretch;
+  justify-content: space-between;
+  width: 100%;
   gap: 1px;
   color: #f6fbf9;
   font-style: normal;
-  font-size: 11px;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.1;
-  text-align: center;
+  text-align: right;
+}
+
+.city-info-troops i.res-value.food:has(.res-kind-icon) {
+  padding: 0 2px;
+  border-width: 3px;
+  border-image-width: 3px;
 }
 
 .city-info-troops i .res-kind-icon {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
+}
+
+.city-info-tip-host {
+  position: relative;
+  cursor: help;
+}
+
+.city-info-tag:has(.city-info-tip-host:hover),
+.city-info-tag:has(.city-info-tip-host:hover) .city-info-card,
+.city-info-tag:has(.city-info-tip-host:hover) .city-info-stock {
+  overflow: visible;
+}
+
+.city-info-tag:has(.city-info-tip-host:hover) .city-info-body {
+  position: relative;
+  z-index: 2;
+}
+
+.city-info-yields {
+  position: relative;
+}
+
+.city-info-yields > .pp-help-tip.city-info-output-tip {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  width: 360px;
+  max-height: min(420px, 70vh);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 180, 90, 0.65) transparent;
+}
+
+.city-info-yields > .pp-help-tip.city-info-output-tip::-webkit-scrollbar {
+  width: 6px;
+}
+
+.city-info-yields > .pp-help-tip.city-info-output-tip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.city-info-yields > .pp-help-tip.city-info-output-tip::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(232, 180, 90, 0.65);
+}
+
+.city-info-yields > .pp-help-tip.city-info-output-tip::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.city-info-tip-host:hover > .city-info-output-tip {
+  display: block;
+}
+
+.city-info-troop-tip {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 3;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 6px;
+  border: 1px solid rgba(63, 224, 200, 0.34);
+  border-radius: 4px;
+  background: #0a1717;
+  color: #f6fbf9;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.city-info-tip-host:hover > .city-info-troop-tip {
+  display: block;
 }
 
 .game-viewport {
@@ -1680,11 +1788,11 @@ body.opening-input-lock .stage {
 .pp-city-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: 96px;
+  grid-auto-rows: 142px;
   align-content: start;
-  gap: 7px;
+  gap: 8px;
   box-sizing: border-box;
-  height: calc(96px * 3 + 7px * 2);
+  height: calc(142px * 3 + 8px * 2);
   overflow: hidden;
 }
 
@@ -1703,10 +1811,10 @@ body.opening-input-lock .stage {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 6px;
   height: 100%;
   min-height: 0;
-  padding: 6px 8px;
+  padding: 8px;
   overflow: hidden;
   text-align: left;
   background: rgba(63, 224, 200, 0.04);
@@ -1721,31 +1829,21 @@ body.opening-input-lock .stage {
 }
 
 .pp-city-card.is-high {
-  border-color: #f0c56a;
+  padding-top: 0;
+}
+
+.pp-city-card.is-high .pp-city-card-top {
+  box-sizing: border-box;
+  width: calc(100% + 16px);
+  margin-right: -8px;
+  margin-left: -8px;
+  padding: 7px 8px;
   background: linear-gradient(155deg, #8a5610 0%, #e8b45a 54%, #fff1c4 100%);
-  color: #3a2408;
 }
 
 .pp-city-card.is-high .pp-city-card-name,
-.pp-city-card.is-high .pp-city-card-role,
-.pp-city-card.is-high .pp-city-card-stock span,
-.pp-city-card.is-high .pp-city-card-stock b,
-.pp-city-card.is-high .pp-city-card-troops em,
-.pp-city-card.is-high .pp-city-card-troops b {
+.pp-city-card.is-high .pp-city-card-role {
   color: #3a2408;
-}
-
-.pp-city-card.is-high .pp-city-card-delta {
-  color: #176b34;
-}
-
-.pp-city-card.is-high .pp-city-card-stock {
-  border-top-color: rgba(58, 36, 8, 0.28);
-}
-
-.pp-city-card.is-high .pp-city-card-stock .pp-city-card-troops span {
-  border-color: rgba(58, 36, 8, 0.28);
-  background: rgba(255, 246, 220, 0.42);
 }
 
 .pp-city-card.is-main .pp-city-card-role {
@@ -1782,9 +1880,8 @@ body.opening-input-lock .stage {
   border-color: rgba(63, 224, 200, 0.32);
 }
 
-.pp-city-card.is-high:hover,
-.pp-city-card.is-high.active {
-  border-color: #ffe7a3;
+.pp-city-card.is-high:hover .pp-city-card-top,
+.pp-city-card.is-high.active .pp-city-card-top {
   background: linear-gradient(155deg, #a56a14 0%, #f0c56a 52%, #fff6d4 100%);
 }
 
@@ -1792,10 +1889,6 @@ body.opening-input-lock .stage {
   background: rgba(63, 224, 200, 0.1);
   border-color: rgba(63, 224, 200, 0.55);
   box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.pp-city-card.is-high.active {
-  box-shadow: inset 3px 0 0 #8a5610;
 }
 
 .pp-city-card-name {
@@ -1821,10 +1914,10 @@ body.opening-input-lock .stage {
 .pp-city-card-stock {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 5px;
   width: 100%;
-  margin-top: auto;
-  padding-top: 3px;
+  margin-top: 0;
+  padding-top: 6px;
   border-top: 1px solid rgba(63, 224, 200, 0.22);
 }
 
@@ -1863,9 +1956,9 @@ body.opening-input-lock .stage {
 .pp-city-card-troops {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
+  gap: 4px;
   width: 100%;
-  margin: 2px 0 1px;
+  margin: 1px 0 0;
 }
 
 .pp-city-card-stock .pp-city-card-troops span {
@@ -1873,9 +1966,9 @@ body.opening-input-lock .stage {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0;
+  gap: 1px;
   min-width: 0;
-  padding: 2px 0 1px;
+  padding: 3px 0 2px;
   border: 1px solid rgba(63, 224, 200, 0.22);
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.22);
@@ -1893,6 +1986,69 @@ body.opening-input-lock .stage {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.pp-city-card-stock > span:has(.res-kind-icon),
+.pp-city-card-troops > span {
+  cursor: help;
+}
+
+.pp-help-tip.pp-city-card-output-tip,
+.pp-city-card-troop-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: auto;
+  z-index: 40;
+  display: none;
+}
+
+.pp-help-tip.pp-city-card-output-tip {
+  width: 360px;
+  max-height: min(420px, 70vh);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 180, 90, 0.65) transparent;
+}
+
+.pp-help-tip.pp-city-card-output-tip::-webkit-scrollbar {
+  width: 6px;
+}
+
+.pp-help-tip.pp-city-card-output-tip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pp-help-tip.pp-city-card-output-tip::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(232, 180, 90, 0.65);
+}
+
+.pp-help-tip.pp-city-card-output-tip::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.pp-city-card-troop-tip {
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 6px;
+  border: 1px solid rgba(63, 224, 200, 0.34);
+  border-radius: 4px;
+  background: #0a1717;
+  color: #f6fbf9;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.pp-help-tip.pp-city-card-output-tip.is-open,
+.pp-city-card-troop-tip.is-open {
+  display: block;
 }
 
 .pp-city-card-meta {
@@ -4106,6 +4262,12 @@ body.opening-input-lock .stage {
   line-height: 1.2;
   white-space: nowrap;
 }
+
+.pp-manage-embedded .build-modal .build-card-title .build-type-quota,
+.pp-manage-embedded .build-modal .build-card-line .build-card-values,
+.outdoor-build-card .build-card-line .build-card-values {
+  margin-left: auto;
+}
 .outdoor-build-card .build-card-values,
 .outdoor-build-card .build-card-values b,
 .outdoor-build-card .res-value {
@@ -4554,12 +4716,7 @@ button.pp-office-slot {
   width: 22px;
   height: 22px;
   flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--accent);
+  object-fit: contain;
 }
 
 .build-card-line {
@@ -4610,11 +4767,55 @@ button.pp-office-slot {
 }
 
 .build-card-line.is-cost em,
+.build-card-line.is-time em,
 .build-card-line.is-cost b:not(.res-value) {
   color: #e8b45a;
 }
 
-.build-card-line.is-time em,
+.build-card-line.is-cost .build-card-values {
+  align-items: center;
+  gap: 4px;
+}
+
+.build-card-line.is-cost .res-value {
+  box-sizing: border-box;
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  height: 18px;
+  justify-content: space-between;
+  padding: 0 1px;
+  border-style: solid;
+  border-width: 4px;
+  border-color: transparent;
+  gap: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.build-card-line.is-cost .res-value .res-kind-icon {
+  width: 10px;
+  height: 10px;
+}
+
+.build-card-line.is-cost .res-value.money {
+  border-image: var(--res-money-plate-sm) 24 fill / 4px / 0 stretch;
+}
+
+.build-card-line.is-cost .res-value.food {
+  border-image: var(--res-food-plate-sm) 24 fill / 4px / 0 stretch;
+}
+
+.build-card-line.is-cost .res-value.troops {
+  border-image: var(--res-troops-plate-sm) 24 fill / 4px / 0 stretch;
+}
+
+.build-card-line.is-cost .res-value.honor {
+  border-image: var(--res-honor-plate-sm) 24 fill / 4px / 0 stretch;
+}
+
 .build-card-line.is-time b {
   color: var(--dim);
 }
@@ -5684,7 +5885,7 @@ button.pp-office-slot {
   flex: 0 0 20px;
   width: 20px;
   height: 20px;
-  color: #061312;
+  color: var(--badge-text, #061312);
   background: var(--badge-color, #7f8b93);
   border: 1px solid rgba(232, 242, 240, 0.25);
   border-radius: 50%;
@@ -7142,6 +7343,12 @@ span.pp-office-avatar {
   }
 }
 
+/* 抽卡打开时盖住地图。目标和局内聊天叠在抽卡层上面，整块先藏起来，关掉再显示。 */
+html.is-npc-draw #goalPanel,
+html.is-npc-draw #inChatPanel {
+  visibility: hidden;
+}
+
 /* 抽卡界面盖住游戏地图区，右侧留出正在打开的操作面板 */
 .game-viewport:has(> .player-panel:not(.hidden)) > .npc-draw-stage {
   right: var(--chat-panel-width);
@@ -7225,8 +7432,38 @@ span.pp-office-avatar {
   align-items: center;
   justify-items: center;
   min-height: 0;
-  padding: 12px 36px 32px;
+  padding: 12px 36px 8px;
   perspective: 1400px;
+}
+
+.npc-draw-foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 28px;
+}
+
+.npc-draw-confirm {
+  min-width: 168px;
+  height: 40px;
+  border: 1px solid rgba(232, 180, 90, 0.9);
+  border-radius: 4px;
+  background: rgba(176, 104, 28, 0.96);
+  color: #fff6df;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  cursor: pointer;
+}
+
+.npc-draw-confirm:hover:not(:disabled) {
+  background: rgba(196, 118, 32, 0.98);
+}
+
+.npc-draw-confirm:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .draw-slot {
@@ -7296,7 +7533,7 @@ span.pp-office-avatar {
   content: attr(data-mark);
   position: absolute;
   right: 8px;
-  bottom: 54px;
+  bottom: 16px;
   color: transparent;
   font-size: 72px;
   font-weight: 700;
@@ -7846,7 +8083,7 @@ span.pp-office-avatar {
 }
 
 .faction-badge-form .faction-badge {
-  grid-row: span 3;
+  grid-row: span 4;
   flex-basis: 56px;
   width: 56px;
   height: 56px;
@@ -13152,6 +13389,69 @@ button.tiny {
 .res-value.troops { color: var(--res-troops); }
 .res-value.honor { color: var(--res-honor); }
 
+/* 图标和数值包在一起、外层还没有资源底时，用小尺寸资源底。 */
+.res-value:has(.res-kind-icon) {
+  box-sizing: border-box;
+  gap: 2px;
+  min-height: 18px;
+  padding: 0 2px;
+  border-style: solid;
+  border-width: 4px;
+  border-color: transparent;
+  line-height: 1;
+}
+.res-value.money:has(.res-kind-icon) {
+  border-image: var(--res-money-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.res-value.food:has(.res-kind-icon) {
+  border-image: var(--res-food-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.res-value.troops:has(.res-kind-icon) {
+  border-image: var(--res-troops-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.res-value.honor:has(.res-kind-icon) {
+  border-image: var(--res-honor-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.daily-output-item .res-value:has(.res-kind-icon),
+.city-info-yield .res-value:has(.res-kind-icon) {
+  min-height: 0;
+  padding: 0;
+  border-width: 0;
+  border-image: none;
+}
+
+.pp-city-card-stock > span:has(.res-kind-icon),
+#ppTransportOutPane .transport-amount-name:has(.res-kind-icon) {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 6px;
+  border-style: solid;
+  border-width: 4px;
+  border-color: transparent;
+}
+.pp-city-card-stock > span:has(.res-kind-icon.money),
+#ppTransportOutPane .transport-amount-name:has(.res-kind-icon.money) {
+  border-image: var(--res-money-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.pp-city-card-stock > span:has(.res-kind-icon.food),
+#ppTransportOutPane .transport-amount-name:has(.res-kind-icon.food) {
+  border-image: var(--res-food-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.pp-city-card-stock > span:has(.res-kind-icon.troops),
+#ppTransportOutPane .transport-amount-name:has(.res-kind-icon.troops) {
+  border-image: var(--res-troops-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.pp-city-card-stock > span:has(.res-kind-icon.honor),
+#ppTransportOutPane .transport-amount-name:has(.res-kind-icon.honor) {
+  border-image: var(--res-honor-plate-sm) 24 fill / 4px / 0 stretch;
+}
+.pp-city-card-stock > span:has(.res-kind-icon) {
+  height: 26px;
+}
+.scheme-skill-cost:has(.res-value) {
+  overflow: visible;
+}
+
 .ap-source-row.is-picked {
   border-color: rgba(255, 214, 90, 0.85);
   background: rgba(255, 214, 90, 0.1);
@@ -14200,8 +14500,8 @@ button.tiny {
   justify-content: flex-start;
   gap: 4px;
   box-sizing: border-box;
-  width: 104px;
-  min-width: 104px;
+  width: 88px;
+  min-width: 88px;
   height: 32px;
   padding: 0 4px;
   border-style: solid;
@@ -18282,3 +18582,65 @@ button.tiny {
   font-weight: 700;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
+#tutorialMask {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  pointer-events: none;
+}
+#tutorialMask[hidden] { display: none; }
+#tutorialDim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+}
+#tutorialHole {
+  position: fixed;
+  border: 2px solid #f2d48a;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+#tutorialFinger {
+  position: fixed;
+  z-index: 3;
+  width: 260px;
+  height: 260px;
+  pointer-events: none;
+}
+#tutorialHint {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 10px 16px;
+  color: #f6edd4;
+  background: rgba(28, 22, 14, 0.92);
+  border: 1px solid #f2d48a;
+  border-radius: 8px;
+  pointer-events: none;
+}
+#tutorialSkip,
+#tutorialIntro {
+  pointer-events: auto;
+}
+#tutorialSkip {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+}
+#tutorialIntro {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  color: #f6edd4;
+  background: #1c160e;
+  border: 1px solid #f2d48a;
+  border-radius: 12px;
+}
+#tutorialIntro p { margin: 0 0 12px; }
+#tutorialIntroOk { display: block; margin-left: auto; }

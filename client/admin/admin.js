@@ -406,6 +406,7 @@ const refs = {
   roomDraftsList: el('roomDraftsList'),
   ruleSetsList: el('ruleSetsList'),
   ruleSetNameInput: el('ruleSetNameInput'),
+  ruleHiddenFromPlayers: el('ruleHiddenFromPlayers'),
   saveRuleSetBtn: el('saveRuleSetBtn'),
   cancelRuleSetBtn: el('cancelRuleSetBtn'),
   createRuleSetBtn: el('createRuleSetBtn'),
@@ -1804,11 +1805,12 @@ function readMatchForm() {
 }
 
 let serverRoomRulesDirty = false;
+let tutorialRuleDirty = false;
 let roomIdleDirty = false;
 
-function fillServerRoomRuleSelect(select, rules, selected) {
+function fillServerRoomRuleSelect(select, rules, selected, dirty = serverRoomRulesDirty) {
   if (!select) return;
-  const keep = serverRoomRulesDirty ? select.value : selected;
+  const keep = dirty ? select.value : selected;
   select.innerHTML = '';
   const empty = document.createElement('option');
   empty.value = '';
@@ -2439,6 +2441,7 @@ function renderServerRoomRules(state) {
   const settings = (state && state.matchSettings) || {};
   fillServerRoomRuleSelect(el('matchRoomRuleSelect'), rules, settings.matchRuleId || '');
   fillServerRoomRuleSelect(el('rankedRoomRuleSelect'), rules, settings.rankedRuleId || '');
+  fillServerRoomRuleSelect(el('tutorialRuleSelect'), rules, settings.tutorialRuleId || '', tutorialRuleDirty);
 }
 
 function renderRoomIdle(state) {
@@ -5056,7 +5059,7 @@ function renderRuleSets(state) {
     card.className = `rule-card${rule.id === editingRuleId ? ' editing' : ''}`;
     const name = document.createElement('strong');
     name.className = 'rule-card-name';
-    name.textContent = rule.name;
+    name.textContent = rule.hiddenFromPlayers ? `${rule.name}（对玩家不可见）` : rule.name;
     const actions = document.createElement('div');
     actions.className = 'order-actions';
     const view = document.createElement('button');
@@ -5126,6 +5129,7 @@ function applyRuleFormMode() {
   if (refs.rulesForm) {
     refs.rulesForm.querySelectorAll('input, select, textarea').forEach((c) => { c.disabled = readonly; });
   }
+  if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.disabled = readonly;
   if (refs.dirtyPill) refs.dirtyPill.hidden = readonly;
   if (refs.ruleEditHint) {
     refs.ruleEditHint.textContent = readonly
@@ -5149,6 +5153,7 @@ function exitRuleSetEdit() {
   editingRuleId = null;
   ruleFormMode = 'create';
   if (refs.ruleSetNameInput) refs.ruleSetNameInput.value = '';
+  if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = false;
   setRuleSetEditUI();
 }
 
@@ -5165,6 +5170,7 @@ function loadRuleSetForm(rule) {
     editingRuleId = rule.id;
     const fixed = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
     refs.ruleSetNameInput.value = rule.name || '';
+    if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = rule.hiddenFromPlayers === true;
     fillRulesValues(fixed);
     renderRuleBuildings(rule.buildings && rule.buildings.length ? rule.buildings : (snapshot.buildingDefaults || []));
     renderRuleMapOptions(snapshot, rule.mapId || '');
@@ -5177,6 +5183,7 @@ function loadRuleSetForm(rule) {
   } else {
     editingRuleId = null;
     refs.ruleSetNameInput.value = '';
+    if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = false;
     if (snapshot) {
       fillRulesForm(snapshot);
       renderMatchSettings(snapshot, snapshot.matchSettings || {});
@@ -5461,6 +5468,7 @@ async function saveRuleSet() {
     cityLevels: readRuleCityLevels(),
     buildings: readRuleBuildings(),
     match: readMatchForm(),
+    hiddenFromPlayers: refs.ruleHiddenFromPlayers ? refs.ruleHiddenFromPlayers.checked === true : false,
   };
   const wasEditing = !!editingRuleId;
   const data = editingRuleId
@@ -5515,6 +5523,7 @@ function exportRuleSet(rule) {
     cityLevels: rule.cityLevels || [],
     buildings: rule.buildings || [],
     match: rule.match && typeof rule.match === 'object' ? rule.match : null,
+    hiddenFromPlayers: rule.hiddenFromPlayers === true,
   };
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   const link = document.createElement('a');
@@ -5542,6 +5551,7 @@ function importedRuleSource(data) {
     cityLevels: source.cityLevels || [],
     buildings: source.buildings || [],
     match: source.match && typeof source.match === 'object' ? source.match : null,
+    hiddenFromPlayers: source.hiddenFromPlayers === true,
   };
 }
 
@@ -5589,6 +5599,7 @@ async function importRuleFile(file) {
       cityLevels: source.cityLevels,
       buildings: source.buildings,
       match: source.match,
+      hiddenFromPlayers: source.hiddenFromPlayers === true,
     }),
   });
   snapshot = saved;
@@ -10168,7 +10179,7 @@ function renderPlayerAdminList() {
     const name = document.createElement('strong');
     name.textContent = player.name || '未命名';
     const meta = document.createElement('span');
-    meta.textContent = `${player.id || player.uid} · ${player.username || '无账号名'}${player.roomName ? ` · ${player.roomName}` : ''}`;
+    meta.textContent = `${player.id || player.uid} · ${player.username || '无账号名'} · ${player.tutorialDone ? '引导已完成' : '引导未完成'}${player.roomName ? ` · ${player.roomName}` : ''}`;
     row.append(name, meta);
     row.addEventListener('click', () => openPlayerAdmin(player.uid));
     box.append(row);
@@ -10267,6 +10278,38 @@ function playerRestrictionButton(player, field, label) {
   return button;
 }
 
+function playerTutorialButton(player) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = player.tutorialDone ? 'btn small' : 'btn danger small';
+  button.textContent = player.tutorialDone ? '改为未完成' : '改为已完成';
+  button.addEventListener('click', () => setPlayerTutorial(player, !player.tutorialDone));
+  return button;
+}
+
+async function setPlayerTutorial(player, done) {
+  const text = done
+    ? `把「${player.name}」标为已完成引导？\n\n之后登录不会再自动进入教学对局。`
+    : `把「${player.name}」标为未完成引导？\n\n下次登录会再进入教学对局。`;
+  if (!window.confirm(text) || playerAdminBusy) return;
+  playerAdminBusy = true;
+  try {
+    const data = await api(`/players/${player.uid}/tutorial`, {
+      method: 'POST',
+      body: JSON.stringify({ tutorialDone: done }),
+    });
+    playerAdminDetail = data.player;
+    renderPlayerAdminDetail(data.player);
+    const label = done ? '已完成引导' : '未完成引导';
+    playerAdminStatus(`${player.name} ${label}`, true);
+    toast(`${player.name} ${label}`);
+  } catch (err) {
+    playerAdminStatus(err.message || '保存失败');
+  } finally {
+    playerAdminBusy = false;
+  }
+}
+
 async function setPlayerRestriction(player, field, value) {
   const login = field === 'loginBanned';
   const text = value
@@ -10329,12 +10372,14 @@ function renderPlayerAdminDetail(player) {
     playerProfileCell('星盘', String(player.starDisks || 0)),
     playerProfileCell('最后上线', formatPlayerSeen(player.lastSeen)),
     playerProfileCell('最后 IP', player.lastIp || '没有记录'),
+    playerProfileCell('是否完成引导', player.tutorialDone ? '已完成' : '未完成'),
   );
   const actions = document.createElement('div');
   actions.className = 'player-profile-actions';
   actions.append(
     playerRestrictionButton(player, 'loginBanned', player.loginBanned ? '允许登录' : '禁止登录'),
     playerRestrictionButton(player, 'chatBanned', player.chatBanned ? '允许发言' : '禁止发言'),
+    playerTutorialButton(player),
     playerDeleteButton(player),
   );
   profile.append(head, grid, actions);
@@ -10578,10 +10623,11 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'version', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
+  if (view === 'tutorial' && snapshot) renderServerRoomRules(snapshot);
   if (view === 'roomDetail' && snapshot) renderRoom(snapshot);
   if (view === 'roomAnalytics' && snapshot) {
     if (snapshot.analytics) {
@@ -10766,6 +10812,9 @@ for (const id of ['matchRoomRuleSelect', 'rankedRoomRuleSelect']) {
   if (!el(id)) continue;
   el(id).addEventListener('change', () => { serverRoomRulesDirty = true; });
 }
+if (el('tutorialRuleSelect')) {
+  el('tutorialRuleSelect').addEventListener('change', () => { tutorialRuleDirty = true; });
+}
 if (el('saveClientVersionBtn')) {
   el('saveClientVersionBtn').addEventListener('click', () => saveClientVersion());
 }
@@ -10845,6 +10894,35 @@ if (el('saveRoomIdleBtn')) {
         status.textContent = `已保存。对局超过 ${minutes} 分钟没有任何玩家操作，房间解散。`;
       }
       toast('已保存无操作时间');
+    } catch (err) {
+      if (status) {
+        status.className = 'status-line';
+        status.textContent = err.message || '保存失败';
+      }
+      toast(err.message || '保存失败', 'error');
+    }
+  });
+}
+if (el('saveTutorialRuleBtn')) {
+  el('saveTutorialRuleBtn').addEventListener('click', async () => {
+    const status = el('tutorialRuleStatus');
+    try {
+      const data = await api('/tutorial-rule', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ruleId: el('tutorialRuleSelect') ? el('tutorialRuleSelect').value : '',
+        }),
+      });
+      snapshot = data;
+      tutorialRuleDirty = false;
+      renderServerRoomRules(data);
+      if (status) {
+        status.className = 'status-line ok';
+        status.textContent = el('tutorialRuleSelect') && el('tutorialRuleSelect').value
+          ? '已保存。新的未完成账号下次登录进入教学对局。'
+          : '已保存。新手引导当前不启用。';
+      }
+      toast('已保存新手引导');
     } catch (err) {
       if (status) {
         status.className = 'status-line';

@@ -2,6 +2,7 @@ import {
   api, state, send, broadcast, inRoom, forEachRoom, currentRoom, currentRoomId,
   rooms, roomDrafts, ruleSets, sessions, sendJson, readJsonBody, roomContext, gate, publishBinding,
 } from '../runtime.js';
+import { tutorialRuleError } from '../tutorialRules.js';
 import { presetError } from '../matchmakingTable.js';
 import { emptyRank, normalizeRankRewardSchemes, normalizeRankSettingSchemes, publicRank, setRankPromotion } from '../rankTable.js';
 import { catalogPortrait, clampAdminAmount, generalRows, missingPortraits, pickPlayers } from '../playerAdmin.js';
@@ -45,6 +46,7 @@ import {
   clearRoundSnapshot,
   getMatchSettings,
   saveMatchSettings,
+  setTutorialRuleId,
   getRoomIdleMinutes,
   saveRoomIdleMinutes,
   loadNpcs as dbLoadNpcs,
@@ -701,6 +703,7 @@ function playerSummary(user) {
     premium: api.premiumOfUser(user),
     lastSeen: Number(user.lastSeen) || 0,
     roomName: playerRoomName(user.uid),
+    tutorialDone: user.tutorialDone === true,
   };
 }
 
@@ -713,6 +716,7 @@ function playerDossier(user) {
     rankLine: rank.line,
     loginBanned: !!user.loginBanned,
     chatBanned: !!user.chatBanned,
+    tutorialDone: user.tutorialDone === true,
     generals: generalRows(api.lordCatalog, loadGeneralRecord(user.uid)),
   };
 }
@@ -979,6 +983,23 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, adminState());
     }
 
+    if (method === 'PUT' && p === '/tutorial-rule') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const ruleId = String((body && body.ruleId) || '');
+      if (!ruleId) {
+        setTutorialRuleId('');
+        console.log('[后台] 已关闭新手引导');
+        return sendJson(res, 200, adminState());
+      }
+      const snapshot = typeof api.tutorialSnapshot === 'function' ? api.tutorialSnapshot(ruleId) : null;
+      if (!snapshot) return sendJson(res, 400, { error: '这套游戏规则不存在，或还没有选择地图' });
+      const error = tutorialRuleError(snapshot);
+      if (error) return sendJson(res, 400, { error });
+      setTutorialRuleId(ruleId);
+      console.log(`[后台] 新手引导使用规则 ${ruleId}`);
+      return sendJson(res, 200, adminState());
+    }
+
     if (method === 'PUT' && p === '/room-idle-minutes') {
       const body = await readJsonBody(req, 16 * 1024);
       const minutes = Math.round(Number(body && body.minutes));
@@ -1170,6 +1191,7 @@ async function handleAdminApi(req, res, url) {
         cityLevels,
         buildings: api.normalizeRuleBuildings(body.buildings),
         match: storeRuleMatch(body.match),
+        hiddenFromPlayers: body.hiddenFromPlayers === true,
       };
       ruleSets.push(ruleSet);
       api.saveRuleSetsConfig();
@@ -1204,6 +1226,7 @@ async function handleAdminApi(req, res, url) {
         cityLevels: api.cloneConfig(source.cityLevels || []),
         buildings: api.cloneConfig(source.buildings || []),
         match: source.match ? api.cloneConfig(source.match) : null,
+        hiddenFromPlayers: source.hiddenFromPlayers === true,
       };
       ruleSets.push(ruleSet);
       api.saveRuleSetsConfig();
@@ -1260,6 +1283,7 @@ async function handleAdminApi(req, res, url) {
         }
         ruleSet.match = nextMatch;
       }
+      if (body.hiddenFromPlayers !== undefined) ruleSet.hiddenFromPlayers = body.hiddenFromPlayers === true;
       api.saveRuleSetsConfig();
       console.log(`[后台] 已更新游戏规则「${ruleSet.name}」（${ruleSet.id}）`);
       return sendJson(res, 200, { ...adminState(), ruleSetId: ruleSet.id });
@@ -1979,7 +2003,7 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, { players });
     }
 
-    const playerRoute = p.match(/^\/players\/(\d+)(?:\/(premium|generals|tokens|restrictions|delete))?$/);
+    const playerRoute = p.match(/^\/players\/(\d+)(?:\/(premium|generals|tokens|restrictions|tutorial|delete))?$/);
     if (playerRoute) {
       const uid = Number(playerRoute[1]);
       const user = playerByUid(uid);
@@ -2018,6 +2042,15 @@ async function handleAdminApi(req, res, url) {
         if (loginBanned != null) parts.push(loginBanned ? '禁止登录' : '允许登录');
         if (chatBanned != null) parts.push(chatBanned ? '禁止发言' : '允许发言');
         console.log(`[后台] ${adminUser} 对 ${user.name}(${uid}) ${parts.join('、')}`);
+        return sendJson(res, 200, { player: playerDossier(user) });
+      }
+      if (action === 'tutorial') {
+        if (!body || typeof body.tutorialDone !== 'boolean') {
+          return sendJson(res, 400, { error: '请选择是否完成引导' });
+        }
+        user.tutorialDone = body.tutorialDone;
+        api.saveAccounts();
+        console.log(`[后台] ${adminUser} 把 ${user.name}(${uid}) 的引导状态改为${body.tutorialDone ? '已完成' : '未完成'}`);
         return sendJson(res, 200, { player: playerDossier(user) });
       }
       if (action === 'premium') {

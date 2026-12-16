@@ -1706,15 +1706,15 @@ function onNpcDraw(p, msg) {
       if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
         return send(p.ws, { t: 'toast', text: '只能在对局中抽卡', topic: 'npc-draw' });
       }
+      if (familyMax() - familySize(p.uid) < NPC_DRAW_COUNT) {
+        return send(p.ws, { t: 'toast', text: '空位不足 3 个，请先预留出足够的位置才能继续抽卡', topic: 'npc-draw' });
+      }
       const pending = state.npcPending.get(Number(p.uid)) || [];
       if (pending.length) {
         for (const id of pending) {
           if (!state.npcAvailable.includes(id)) state.npcAvailable.push(id);
         }
         state.npcPending.delete(Number(p.uid));
-      }
-      if (familySize(p.uid) >= familyMax()) {
-        return send(p.ws, { t: 'toast', text: `最多持有 ${familyMax()} 个家族成员`, topic: 'npc-draw' });
       }
       if (!state.npcAvailable.length) {
         return send(p.ws, { t: 'toast', text: '卡池已空', topic: 'npc-draw' });

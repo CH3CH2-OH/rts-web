@@ -57,6 +57,7 @@
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
     <button class="rail-btn" data-view="matchQueue">匹配管理</button>
+    <button class="rail-btn" data-view="tutorial">新手引导</button>
     <button class="rail-btn" data-view="version">版本号管理</button>
     <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
     <div class="rail-label">账号</div>
@@ -304,6 +305,10 @@
         <div class="rules-save-row">
           <label class="rules-save-name">规则名称
             <input id="ruleSetNameInput" maxlength="12" placeholder="最多 12 字" />
+          </label>
+          <label class="rules-save-name" for="ruleHiddenFromPlayers">
+            <input id="ruleHiddenFromPlayers" type="checkbox" />
+            对玩家不可见
           </label>
           <button class="btn ghost small" type="button" id="cancelRuleSetBtn" hidden>取消编辑</button>
         </div>
@@ -1403,6 +1408,22 @@
         <p class="hint">人数范围是 1 到 12，而且不能超过匹配房间规则里的 1 级城数量。</p>
         <p class="status-line" id="matchQueueStatus"></p>
         <button class="btn primary" id="saveMatchQueueBtn" type="button">保存匹配开房人数</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-tutorial" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>新手引导</h2>
+          <p class="hint">未完成教学的新玩家登录后，用这里选定的游戏规则开一局教学对局。不选规则表示先不启用。保存时会检查这套规则能不能走完造田、招兵、出征和邀请内阁。</p>
+        </div>
+      </div>
+      <div class="panel">
+        <label class="shop-admin-field">使用的游戏规则
+          <select id="tutorialRuleSelect"></select>
+        </label>
+        <p class="status-line" id="tutorialRuleStatus"></p>
+        <button class="btn primary" id="saveTutorialRuleBtn" type="button">保存</button>
       </div>
     </section>
 
