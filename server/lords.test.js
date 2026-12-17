@@ -87,7 +87,7 @@ test('default lords match the general sheet', () => {
   assert.equal(skill('汉室宗亲').condition, undefined);
   assert.equal(list.find((row) => row.name === '荆轲').note.includes('核对'), true);
   assert.deepEqual(skill('图穷匕见').cost, { resource: '钱', amount: 3000 });
-  assert.deepEqual(skill('囤积居奇').cost, { resource: '金币', amount: 1000 });
+  assert.deepEqual(skill('囤积居奇').cost, { resource: '钱', amount: 1000 });
   const cao = list.find((row) => row.name === '曹操');
   assert.equal(cao.id, 27);
   assert.equal(cao.politics, 16);
@@ -299,7 +299,7 @@ test('client skill text is the configured description', () => {
   assert.match(invest.description, /触发条件 指定一名其他玩家/);
   assert.equal(skillDisplayText(invest), invest.description);
   assert.equal(skillDisplayText({ description: '  手写描述  ' }), '手写描述');
-  assert.equal(skillCastCostLine(invest), '消耗 金币 1000');
+  assert.equal(skillCastCostLine(invest), '消耗 钱 1000');
   assert.equal(skillCastCostLine(skills.find((row) => row.name === '且耕且守')), '消耗 兵 3');
   assert.equal(skillCastCostLine(skills.find((row) => row.name === '知己知彼')), '消耗：无');
   assert.equal(skillCastCostLine({ cost: { resource: '钱', amount: 0 } }), '消耗：无');

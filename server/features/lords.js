@@ -87,6 +87,10 @@ function migrateStoredSkills(raw) {
       );
       changed = true;
     }
+    if (skill && skill.name === '囤积居奇' && skill.cost && skill.cost.resource === '金币') {
+      skill.cost = { ...skill.cost, resource: '钱' };
+      changed = true;
+    }
     return skill;
   });
   return { list, changed };
