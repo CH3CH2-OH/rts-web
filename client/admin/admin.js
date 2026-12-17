@@ -12049,17 +12049,99 @@ document.getElementById('npcAddBtn')?.addEventListener('click', () => {
   renderNpcAdmin();
 });
 
+function npcCatalogRows(list) {
+  return (Array.isArray(list) ? list : []).map((npc) => {
+    const gender = npc && (npc.gender === '女' || npc.gender === 'female')
+      ? 'female'
+      : npc && (npc.gender === '男' || npc.gender === 'male')
+        ? 'male'
+        : npc && npc.gender;
+    return {
+      id: npc && npc.id,
+      name: npc && npc.name,
+      gender,
+      quality: npc && npc.quality,
+      politics: npc && npc.politics,
+      commerce: npc && npc.commerce,
+      military: npc && npc.military,
+      portrait: (npc && npc.portrait) || '',
+    };
+  });
+}
+
+async function saveNpcDraft(list) {
+  const data = await api('/npcs', {
+    method: 'PUT',
+    body: JSON.stringify({ npcs: list }),
+  });
+  npcDraft = Array.isArray(data.npcs) ? data.npcs.map((npc) => ({ ...npc })) : [];
+  npcPortraits = Array.isArray(data.portraits) ? data.portraits : npcPortraits;
+  npcLoaded = true;
+  renderNpcAdmin();
+  return npcDraft.length;
+}
+
+function exportNpcCatalog() {
+  downloadSchemeFile('NPC配置', {
+    kind: 'rts-npc-catalog',
+    npcs: npcCatalogRows(npcDraft),
+  });
+  toast(`已导出 ${npcDraft.length} 个 NPC`);
+}
+
+function npcListFromFile(data) {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (data.kind && data.kind !== 'rts-npc-catalog') return null;
+  return Array.isArray(data.npcs) ? data.npcs : null;
+}
+
+async function importNpcCatalogFile(file) {
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('NPC 配置不是合法 JSON');
+  }
+  const list = npcListFromFile(data);
+  if (!list) throw new Error('这不是 NPC 配置');
+  if (!list.length) throw new Error('配置里没有 NPC');
+  if (!window.confirm(`导入 ${list.length} 个 NPC，并覆盖当前名单？导入后会立即保存。`)) return;
+  const count = await saveNpcDraft(npcCatalogRows(list));
+  toast(`已导入并保存 ${count} 个 NPC`);
+}
+
+document.getElementById('npcExportBtn')?.addEventListener('click', async () => {
+  try {
+    if (!npcLoaded) await loadNpcAdmin();
+    if (!npcDraft.length) {
+      toast('还没有可导出的 NPC', 'error');
+      return;
+    }
+    exportNpcCatalog();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+if (document.getElementById('npcImportBtn') && document.getElementById('npcImportFile')) {
+  document.getElementById('npcImportBtn').addEventListener('click', () => {
+    document.getElementById('npcImportFile').click();
+  });
+  document.getElementById('npcImportFile').addEventListener('change', (event) => {
+    const input = event.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    importNpcCatalogFile(file).catch((err) => toast(err.message, 'error'));
+  });
+}
+
 document.getElementById('npcSaveBtn')?.addEventListener('click', async () => {
   try {
-    const data = await api('/npcs', {
-      method: 'PUT',
-      body: JSON.stringify({ npcs: npcDraft }),
-    });
-    npcDraft = Array.isArray(data.npcs) ? data.npcs.map((npc) => ({ ...npc })) : [];
-    npcPortraits = Array.isArray(data.portraits) ? data.portraits : npcPortraits;
-    npcLoaded = true;
-    renderNpcAdmin();
-    toast(`已保存 ${npcDraft.length} 个 NPC`);
+    const count = await saveNpcDraft(npcDraft);
+    toast(`已保存 ${count} 个 NPC`);
   } catch (err) {
     toast(err.message, 'error');
   }

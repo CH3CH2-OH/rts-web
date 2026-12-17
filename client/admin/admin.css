@@ -333,6 +333,7 @@ body:not(.admin-locked) .login-screen,
 }
 
 .panel-head .head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; white-space: nowrap; }
+#npcHeadActions { flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
 .ranked-head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; flex: 0 0 auto; }
 .panel-head .head-actions[hidden] { display: none; }
 .panel-head .head-actions .btn { white-space: nowrap; flex: 0 0 auto; }
