@@ -172,6 +172,7 @@ Object.assign(api, {
   tutorialOnCapture,
   tutorialBotMayOccupy,
   tutorialHoldConscript,
+  markTutorialDone,
 });
 
 export const wsHandlers = {

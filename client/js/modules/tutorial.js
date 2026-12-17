@@ -422,6 +422,25 @@ function onPointer(event) {
       return;
     }
   }
+  if (event.type === 'pointerdown' && current.selector === '#apActionBtn') {
+    const button = document.getElementById('apActionBtn');
+    const node = underTutorial(event);
+    const rect = button ? button.getBoundingClientRect() : null;
+    const inside = !!(rect && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom);
+    const aimed = !!(button && ((node && (node === button || button.contains(node))) || inside));
+    if (aimed && !button.disabled) {
+      // 手指画在按钮上时，点下去的目标可能不是按钮本身。占领按钮已经这么补过一次。
+      const direct = event.target instanceof Element && button.contains(event.target);
+      armed = true;
+      if (!direct) {
+        event.preventDefault();
+        event.stopPropagation();
+        button.click();
+      }
+      return;
+    }
+  }
   if (!hit(current, event)) {
     event.preventDefault();
     event.stopPropagation();
@@ -512,10 +531,10 @@ export function initTutorial() {
     closeExplain();
     place();
     if (msg && msg.step === 'captured') showCapturePraise();
-    if (msg && msg.step === 'finish') {
-      const name = msg.cityHighName || '居庸城';
-      showExplain(`已和教习一起占领${name}。`, '', true);
-    }
+    if (msg && msg.step === 'finish') hideTutorial();
+  });
+  net.on('round-end', (msg) => {
+    if (msg && msg.origin === 'tutorial') hideTutorial();
   });
   net.on('tutorial-intro', (msg) => {
     const lines = (msg && msg.lines) || [];

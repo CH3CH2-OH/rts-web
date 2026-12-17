@@ -14858,11 +14858,19 @@ button.tiny {
 #replayRes .res-value.honor { color: var(--res-honor); }
 .round-result-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
 }
 .round-result-actions button {
   min-width: 148px;
 }
+.round-result-countdown {
+  color: var(--dim);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.round-result-countdown[hidden] { display: none; }
 
 @media (max-width: 680px) {
   .lobby-card {

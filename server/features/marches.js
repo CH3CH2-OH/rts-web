@@ -5598,6 +5598,7 @@ function tickMarchEngine() {
   }
   broadcastMarchPlaces(now);
   lastMarchTickAt = now;
+  if (typeof api.tutorialPulse === 'function') api.tutorialPulse();
 }
 
 /** 弃城派出的部队对原势力视为非己方。同一次弃城留下的部队彼此仍算同一边，避免叠在一格就自己开打。 */

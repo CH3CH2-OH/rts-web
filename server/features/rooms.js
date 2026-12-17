@@ -7,6 +7,7 @@ import { replayBeginInput } from '../replaySession.js';
 import { replayMapSnapshot } from '../replayMap.js';
 import { dispatchMessage } from '../registry.js';
 import { tutorialLayout, tutorialRuleError } from '../tutorialRules.js';
+import { settlesRank } from '../matchmakingTable.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2011,7 +2012,7 @@ function roundEndPayload() {
     autoReturnSeconds: RESULT_AUTO_RETURN_SECONDS,
     canReturn: true,
     origin: currentRoom()?.origin || '',
-    hallReturn: currentRoom()?.origin === 'match' || currentRoom()?.origin === 'ranked',
+    hallReturn: currentRoom()?.origin === 'match' || currentRoom()?.origin === 'ranked' || currentRoom()?.origin === 'tutorial',
   };
 }
 
@@ -2405,6 +2406,12 @@ function finishResultToIdle(source = '结算倒计时结束') {
   const room = currentRoom();
   if (room && (room.origin === 'match' || room.origin === 'ranked')) {
     dissolveMatchRoom(room, '本局已结束');
+    return;
+  }
+  if (room && room.origin === 'tutorial') {
+    const uid = room.tutorial && room.tutorial.uid;
+    if (typeof api.markTutorialDone === 'function') api.markTutorialDone(uid);
+    else dissolveTutorialRoom(room);
     return;
   }
   // 房主中途退出后，结算时若还没交接，倒计时结束前先交给胜利方，再回到房间。

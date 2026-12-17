@@ -519,21 +519,32 @@ function stopRoundResultCountdown() {
 let roundReturnsToHall = false;
 let roundReturnOrigin = '';
 
-/** 结算界面的回房倒计时：时间以服务端 returnAt 为准，显示在返回按钮上。 */
+/** 结算界面的回房倒计时：时间以服务端 returnAt 为准。普通对局写在返回按钮上，教学对局写在结束引导后面。 */
 function renderRoundResultCountdown() {
   const btn = document.getElementById('roundResultBack');
+  const clock = document.getElementById('roundResultCountdown');
   if (!btn) return;
-  const label = roundReturnsToHall
-    ? (roundReturnOrigin === 'ranked' ? '返回排位组队' : '返回匹配组队')
-    : '返回房间';
-  if (!roundResultDeadline) {
-    btn.textContent = label;
-    return;
-  }
+  const tutorial = roundReturnOrigin === 'tutorial';
+  const label = tutorial
+    ? '结束引导'
+    : roundReturnsToHall
+      ? (roundReturnOrigin === 'ranked' ? '返回排位组队' : '返回匹配组队')
+      : '返回房间';
   const serverNow = Date.now() + (Number(roundClock.serverOffsetMs) || 0);
-  const remain = Math.max(0, Math.ceil((roundResultDeadline - serverNow) / 1000));
-  btn.textContent = remain > 0 ? `${label} ${remain}s` : label;
-  if (remain <= 0) stopRoundResultCountdown();
+  const remain = roundResultDeadline
+    ? Math.max(0, Math.ceil((roundResultDeadline - serverNow) / 1000))
+    : 0;
+  btn.textContent = label;
+  if (tutorial) {
+    if (clock) {
+      clock.hidden = remain <= 0;
+      clock.textContent = remain > 0 ? `${remain}s` : '';
+    }
+  } else {
+    if (clock) clock.hidden = true;
+    if (remain > 0) btn.textContent = `${label} ${remain}s`;
+  }
+  if (roundResultDeadline && remain <= 0) stopRoundResultCountdown();
 }
 
 function hideRoundResult() {
@@ -694,6 +705,9 @@ export function showRoundResult(msg) {
       board.append(resultRow(losers.map((row) => resultPlayerCard(row, 'lose')), 'lose'));
     }
   }
+  box.dataset.tutorial = roundReturnOrigin === 'tutorial' ? '1' : '';
+  const replay = document.getElementById('roundResultReplay');
+  if (replay && roundReturnOrigin === 'tutorial') replay.hidden = true;
   box.classList.remove('hidden');
   box.removeAttribute('aria-hidden');
   // 结算界面带 10 秒倒计时：到点服务端结束本局、所有人回到空闲房间

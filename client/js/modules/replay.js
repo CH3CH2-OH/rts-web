@@ -158,7 +158,8 @@ export async function claimReplay(matchId) {
   const saved = await saveLocal(file);
   const button = el('roundResultReplay');
   if (button) {
-    button.hidden = !watchButtonVisible(!!(saved && saved.ok));
+    const tutorial = document.getElementById('roundResult')?.dataset.tutorial === '1';
+    button.hidden = tutorial || !watchButtonVisible(!!(saved && saved.ok));
     if (saved && saved.ok) button.file = file;
   }
 }

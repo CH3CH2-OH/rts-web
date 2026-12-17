@@ -4346,6 +4346,7 @@ Object.assign(api, {
   onVassalRequest,
   formTutorialCabinet,
   tutorialTryConscript,
+  tutorialPulse,
   onVassalResponse,
   onVassalChoice,
   onVassalNoticeClose,
@@ -4424,31 +4425,92 @@ function tutorialConscriptSource(bot, city) {
   return best;
 }
 
+function tutorialLiveConscript(bot, city) {
+  if (!bot || !city) return null;
+  for (const item of state.vassalOrders.values()) {
+    if (!item || item.vassalUid !== bot.uid || item.cityId !== city.id) continue;
+    if (item.status === 'obeyed' || item.status === 'ready') return item;
+  }
+  return null;
+}
+
+/** 开局那 20 兵已经派去北平时，主城是空的，内阁出征按钮会一直不能点。补上能走到目标的步兵。 */
+function tutorialGrantMarchTroops(bot, city) {
+  const map = api.roomMap();
+  const target = map && api.cityCore(map, city);
+  if (!map || !target || !bot || typeof api.setCityTroops !== 'function') return null;
+  const occupied = new Set([...state.battles.values()].map((battle) => battle.cityId));
+  const ids = [];
+  const home = typeof api.playerCity === 'function' ? api.playerCity(bot) : null;
+  if (home && home.id) ids.push(home.id);
+  for (const cityId of api.ownedCityIdsOf(bot.uid)) {
+    if (!ids.includes(cityId)) ids.push(cityId);
+  }
+  for (const cityId of ids) {
+    if (occupied.has(cityId)) continue;
+    const origin = map.cities.find((item) => item && item.id === cityId);
+    const from = origin && api.cityCore(map, origin);
+    const route = from && api.shortestPath(map, from, target, api.marchPace(map, bot.uid, origin.id, 'attack'));
+    if (!route || route.length < 2) continue;
+    const have = Math.max(0, Math.floor(Number(api.troopCountsOfCity(cityId).infantry) || 0));
+    const troops = have >= 1 ? have : 20;
+    if (have < 1) {
+      api.setCityTroops(cityId, troops);
+      if (typeof api.broadcastResources === 'function') api.broadcastResources();
+      console.log(`[教学] 教习「${origin.name || cityId}」没有可征召的步兵，补了 ${troops} 兵`);
+    }
+    return { cityId, troops };
+  }
+  return null;
+}
+
 function tutorialTryConscript() {
   const room = currentRoom();
   const progress = room && room.tutorial;
-  if (!progress || progress.cabinet !== true || progress.conscriptArmed) return false;
+  if (!progress || progress.cabinet !== true) return false;
   const lord = state.players.get(Number(progress.uid));
   const bot = state.players.get(Number(progress.botUid));
   const map = api.roomMap();
   const city = map && map.cities.find((item) => item && item.id === progress.cityHigh);
   if (!lord || !bot || !map || !city) return false;
+  const existing = tutorialLiveConscript(bot, city);
+  if (existing) {
+    notifyVassalOrderStatus(existing, existing.status);
+    progress.conscriptArmed = true;
+    return true;
+  }
+  progress.conscriptArmed = false;
   const frontIds = [];
   for (const [cityId, ownerUid] of state.cityOwners) {
     if (ownerUid && factionRootUid(ownerUid) === factionRootUid(lord.uid)) frontIds.push(cityId);
   }
   if (!api.attackCitiesTouch(map, frontIds, city)) return false;
-  const source = tutorialConscriptSource(bot, city);
-  if (!source) return false;
-  requestVassalSupport(lord, { vassalId: bot.id, targetCityId: city.id });
+  const source = tutorialConscriptSource(bot, city) || tutorialGrantMarchTroops(bot, city);
+  if (!source) {
+    if (!progress.conscriptGapLogged) {
+      progress.conscriptGapLogged = true;
+      console.log(`[教学] 教习还没有能开往 ${city.name} 的兵力，出征按钮先不能点`);
+    }
+    return false;
+  }
+  progress.conscriptGapLogged = false;
   let order = null;
   for (const item of state.vassalOrders.values()) {
     if (!item || item.vassalUid !== bot.uid || item.cityId !== city.id) continue;
-    if (item.status === 'obeyed' || item.status === 'ready') {
-      progress.conscriptArmed = true;
-      return true;
+    if (item.status === 'pending' || item.status === 'preparing') order = item;
+  }
+  if (!order) {
+    if (state.conscriptCooldowns) state.conscriptCooldowns.delete(conscriptCooldownKey(lord.uid, bot.uid));
+    requestVassalSupport(lord, { vassalId: bot.id, targetCityId: city.id });
+    for (const item of state.vassalOrders.values()) {
+      if (!item || item.vassalUid !== bot.uid || item.cityId !== city.id) continue;
+      if (item.status === 'obeyed' || item.status === 'ready') {
+        notifyVassalOrderStatus(item, item.status);
+        progress.conscriptArmed = true;
+        return true;
+      }
+      if (item.status === 'pending' || item.status === 'preparing') order = item;
     }
-    if (item.status === 'pending') order = item;
   }
   if (!order) return false;
   const silent = { readyState: 1, send() {} };
@@ -4462,6 +4524,17 @@ function tutorialTryConscript() {
   progress.conscriptArmed = true;
   console.log(`[教学] 已征召教习一起攻打 ${city.name}`);
   return true;
+}
+
+/** 高级城这一步里，征召还没就绪就继续试。已经就绪时再告诉客户端一次，避免刷新后按钮仍是灰的。 */
+function tutorialPulse() {
+  const room = currentRoom();
+  const progress = room && room.tutorial;
+  if (!progress || progress.step !== 'high') return;
+  const now = Date.now();
+  if (now - (Number(progress.conscriptTryAt) || 0) < 2000) return;
+  progress.conscriptTryAt = now;
+  tutorialTryConscript();
 }
 
 function onVassalRequest(p, msg) {
