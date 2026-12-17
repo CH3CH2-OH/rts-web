@@ -1180,6 +1180,7 @@ function factionCanOccupy(uid, city) {
   if (uid === undefined || uid === null || uid === '') return false;
   const map = api.roomMap();
   if (!map) return true;
+  if (typeof api.tutorialBotMayOccupy === 'function' && api.tutorialBotMayOccupy(uid, city.id)) return true;
   const root = api.factionRootUid(uid);
   const ids = [];
   for (const [cityId, ownerUid] of state.cityOwners) {
@@ -5527,6 +5528,7 @@ function tickMarchEngine() {
     const march = dueMarches[i];
     if (!state.marches.has(march.id)) continue;
     if (!bridgeDelayApplies(march) && normalizeMarchClock(march, now)) changed = true;
+    if (march.status === 'marching' && march.tutorialWaitOwn) continue;
     if (march.status === 'marching' && marchArrivalDue(march, now)) {
       if (march.role === 'move') arriveMarchAtTile(march, now);
       else if (march.role === 'support' && march.supportSide === 'attacker') joinBattleWithAttackerSupport(march, now);
@@ -6811,6 +6813,14 @@ function launchConscriptOnlyAttack(p, map, city, target, msg) {
   api.cancelCapitalMoveOnCityAttack(city.id);
   if (freshAttack) announceMainCityAttack(city, p);
   send(p.ws, { t: 'toast', text: `已出征「${city.name}」，由已就绪的${label}征召部队出战` });
+  if (typeof api.tutorialNote === 'function') {
+    api.tutorialNote(p.uid, {
+      kind: 'march',
+      targetCityId: city.id,
+      conscript: true,
+    });
+  }
+  if (typeof api.tutorialHoldConscript === 'function') api.tutorialHoldConscript(p.uid, city.id);
   broadcastMarchState();
   api.broadcastResources();
 }
@@ -6925,6 +6935,47 @@ function cityBattleOf(cityId) {
   return [...state.battles.values()].find((battle) => battle && !battle.field && String(battle.cityId || '') === id) || null;
 }
 
+function tutorialMarchSent(player, cityId) {
+  return [...state.marches.values()].some((march) => (
+    march && Number(march.uid) === Number(player.uid) && march.targetCityId === cityId
+  ));
+}
+
+function tutorialDispatchAttack(player, targetCityId, troops) {
+  const map = api.roomMap();
+  const city = map && map.cities.find((item) => item && item.id === targetCityId);
+  const from = player && api.playerCity(player);
+  const core = city ? cityCore(map, city) : null;
+  if (!player || !city || !from || !core) return false;
+  const silent = { readyState: 1, send() {} };
+  attackOrder({ ...player, ws: silent }, {
+    x: core.x,
+    y: core.y,
+    cityId: city.id,
+    sources: [{ type: 'city', cityId: from.id, unitType: 'infantry', troops }],
+  });
+  if (tutorialMarchSent(player, city.id)) return true;
+  const fromCore = cityCore(map, from);
+  const route = fromCore && pacedPath(map, fromCore, core, player.uid, from.id, 'attack');
+  const have = Math.max(0, Math.floor(Number(api.troopCountsOfCity(from.id).infantry) || 0));
+  const take = Math.min(Math.max(0, Math.floor(Number(troops) || 0)), have);
+  if (!route || route.length < 2 || take < 1) {
+    console.log(`[教学] 教习没能出兵攻打 ${city.name}${route && route.length >= 2 ? '' : '，没有行军路线'}`);
+    return false;
+  }
+  const result = createCityAttackMarch(player, city, core, from, route, take, marchTileMs(), Date.now(), false, 0, 'infantry');
+  if (!result || result.error || !result.march) {
+    console.log(`[教学] 教习没能出兵攻打 ${city.name}`);
+    return false;
+  }
+  api.addCityTroopKind(from.id, 'infantry', -take);
+  announceMainCityAttack(city, player);
+  broadcastMarchState();
+  api.broadcastResources();
+  console.log(`[教学] 教习出兵攻打 ${city.name}（${take} 兵）`);
+  return true;
+}
+
 function attackOrder(p, msg) {
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return send(p.ws, { t: 'toast', text: '当前不在对局中' });
@@ -6952,6 +7003,7 @@ function attackOrder(p, msg) {
       targetCityId: city.id,
       unitType: tutorialFrom ? tutorialFrom.unitType : '',
       qty: tutorialFrom ? tutorialFrom.troops : 0,
+      conscript: msg.conscriptOnly === true,
     });
     if (blocked) return send(p.ws, { t: 'toast', text: blocked });
   }
@@ -8692,6 +8744,7 @@ Object.assign(api, {
   cityIndexAt,
   cityOwnerOf,
   cityCore,
+  tutorialDispatchAttack,
   pathOfMarch,
   marchHop,
   marchSpan,

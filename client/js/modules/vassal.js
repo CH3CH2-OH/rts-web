@@ -6,7 +6,7 @@
  */
 
 import { net } from '../net.js';
-import { RESOURCE_LABELS } from '../resourceKinds.js';
+import { RESOURCE_LABELS, paintResourceValues } from '../resourceKinds.js';
 import { avatarElement } from './avatar.js';
 import { collectMobilizeSources, openConscriptClaim, refreshAttackRoleTabs, showNotice } from './march.js';
 import { notifyPanelOpen, onPanelOpen, registerFactionOpener, schedulePaint } from './panelBus.js';
@@ -161,6 +161,62 @@ function balanceText(cost) {
   const parts = costParts(cost);
   if (!parts.length) return '本次操作不消耗资源。';
   return `当前余额：${parts.map((p) => `${p.name} ${balanceOf(p.key)}`).join('、')}`;
+}
+
+/** 钱、粮、兵、荣誉换成图标、数值颜色和资源底。元宝没有这套图，仍写文字。 */
+function appendResourceChips(parent, entries) {
+  entries.forEach((entry, index) => {
+    if (index > 0) parent.append(document.createTextNode('、'));
+    const known = !!RESOURCE_LABELS[entry.key];
+    const holder = document.createElement('span');
+    paintResourceValues(holder, [{
+      kind: known ? entry.key : '',
+      text: known ? entry.text : `${entry.name} ${entry.text}`,
+    }]);
+    parent.append(holder);
+  });
+}
+
+function resourceCostLine(className, lead, cost) {
+  const line = document.createElement('p');
+  line.className = className;
+  line.append(document.createTextNode(lead));
+  const parts = costParts(cost);
+  if (!parts.length) line.append(document.createTextNode('免费'));
+  else appendResourceChips(line, parts.map((part) => ({ key: part.key, name: part.name, text: String(part.need) })));
+  return line;
+}
+
+function resourcePayHint(cost, afford, doneTail) {
+  const line = document.createElement('p');
+  line.className = 'attack-hint';
+  const parts = costParts(cost);
+  if (!parts.length) {
+    line.textContent = '本次操作不消耗资源。';
+    return line;
+  }
+  line.append(document.createTextNode('当前余额：'));
+  appendResourceChips(line, parts.map((part) => ({
+    key: part.key,
+    name: part.name,
+    text: String(balanceOf(part.key)),
+  })));
+  if (afford) {
+    line.append(document.createTextNode(`，足够支付。${doneTail}`));
+    return line;
+  }
+  const lack = parts.filter((part) => balanceOf(part.key) < part.need);
+  line.append(document.createTextNode('；资源不足：'));
+  lack.forEach((part, index) => {
+    if (index > 0) line.append(document.createTextNode('、'));
+    line.append(document.createTextNode('还差 '));
+    appendResourceChips(line, [{
+      key: part.key,
+      name: part.name,
+      text: String(part.need - balanceOf(part.key)),
+    }]);
+  });
+  return line;
 }
 
 function dismissMask() {
@@ -2296,12 +2352,8 @@ function openRebel(row) {
   desc.textContent = cabinet
     ? `主动叛乱后脱离领主 ${row.lordName || '宗主'}。领主也可以在内阁页解散全部内阁。`
     : `脱离领主 ${row.lordName || '宗主'}。同意后解除附庸关系，之后不再向其缴纳税钱与税粮。`;
-  const pay = document.createElement('p');
-  pay.className = 'attack-desc';
-  pay.textContent = `本次支付：${costText(cost)}`;
-  const hint = document.createElement('p');
-  hint.className = 'attack-hint';
-  hint.textContent = afford ? `${balanceText(cost)}，足够支付。取消则不叛乱。` : `${balanceText(cost)}；${shortfallText(cost)}`;
+  const pay = resourceCostLine('attack-desc', '本次支付：', cost);
+  const hint = resourcePayHint(cost, afford, '取消则不叛乱。');
   const error = document.createElement('p');
   error.className = 'attack-error hidden';
 
@@ -2348,18 +2400,10 @@ function openRaiseRebelPrice(kind) {
   desc.textContent = cabinet
     ? `把内阁叛乱代价从 ${table.level} 级提升到 ${next} 级。提升后，你的内阁成员叛乱需要支付更多资源。`
     : `把附庸叛乱代价从 ${table.level} 级提升到 ${next} 级。提升后，你的附庸叛乱需要支付更多资源。`;
-  const now = document.createElement('p');
-  now.className = 'attack-desc';
-  now.textContent = `当前叛乱消耗：${costText(rebelCostAt(cabinet ? 'cabinet' : 'vassal', table.level))}`;
-  const after = document.createElement('p');
-  after.className = 'attack-desc';
-  after.textContent = `提升后叛乱消耗：${costText(nextRow.rebel || table.base)}`;
-  const pay = document.createElement('p');
-  pay.className = 'attack-desc';
-  pay.textContent = `本次支付：${costText(upgrade)}`;
-  const hint = document.createElement('p');
-  hint.className = 'attack-hint';
-  hint.textContent = afford ? `${balanceText(upgrade)}，足够支付。取消则不提升。` : `${balanceText(upgrade)}；${shortfallText(upgrade)}`;
+  const now = resourceCostLine('attack-desc', '当前叛乱消耗：', rebelCostAt(cabinet ? 'cabinet' : 'vassal', table.level));
+  const after = resourceCostLine('attack-desc', '提升后叛乱消耗：', nextRow.rebel || table.base);
+  const pay = resourceCostLine('attack-desc', '本次支付：', upgrade);
+  const hint = resourcePayHint(upgrade, afford, '取消则不提升。');
   const error = document.createElement('p');
   error.className = 'attack-error hidden';
   const actions = document.createElement('div');

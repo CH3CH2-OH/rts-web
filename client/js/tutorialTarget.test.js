@@ -18,6 +18,14 @@ test('四步各自只指向当前目标', () => {
   assert.equal(tutorialClicks('occupy', 0, ctx).kind, 'none');
   assert.match(tutorialClicks('cabinet', 2, ctx).selector, /data-id="bot"/);
   assert.equal(tutorialClicks('cabinet', 3, ctx).selector, '#playerActionMask [data-vassal-kind="invite"]');
+  assert.equal(tutorialClicks('high', 0, { ...ctx, cityHigh: 'jy' }).cityId, 'jy');
+  assert.equal(tutorialClicks('high', 2, ctx).selector, '#apTabCabinet');
+  assert.equal(tutorialClicks('high', 3, ctx).selector, '#apActionBtn');
+  assert.equal(tutorialClicks('own', 0, { ...ctx, cityHigh: 'jy' }).cityId, 'jy');
+  assert.equal(tutorialClicks('own', 2, ctx).selector, '#apTabOwn');
+  assert.equal(tutorialClicks('own', 5, ctx).selector, '#apActionBtn');
+  assert.equal(tutorialClicks('highOccupy', 0, ctx).kind, 'none');
+  assert.equal(tutorialClicks('finish', 0, ctx).kind, 'none');
 });
 
 test('点对了才进入下一步', () => {

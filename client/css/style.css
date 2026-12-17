@@ -13810,6 +13810,12 @@ button.tiny {
   line-height: 1.6;
 }
 
+.attack-desc .res-value,
+.attack-hint .res-value {
+  margin: 0 2px;
+  vertical-align: middle;
+}
+
 .choice-title-row {
   position: relative;
   display: grid;
@@ -18486,6 +18492,10 @@ button.tiny {
   pointer-events: auto;
 }
 .match-load[hidden] { display: none; }
+/* 加载画面在引导层下面，加载没结束时不露出引导弹窗和结束引导。 */
+body:has(#matchLoad:not([hidden])) #tutorialMask {
+  display: none;
+}
 .match-load-status {
   margin: 0;
   text-align: center;
@@ -18606,6 +18616,7 @@ button.tiny {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
 }
 #tutorialHole {
   position: fixed;

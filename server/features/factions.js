@@ -2226,6 +2226,7 @@ function performSeize(p, offer, msg, reason) {
     if (typeof api.tutorialNote === 'function') {
       api.tutorialNote(p.uid, { kind: 'capture', cityId: offer.cityId });
     }
+    if (typeof api.tutorialOnCapture === 'function') api.tutorialOnCapture(p.uid, offer.cityId);
     api.broadcastMarchState();
     api.broadcastResources();
     return true;
@@ -4343,6 +4344,8 @@ Object.assign(api, {
   onHegemonyChoice,
   onEnfeoff,
   onVassalRequest,
+  formTutorialCabinet,
+  tutorialTryConscript,
   onVassalResponse,
   onVassalChoice,
   onVassalNoticeClose,
@@ -4392,12 +4395,84 @@ function onEnfeoff(p, msg) {
       );
 }
 
+function formTutorialCabinet(lordUid, vassalUid) {
+  attachVassal(lordUid, vassalUid, { money: 0, food: 0 });
+  const joined = appointJoinedCabinet(lordUid, vassalUid, '新手引导结成内阁');
+  const room = currentRoom();
+  if (room && room.tutorial) room.tutorial.cabinet = joined === true;
+  broadcastRelations();
+  if (typeof api.broadcastResources === 'function') api.broadcastResources();
+  return joined;
+}
+
+function tutorialConscriptSource(bot, city) {
+  const map = api.roomMap();
+  const target = map && api.cityCore(map, city);
+  if (!map || !target || !bot) return null;
+  const occupied = new Set([...state.battles.values()].map((battle) => battle.cityId));
+  let best = null;
+  for (const cityId of api.ownedCityIdsOf(bot.uid)) {
+    if (occupied.has(cityId)) continue;
+    const count = api.troopCountsOfCity(cityId).infantry || 0;
+    if (count < 1) continue;
+    const origin = map.cities.find((item) => item && item.id === cityId);
+    const from = origin && api.cityCore(map, origin);
+    const route = from && api.shortestPath(map, from, target, api.marchPace(map, bot.uid, origin.id, 'attack'));
+    if (!route || route.length < 2) continue;
+    if (!best || count > best.troops) best = { cityId, troops: count };
+  }
+  return best;
+}
+
+function tutorialTryConscript() {
+  const room = currentRoom();
+  const progress = room && room.tutorial;
+  if (!progress || progress.cabinet !== true || progress.conscriptArmed) return false;
+  const lord = state.players.get(Number(progress.uid));
+  const bot = state.players.get(Number(progress.botUid));
+  const map = api.roomMap();
+  const city = map && map.cities.find((item) => item && item.id === progress.cityHigh);
+  if (!lord || !bot || !map || !city) return false;
+  const frontIds = [];
+  for (const [cityId, ownerUid] of state.cityOwners) {
+    if (ownerUid && factionRootUid(ownerUid) === factionRootUid(lord.uid)) frontIds.push(cityId);
+  }
+  if (!api.attackCitiesTouch(map, frontIds, city)) return false;
+  const source = tutorialConscriptSource(bot, city);
+  if (!source) return false;
+  requestVassalSupport(lord, { vassalId: bot.id, targetCityId: city.id });
+  let order = null;
+  for (const item of state.vassalOrders.values()) {
+    if (!item || item.vassalUid !== bot.uid || item.cityId !== city.id) continue;
+    if (item.status === 'obeyed' || item.status === 'ready') {
+      progress.conscriptArmed = true;
+      return true;
+    }
+    if (item.status === 'pending') order = item;
+  }
+  if (!order) return false;
+  const silent = { readyState: 1, send() {} };
+  resolveVassalOrder({ ...bot, ws: bot.ws || silent }, {
+    orderId: order.id,
+    action: 'obey',
+    sources: [{ type: 'city', cityId: source.cityId, unitType: 'infantry', troops: source.troops }],
+  });
+  const live = state.vassalOrders.get(order.id);
+  if (!live || (live.status !== 'obeyed' && live.status !== 'ready')) return false;
+  progress.conscriptArmed = true;
+  console.log(`[教学] 已征召教习一起攻打 ${city.name}`);
+  return true;
+}
+
 function onVassalRequest(p, msg) {
   const room = currentRoom();
   if (room && room.origin === 'tutorial' && room.tutorial && room.tutorial.step === 'cabinet' && Number(room.tutorial.uid) === Number(p.uid)) {
+    formTutorialCabinet(p.uid, Number(room.tutorial.botUid));
+    tutorialTryConscript();
     send(p.ws, {
       t: 'tutorial-intro',
       lines: ['内阁成员和你共享胜利。', '附庸不共享胜利。'],
+      finished: false,
     });
     return;
   }

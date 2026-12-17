@@ -20,3 +20,14 @@ export function openingPointerBlocked(locked, target) {
   }
   return true;
 }
+
+/**
+ * 开局提示收起，或这张地图没有高级城池提醒时，弹出自己的城。
+ * 镜头还在走、提醒还在、或离开对局时不弹。
+ * @param {'banner-end' | 'no-banner' | 'leave'} event
+ * @param {string} cityId
+ */
+export function openingOwnCityToReveal(event, cityId) {
+  if (event !== 'banner-end' && event !== 'no-banner') return '';
+  return String(cityId || '');
+}

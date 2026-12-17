@@ -75,7 +75,14 @@ export function tutorialMarchCap(stock, reserved, qty, departed) {
 }
 
 function same(progress, step, ok, error) {
-  return { ok, step, error, cityA: progress.cityA, cityN: progress.cityN };
+  return {
+    ok,
+    step,
+    error,
+    cityA: progress.cityA,
+    cityN: progress.cityN,
+    cityHigh: progress.cityHigh,
+  };
 }
 
 export function tutorialAdvance(progress, action) {
@@ -121,6 +128,34 @@ export function tutorialAdvance(progress, action) {
     return same(current, 'captured', true, '');
   }
   if (step === 'captured' && act.kind === 'ack') return same(current, 'cabinet', true, '');
-  if (step === 'cabinet' && act.kind === 'ack') return same(current, 'done', true, '');
+  if (step === 'cabinet' && act.kind === 'ack') return same(current, 'high', true, '');
+  if (step === 'transport' && act.kind === 'saw') return same(current, 'high', true, '');
+  if (
+    step === 'high'
+    && act.kind === 'march'
+    && act.conscript === true
+    && act.targetCityId
+    && act.targetCityId === current.cityHigh
+  ) {
+    return same(current, 'own', true, '');
+  }
+  if (
+    step === 'own'
+    && act.kind === 'march'
+    && act.conscript !== true
+    && act.targetCityId
+    && act.targetCityId === current.cityHigh
+    && Number(act.qty) >= 1
+  ) {
+    return same(current, 'highOccupy', true, '');
+  }
+  if (
+    (step === 'high' || step === 'own' || step === 'highOccupy')
+    && act.kind === 'capture'
+    && act.cityId === current.cityHigh
+  ) {
+    return same(current, 'finish', true, '');
+  }
+  if (step === 'finish' && act.kind === 'ack') return same(current, 'done', true, '');
   return deny;
 }

@@ -2839,6 +2839,24 @@ function syncTaskFilters() {
   paintTaskTabs();
 }
 
+/** 进程里的运输：自己发出的，以及别人运进自己城池的。 */
+function taskTransportRows() {
+  const seen = new Set();
+  const rows = [];
+  for (const task of transportTasks) {
+    if (!task || seen.has(task.id)) continue;
+    seen.add(task.id);
+    rows.push(task);
+  }
+  for (const task of incomingTransportTasks) {
+    if (!task || task.trade || seen.has(task.id)) continue;
+    if (task.status === 'done' && task.periodic !== true) continue;
+    seen.add(task.id);
+    rows.push(task);
+  }
+  return rows;
+}
+
 function taskListSignature() {
   const recruit = recruitTaskList().map((job) => [
     job.cityId,
@@ -2863,7 +2881,7 @@ function taskListSignature() {
   return [
     taskCityFilter,
     taskKindFilter,
-    transportTaskSignature(transportTasks),
+    transportTaskSignature(taskTransportRows()),
     recruit,
     builds,
     capital,
@@ -2986,11 +3004,12 @@ function renderTransportTasks(announce = true) {
   if (!list) return;
   syncTaskFilters();
   const recruits = recruitTaskList().filter((job) => taskKindMatch('recruit') && taskCityMatch([job.cityId]));
-  const transports = transportTasks.filter((task) => taskKindMatch('transport') && (task.trade || taskCityMatch([task.sourceCityId, task.targetCityId])));
+  const transportRows = taskTransportRows();
+  const transports = transportRows.filter((task) => taskKindMatch('transport') && (task.trade || taskCityMatch([task.sourceCityId, task.targetCityId])));
   const builds = buildTaskList().filter((item) => taskKindMatch('build') && taskCityMatch([item.cityId]));
   const capitals = capitalTaskList().filter((item) => taskKindMatch('capital') && taskCityMatch([item.cityId]));
   const kindCount = {
-    transport: transportTasks.length,
+    transport: transportRows.filter((task) => !task.trade).length,
     recruit: recruitTaskList().length,
     build: buildTaskList().length,
     capital: capitalTaskList().length,
@@ -3015,9 +3034,11 @@ function renderTransportTasks(announce = true) {
     card.dataset.kind = 'transport';
     card.dataset.id = task.id;
     const title = document.createElement('strong');
+    const incomingOnly = !task.trade && !transportTasks.some((item) => item && item.id === task.id);
+    const fromName = incomingOnly && task.ownerName ? `${task.ownerName} ` : '';
     title.textContent = task.trade
       ? '交易'
-      : `${task.sourceCityName || '出发地'} → ${task.targetCityName || '目的地'}`;
+      : `${fromName}${task.sourceCityName || '出发地'} → ${task.targetCityName || '目的地'}`;
     const meta = document.createElement('div');
     meta.className = 'pp-task-meta';
     const bar = document.createElement('div');
@@ -3031,7 +3052,7 @@ function renderTransportTasks(announce = true) {
       note.textContent = task.note;
       card.append(note);
     }
-    if (task.trade) {
+    if (task.trade || incomingOnly) {
       list.append(card);
       continue;
     }

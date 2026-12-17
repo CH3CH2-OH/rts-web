@@ -1901,6 +1901,7 @@ function beginGame() {
   notePlayerAction(currentRoom());
   saveRoundSnapshotNow();
 
+  if (typeof api.armTutorialBot === 'function') api.armTutorialBot();
   console.log(`[房间] 第 ${state.round} 局开始，玩家 ${participants.length} 人，地图 ${map ? map.name : '无'}`);
 }
 
@@ -4049,14 +4050,21 @@ function seatTutorialPlayer(user, seat, lordId) {
 
 function sendTutorialStep(ws, room) {
   if (!ws || !room || !room.tutorial) return;
-  send(ws, {
-    t: 'tutorial-step',
-    step: room.tutorial.step,
-    cityA: room.tutorial.cityA,
-    cityN: room.tutorial.cityN,
-    botId: 'bot',
-    botName: '教习',
-  });
+  const fields = typeof api.tutorialStepFields === 'function'
+    ? api.tutorialStepFields(room)
+    : {
+      step: room.tutorial.step,
+      cityA: room.tutorial.cityA,
+      cityN: room.tutorial.cityN,
+      botId: 'bot',
+      botName: '教习',
+    };
+  if (room.tutorial.step === 'transport') room.tutorial.step = 'high';
+  if (room.tutorial.step === 'high') {
+    if (typeof api.tutorialGrantSupply === 'function') api.tutorialGrantSupply();
+    if (typeof api.tutorialTryConscript === 'function') api.tutorialTryConscript();
+  }
+  send(ws, { t: 'tutorial-step', ...fields });
 }
 
 function dissolveTutorialFor(uid) {

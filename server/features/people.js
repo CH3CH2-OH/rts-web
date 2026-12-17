@@ -1679,6 +1679,7 @@ Object.assign(api, {
   onNpcRelease,
   onNpcChildAbandon,
   onNpcChildRaise,
+  seatTutorialOfficial,
   handleHttp,
 });
 /* END API */
@@ -2058,6 +2059,24 @@ function appointableCard(uid, id) {
     return { card: captive.card, kind: 'captive' };
   }
   return { error: '不能任免这名 NPC' };
+}
+
+function seatTutorialOfficial(uid, cityId) {
+  const id = (state.npcAvailable || [])[0];
+  const card = id && npcById(id);
+  if (!card || !cityId) {
+    console.log('[教学] 没有可任命的官员');
+    return false;
+  }
+  state.npcAvailable = state.npcAvailable.filter((item) => item !== id);
+  const owned = state.npcOwned.get(Number(uid)) || [];
+  state.npcOwned.set(Number(uid), [...owned, id]);
+  state.npcPosts.set(id, cityId);
+  if (!state.npcOffices) state.npcOffices = new Map();
+  state.npcOffices.set(id, { cityId, office: 'taishou' });
+  refreshNpcEconomy([uid]);
+  console.log(`[教学] 教习城池任命 ${card.name || id} 为太守`);
+  return true;
 }
 
 function onNpcOfficeSet(p, msg) {

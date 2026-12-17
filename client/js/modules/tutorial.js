@@ -12,6 +12,9 @@ const HINT = {
   march: ['点击要攻打的城', '点击攻打', '选择步兵', '输入最大数量', '点击出征'],
   occupy: ['交战结束后占领这座城'],
   cabinet: ['点击势力', '点击外交', '点击教习', '邀请内阁'],
+  high: ['点击高级城池', '点击攻打', '点击内阁', '点击出征'],
+  own: ['点击高级城池', '点击攻打', '点击己方', '选择步兵', '输入最大数量', '点击出征'],
+  highOccupy: ['交战结束后占领这座城'],
 };
 
 let progress = null;
@@ -20,6 +23,7 @@ let hintHoldText = '';
 let hintHoldUntil = 0;
 let marchAimedCity = '';
 let explaining = false;
+let guideFinished = false;
 
 /** 招兵留下的城池面板和自己的城池信息先收起来，避免挡住要攻打的城。 */
 function foldOwnCityForMarch() {
@@ -55,24 +59,62 @@ function tagOpen() {
   return !!(progress && tag && tag.classList.contains('is-open') && String(tag.dataset.cityId) === String(progress.cityA));
 }
 
+function occupyGuide() {
+  return progress && (progress.step === 'occupy' || progress.step === 'highOccupy');
+}
+
+function ownAttackReady() {
+  if (!progress || progress.step !== 'own') return false;
+  const panel = document.getElementById('attackPanel');
+  if (!panel || panel.hidden || panel.classList.contains('hidden')) return false;
+  const name = document.getElementById('apTargetName');
+  const wanted = progress.cityHighName || '';
+  return !!(wanted && name && name.textContent.includes(wanted));
+}
+
+/** 城破提示上的占领。按钮文字为准，避免只靠属性时蒙版把点击吃掉。 */
+function occupyButton() {
+  const root = document.getElementById('vassalMask');
+  if (!root) return null;
+  for (const button of root.querySelectorAll('button')) {
+    const text = button.textContent.replace(/\s+/g, '');
+    if (text !== '占领' && text !== '确定占领') continue;
+    const rect = button.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1 || button.disabled) continue;
+    button.dataset.tutorialOccupy = '';
+    return button;
+  }
+  return null;
+}
+
+function underTutorial(event) {
+  const node = event.target instanceof Element ? event.target : null;
+  if (!node || !node.closest('#tutorialMask')) return node;
+  const stack = document.elementsFromPoint(event.clientX, event.clientY);
+  for (const item of stack) {
+    if (!(item instanceof Element) || item.closest('#tutorialMask')) continue;
+    return item;
+  }
+  return node;
+}
+
 function target() {
   if (!progress) return { kind: 'none' };
   const current = tutorialClicks(progress.step, sub, {
     cityA: progress.cityA,
     cityN: progress.cityN,
+    cityHigh: progress.cityHigh,
     botId: 'bot',
     tagOpen: tagOpen(),
   });
-  if (progress.step !== 'occupy') return current;
-  const button = document.querySelector('#vassalMask [data-tutorial-occupy]');
-  if (!button) return current;
-  const rect = button.getBoundingClientRect();
-  if (rect.width < 1 || rect.height < 1) return current;
+  if (!occupyGuide()) return current;
+  if (!occupyButton()) return current;
   return { kind: 'node', selector: '#vassalMask [data-tutorial-occupy]' };
 }
 
 function showExplain(cabinetText, vassalText, finished) {
   explaining = true;
+  guideFinished = !!finished;
   const intro = document.getElementById('tutorialIntro');
   const cabinet = document.getElementById('tutorialIntroCabinet');
   const vassal = document.getElementById('tutorialIntroVassal');
@@ -89,15 +131,16 @@ function showExplain(cabinetText, vassalText, finished) {
   }
   if (hint) hint.hidden = true;
   if (ok) {
-    ok.hidden = false;
-    ok.textContent = finished ? '完成' : '知道了';
+    ok.hidden = !!finished;
+    ok.textContent = '知道了';
   }
-  if (skip) skip.hidden = !!finished;
+  if (skip) skip.hidden = !finished;
   if (intro) intro.hidden = false;
 }
 
 function closeExplain() {
   explaining = false;
+  guideFinished = false;
   const cabinet = document.getElementById('tutorialIntroCabinet');
   const vassal = document.getElementById('tutorialIntroVassal');
   const ok = document.getElementById('tutorialIntroOk');
@@ -108,7 +151,7 @@ function closeExplain() {
     ok.hidden = true;
     ok.textContent = '知道了';
   }
-  if (skip) skip.hidden = false;
+  if (skip) skip.hidden = true;
 }
 
 function showCapturePraise() {
@@ -144,6 +187,11 @@ function fingerPoint(current, node) {
     }
     if (aim.id === 'apActionBtn') {
       // 手指图案在锚点右方约 23px。锚点左移这段，指尖才落在按钮水平中心，高度仍用原来的底边。
+      const fingerOffsetX = 27.72 * (260 / 318);
+      return { x: rect.left + rect.width / 2 - fingerOffsetX, y: rect.bottom + 4 };
+    }
+    if (aim.closest('[data-tutorial-occupy]')) {
+      // 手指图案在锚点右方约 23px，指尖在图案上方。锚点用按钮底边，指尖才落在占领上。
       const fingerOffsetX = 27.72 * (260 / 318);
       return { x: rect.left + rect.width / 2 - fingerOffsetX, y: rect.bottom + 4 };
     }
@@ -203,13 +251,21 @@ function writeHint(text) {
   const value = text || '';
   node.textContent = value;
   node.hidden = !value;
-  if (intro) intro.hidden = false;
+  if (intro) intro.hidden = !value;
 }
 
-/** 地图还被开局加载或城池分配挡住时，引导先不指、不提示。 */
+function loadScreenUp() {
+  const board = document.getElementById('matchLoad');
+  return isMatchLoading() || !!(board && !board.hidden);
+}
+
+/** 地图还被开局加载、城池分配或开局提示挡住时，引导先不指、不提示。 */
 function guideHeld() {
-  if (isMatchLoading()) return true;
-  return !!document.getElementById('cityAssignmentMask');
+  if (loadScreenUp()) return true;
+  if (document.getElementById('cityAssignmentMask')) return true;
+  if (document.body.classList.contains('opening-input-lock')) return true;
+  const banner = document.getElementById('highCityBanner');
+  return !!(banner && !banner.classList.contains('hidden'));
 }
 
 function place() {
@@ -217,20 +273,27 @@ function place() {
   const hole = document.getElementById('tutorialHole');
   const dim = document.getElementById('tutorialDim');
   if (!mask || !progress) return;
-  mask.hidden = false;
   if (guideHeld()) {
+    mask.hidden = true;
     showTutorialFinger(null);
     writeHint('');
+    const skip = document.getElementById('tutorialSkip');
+    if (skip) skip.hidden = true;
     if (hole) hole.hidden = true;
     if (dim) dim.hidden = true;
     return;
   }
+  mask.hidden = false;
+  const skip = document.getElementById('tutorialSkip');
+  if (skip && !explaining) skip.hidden = true;
+  if (progress.step === 'own' && sub < 2 && ownAttackReady()) sub = 2;
+  if (progress.step === 'farm' && sub < 1 && tagOpen()) sub = 1;
   const lines = HINT[progress.step] || [];
   const shown = progress.step === 'recruit' && tagOpen() ? sub + 1 : sub;
   if (hintHoldText && Date.now() >= hintHoldUntil) hintHoldText = '';
   writeHint(hintHoldText || lines[Math.min(shown, lines.length - 1)] || '');
   const current = target();
-  if (progress.step === 'march' && current.selector && current.selector.includes('ap-stepper')) {
+  if ((progress.step === 'march' || progress.step === 'own') && current.selector && current.selector.includes('ap-stepper')) {
     const input = document.querySelector('#apSources [data-tutorial-troop="infantry"] .ap-source-amount');
     const max = input ? Math.round(Number(input.max)) : 0;
     const value = input ? Math.round(Number(input.value)) : 0;
@@ -245,9 +308,10 @@ function place() {
   const selector = current.selector ? String(current.selector) : '';
   const coverDialog = !explaining && (selector.includes('#playerActionMask') || selector.includes('#vassalMask'));
   mask.classList.toggle('is-over-dialog', coverDialog);
-  if (progress.step === 'occupy' && current.kind !== 'node') {
+  if (selector.includes('[data-tutorial-occupy]')) writeHint('交战结束后占领这座城');
+  if ((progress.step === 'occupy' || progress.step === 'highOccupy') && current.kind !== 'node') {
     showTutorialFinger(null);
-    openHole(hole, dim, ownMarchClientBox(progress.cityN));
+    openHole(hole, dim, ownMarchClientBox(progress.step === 'highOccupy' ? progress.cityHigh : progress.cityN));
     return;
   }
   if (current.kind === 'free') {
@@ -261,9 +325,11 @@ function place() {
     openHole(hole, dim, recruitProgressBox());
     return;
   }
-  if (progress.step === 'march' && current.kind === 'city') {
+  if ((progress.step === 'march' || progress.step === 'high' || progress.step === 'own') && current.kind === 'city') {
     foldOwnCityForMarch();
-    writeHint(lines[0] || '点击要攻打的城');
+    writeHint(progress.step === 'march'
+      ? (lines[0] || '点击要攻打的城')
+      : `点击${progress.cityHighName || '居庸城'}`);
     const aim = marchCityFinger(current.cityId);
     if (explaining) showTutorialFinger(null);
     else showTutorialFinger(aim);
@@ -303,8 +369,21 @@ function place() {
 
 function hit(current, event) {
   if (!current || current.kind === 'none') return false;
-  if (current.kind === 'city') return hitCityId(event.clientX, event.clientY) === String(current.cityId);
-  return !!(current.selector && event.target.closest(current.selector));
+  const node = underTutorial(event);
+  if (current.kind === 'city') {
+    return hitCityId(event.clientX, event.clientY) === String(current.cityId);
+  }
+  if (occupyGuide() && node && node.closest('#vassalMask [data-tutorial-occupy]')) return true;
+  return !!(current.selector && node && node.closest(current.selector));
+}
+
+function pressOccupy(button) {
+  const text = button.textContent.replace(/\s+/g, '');
+  if (text === '确定占领') {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    return;
+  }
+  button.click();
 }
 
 function armRecruit(event) {
@@ -320,6 +399,7 @@ let armed = false;
 
 function onPointer(event) {
   if (!progress) return;
+  if (guideHeld()) return;
   if (event.target.closest('#tutorialSkip') || event.target.closest('#tutorialIntroOk')) return;
   if (explaining) {
     event.preventDefault();
@@ -329,6 +409,19 @@ function onPointer(event) {
   }
   const current = target();
   if (current.kind === 'free') return;
+  if (occupyGuide() && event.type === 'pointerdown') {
+    const button = occupyButton();
+    const node = underTutorial(event);
+    if (button && node && (node === button || button.contains(node))) {
+      if (!(event.target instanceof Element) || !button.contains(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        pressOccupy(button);
+      }
+      armed = true;
+      return;
+    }
+  }
   if (!hit(current, event)) {
     event.preventDefault();
     event.stopPropagation();
@@ -353,6 +446,7 @@ function onPointer(event) {
 
 function onClick(event) {
   if (!progress) return;
+  if (guideHeld()) return;
   if (event.target.closest('#tutorialSkip') || event.target.closest('#tutorialIntroOk')) return;
   if (explaining) {
     event.preventDefault();
@@ -384,7 +478,13 @@ export function initTutorial() {
   document.addEventListener('click', onClick, true);
   document.getElementById('tutorialSkip')?.addEventListener('click', () => {
     if (!progress) return;
-    if (window.confirm('跳过后不再弹出')) net.send({ t: 'tutorial-skip', confirm: true });
+    if (guideFinished) {
+      closeExplain();
+      place();
+      net.send({ t: 'tutorial-ack' });
+      return;
+    }
+    if (window.confirm('结束引导后不再弹出')) net.send({ t: 'tutorial-skip', confirm: true });
   });
   document.getElementById('tutorialIntroOk')?.addEventListener('click', () => {
     closeExplain();
@@ -400,6 +500,10 @@ export function initTutorial() {
     place();
   });
   net.on('tutorial-step', (msg) => {
+    if (msg && msg.step === 'transport') {
+      net.send({ t: 'tutorial-saw' });
+      return;
+    }
     progress = msg || null;
     sub = 0;
     hintHoldText = '';
@@ -408,13 +512,20 @@ export function initTutorial() {
     closeExplain();
     place();
     if (msg && msg.step === 'captured') showCapturePraise();
+    if (msg && msg.step === 'finish') {
+      const name = msg.cityHighName || '居庸城';
+      showExplain(`已和教习一起占领${name}。`, '', true);
+    }
   });
   net.on('tutorial-intro', (msg) => {
     const lines = (msg && msg.lines) || [];
-    showExplain(lines[0] || '内阁成员和你共享胜利。', lines[1] || '附庸不共享胜利。', true);
+    showExplain(lines[0] || '内阁成员和你共享胜利。', lines[1] || '附庸不共享胜利。', msg && msg.finished === true);
     showTutorialFinger(null);
   });
   net.on('hall-return', hideTutorial);
+  window.addEventListener('rts:opening-city-info', () => {
+    if (progress) place();
+  });
   window.setInterval(() => {
     if (progress) place();
   }, 300);

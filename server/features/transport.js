@@ -568,6 +568,70 @@ function settleTransportTasks() {
   for (const uid of dirty) sendTransportTasks(uid);
 }
 
+function tutorialSupplyTask(botUid, targetCityId) {
+  return [...state.transportTasks.values()].find((task) => (
+    task && Number(task.uid) === Number(botUid) && task.targetCityId === targetCityId
+  )) || null;
+}
+
+/** 教学运输要留在进程里给玩家看，不能按普通冷却几十秒就运完删掉。 */
+function holdTutorialSupply(task) {
+  const stayMs = 10 * 60 * 1000;
+  const remain = Math.max(0, Number(task.finishAt) - Date.now());
+  if (task.status === 'running' && remain >= stayMs) return;
+  task.status = 'running';
+  task.cycleMs = stayMs;
+  task.pausedRemainingMs = 0;
+  task.startedAt = Date.now();
+  task.finishAt = Date.now() + stayMs;
+  sendTransportTaskWatchers(task);
+}
+
+function tutorialGrantSupply() {
+  const room = currentRoom();
+  const progress = room && room.tutorial;
+  if (!progress || progress.cabinet !== true) return false;
+  const bot = state.players.get(Number(progress.botUid));
+  const lord = state.players.get(Number(progress.uid));
+  const source = bot && api.playerCity(bot);
+  const target = lord && api.playerCity(lord);
+  if (!bot || !source || !target) return false;
+  const destination = (typeof api.mapCities === 'function' && api.mapCities().find((city) => city && city.id === progress.cityA)) || target;
+  const existing = tutorialSupplyTask(bot.uid, destination.id) || tutorialSupplyTask(bot.uid, target.id);
+  if (existing) {
+    existing.periodic = true;
+    holdTutorialSupply(existing);
+    progress.supplySent = true;
+    console.log('[教学] 教习的周期性运输仍在运入');
+    return true;
+  }
+  const foodEach = Math.max(0, Math.floor(Number(api.cfg().troopFoodPerDay) || 0));
+  const price = Math.max(1, Math.floor(Number(api.cfg().recruitPrice) || 1));
+  // 钱够再招 10 个兵，粮够这 10 个兵的一天粮耗。粮耗为 0 时仍运 10 粮，任务里才看得见。
+  const food = Math.max(1, foodEach * 10 || 10);
+  const money = price * 10;
+  const silent = { readyState: 1, send() {} };
+  createTransportTask({ ...bot, ws: silent }, {
+    sourceCityId: source.id,
+    targetCityId: destination.id,
+    periodic: true,
+    loads: [
+      { kind: 'money', amount: money },
+      { kind: 'food', amount: food },
+    ],
+  });
+  const sent = tutorialSupplyTask(bot.uid, destination.id) || tutorialSupplyTask(bot.uid, target.id);
+  if (!sent) {
+    console.log('[教学] 教习没能发起运输');
+    return false;
+  }
+  sent.periodic = true;
+  holdTutorialSupply(sent);
+  progress.supplySent = true;
+  console.log(`[教学] 教习向玩家周期性运输 钱 ${money}、粮 ${food}`);
+  return true;
+}
+
 function createTransportTask(p, msg) {
   if (state.phase !== 'playing' || !state.roundPlayers.has(p.uid)) {
     return send(p.ws, { t: 'transport-task-result', ok: false, text: '当前不在对局中' });
@@ -678,6 +742,7 @@ Object.assign(api, {
   finishTransportTaskCycle,
   settleTransportTasks,
   createTransportTask,
+  tutorialGrantSupply,
   pauseTransportTask,
   resumeTransportTask,
   cancelTransportTask,

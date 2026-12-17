@@ -14,7 +14,7 @@ import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
 import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
-import { openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
+import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -512,6 +512,8 @@ const OPENING_FLASH_MS = 6400;
 let openingTour = null;
 let highCityBannerTimer = 0;
 let openingInputLock = false;
+/** 这条开局提示收起后要弹出的当前玩家城池。 */
+let openingOwnCityId = '';
 
 function endOpeningInputLock() {
   if (!openingInputLock) return;
@@ -538,6 +540,22 @@ function openingMotion() {
   return { zoomIn: ZOOM_ANIM_MS, hold: 200, zoomOut: ZOOM_ANIM_MS, flash: 2400 };
 }
 
+function currentPlayerCityId() {
+  if (openingOwnCityId) return openingOwnCityId;
+  const player = (roundRoster.players || []).find((row) => row && me.id != null && String(row.id) === String(me.id));
+  const city = mainCityOf(player);
+  return city && city.id ? String(city.id) : '';
+}
+
+/** 开局提示已经结束：弹出当前玩家的城池信息标签。 */
+function revealOpeningOwnCity(event) {
+  const id = openingOwnCityToReveal(event, currentPlayerCityId());
+  if (event === 'banner-end' || event === 'no-banner' || event === 'leave') openingOwnCityId = '';
+  if (!id || !inGameView()) return;
+  revealCityInfoTag(id);
+  window.dispatchEvent(new CustomEvent('rts:opening-city-info'));
+}
+
 function hideHighCityBanner(options) {
   const fly = !!(options && options.fly);
   const el = document.getElementById('highCityBanner');
@@ -545,14 +563,22 @@ function hideHighCityBanner(options) {
   if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
   highCityBannerTimer = 0;
   el?.classList.add('hidden');
-  if (fly && visible && inGameView()) flyOpeningHighCities();
-  else if (!fly) clearHighCityFlies();
+  if (fly && visible && inGameView()) {
+    flyOpeningHighCities();
+    revealOpeningOwnCity('banner-end');
+  } else if (!fly) {
+    clearHighCityFlies();
+    revealOpeningOwnCity('leave');
+  }
 }
 
 function showHighCityBanner(ms) {
   const el = document.getElementById('highCityBanner');
-  if (!el) return;
   endOpeningInputLock();
+  if (!el) {
+    revealOpeningOwnCity('no-banner');
+    return;
+  }
   el.classList.remove('hidden');
   if (highCityBannerTimer) clearTimeout(highCityBannerTimer);
   highCityBannerTimer = setTimeout(() => {
@@ -714,6 +740,7 @@ function flashOpeningHighCities(ms) {
   const ids = openingHighCities().map((city) => String(city.id));
   if (!ids.length) {
     endOpeningInputLock();
+    revealOpeningOwnCity('no-banner');
     return;
   }
   cityGroupHighlight.ids = new Set(ids);
@@ -762,6 +789,7 @@ function onOpeningZoomedIn() {
 /** 新开一局：镜头先放大到自己的城，再缩回整张地图，并提示占领高级城池。 */
 export function playOpeningTour(city) {
   hideHighCityBanner();
+  openingOwnCityId = city && city.id ? String(city.id) : '';
   beginOpeningInputLock();
   if (openingTour && openingTour.timer) clearTimeout(openingTour.timer);
   const motion = openingMotion();

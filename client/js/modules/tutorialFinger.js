@@ -446,6 +446,7 @@ export function showTutorialFinger(point) {
     return;
   }
   canvas.hidden = false;
+  canvas.style.pointerEvents = 'none';
   canvas.style.left = `${point.x - VIEW / 2}px`;
   canvas.style.top = `${point.y - VIEW / 2}px`;
   if (!gl && !bootGl(canvas)) {
