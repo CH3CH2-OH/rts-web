@@ -411,6 +411,7 @@ function requestRelief(p, msg) {
     kind: 'relief',
   };
   orders().set(order.id, order);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   pushStatus(order, 'pending');
   sendInvite(order);
   tell(p, { t: 'toast', text: `已向 ${found.vassal.name} 发起驰援` });
@@ -504,6 +505,7 @@ function requestAid(p, msg) {
     timer: null,
   };
   orders().set(order.id, order);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   pushStatus(order, 'pending');
   sendInvite(order);
   tell(p, { t: 'toast', text: `已向 ${found.target.name} 发起求援` });

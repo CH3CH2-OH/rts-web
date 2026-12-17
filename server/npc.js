@@ -3,6 +3,10 @@
  * 管理后台维护名单；每局开局时复制一份，全场玩家共用这一份。
  */
 
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findImageFile, imageFileUrl } from './assetFile.js';
+
 export const NPC_QUALITIES = ['N', 'R', 'SR', 'SSR'];
 export const NPC_OWN_MAX = 12;
 export const NPC_DRAW_COUNT = 3;
@@ -16,7 +20,7 @@ const LEGACY_NAMES = new Set([
   '施艳', '张丽华', '孔慈', '曹令女', '马秀英',
 ]);
 
-/** 抽卡立绘与 NPC 头像。slug 对应 client/assets/npc/<slug>.png，后三项是政商军 */
+/** 抽卡立绘。slug 对应 client/assets/npc/<slug>.png，头像在 avatars/。后三项是政商军 */
 const PORTRAITS = [
   ['liqingzhao', '李清照', 'female', 'SSR', 17, 20, 15],
   ['caiwenji', '蔡文姬', 'female', 'SSR', 20, 18, 14],
@@ -88,18 +92,41 @@ const PORTRAITS = [
 
 const PORTRAIT_BY_NAME = new Map(PORTRAITS.map(([slug, name]) => [name, `/assets/npc/${slug}.png`]));
 
-function safePortrait(raw) {
+function portraitSlug(raw) {
   const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
-  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+  const match = text.match(/^\/assets\/npc\/([a-z0-9-]+)\.(?:png|jpg|webp)$/);
+  return match ? match[1] : '';
 }
 
-/** 后台可选的立绘。src 是抽卡卡片和 NPC 头像用的图片地址 */
+function safePortrait(raw) {
+  const slug = portraitSlug(raw);
+  return slug ? imageFileUrl(NPC_ASSET_ROOT, '/assets/npc', slug, 'png') : '';
+}
+
+const NPC_ASSET_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/assets/npc');
+
+/** 后台可选的立绘。src 是立绘图，avatar 是已经上传的头像。 */
 export function portraitChoices() {
-  return PORTRAITS.map(([slug, name]) => ({
-    id: slug,
-    name,
-    src: `/assets/npc/${slug}.png`,
-  }));
+  return PORTRAITS.map(([slug, name]) => {
+    const avatarDir = path.join(NPC_ASSET_ROOT, 'avatars');
+    return {
+      id: slug,
+      name,
+      src: imageFileUrl(NPC_ASSET_ROOT, '/assets/npc', slug, 'png'),
+      avatar: findImageFile(avatarDir, slug)
+        ? imageFileUrl(avatarDir, '/assets/npc/avatars', slug, 'png')
+        : '',
+    };
+  });
+}
+
+/** 已上传的 NPC 头像。没有文件时返回空，调用方继续用立绘图。 */
+export function npcAvatarUrl(portrait) {
+  const slug = portraitSlug(portrait);
+  if (!slug) return '';
+  const dir = path.join(NPC_ASSET_ROOT, 'avatars');
+  if (!findImageFile(dir, slug)) return '';
+  return imageFileUrl(dir, '/assets/npc/avatars', slug, 'png');
 }
 
 export function randomPortrait() {
@@ -128,7 +155,7 @@ function portraitForId(id) {
 export function portraitOf(npc) {
   if (!npc) return '';
   if (Object.prototype.hasOwnProperty.call(npc, 'portrait')) return safePortrait(npc.portrait);
-  return PORTRAIT_BY_NAME.get(String(npc.name || '').trim()) || portraitForId(npc.id);
+  return safePortrait(PORTRAIT_BY_NAME.get(String(npc.name || '').trim()) || portraitForId(npc.id));
 }
 
 /** 后代还没有立绘时随机指定一张，并写回对象，避免每次刷新换图 */
@@ -235,6 +262,7 @@ export function normalizeNpcCatalog(raw) {
 
 export function publicNpc(npc) {
   if (!npc) return null;
+  const portrait = portraitOf(npc);
   return {
     id: npc.id,
     name: npc.name,
@@ -243,7 +271,8 @@ export function publicNpc(npc) {
     politics: npc.politics,
     commerce: npc.commerce,
     military: npc.military,
-    portrait: portraitOf(npc),
+    portrait,
+    avatar: npcAvatarUrl(portrait),
   };
 }
 

@@ -1054,7 +1054,7 @@ function paintHallLordDetail(box, lord) {
   const portrait = document.createElement('div');
   portrait.className = 'lord-sheet-portrait';
   const figure = lord.figureUrl || lord.portraitUrl;
-  if (figure && !mountLordFigure(portrait, figure, lord.name || '主公')) {
+  if (figure && !mountLordFigure(portrait, figure, lord.name || '主公', lord.fadePx)) {
     const img = document.createElement('img');
     img.className = 'lord-sheet-figure';
     img.src = figure;

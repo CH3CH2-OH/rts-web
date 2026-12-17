@@ -329,6 +329,9 @@ function copyLoadedMap(cities) {
     grid: live.grid.slice(),
     terrain: Array.isArray(live.terrain) ? live.terrain.slice() : [],
     wildTerrain: live.wildTerrain || '',
+    background: live.background || '',
+    backgroundMode: live.backgroundMode || '',
+    updatedAt: live.updatedAt || 0,
     decor: Array.isArray(live.decor) ? live.decor.slice() : [],
     levelMarkers: live.levelMarkers || null,
     cities: (live.cities || []).map((city) => ({

@@ -1,17 +1,22 @@
 /**
  * 机器人实例。对局需要补空位时坐进房间，对局结束离开。
- * 入局时抄一份方案放在实例上。这一步还不走行为树。
+ * 入局时抄一份方案。可见数据在 botFacts，房间逻辑地图在 botMap，局内操作在 botCommands。
+ * 事实更新后按方案树走一轮：并行的胜负和过日子各最多发一条指令。
  */
 
-import { loadBotConfig as dbLoadBotConfig, saveBotConfig as dbSaveBotConfig } from '../db/index.js';
-import { defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
-import { api, currentRoom, publishBinding, rooms, state } from '../runtime.js';
+import { loadBotConfig as dbLoadBotConfig } from '../db/index.js';
+import { citiesTouch } from '../attackTarget.js';
+import { defaultBotScheme, normalizeBotSchemeStore, runBotScheme } from '../botScheme.js';
+import { dispatchMessage } from '../registry.js';
+import { api, currentRoom, inRoom, publishBinding, rooms, send, state } from '../runtime.js';
 
-const stored = normalizeBotConfig(dbLoadBotConfig());
-let botConfig = stored.ok ? stored.config : defaultBotConfig();
-if (!stored.ok) dbSaveBotConfig(botConfig);
+const storedSchemes = normalizeBotSchemeStore(dbLoadBotConfig());
+let botSchemes = storedSchemes.schemes;
 
-publishBinding('botConfig', () => botConfig, (value) => { botConfig = value; });
+publishBinding('botSchemes', () => botSchemes, (value) => {
+  const parsed = normalizeBotSchemeStore({ schemes: value });
+  botSchemes = parsed.schemes;
+});
 
 const SKIP_ORIGINS = new Set(['match', 'ranked', 'tutorial']);
 
@@ -88,11 +93,17 @@ function nextBotUid() {
   return lowest - 1;
 }
 
+function schemeById(schemeId) {
+  const id = String(schemeId || 'default');
+  return botSchemes.find((scheme) => scheme.id === id)
+    || botSchemes.find((scheme) => scheme.id === 'default')
+    || botSchemes[0]
+    || defaultBotScheme();
+}
+
 function schemeSnapshot(schemeId) {
-  return {
-    id: schemeId || 'default',
-    config: JSON.parse(JSON.stringify(botConfig)),
-  };
+  const scheme = schemeById(schemeId);
+  return JSON.parse(JSON.stringify(scheme));
 }
 
 function pickLordId() {
@@ -143,6 +154,7 @@ function seatMatchBots() {
       ready: true,
       bot: true,
       botScheme: schemeSnapshot(rule.schemeId),
+      botCommands: botCommandCatalog(),
       ip: '',
       ws: null,
       token: '',
@@ -162,12 +174,571 @@ function seatMatchBots() {
   return names;
 }
 
+function profileBrief(uid) {
+  if (typeof api.relationProfile !== 'function') return { id: '', name: '' };
+  const row = api.relationProfile(uid) || {};
+  return { id: row.id || '', name: row.name || '' };
+}
+
+function diplomacyFacts(uid) {
+  const id = Number(uid);
+  const now = Date.now();
+  const requests = [];
+  const bags = [
+    [state.vassalRequests, ''],
+    [state.cabinetApplyRequests, 'cabinet-apply'],
+  ];
+  for (const [bag, forcedKind] of bags) {
+    if (!bag) continue;
+    for (const request of bag.values()) {
+      if (!request || now > Number(request.expiresAt)) continue;
+      const kind = forcedKind || request.kind || '';
+      if (Number(request.targetUid) === id) {
+        const from = profileBrief(request.fromUid);
+        requests.push({
+          id: request.id,
+          kind,
+          role: 'incoming',
+          fromId: from.id,
+          fromName: from.name,
+          expiresAt: Number(request.expiresAt) || 0,
+        });
+      } else if (Number(request.fromUid) === id) {
+        const target = profileBrief(request.targetUid);
+        requests.push({
+          id: request.id,
+          kind,
+          role: 'outgoing',
+          targetId: target.id,
+          targetName: target.name,
+          expiresAt: Number(request.expiresAt) || 0,
+        });
+      }
+    }
+  }
+  const orders = [];
+  const liveOrder = new Set(['choosing', 'pending', 'preparing', 'ready', 'obeyed', 'defied']);
+  if (state.vassalOrders) {
+    for (const order of state.vassalOrders.values()) {
+      if (!order || !liveOrder.has(order.status)) continue;
+      const vassal = Number(order.vassalUid) === id;
+      const lord = Number(order.lordUid) === id;
+      if (!vassal && !lord) continue;
+      const other = profileBrief(vassal ? order.lordUid : order.vassalUid);
+      orders.push({
+        id: order.id,
+        role: vassal ? 'vassal' : 'lord',
+        status: order.status,
+        cityId: order.cityId || '',
+        cityName: order.cityName || '',
+        otherId: other.id,
+        otherName: other.name,
+        decideBy: Number(order.decideBy) || 0,
+        expiresAt: Number(order.expiresAt) || 0,
+      });
+    }
+  }
+  let applyCooldownUntil = 0;
+  if (state.cabinetApplyCooldowns) {
+    const until = Number(state.cabinetApplyCooldowns.get(String(id))) || 0;
+    if (until > now) applyCooldownUntil = until;
+  }
+  return {
+    relations: typeof api.relationsPayload === 'function' ? api.relationsPayload() : [],
+    costs: typeof api.vassalCostsFor === 'function' ? api.vassalCostsFor(id) : null,
+    requests,
+    orders,
+    applyCooldownUntil,
+  };
+}
+
+function victoryFacts() {
+  const conf = typeof api.cfg === 'function' ? api.cfg() || {} : {};
+  const victoryMode = conf.victoryMode || 'honor';
+  const roundSeconds = Math.max(0, Math.round(Number(conf.roundSeconds) || 0));
+  const roundStartedAt = Number(state.roundStartedAt) || 0;
+  const timed = victoryMode !== 'blood' && roundSeconds > 0 && roundStartedAt > 0;
+  return {
+    roomMode: typeof api.roomMode === 'function' ? api.roomMode() : '',
+    roomModeName: typeof api.roomModeName === 'function' ? api.roomModeName() : '',
+    victoryMode,
+    victoryModeName: typeof api.victoryLabel === 'function' ? api.victoryLabel(victoryMode) : '',
+    victoryHonor: Math.max(0, Math.round(Number(conf.victoryHonor) || 0)),
+    roundSeconds,
+    roundStartedAt,
+    endsAt: timed ? roundStartedAt + roundSeconds * 1000 : 0,
+  };
+}
+
+function schemeFacts(uid) {
+  if (typeof api.schemeStatePayload !== 'function') return null;
+  const player = (state.players && state.players.get(Number(uid)))
+    || (typeof api.participantObject === 'function' ? api.participantObject(Number(uid)) : null)
+    || { uid: Number(uid) };
+  const payload = api.schemeStatePayload(player);
+  if (!payload || typeof payload !== 'object') return null;
+  const { t, ...rest } = payload;
+  return rest;
+}
+
+function tradePart(part) {
+  if (!part || typeof part !== 'object') return null;
+  return {
+    key: part.key || '',
+    qty: Math.max(0, Math.round(Number(part.qty) || 0)),
+    captiveId: part.captiveId || '',
+    captiveName: part.captiveName || '',
+  };
+}
+
+function tradeFacts(uid) {
+  const id = Number(uid);
+  const now = Date.now();
+  const rows = [];
+  if (!state.tradeOffers) return rows;
+  for (const offer of state.tradeOffers.values()) {
+    if (!offer || (Number(offer.expiresAt) && now > Number(offer.expiresAt))) continue;
+    const incoming = Number(offer.toUid) === id;
+    const outgoing = Number(offer.fromUid) === id;
+    if (!incoming && !outgoing) continue;
+    const other = profileBrief(incoming ? offer.fromUid : offer.toUid);
+    rows.push({
+      id: offer.id,
+      role: incoming ? 'incoming' : 'outgoing',
+      otherId: other.id,
+      otherName: other.name,
+      give: tradePart(offer.give),
+      want: tradePart(offer.want),
+      expiresAt: Number(offer.expiresAt) || 0,
+    });
+  }
+  return rows;
+}
+
+function reliefFacts(uid) {
+  const id = Number(uid);
+  const rows = [];
+  if (!state.reliefOrders) return rows;
+  for (const order of state.reliefOrders.values()) {
+    if (!order) continue;
+    const requester = Number(order.lordUid) === id;
+    const helper = Number(order.vassalUid) === id;
+    if (!requester && !helper) continue;
+    const other = profileBrief(requester ? order.vassalUid : order.lordUid);
+    rows.push({
+      id: order.id,
+      kind: order.kind === 'aid' ? 'aid' : 'relief',
+      role: requester ? 'requester' : 'helper',
+      status: order.status || '',
+      otherId: other.id,
+      otherName: other.name,
+      targetCityId: order.targetCityId || '',
+      cities: (Array.isArray(order.cities) ? order.cities : []).map((city) => ({
+        id: city && city.id ? city.id : '',
+        name: city && city.name ? city.name : '',
+      })),
+      rejectUntil: Number(order.rejectUntil) || 0,
+      dispatchBy: Number(order.dispatchBy) || 0,
+    });
+  }
+  return rows;
+}
+
+function transportFacts(uid) {
+  const id = Number(uid);
+  const active = (task) => task && !(task.status === 'done' && task.periodic !== true);
+  const rowOf = (task, extra = {}) => {
+    if (typeof api.transportTaskPublic === 'function') return { ...api.transportTaskPublic(task), ...extra };
+    return {
+      id: task.id,
+      sourceCityId: task.sourceCityId || '',
+      sourceCityName: task.sourceCityName || '',
+      targetCityId: task.targetCityId || '',
+      targetCityName: task.targetCityName || '',
+      loads: Array.isArray(task.loads) ? task.loads.map((load) => ({ ...load })) : [],
+      periodic: task.periodic === true,
+      status: task.status || '',
+      cycleMs: Math.max(0, Number(task.cycleMs) || 0),
+      startedAt: Number(task.startedAt) || 0,
+      finishAt: Number(task.finishAt) || 0,
+      pausedRemainingMs: Math.max(0, Number(task.pausedRemainingMs) || 0),
+      note: task.note || '',
+      ...extra,
+    };
+  };
+  const tasks = [];
+  if (state.transportTasks) {
+    for (const task of state.transportTasks.values()) {
+      if (active(task) && Number(task.uid) === id) tasks.push(rowOf(task));
+    }
+  }
+  if (typeof api.tradeTasksFor === 'function') tasks.push(...api.tradeTasksFor(id));
+  const owned = new Set(typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(id) : []);
+  const incoming = [];
+  if (state.transportTasks) {
+    for (const task of state.transportTasks.values()) {
+      if (!active(task) || !owned.has(task.targetCityId)) continue;
+      const sourceOwner = typeof api.cityOwnerOf === 'function' ? api.cityOwnerOf(task.sourceCityId) : null;
+      incoming.push(rowOf(task, { ownerName: (sourceOwner && sourceOwner.name) || '' }));
+    }
+  }
+  return { tasks, incoming };
+}
+
+/** 这个座位当前看得到的房间数据。隐身行军、看不见的伏兵、别人的疑兵不在里面。 */
+export function collectBotFacts(uid) {
+  const march = state.marches && typeof api.marchStatePayload === 'function'
+    ? api.marchStatePayload(uid)
+    : { marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: Date.now() };
+  return {
+    uid: Number(uid),
+    collectedAt: Date.now(),
+    serverNow: Number(march.serverNow) || Date.now(),
+    victory: victoryFacts(),
+    resources: typeof api.visibleResourceFacts === 'function' ? api.visibleResourceFacts(uid) : null,
+    marches: Array.isArray(march.marches) ? march.marches : [],
+    battles: Array.isArray(march.battles) ? march.battles : [],
+    bridges: Array.isArray(march.bridges) ? march.bridges : [],
+    fortresses: Array.isArray(march.fortresses) ? march.fortresses : [],
+    estates: Array.isArray(march.estates) ? march.estates : [],
+    ambushes: typeof api.visibleAmbushRows === 'function' ? api.visibleAmbushRows(uid) : [],
+    diplomacy: diplomacyFacts(uid),
+    schemes: schemeFacts(uid),
+    skills: typeof api.lordSkillFacts === 'function' ? api.lordSkillFacts(uid) : [],
+    trades: tradeFacts(uid),
+    reliefs: reliefFacts(uid),
+    transports: transportFacts(uid),
+  };
+}
+
+function tileCodeAt(row, x) {
+  if (typeof api.tileCodeAt === 'function') return api.tileCodeAt(row, x);
+  return String(row || '').slice(x * 2, x * 2 + 2);
+}
+
+function tileIndexOfCode(code) {
+  if (typeof api.tileIndexOfCode === 'function') return api.tileIndexOfCode(code);
+  if (!code || code === '..' || code === '.') return -1;
+  const n = Number.parseInt(code, 16);
+  return Number.isInteger(n) && n >= 0 && n < 256 ? n : -1;
+}
+
+function cityIndexAt(map, x, y) {
+  if (!map || !Array.isArray(map.grid) || y < 0 || x < 0 || y >= map.height || x >= map.width) return -1;
+  return tileIndexOfCode(tileCodeAt(map.grid[y], x));
+}
+
+function cityCoreOf(map, city, index) {
+  if (Number.isInteger(city.x) && Number.isInteger(city.y)) return { x: city.x, y: city.y };
+  const code = typeof api.cityTileChar === 'function'
+    ? api.cityTileChar(index)
+    : index.toString(16).padStart(2, '0');
+  for (let y = 0; y < map.height; y += 1) {
+    const row = map.grid[y] || '';
+    for (let x = 0; x < map.width; x += 1) {
+      if (tileCodeAt(row, x) === code) return { x, y };
+    }
+  }
+  return { x: null, y: null };
+}
+
+function mapStamp(live) {
+  const cities = Array.isArray(live.cities) ? live.cities : [];
+  return `${live.id || ''}:${live.width}x${live.height}:${cities.map((city) => city && city.id).join(',')}`;
+}
+
+/** 房间逻辑地图：领地格子、城池坐标、相邻关系。不含地形和装饰。 */
+function buildBotMap(live) {
+  const source = (Array.isArray(live.cities) ? live.cities : []).filter((city) => city && city.id);
+  const map = {
+    id: live.id || '',
+    name: live.name || '',
+    width: live.width,
+    height: live.height,
+    grid: Array.isArray(live.grid) ? live.grid.map((row) => String(row)) : [],
+    cellAttrs: Array.isArray(live.cellAttrs)
+      ? live.cellAttrs.map((row) => (Array.isArray(row) ? row.slice() : row))
+      : null,
+    cities: [],
+  };
+  map.cities = source.map((city, index) => {
+    const core = cityCoreOf({ ...map, cities: source }, city, index);
+    return {
+      id: city.id,
+      name: city.name || '',
+      x: core.x,
+      y: core.y,
+      level: Number(city.level) || 1,
+      neighborIds: [],
+      ownerId: '',
+      ownerName: '',
+      factionRootId: '',
+      occupied: false,
+      attackable: false,
+      neighbors: [],
+    };
+  });
+  for (let i = 0; i < map.cities.length; i += 1) {
+    for (let j = i + 1; j < map.cities.length; j += 1) {
+      if (!citiesTouch(map, map.cities[i], map.cities[j], (x, y) => cityIndexAt(map, x, y))) continue;
+      map.cities[i].neighborIds.push(map.cities[j].id);
+      map.cities[j].neighborIds.push(map.cities[i].id);
+    }
+  }
+  return map;
+}
+
+function paintBotMap(map, facts, selfId) {
+  const players = facts && facts.resources && Array.isArray(facts.resources.players) ? facts.resources.players : [];
+  const owners = new Map();
+  let selfRoot = '';
+  for (const player of players) {
+    const root = player.factionRootId || player.id || '';
+    if (selfId && player.id === selfId) selfRoot = root;
+    for (const city of player.cities || []) {
+      if (!city || !city.id) continue;
+      owners.set(city.id, { ownerId: player.id || '', ownerName: player.name || '', factionRootId: root });
+    }
+  }
+  const byId = new Map(map.cities.map((city) => [city.id, city]));
+  const ownCityIds = new Set();
+  for (const city of map.cities) {
+    const owner = owners.get(city.id);
+    city.ownerId = owner ? owner.ownerId : '';
+    city.ownerName = owner ? owner.ownerName : '';
+    city.factionRootId = owner ? owner.factionRootId : '';
+    city.occupied = city.ownerId !== '';
+    if (city.occupied && selfRoot && city.factionRootId === selfRoot) ownCityIds.add(city.id);
+  }
+  for (const city of map.cities) {
+    const sameFaction = city.occupied && selfRoot && city.factionRootId === selfRoot;
+    city.neighbors = city.neighborIds.map((id) => {
+      const other = byId.get(id);
+      return {
+        id,
+        name: other ? other.name : '',
+        ownerId: other ? other.ownerId : '',
+        ownerName: other ? other.ownerName : '',
+        occupied: !!(other && other.occupied),
+        sameFaction: !!(other && other.occupied && selfRoot && other.factionRootId === selfRoot),
+      };
+    });
+    city.attackable = !sameFaction && city.neighborIds.some((id) => ownCityIds.has(id));
+  }
+}
+
+function syncBotMap(player) {
+  const live = typeof api.roomMap === 'function' ? api.roomMap() : null;
+  if (!live || !live.width || !live.height) return null;
+  const stamp = mapStamp(live);
+  if (!player.botMap || player.botMap.stamp !== stamp) {
+    player.botMap = buildBotMap(live);
+    player.botMap.stamp = stamp;
+  } else if (Array.isArray(live.cellAttrs)) {
+    player.botMap.cellAttrs = live.cellAttrs.map((row) => (Array.isArray(row) ? row.slice() : row));
+  }
+  paintBotMap(player.botMap, player.botFacts, player.id);
+  return player.botMap;
+}
+
+function botByUid(uid) {
+  if (!state.players) return null;
+  const player = state.players.get(Number(uid));
+  return isBot(player) ? player : null;
+}
+
+function botRoutePreview(uid, fromCityId, toCityId) {
+  const player = botByUid(uid);
+  const map = player && player.botMap;
+  if (!map || typeof api.shortestPath !== 'function') return null;
+  const from = map.cities.find((city) => city.id === fromCityId);
+  const to = map.cities.find((city) => city.id === toCityId);
+  if (!from || !to || !Number.isInteger(from.x) || !Number.isInteger(to.x)) return null;
+  const path = api.shortestPath(map, { x: from.x, y: from.y }, { x: to.x, y: to.y });
+  if (!path) return null;
+  return { fromId: from.id, toId: to.id, path, hops: Math.max(0, path.length - 1) };
+}
+
+let refreshingFacts = false;
+
+function commandRejected(issued) {
+  if (!issued || issued.ok === false) return true;
+  if (issued.result && issued.result.ok === false) return true;
+  return (issued.notes || []).some((note) => note && (note.t === 'toast' || note.ok === false));
+}
+
+function releaseHeldAttack(player, previous) {
+  if (!previous || previous.command !== 'attack' || !previous.args) return;
+  const cityId = previous.args.cityId;
+  for (const march of (player.botFacts && player.botFacts.marches) || []) {
+    if (!march || !march.isOwn || march.targetCityId !== cityId || march.status === 'returning') continue;
+    issueBotCommand(player.uid, 'recall-march', { id: march.id });
+  }
+}
+
+function stepBotMind(player) {
+  if (state.phase !== 'playing' || !player.botFacts) return;
+  const selfId = player.id;
+  const result = runBotScheme({
+    scheme: player.botScheme,
+    facts: player.botFacts,
+    map: player.botMap,
+    selfId,
+    mind: player.botMind,
+  });
+  player.botMind = result.mind;
+  for (const issue of result.issues) {
+    if (issue.release) releaseHeldAttack(player, issue.previous);
+    if (!issue.command) continue;
+    const issued = issueBotCommand(player.uid, issue.command, issue.args || {});
+    if (commandRejected(issued)) {
+      player.botMind.rejected[issue.key] = result.stamp;
+      player.botMind.branches[issue.branch] = null;
+      continue;
+    }
+    player.botMind.branches[issue.branch] = {
+      command: issue.command,
+      args: issue.args || {},
+      while: issue.while || null,
+    };
+    console.log(`[机器人] ${player.name} ${issue.branch} ${issue.command}`);
+  }
+}
+
+function refreshMatchBotFacts() {
+  if (refreshingFacts || !state.players) return 0;
+  refreshingFacts = true;
+  try {
+    let count = 0;
+    for (const player of state.players.values()) {
+      if (!isBot(player)) continue;
+      player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
+      syncBotMap(player);
+      stepBotMind(player);
+      count += 1;
+    }
+    return count;
+  } finally {
+    refreshingFacts = false;
+  }
+}
+
+function patchMatchBotFacts(patch) {
+  if (!state.players || !patch) return 0;
+  let count = 0;
+  for (const player of state.players.values()) {
+    if (!isBot(player) || !player.botFacts) continue;
+    const facts = player.botFacts;
+    const known = new Set((facts.marches || []).map((row) => row.id));
+    for (const row of patch.marches || []) {
+      if (!known.has(row.id)) continue;
+      const march = facts.marches.find((item) => item.id === row.id);
+      if (march) march.troops = row.troops;
+    }
+    for (const row of patch.battles || []) {
+      const battle = (facts.battles || []).find((item) => item.id === row.id);
+      if (!battle) continue;
+      if (row.attackerTroops != null) battle.attackerTroops = row.attackerTroops;
+      if (row.defenderTroops != null) battle.defenderTroops = row.defenderTroops;
+    }
+    const resources = facts.resources;
+    if (resources && Array.isArray(resources.players)) {
+      for (const row of patch.players || []) {
+        const seat = resources.players.find((item) => item.id === row.id);
+        if (seat && seat.resources) seat.resources.troops = row.troops;
+        if (resources.self && resources.self.id === row.id && resources.self.resources) {
+          resources.self.resources.troops = row.troops;
+        }
+      }
+      for (const row of patch.cities || []) {
+        for (const seat of resources.players) {
+          const city = (seat.cities || []).find((item) => item.id === row.id);
+          if (!city) continue;
+          if (row.cardTroops != null) city.cardTroops = row.cardTroops;
+          if (row.troops != null && city.resources) city.resources.troops = row.troops;
+        }
+      }
+    }
+    facts.collectedAt = Date.now();
+    if (patch.serverNow) facts.serverNow = patch.serverNow;
+    count += 1;
+  }
+  return count;
+}
+
+const BOT_COMMAND_GROUPS = [
+  ['行军', ['attack', 'march-to', 'estate-plunder', 'recall-march', 'return-conscript', 'station-march', 'retarget-march', 'retarget-cell', 'reinforce-march', 'chase', 'battle-detail', 'battle-dismiss']],
+  ['城池', ['abandon-city', 'city-defense-upgrade', 'city-defense-repair', 'move-capital', 'recruit-troops', 'cancel-recruit']],
+  ['建造', ['build', 'cancel-build', 'demolish-building', 'fortress-build', 'fortress-repair', 'fortress-demolish', 'estate-build', 'estate-repair', 'estate-demolish']],
+  ['运输', ['transport-resource', 'transport-task-create', 'transport-task-pause', 'transport-task-resume', 'transport-task-cancel']],
+  ['计谋', ['scheme-block', 'scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-fire', 'scheme-dagger', 'scheme-publicity', 'scheme-claim']],
+  ['主公', ['lord-skill-use']],
+  ['势力', ['hegemony-choice', 'enfeoff', 'vassal-request', 'vassal-response', 'vassal-choice', 'vassal-garrison-start', 'vassal-garrison-cancel', 'vassal-notice-close', 'vassal-refresh', 'vassal-tax', 'vassal-cabinet', 'vassal-cabinet-apply', 'vassal-cabinet-apply-reply', 'vassal-cabinet-clear', 'vassal-gift-city', 'vassal-gift-reply', 'vassal-deprive', 'vassal-rebel', 'raise-rebel-price', 'vassal-mobilize', 'troop-conscript', 'vassal-order-reply', 'vassal-order-cancel', 'conscript-target-change', 'faction-badge-set']],
+  ['驰援', ['relief-request', 'aid-request', 'aid-cancel', 'relief-reply', 'relief-dispatch']],
+  ['家族', ['npc-draw', 'npc-abandon', 'npc-acquire', 'gender-set', 'kinship-propose', 'kinship-reject', 'kinship-accept', 'npc-marry', 'npc-divorce', 'npc-breed', 'npc-captive-execute', 'npc-captive-notify', 'npc-captive-marry', 'npc-captive-station', 'npc-captive-recall', 'npc-captive-breed', 'npc-station', 'npc-office-set', 'npc-city-dismiss', 'npc-recall', 'npc-ransom-offer', 'npc-captive-notice-close', 'npc-ransom-reply', 'npc-release', 'npc-child-abandon', 'npc-child-raise']],
+  ['聊天', ['chat', 'room-chat', 'pm', 'faction-chat']],
+  ['对局', ['leave-round', 'stop', 'round-return']],
+];
+
+const IDLE_IGNORE = new Set(['ping', 'battle-detail', 'vassal-refresh']);
+const COMMAND_RATE = 80;
+
+export function botCommandCatalog() {
+  const rows = [];
+  for (const [group, names] of BOT_COMMAND_GROUPS) {
+    for (const name of names) rows.push({ name, group });
+  }
+  return rows;
+}
+
+const commandNames = new Set(botCommandCatalog().map((row) => row.name));
+
+function issueBotCommand(uid, name, args) {
+  const player = botByUid(uid);
+  if (!player) return { ok: false, text: '机器人不在房间里' };
+  const command = String(name || '');
+  if (!commandNames.has(command)) return { ok: false, text: '指令表里没有这项操作' };
+  const now = Date.now();
+  if (now - (Number(player.windowStart) || 0) >= 1000) {
+    player.windowStart = now;
+    player.windowCount = 0;
+  }
+  player.windowCount = (Number(player.windowCount) || 0) + 1;
+  if (player.windowCount > COMMAND_RATE) return { ok: false, text: '操作过快，请稍候' };
+  const msg = { ...(args && typeof args === 'object' ? args : {}), t: command };
+  const notes = [];
+  const captureSend = (ws, payload) => {
+    if (payload && (payload.t === 'toast' || payload.t === 'scheme-fail' || String(payload.t || '').endsWith('-result'))) {
+      notes.push(payload);
+    }
+    send(ws, payload);
+  };
+  let result;
+  inRoom(currentRoom(), () => {
+    if (state.phase === 'playing' && !IDLE_IGNORE.has(command) && typeof api.notePlayerAction === 'function') {
+      api.notePlayerAction(currentRoom());
+    }
+    result = dispatchMessage(api.wsHandlers || {}, player, msg, {
+      state,
+      send: captureSend,
+      operationBlocked: typeof api.operationBlocked === 'function' ? api.operationBlocked : () => false,
+    });
+  });
+  return { ok: true, name: command, notes, result };
+}
+
 /* BEGIN API */
 Object.assign(api, {
   isBot,
   matchBotSeatPlan: planForRoom,
   seatMatchBots,
   clearMatchBots,
+  collectBotFacts,
+  refreshMatchBotFacts,
+  patchMatchBotFacts,
+  botRoutePreview,
+  botCommandCatalog,
+  issueBotCommand,
 });
 /* END API */
 

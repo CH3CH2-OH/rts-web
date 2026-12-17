@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import { normalizeCellAttrGrid } from '../../client/js/cellAttrs.js';
+import { normalizeBackgroundMode, normalizeMapBackground } from '../mapBackground.js';
 import {
   DATA_DIR,
   DB_FILE,
@@ -368,6 +369,8 @@ function makeMap(id, name, width, height) {
     grid,
     terrain: normalizeTerrainGrid(null, w, h),
     wildTerrain: '',
+    background: '',
+    backgroundMode: '',
     decor: normalizeDecorGrid(null, w, h),
     cellAttrs: normalizeCellAttrGrid(null, w, h),
     levelMarkers: { 1: '' },
@@ -436,6 +439,8 @@ function loadMaps() {
         grid: normalized.grid,
         terrain: normalizeTerrainGrid(m.terrain, width, height),
         wildTerrain: normalizeWildTerrain(m.wildTerrain),
+        background: normalizeMapBackground(m.background, String(m.id || `map-${i + 1}`)),
+        backgroundMode: normalizeBackgroundMode(m.backgroundMode),
         decor: normalizeDecorGrid(m.decor, width, height),
         cellAttrs: normalizeCellAttrGrid(m.cellAttrs, width, height),
         levelMarkers: ensureLevelMarkers(m.levelMarkers, normalized.cities),

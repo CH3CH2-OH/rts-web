@@ -1,4 +1,4 @@
-/** 商城「部队图标」货品，也是对局里替换默认圆点的部队标记。玩家选中的一件皮肤，步兵、弓兵、骑兵共用。 */
+/** 商城「部队图标」货品，也是对局里替换默认方阵标志的部队标记。玩家选中的一件皮肤，步兵、弓兵、骑兵共用。 */
 
 const SKIN_UNIT = Object.freeze({
   infantry: '步兵',
@@ -24,9 +24,13 @@ export const TROOP_MARKERS = Object.freeze([
   { code: 'support', name: '援军', file: 'support.png' },
 ]);
 
+const DEFAULT_MARKER_FILE = 'default.png';
+
 const byCode = new Map(TROOP_MARKERS.map((item) => [item.code, item]));
 const images = new Map();
 const crisp = new Map();
+let defaultImage = null;
+let defaultMask = null;
 let loading = null;
 
 export function isTroopMarker(code) {
@@ -56,19 +60,31 @@ export function troopMarkerCatalog() {
   }));
 }
 
+function loadMarkerImage(src, onLoad) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      onLoad(img);
+      crisp.clear();
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = src;
+  });
+}
+
 export function loadTroopMarkerImages() {
   if (typeof Image === 'undefined') return Promise.resolve();
   if (!loading) {
-    loading = Promise.all(TROOP_MARKERS.map((item) => new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
+    loading = Promise.all([
+      ...TROOP_MARKERS.map((item) => loadMarkerImage(`/assets/troops/${item.file}`, (img) => {
         images.set(item.code, img);
-        crisp.clear();
-        resolve();
-      };
-      img.onerror = () => resolve();
-      img.src = `/assets/troops/${item.file}`;
-    })));
+      })),
+      loadMarkerImage(`/assets/troops/${DEFAULT_MARKER_FILE}`, (img) => {
+        defaultImage = img;
+        defaultMask = null;
+      }),
+    ]);
   }
   return loading;
 }
@@ -142,8 +158,8 @@ export function troopFacesRight(points, index) {
 /** 淡边的透明度。低于这个值的像素是缩小滤出来的虚影，不能收成不透明。 */
 const SPRITE_ALPHA_CUTOFF = 176;
 
-/** 丢掉虚边，实心部分改为不透明，并填上被围住的空隙。 */
-export function solidifySpritePixels(px) {
+/** 丢掉缩小滤出来的虚边。实心像素改为不透明，并记在返回的掩码里。 */
+function opaqueSpritePixels(px) {
   const count = px.length / 4;
   const solid = new Uint8Array(count);
   for (let p = 0, i = 0; p < count; p += 1, i += 4) {
@@ -157,7 +173,62 @@ export function solidifySpritePixels(px) {
     solid[p] = 1;
     px[i + 3] = 255;
   }
+  return solid;
+}
+
+/** 丢掉虚边，实心部分改为不透明，并填上被围住的空隙。 */
+export function solidifySpritePixels(px) {
+  const solid = opaqueSpritePixels(px);
   sealSpriteHoles(px, solid);
+  return solid;
+}
+
+/**
+ * 按覆盖比例缩小二值图。不到一半的碎点不留，枪与盾之间的缝才不会被填上。
+ * 一比一绘制时每个像素原样保留。
+ */
+export function coverMask(src, srcW, srcH, dstW, dstH, minFraction = 0.45) {
+  const sw = Math.max(1, srcW | 0);
+  const sh = Math.max(1, srcH | 0);
+  const dw = Math.max(1, dstW | 0);
+  const dh = Math.max(1, dstH | 0);
+  const out = new Uint8Array(dw * dh);
+  const scaleX = sw / dw;
+  const scaleY = sh / dh;
+  for (let y = 0; y < dh; y += 1) {
+    const sy0 = Math.min(sh - 1, Math.floor(y * scaleY));
+    let sy1 = Math.floor((y + 1) * scaleY);
+    if (sy1 <= sy0) sy1 = sy0 + 1;
+    if (sy1 > sh) sy1 = sh;
+    for (let x = 0; x < dw; x += 1) {
+      const sx0 = Math.min(sw - 1, Math.floor(x * scaleX));
+      let sx1 = Math.floor((x + 1) * scaleX);
+      if (sx1 <= sx0) sx1 = sx0 + 1;
+      if (sx1 > sw) sx1 = sw;
+      let count = 0;
+      let hit = 0;
+      for (let sy = sy0; sy < sy1; sy += 1) {
+        const row = sy * sw;
+        for (let sx = sx0; sx < sx1; sx += 1) {
+          count += 1;
+          if (src[row + sx]) hit += 1;
+        }
+      }
+      if (count && hit / count >= minFraction) out[y * dw + x] = 1;
+    }
+  }
+  return out;
+}
+
+/** 默认方阵的白色换成玩家颜色。盾牌圆孔和背景保持透明，不把镂空填上。 */
+export function recolorOpaquePixels(px, red, green, blue) {
+  const solid = opaqueSpritePixels(px);
+  for (let p = 0, i = 0; p < solid.length; p += 1, i += 4) {
+    if (!solid[p]) continue;
+    px[i] = red;
+    px[i + 1] = green;
+    px[i + 2] = blue;
+  }
   return solid;
 }
 
@@ -309,6 +380,60 @@ export function crispSpriteRect(deviceX, deviceY, spriteWidth, spriteHeight, sna
  * 缩到格子上再画。大图直接缩小会把描边滤成半透明残影，
  * 所以先缩到屏幕像素，再把还看得见的像素收成不透明，并补一圈深色边。
  */
+function outlineSprite(px, solid, size) {
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const p = y * size + x;
+      if (solid[p]) continue;
+      let edge = false;
+      for (let oy = -1; oy <= 1 && !edge; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const nx = x + ox;
+          const ny = y + oy;
+          if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+          if (solid[ny * size + nx]) edge = true;
+        }
+      }
+      if (!edge) continue;
+      const i = p * 4;
+      px[i] = 8;
+      px[i + 1] = 12;
+      px[i + 2] = 14;
+      px[i + 3] = 255;
+    }
+  }
+}
+
+function spritePixelSize(pixelSize, minSize, maxSize = 160) {
+  const floor = Math.max(4, Math.min(24, Math.round(Number(minSize) || 24)));
+  const cap = Math.max(floor, Math.round(Number(maxSize) || 160));
+  return Math.max(floor, Math.min(cap, Math.round(Number(pixelSize) / 4) * 4 || floor));
+}
+
+function paintMarkerCanvas(src, size, recolor) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const sourceWidth = src.naturalWidth || src.width;
+  const sourceHeight = src.naturalHeight || src.height;
+  const fit = Math.min(size / sourceWidth, size / sourceHeight);
+  const dw = Math.max(1, sourceWidth * fit);
+  const dh = Math.max(1, sourceHeight * fit);
+  ctx.drawImage(src, (size - dw) / 2, (size - dh) / 2, dw, dh);
+  const image = ctx.getImageData(0, 0, size, size);
+  const px = image.data;
+  const solid = recolor
+    ? recolorOpaquePixels(px, recolor[0], recolor[1], recolor[2])
+    : solidifySpritePixels(px);
+  outlineSprite(px, solid, size);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 function mirrorSprite(source) {
   const flipped = document.createElement('canvas');
   flipped.width = source.width;
@@ -322,54 +447,83 @@ function mirrorSprite(source) {
   return flipped;
 }
 
+function readDefaultMask() {
+  if (defaultMask) return defaultMask;
+  if (!defaultImage || typeof document === 'undefined') return null;
+  const w = defaultImage.naturalWidth || defaultImage.width;
+  const h = defaultImage.naturalHeight || defaultImage.height;
+  if (!w || !h) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(defaultImage, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const solid = new Uint8Array(w * h);
+  for (let p = 0, i = 0; p < solid.length; p += 1, i += 4) {
+    if (data[i + 3] >= 128) solid[p] = 1;
+  }
+  defaultMask = { w, h, solid };
+  return defaultMask;
+}
+
+/** 方阵用低分辨率剪影绘制，不再把细碎边缘都收成实心。 */
+function paintDefaultMarker(size, color) {
+  const mask = readDefaultMask();
+  if (!mask) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const fit = Math.min(size / mask.w, size / mask.h);
+  const dw = Math.max(1, Math.round(mask.w * fit));
+  const dh = Math.max(1, Math.round(mask.h * fit));
+  const ox = Math.floor((size - dw) / 2);
+  const oy = Math.floor((size - dh) / 2);
+  const fitted = coverMask(mask.solid, mask.w, mask.h, dw, dh);
+  const image = ctx.createImageData(size, size);
+  const px = image.data;
+  const [red, green, blue] = color;
+  for (let y = 0; y < dh; y += 1) {
+    for (let x = 0; x < dw; x += 1) {
+      if (!fitted[y * dw + x]) continue;
+      const i = ((oy + y) * size + (ox + x)) * 4;
+      px[i] = red;
+      px[i + 1] = green;
+      px[i + 2] = blue;
+      px[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+/** 没选皮肤时的方阵。原图白色换成该玩家颜色，盾牌上的圆孔保持镂空。 */
+export function troopDefaultSprite(color, pixelSize, minSize = 24) {
+  if (!defaultImage || typeof document === 'undefined') return null;
+  const native = Math.max(defaultImage.naturalWidth || defaultImage.width, defaultImage.naturalHeight || defaultImage.height);
+  const size = spritePixelSize(pixelSize, minSize, native || 384);
+  const key = `default:${color}:${size}`;
+  const cached = crisp.get(key);
+  if (cached) return cached;
+  const canvas = paintDefaultMarker(size, hexChannel(color));
+  if (!canvas) return null;
+  crisp.set(key, canvas);
+  return canvas;
+}
+
 export function troopMarkerSprite(code, pixelSize, minSize = 24, mirror = false) {
   const src = images.get(String(code || ''));
   if (!src || typeof document === 'undefined') return src || null;
-  const floor = Math.max(4, Math.min(24, Math.round(Number(minSize) || 24)));
-  const size = Math.max(floor, Math.min(160, Math.round(Number(pixelSize) / 4) * 4 || floor));
+  const size = spritePixelSize(pixelSize, minSize);
   const key = `${code}:${size}`;
   let cached = crisp.get(key);
   if (!cached) {
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return src;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    const sourceWidth = src.naturalWidth || src.width;
-    const sourceHeight = src.naturalHeight || src.height;
-    const fit = Math.min(size / sourceWidth, size / sourceHeight);
-    const dw = Math.max(1, sourceWidth * fit);
-    const dh = Math.max(1, sourceHeight * fit);
-    ctx.drawImage(src, (size - dw) / 2, (size - dh) / 2, dw, dh);
-    const image = ctx.getImageData(0, 0, size, size);
-    const px = image.data;
-    const solid = solidifySpritePixels(px);
-    for (let y = 0; y < size; y += 1) {
-      for (let x = 0; x < size; x += 1) {
-        const p = y * size + x;
-        if (solid[p]) continue;
-        let edge = false;
-        for (let oy = -1; oy <= 1 && !edge; oy += 1) {
-          for (let ox = -1; ox <= 1; ox += 1) {
-            const nx = x + ox;
-            const ny = y + oy;
-            if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-            if (solid[ny * size + nx]) edge = true;
-          }
-        }
-        if (!edge) continue;
-        const i = p * 4;
-        px[i] = 8;
-        px[i + 1] = 12;
-        px[i + 2] = 14;
-        px[i + 3] = 255;
-      }
-    }
-    ctx.putImageData(image, 0, 0);
-    crisp.set(key, canvas);
-    cached = canvas;
+    cached = paintMarkerCanvas(src, size, null);
+    if (!cached) return src;
+    crisp.set(key, cached);
   }
   if (!mirror) return cached;
   const mirrorKey = `${key}:m`;

@@ -18670,3 +18670,80 @@ body:has(#matchLoad:not([hidden])) #tutorialMask {
 #tutorialIntroOk {
   pointer-events: auto;
 }
+
+/* 浏览器缩放时游戏窗口仍按缩放前的宽度排，避免操作折行、面板改宽。 */
+html:has(body.is-zoom-fit) {
+  overflow: hidden;
+}
+body.is-zoom-fit {
+  --chat-panel-width: 330px;
+  flex: none;
+}
+body.is-zoom-fit .game-ops {
+  height: 56px;
+  min-height: 56px;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+body.is-zoom-fit .game-ops .ops-actions {
+  flex: 0 0 auto;
+}
+body.is-zoom-fit .ops-status {
+  flex: 1 1 auto;
+}
+
+/* 触屏没有悬停。说明只在长按加上 is-long-tip 时出现，松手由脚本去掉。 */
+@media (hover: none), (pointer: coarse) {
+  .pp-help:hover .pp-help-tip,
+  .pp-help:focus-within .pp-help-tip,
+  .city-info-tip-host:hover > .city-info-output-tip,
+  .city-info-tip-host:hover > .city-info-troop-tip,
+  .pp-office-stat:hover .pp-office-tip,
+  .defense-fort-card:hover > .defense-fort-tip,
+  .build-card:hover > .defense-fort-tip,
+  .build-modal-row:hover > .defense-fort-tip,
+  .ap-stealth-icon:hover .ap-stealth-tip,
+  .ap-stealth-icon:focus .ap-stealth-tip,
+  .ap-stealth-icon:focus-within .ap-stealth-tip,
+  .ap-slow-icon:hover .ap-slow-tip,
+  .ap-slow-icon:focus .ap-slow-tip,
+  .ap-slow-icon:focus-within .ap-slow-tip,
+  .ap-berserk-icon:hover .ap-berserk-tip,
+  .ap-berserk-icon:focus .ap-berserk-tip,
+  .ap-berserk-icon:focus-within .ap-berserk-tip,
+  .profile-rank-help-wrap:hover .profile-rank-help-pop,
+  .profile-rank-help-wrap:focus-within .profile-rank-help-pop,
+  .mine-trait:hover .mine-trait-effect,
+  .mine-trait:focus-visible .mine-trait-effect {
+    display: none;
+  }
+
+  .pp-help.is-long-tip .pp-help-tip,
+  .city-info-tip-host.is-long-tip > .city-info-output-tip,
+  .city-info-tip-host.is-long-tip > .city-info-troop-tip,
+  .pp-office-stat.is-long-tip .pp-office-tip,
+  .defense-fort-card.is-long-tip > .defense-fort-tip,
+  .build-card.is-long-tip > .defense-fort-tip,
+  .build-modal-row.is-long-tip > .defense-fort-tip,
+  .ap-stealth-icon.is-long-tip .ap-stealth-tip,
+  .ap-slow-icon.is-long-tip .ap-slow-tip,
+  .ap-berserk-icon.is-long-tip .ap-berserk-tip,
+  .profile-rank-help-wrap.is-long-tip .profile-rank-help-pop,
+  .mine-trait.is-long-tip .mine-trait-effect {
+    display: block;
+  }
+
+  #playerPanel:has(.pp-help.is-long-tip),
+  #vassalPanel:has(#mineCitySection:not([hidden]) .pp-help.is-long-tip),
+  .vassal-scroll:has(#mineCitySection:not([hidden]) .pp-help.is-long-tip),
+  .city-info-tag:has(.city-info-tip-host.is-long-tip),
+  .city-info-tag:has(.city-info-tip-host.is-long-tip) .city-info-card,
+  .city-info-tag:has(.city-info-tip-host.is-long-tip) .city-info-stock {
+    overflow: visible;
+  }
+
+  .city-info-tag:has(.city-info-tip-host.is-long-tip) .city-info-body {
+    position: relative;
+    z-index: 2;
+  }
+}

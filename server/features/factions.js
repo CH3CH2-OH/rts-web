@@ -704,6 +704,7 @@ function broadcastRelations() {
     });
   }
   if (typeof api.pushFactionChannels === 'function') api.pushFactionChannels();
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 function stashVassalRecord(vassalUid, info) {
@@ -1101,6 +1102,7 @@ function requestVassal(p, playerId, kind) {
     expiresAt: Date.now() + 5 * 60 * 1000,
   };
   state.vassalRequests.set(requestId, request);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   const until = rememberVassalRequestCooldown(p.uid, target.uid, mode);
   send(targetOnline.ws, {
     t: 'vassal-request',
@@ -1337,6 +1339,7 @@ function requestCabinetApply(p) {
     expiresAt: Date.now() + 5 * 60 * 1000,
   };
   state.cabinetApplyRequests.set(requestId, request);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   sendCabinetApplyPopup(request);
   sendCabinetApplyState(p.uid);
   send(p.ws, { t: 'toast', text: `已向 ${lord.name || '领主'} 申请内阁，等待对方同意或拒绝` });
@@ -3698,6 +3701,7 @@ function requestTroopConscript(p, msg) {
   };
   state.vassalOrders.set(orderId, order);
   startConscriptClaimTimer(order);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   send(online.ws, {
     t: 'conscript-setup',
     orderId,
@@ -3851,6 +3855,7 @@ function requestVassalSupport(p, msg) {
   };
   state.vassalOrders.set(orderId, order);
   startVassalOrderTimer(order);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   const delivered = sendVassalOrder(order);
   notifyVassalOrderStatus(order, 'pending');
   send(p.ws, {

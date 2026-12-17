@@ -891,6 +891,7 @@ function broadcastMarchState() {
     send(p.ws, marchesPayload(p.uid));
   }
   rememberMarchBroadcast();
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 let nextMarchStructRev = 1;
@@ -1065,14 +1066,16 @@ function broadcastMarchProgress() {
       outsideTroops,
     });
   }
-  broadcast({
+  const troopPatch = {
     t: 'march-troops',
     serverNow: Date.now(),
     marches: marchTroops,
     battles: battleTroops,
     players,
     cities,
-  });
+  };
+  broadcast(troopPatch);
+  if (typeof api.patchMatchBotFacts === 'function') api.patchMatchBotFacts(troopPatch);
   for (const row of marchTroops) {
     const prev = marchBroadcastCache.marches.get(row.id);
     if (prev) prev.troops = row.troops;

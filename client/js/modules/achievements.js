@@ -3,6 +3,7 @@
 import { net } from '../net.js';
 import { highlightCity, panToCity, showFactionCities } from './view.js';
 import { getGameMap, inGameView, lobby, me, onExitGame, relations, roundRoster } from './state.js';
+import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 
 const STOCK = { money: 'resMoney', food: 'resFood', troops: 'resTroops', honor: 'resHonor', premium: 'shopPremium' };
 
@@ -345,15 +346,16 @@ function flyReward(row) {
   const node = document.createElement('div');
   node.className = 'goal-reward-fly';
   node.textContent = `+${Math.max(0, Math.round(Number(row.rewardAmount) || 0))}`;
-  node.style.left = `${from.left + from.width / 2}px`;
-  node.style.top = `${from.top + from.height / 2}px`;
+  node.style.left = `${toLayoutX(from.left + from.width / 2)}px`;
+  node.style.top = `${toLayoutY(from.top + from.height / 2)}px`;
   document.body.append(node);
-  const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
-  const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+  const dx = toLayoutLength((to.left + to.width / 2) - (from.left + from.width / 2));
+  const dy = toLayoutLength((to.top + to.height / 2) - (from.top + from.height / 2));
+  const lift = toLayoutLength(26);
   const anim = node.animate([
     { transform: 'translate(-50%, -50%) scale(0.55)', opacity: 0 },
     { transform: 'translate(-50%, -50%) scale(1.08)', opacity: 1, offset: 0.16 },
-    { transform: `translate(calc(-50% + ${dx * 0.55}px), calc(-50% + ${dy * 0.12 - 26}px)) scale(1)`, opacity: 1, offset: 0.52 },
+    { transform: `translate(calc(-50% + ${dx * 0.55}px), calc(-50% + ${dy * 0.12 - lift}px)) scale(1)`, opacity: 1, offset: 0.52 },
     { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.42)`, opacity: 0.15 },
   ], { duration: 680, easing: 'cubic-bezier(.22,.8,.2,1)', fill: 'forwards' });
   return anim.finished.catch(() => {}).finally(() => node.remove());

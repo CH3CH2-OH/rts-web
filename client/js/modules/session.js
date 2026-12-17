@@ -13,6 +13,7 @@ import { abandonMatchPartyView, resumeMatchParty } from './matchmaking.js';
 import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRechargeOrder } from './shopPanel.js';
 import { avatarElement, avatarOf } from './avatar.js';
 import { enforceNicknameLock, enforcePasswordLock } from './profilePanel.js';
+import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { claimReplay } from './replay.js';
 import { loadTerrainImages } from '../terrain.js';
 import { loadDecorImages } from '../decor.js';
@@ -244,8 +245,9 @@ function stockSourceRows(key) {
 /** 图标说明贴着窗口边缘时改到另一侧，并收进可视范围。 */
 function placeResKindTip(tip, anchor) {
   const box = anchor.getBoundingClientRect();
-  const width = tip.offsetWidth;
-  const height = tip.offsetHeight;
+  const tipBox = tip.getBoundingClientRect();
+  const width = tipBox.width || tip.offsetWidth;
+  const height = tipBox.height || tip.offsetHeight;
   const gap = 6;
   let top = box.bottom + gap;
   if (top + height > window.innerHeight - RES_TIP_MARGIN) {
@@ -254,8 +256,8 @@ function placeResKindTip(tip, anchor) {
   }
   let left = box.left + box.width / 2 - width / 2;
   left = Math.max(RES_TIP_MARGIN, Math.min(left, window.innerWidth - RES_TIP_MARGIN - width));
-  tip.style.top = `${Math.round(top)}px`;
-  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(toLayoutY(top))}px`;
+  tip.style.left = `${Math.round(toLayoutX(left))}px`;
 }
 
 function bindRewardFlight() {

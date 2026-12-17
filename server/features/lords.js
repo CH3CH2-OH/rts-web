@@ -19,7 +19,7 @@ import {
   speedTimeScale,
 } from '../lord-skill-behaviors.js';
 import { extortCollects, nextExtortStage } from '../lord-skills.js';
-import { defaultLordCatalog, defaultLordSkillCatalog, fillSkillDescriptions, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, mergeSkillIdSeq, migrateEmbeddedLordSkills, migrateSkillIdFormat, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, readSkillIdSeq, rebindLordSkillIds, remapLordSkillIds, skillCastCostLine, skillDisplayText, skillIdSeqFromSkills } from '../lords.js';
+import { defaultLordCatalog, defaultLordSkillCatalog, fillSkillDescriptions, LORD_FADE_PX_DEFAULT, lordAvatarUrl, lordBackgroundUrl, lordCooldownMsOf, lordFigureUrl, lordPortraitUrl, lordSkillIconUrl, lordSkillReadyKey, lordSkillsOf, mergeSkillIdSeq, migrateEmbeddedLordSkills, migrateSkillIdFormat, normalizeLordCatalog, normalizeLordSkillCatalog, openingContributions, readSkillIdSeq, rebindLordSkillIds, remapLordSkillIds, skillCastCostLine, skillDisplayText, skillIdSeqFromSkills } from '../lords.js';
 import { api, broadcast, currentRoomId, inRoom, publishBinding, readJsonBody, rooms, send, sendJson, state } from '../runtime.js';
 
 function withStoredPortraits(raw, list) {
@@ -246,6 +246,7 @@ function publicLord(row, owned, tokens) {
     avatarUrl: lordAvatarUrl(portrait),
     backgroundUrl: lordBackgroundUrl(portrait),
     figureUrl: lordFigureUrl(portrait),
+    fadePx: Number.isInteger(row.fadePx) ? row.fadePx : LORD_FADE_PX_DEFAULT,
     skills: lordSkillsOf(row, lordSkillCatalog).map(publicSkill),
     owned: !!(owned && owned.has(portrait)),
     tokenCount: Math.max(0, Number(tokens && tokens.get(portrait)) || 0),
@@ -704,6 +705,7 @@ function sendAmbushView(viewerUid) {
 
 function pushLordAmbushes(uid) {
   for (const viewer of cabinetCircle(uid)) sendAmbushView(viewer);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 function resetLordSkills() {
@@ -721,6 +723,7 @@ function resetLordSkills() {
   for (const uid of uids) for (const viewer of cabinetCircle(uid)) viewers.add(Number(viewer));
   clearSkillTimers();
   for (const viewer of viewers) sendAmbushView(viewer);
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 function playerOf(ref) {
@@ -2348,6 +2351,26 @@ function onLordFireSuccess(p, detail) {
   return outcome;
 }
 
+function lordSkillFacts(uid) {
+  return boundSkills(uid).map((skill) => {
+    const ready = skillReady.get(skillReadyKey(uid, skill.id));
+    const readyAt = ready && ready.at ? Number(ready.at) || 0 : 0;
+    const left = readyLeftMs(ready);
+    return {
+      id: Number(skill.id) || 0,
+      name: skill.name || '',
+      behavior: behaviorOf(skill),
+      type: skill.type || '',
+      cooldownMs: lordCooldownMsOf(skill.cooldown, 10),
+      readyAt,
+      readyDay: ready && ready.day ? Number(ready.day) || 0 : 0,
+      remainingMs: left,
+      ready: left <= 0,
+      status: lordSkillStatus(uid, behaviorOf(skill)),
+    };
+  });
+}
+
 function lordSkillStatus(uid, name) {
   const pack = runtimeOf(uid);
   const parts = [];
@@ -2412,6 +2435,7 @@ Object.assign(api, {
     const lord = lordById(lordId);
     return lord ? lordPortraitUrl(lord.portrait) : '';
   },
+  lordSkillFacts,
   lordPublicOf(lordId) {
     const lord = lordById(lordId);
     if (!lord) return null;
@@ -2504,6 +2528,7 @@ Object.assign(api, {
   restoreLordDecoys,
   discardMainCityDecoys,
   lordMarchVisible,
+  visibleAmbushRows,
   applyLordAmbushes,
   triggerCityAttackAmbush,
   pushLordAmbushes,

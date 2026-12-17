@@ -57,6 +57,8 @@ function cacheKey(map, radius, bounds) {
     (map.terrain || []).join('|'),
     (map.grid || []).join('|'),
     map.wildTerrain || '',
+    map.background || '',
+    map.backgroundMode || '',
     bounds.minX,
     bounds.minY,
     bounds.maxX,
@@ -275,7 +277,7 @@ export function drawFeatureCover(ctx, map, layout, terrainAt, bounds) {
     layout.radius,
     area,
     terrainAssetVersion(),
-    `${(map.terrain || []).join('|')};${(map.grid || []).join('|')};${map.wildTerrain || ''}`,
+    `${(map.terrain || []).join('|')};${(map.grid || []).join('|')};${map.wildTerrain || ''};${map.background || ''};${map.backgroundMode || ''}`,
   );
   return drawScaledLayer(featureSlot, ctx, layout, area, key, (layer) => {
     for (let y = area.minY; y <= area.maxY; y += 1) {
@@ -295,17 +297,24 @@ export function drawFeatureCover(ctx, map, layout, terrainAt, bounds) {
 }
 
 /** 地图装饰整张缓存。等级标志和封地图标不在这里，它们会随城池或损毁变化。 */
-export function drawDecorCover(ctx, map, layout, bounds) {
+export function drawDecorCover(ctx, map, layout, bounds, keep) {
   if (!map || !layout) return false;
   const area = bounds || mapBounds(map);
   const rows = map.decor || [];
-  const key = areaKey(map, layout.radius, area, decorImageVersion(), rows.join('|'));
+  const key = areaKey(
+    map,
+    layout.radius,
+    area,
+    decorImageVersion(),
+    `${rows.join('|')};${map.backgroundMode || ''};${keep ? (map.grid || []).join('|') : ''}`,
+  );
   return drawScaledLayer(decorSlot, ctx, layout, area, key, (layer) => {
     for (let y = area.minY; y <= area.maxY; y += 1) {
       if (y < 0 || y >= map.height) continue;
       const row = rows[y] || '';
       for (let x = area.minX; x <= area.maxX; x += 1) {
         if (x < 0 || x >= map.width) continue;
+        if (keep && !keep(x, y)) continue;
         const code = decorCodeAt(row, x);
         if (code === DECOR_EMPTY) continue;
         const img = decorImage(code);

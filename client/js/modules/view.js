@@ -8,11 +8,12 @@ import { advanceHop, bridgeHopState, bridgeTouches, hopFromSchedule, mergeBridge
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature } from '../mapGround.js';
+import { cellHiddenByBackground, drawMapBackground, terrainHiddenByBackground } from '../mapBackground.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
-import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
+import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDefaultSprite, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
@@ -2369,7 +2370,7 @@ function drawArrowRun(points, color, alpha) {
   g.restore();
 }
 
-/** 该玩家正在使用的部队皮肤。空字符串表示画默认圆点。步兵、弓兵、骑兵用同一张。 */
+/** 该玩家正在使用的部队皮肤。空字符串表示画默认方阵，白色换成该玩家颜色。步兵、弓兵、骑兵用同一张。 */
 function troopIconOf(march) {
   const player = playerById(march && march.playerId);
   const code = player && player.troopIcon ? String(player.troopIcon) : '';
@@ -2419,11 +2420,14 @@ function drawTroopMarker(item, layout, dotRadius) {
     item = { ...item, x: snapped.x, y: snapped.y };
   }
   const divisor = item.crowd > 1 ? item.crowd : 1;
-  // 立绘边长约为格子宽度的一半，避免铺满整格
-  const iconSize = Math.max(14, layout.radius * 0.9) / divisor;
+  // 皮肤立绘约为格子宽度的一半。默认方阵按格子本身的宽度画，不再收小。
+  const iconScale = item.iconCode ? 0.9 : Math.sqrt(3);
+  const iconSize = Math.max(14, layout.radius * iconScale) / divisor;
   const markerRadius = dotRadius / divisor;
   const pixelSize = iconSize * (camera.scale || 1) * (dpr || 1);
-  const sprite = item.iconCode ? troopMarkerSprite(item.iconCode, pixelSize, divisor > 1 ? 4 : 24, item.faceRight) : null;
+  const sprite = item.iconCode
+    ? troopMarkerSprite(item.iconCode, pixelSize, divisor > 1 ? 4 : 24, item.faceRight)
+    : troopDefaultSprite(item.color, pixelSize, divisor > 1 ? 4 : 24);
   if (item.blink > 0.05) {
     g.beginPath();
     g.arc(item.x, item.y, (sprite ? iconSize * 0.55 : markerRadius) + (4 + 7 * item.blink) / divisor, 0, Math.PI * 2);
@@ -3886,8 +3890,10 @@ function showEstatePlunderTag(row, event) {
   tag.hidden = false;
   const rect = viewport.getBoundingClientRect();
   const width = tag.offsetWidth || 160;
-  const leftPx = Math.max(8, Math.min(viewport.clientWidth - width - 8, event.clientX - rect.left - width / 2));
-  const topPx = Math.max(8, event.clientY - rect.top - 44);
+  const sx = viewport.clientWidth / (rect.width || viewport.clientWidth);
+  const sy = viewport.clientHeight / (rect.height || viewport.clientHeight);
+  const leftPx = Math.max(8, Math.min(viewport.clientWidth - width - 8, (event.clientX - rect.left) * sx - width / 2));
+  const topPx = Math.max(8, (event.clientY - rect.top) * sy - 44);
   tag.style.left = `${leftPx}px`;
   tag.style.top = `${topPx}px`;
 }
@@ -4355,14 +4361,17 @@ function battleIconAtPointer(clientX, clientY) {
   return best;
 }
 
-/** 格子实际要画的地形：单格涂色优先；城池外没涂过的格子用地图的非城池区地形。 */
+/** 格子实际要画的地形：单格涂色优先；城池外没涂过的格子用地图的非城池区地形。背景图若是非城池区去地形，城外格子不画地形。 */
 function terrainCodeForCell(gameMap, x, y) {
+  const isCity = (cx, cy) => cellCityIndex(gameMap, cx, cy) >= 0;
   if (!gameMap || x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) {
+    if (terrainHiddenByBackground(gameMap, x, y, isCity)) return '.';
     const outside = terrainOf(gameMap && gameMap.wildTerrain);
     return outside ? outside.code : '.';
   }
   const terrainRows = Array.isArray(gameMap.terrain) ? gameMap.terrain : [];
   const painted = terrainCodeAt(terrainRows[y] || '', x);
+  if (terrainHiddenByBackground(gameMap, x, y, isCity)) return '.';
   if (painted !== '.') return painted;
   if (cellCityIndex(gameMap, x, y) >= 0) return '.';
   const wild = terrainOf(gameMap.wildTerrain);
@@ -4619,6 +4628,12 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
 
   // 地面层：同材质格子合并后连续平铺，不再逐格贴六边形底图
   const wildBounds = layout.paintBounds;
+  drawMapBackground(g, gameMap, layout, (x, y) => cellCityIndex(gameMap, x, y) >= 0, {
+    scale: camera.scale || 1,
+    panX: camera.panX,
+    panY: camera.panY,
+    dpr,
+  });
   drawGroundBase(g, gameMap, layout, (x, y) => terrainCodeForCell(gameMap, x, y), wildBounds);
 
   // 没涂地形的城池格子才铺城池颜色。涂了地形的格子只显示贴图。
@@ -4679,12 +4694,14 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawTerritoryOutlines(gameMap, radius, hex, ox, oy);
   drawBridgeOutlines(gameMap, radius, hex, ox, oy, now);
 
-  if (!drawDecorCover(g, gameMap, layout, feature)) {
+  const decorKeep = (x, y) => !cellHiddenByBackground(gameMap, x, y, (cx, cy) => cellCityIndex(gameMap, cx, cy) >= 0);
+  if (!drawDecorCover(g, gameMap, layout, feature, decorKeep)) {
     const decorRows = Array.isArray(gameMap.decor) ? gameMap.decor : [];
     for (let y = feature.minY; y <= feature.maxY; y++) {
       const decorRow = y >= 0 && y < gameMap.height ? (decorRows[y] || '') : '';
       for (let x = feature.minX; x <= feature.maxX; x++) {
         if (x < 0 || y < 0 || x >= gameMap.width || y >= gameMap.height) continue;
+        if (!decorKeep(x, y)) continue;
         const cx = ox + hex.centerX(x, y);
         const cy = oy + hex.centerY(y);
         if (!cellVisible(cx, cy, radius, clip)) continue;

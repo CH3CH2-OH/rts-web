@@ -3,6 +3,8 @@
  * （json 骨骼、atlas、png）。光圈在骨骼原点，手指在右下方点一下。
  */
 
+import { toLayoutX, toLayoutY } from '../stageScale.js';
+
 const ASSET = '/assets/tutorial/uieffect_61';
 const VIEW = 260;
 
@@ -447,8 +449,8 @@ export function showTutorialFinger(point) {
   }
   canvas.hidden = false;
   canvas.style.pointerEvents = 'none';
-  canvas.style.left = `${point.x - VIEW / 2}px`;
-  canvas.style.top = `${point.y - VIEW / 2}px`;
+  canvas.style.left = `${toLayoutX(point.x) - VIEW / 2}px`;
+  canvas.style.top = `${toLayoutY(point.y) - VIEW / 2}px`;
   if (!gl && !bootGl(canvas)) {
     canvas.hidden = true;
     return;

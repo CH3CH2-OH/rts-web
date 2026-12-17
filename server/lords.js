@@ -1,9 +1,24 @@
 /** 主公名单。默认 31 名来自武将表 V1.3 全量，后台每一项都可以改。立绘、界面背景和人物图在 client/assets/lords。技能正文在技能库，主公只保存技能编号。 */
 
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { imageFileUrl } from './assetFile.js';
 import { behaviorIdOf, behaviorUseKind, describeSkill, migrateLegacySkill, normalizeSkillParams, skillParams } from './lord-skill-behaviors.js';
+
+const LORD_ASSET_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/assets/lords');
+
+function lordAssetUrl(id, folder, fallbackExt) {
+  const dir = folder ? path.join(LORD_ASSET_ROOT, folder) : LORD_ASSET_ROOT;
+  const urlDir = folder ? `/assets/lords/${folder}` : '/assets/lords';
+  return imageFileUrl(dir, urlDir, id, fallbackExt);
+}
 
 /** 冷却上限：旧规则最多 365 天，且一天最长 600 秒 */
 export const LORD_COOLDOWN_MS_MAX = 365 * 600 * 1000;
+
+/** 主公界面右侧立绘的边缘渐隐。按主公单独保存，单位是像素。0 表示不渐隐。 */
+export const LORD_FADE_PX_DEFAULT = 40;
+export const LORD_FADE_PX_MAX = 400;
 
 export const LORD_PORTRAITS = [
   ['zao-zhi', '枣祗'],
@@ -78,37 +93,44 @@ export function lordPortraitChoices() {
   return LORD_PORTRAITS.map(([id, name]) => ({
     id,
     name,
-    url: `/assets/lords/${id}.jpg`,
-    avatarUrl: `/assets/lords/avatars/${id}.jpg`,
-    skillIconUrl: `/assets/lords/skills/${id}.jpg`,
-    backgroundUrl: `/assets/lords/backgrounds/${id}.jpg`,
-    figureUrl: `/assets/lords/figures/${id}.png`,
+    url: lordPortraitUrl(id),
+    avatarUrl: lordAvatarUrl(id),
+    skillIconUrl: lordSkillIconUrl(id),
+    backgroundUrl: lordBackgroundUrl(id),
+    figureUrl: lordFigureUrl(id),
   }));
 }
 
 export function lordPortraitUrl(slug) {
   const id = String(slug || '');
-  return PORTRAIT_IDS.has(id) ? `/assets/lords/${id}.jpg` : '';
+  return PORTRAIT_IDS.has(id) ? lordAssetUrl(id, '', 'jpg') : '';
 }
 
 export function lordAvatarUrl(slug) {
   const id = String(slug || '');
-  return PORTRAIT_IDS.has(id) ? `/assets/lords/avatars/${id}.jpg` : '';
+  return PORTRAIT_IDS.has(id) ? lordAssetUrl(id, 'avatars', 'jpg') : '';
+}
+
+/** 技能自己上传的图标。编号形如 s1000001，文件在 client/assets/lords/skills。 */
+export function isUploadedSkillIcon(icon) {
+  const match = /^s(\d{7})$/.exec(String(icon || ''));
+  return !!(match && skillIdParts(Number(match[1])));
 }
 
 export function lordSkillIconUrl(slug) {
   const id = String(slug || '');
-  return PORTRAIT_IDS.has(id) ? `/assets/lords/skills/${id}.jpg` : '';
+  if (!PORTRAIT_IDS.has(id) && !isUploadedSkillIcon(id)) return '';
+  return lordAssetUrl(id, 'skills', 'jpg');
 }
 
 export function lordBackgroundUrl(slug) {
   const id = String(slug || '');
-  return PORTRAIT_IDS.has(id) ? `/assets/lords/backgrounds/${id}.jpg` : '';
+  return PORTRAIT_IDS.has(id) ? lordAssetUrl(id, 'backgrounds', 'jpg') : '';
 }
 
 export function lordFigureUrl(slug) {
   const id = String(slug || '');
-  return PORTRAIT_IDS.has(id) ? `/assets/lords/figures/${id}.png` : '';
+  return PORTRAIT_IDS.has(id) ? lordAssetUrl(id, 'figures', 'png') : '';
 }
 
 function lord(id, name, gender, politics, commerce, military, star, portrait, skillRow, note = '') {
@@ -341,6 +363,11 @@ function text(value, max) {
   return out;
 }
 
+function lordFadePx(raw) {
+  if (raw === undefined || raw === null || raw === '') return LORD_FADE_PX_DEFAULT;
+  return intIn(raw, 0, LORD_FADE_PX_MAX);
+}
+
 function intIn(raw, min, max) {
   if (typeof raw === 'string' && raw.trim() === '') return null;
   const n = Number(raw);
@@ -440,7 +467,7 @@ export function normalizeLordSkillCatalog(raw) {
     if (!body.ok) return body;
     const icon = text(row.icon, 32);
     if (icon === null) return { ok: false, error: `${where}的图标编号最多 32 个字` };
-    if (icon && !PORTRAIT_IDS.has(icon)) return { ok: false, error: `${where}的图标不存在` };
+    if (icon && !PORTRAIT_IDS.has(icon) && !isUploadedSkillIcon(icon)) return { ok: false, error: `${where}的图标不存在` };
     list.push({ id, ...body.skill, icon: icon || '' });
   }
   return { ok: true, list };
@@ -482,6 +509,8 @@ export function normalizeLordCatalog(raw, knownSkillIds) {
     if (portrait && !PORTRAIT_IDS.has(portrait)) return { ok: false, error: `${where}的立绘不存在` };
     const note = text(row.note, 120);
     if (note === null) return { ok: false, error: `${where}的备注最多 120 个字` };
+    const fadePx = lordFadePx(row.fadePx);
+    if (fadePx === null) return { ok: false, error: `${where}的渐隐宽度需为 0–${LORD_FADE_PX_MAX} 的整数` };
     const rawIds = Array.isArray(row.skillIds) ? row.skillIds : [];
     if (rawIds.length > 8) return { ok: false, error: `${where}最多绑定 8 个技能` };
     const skillIds = [];
@@ -503,6 +532,7 @@ export function normalizeLordCatalog(raw, knownSkillIds) {
       star,
       portrait,
       note,
+      fadePx,
       skillIds,
     });
   }

@@ -40,6 +40,11 @@ import { initAchievements } from './modules/achievements.js';
 import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
 import { initTutorial } from './modules/tutorial.js';
+import { installLongPressTips } from './longPressTip.js';
+import { installStageZoom } from './stageScale.js';
+
+installStageZoom();
+installLongPressTips(document);
 
 document.addEventListener('selectstart', (event) => {
   const target = event.target;

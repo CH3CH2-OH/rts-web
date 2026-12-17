@@ -6,6 +6,7 @@ import {
   defaultLordSkillCatalog,
   lordBackgroundUrl,
   lordFigureUrl,
+  lordSkillIconUrl,
   lordHasSkillName,
   lordSkillReadyKey,
   lordSkillsOf,
@@ -165,6 +166,13 @@ test('skill catalog keeps cost and cooldown milliseconds', () => {
   assert.equal(tooLong.ok, false);
   assert.match(tooLong.error, /技能描述/);
   assert.equal(parsed.list[0].icon, 'liu-bei');
+  const uploadedIcon = normalizeLordSkillCatalog([{ ...parsed.list[0], icon: 's1000008' }]);
+  assert.equal(uploadedIcon.ok, true);
+  assert.equal(uploadedIcon.list[0].icon, 's1000008');
+  assert.equal(lordSkillIconUrl('s1000008'), '/assets/lords/skills/s1000008.jpg');
+  assert.equal(lordSkillIconUrl('s0000001'), '');
+  const badIcon = normalizeLordSkillCatalog([{ ...parsed.list[0], icon: 'not-a-real-icon' }]);
+  assert.equal(badIcon.ok, false);
   assert.deepEqual(parsed.list[0].cost, { resource: '金币', amount: 20 });
   assert.deepEqual(parsed.list[0].cooldown, { ms: 50000 });
 
@@ -187,6 +195,21 @@ test('skill catalog keeps cost and cooldown milliseconds', () => {
   }]);
   assert.equal(tooBig.ok, false);
   assert.match(tooBig.error, /毫秒/);
+});
+
+test('each lord keeps its own figure fade width', () => {
+  const row = defaultLordCatalog()[0];
+  const known = row.skillIds;
+  const parsed = normalizeLordCatalog([{ ...row, fadePx: '80' }], known);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.list[0].fadePx, 80);
+  const missing = normalizeLordCatalog([{ ...row, fadePx: '' }], known);
+  assert.equal(missing.list[0].fadePx, 40);
+  const none = normalizeLordCatalog([{ ...row, fadePx: 0 }], known);
+  assert.equal(none.list[0].fadePx, 0);
+  const bad = normalizeLordCatalog([{ ...row, fadePx: 401 }], known);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /渐隐宽度/);
 });
 
 test('normalize rejects an unknown portrait', () => {

@@ -1,4 +1,4 @@
-/** 主公界面换人时的金痕转场。背景 cover，人物贴底 contain。 */
+/** 主公界面换人时的金痕转场。背景 cover，人物贴底 contain，人物越靠近画面边缘越透明。 */
 
 const VERT = `
 attribute vec2 aPos;
@@ -22,6 +22,8 @@ uniform float uFit;
 uniform float uAnchor;
 uniform float uHasFrom;
 uniform float uFromScreen;
+uniform float uVignette;
+uniform float uFadePx;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -68,6 +70,38 @@ vec4 sampleMapped(sampler2D tex, vec2 uv, vec2 texSize, float screenSpace) {
   return texture2D(tex, tuv);
 }
 
+// 立绘在画面上的矩形。contain 贴底时左右或上方会留空，渐隐跟这张图的边走，不跟画布空边走。
+float figureEdge(vec2 uv, vec2 texSize) {
+  float viewAspect = uView.x / max(uView.y, 1.0);
+  float texAspect = texSize.x / max(texSize.y, 1.0);
+  float x0 = 0.0;
+  float x1 = 1.0;
+  float y0 = 0.0;
+  float y1 = 1.0;
+  if (uFit >= 0.5 && texAspect < viewAspect) {
+    float frac = texAspect / viewAspect;
+    x0 = 0.5 - frac * 0.5;
+    x1 = 0.5 + frac * 0.5;
+  } else if (uFit >= 0.5 && texAspect > viewAspect) {
+    float frac = viewAspect / texAspect;
+    if (uAnchor > 0.5) {
+      y1 = frac;
+    } else {
+      y0 = 0.5 - frac * 0.5;
+      y1 = 0.5 + frac * 0.5;
+    }
+  }
+  float dx = min(uv.x - x0, x1 - uv.x) * uView.x;
+  float dy = min(uv.y - y0, y1 - uv.y) * uView.y;
+  float fade = max(uFadePx, 0.001);
+  float ax = dx / fade;
+  float ay = dy / fade;
+  // 直边仍按 40px 渐隐。角上改用到内角的圆弧，避免横竖两条渐隐叠成一块直角。
+  float dist = min(ax, ay);
+  if (ax < 1.0 && ay < 1.0) dist = max(0.0, 1.0 - length(vec2(1.0 - ax, 1.0 - ay)));
+  return smoothstep(0.0, 1.0, dist);
+}
+
 void main() {
   float sweep = vUv.x * 0.42 + (1.0 - vUv.y) * 0.58;
   float n = noise(vUv * 8.0);
@@ -90,6 +124,10 @@ void main() {
     vec4 toB = texture2D(uTo, toUv - vec2(shift, 0.0));
     vec4 toC = texture2D(uTo, toUv);
     toCol = vec4(toR.r, toC.g, toB.b, toC.a);
+  }
+  if (uVignette > 0.5 && uFadePx > 0.5) {
+    if (uHasFrom > 0.5) fromCol.a *= figureEdge(vUv, uFromScreen > 0.5 ? uView : uFromSize);
+    toCol.a *= figureEdge(vUv, uToSize);
   }
   float m = reveal;
   vec3 rgb = mix(fromCol.rgb, toCol.rgb, m);
@@ -119,7 +157,7 @@ function ease(t) {
 
 const decodedImages = new Map();
 
-function createSlot(canvas, { fit, anchor }) {
+function createSlot(canvas, { fit, anchor, vignette }) {
   const gl = canvas.getContext('webgl', {
     alpha: true,
     premultipliedAlpha: false,
@@ -143,10 +181,11 @@ function createSlot(canvas, { fit, anchor }) {
     -1, 1, 1, -1, 1, 1,
   ]), gl.STATIC_DRAW);
   const uniform = {};
-  for (const name of ['uFrom', 'uTo', 'uView', 'uFromSize', 'uToSize', 'uProgress', 'uFit', 'uAnchor', 'uHasFrom', 'uFromScreen']) {
+  for (const name of ['uFrom', 'uTo', 'uView', 'uFromSize', 'uToSize', 'uProgress', 'uFit', 'uAnchor', 'uHasFrom', 'uFromScreen', 'uVignette', 'uFadePx']) {
     uniform[name] = gl.getUniformLocation(program, name);
   }
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let fadeCss = 40;
   let token = 0;
   let raf = 0;
   let running = false;
@@ -214,6 +253,9 @@ function createSlot(canvas, { fit, anchor }) {
     gl.uniform1f(uniform.uAnchor, anchor === 'bottom' ? 1 : 0);
     gl.uniform1f(uniform.uHasFrom, fromTex ? 1 : 0);
     gl.uniform1f(uniform.uFromScreen, fromScreen ? 1 : 0);
+    gl.uniform1f(uniform.uVignette, vignette ? 1 : 0);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    gl.uniform1f(uniform.uFadePx, vignette ? fadeCss * dpr : 0);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
@@ -351,7 +393,13 @@ function createSlot(canvas, { fit, anchor }) {
     });
     observer.observe(canvas);
   }
-  return { show, hide };
+  function setFade(px) {
+    const n = Math.round(Number(px));
+    fadeCss = Number.isFinite(n) ? Math.min(400, Math.max(0, n)) : 40;
+    if (toTex) draw(progress);
+  }
+
+  return { show, hide, setFade };
 }
 
 let sceneSlot = null;
@@ -392,16 +440,17 @@ export function setLordSceneShader(url) {
   return true;
 }
 
-export function mountLordFigure(portrait, url, label) {
+export function mountLordFigure(portrait, url, label, fadePx) {
   if (!lordShaderEnabled() || !portrait || !url) return false;
   if (!figureCanvas) {
     figureCanvas = document.createElement('canvas');
     figureCanvas.className = 'lord-sheet-figure';
-    figureSlot = createSlot(figureCanvas, { fit: 'contain', anchor: 'bottom' });
+    figureSlot = createSlot(figureCanvas, { fit: 'contain', anchor: 'bottom', vignette: true });
     if (!figureSlot) return false;
   }
   figureCanvas.setAttribute('aria-label', label || '主公');
   portrait.append(figureCanvas);
+  figureSlot.setFade(fadePx);
   figureSlot.show(url);
   return true;
 }

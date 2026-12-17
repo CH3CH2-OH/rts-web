@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, markerDiscPixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
+import { connectedMarkerIndexes, coverMask, crispSpriteRect, garrisonIconDivisors, markerDiscPixels, recolorOpaquePixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
 
 test('行军标记贴图按整数像素原样贴上，移动时不缩放', () => {
   const parked = crispSpriteRect(100, 80, 48, 48);
@@ -140,6 +140,55 @@ test('部队图标内部的空隙会填上，外轮廓以外保持透明', () =>
   assert.equal(px[at(0, 0) + 3], 0);
   assert.equal(solid[3 * size + 3], 1);
   assert.equal(solid[0], 0);
+});
+
+test('方阵缩小后细缝留着，成块的形状留下', () => {
+  const sw = 8;
+  const sh = 2;
+  const src = new Uint8Array(sw * sh);
+  for (let y = 0; y < sh; y += 1) {
+    src[y * sw] = 1;
+    src[y * sw + 1] = 1;
+    src[y * sw + 2] = 1;
+    src[y * sw + 6] = 1;
+  }
+  const out = coverMask(src, sw, sh, 2, 1);
+  assert.equal(out[0], 1);
+  assert.equal(out[1], 0);
+  const same = coverMask(src, sw, sh, sw, sh);
+  assert.equal(same[6], 1);
+  assert.equal(same[5], 0);
+  assert.equal(same[2], 1);
+});
+
+test('默认方阵把白色换成玩家颜色，镂空和虚边保持透明', () => {
+  const size = 5;
+  const px = new Uint8ClampedArray(size * size * 4);
+  const at = (x, y) => (y * size + x) * 4;
+  for (let y = 1; y <= 3; y += 1) {
+    for (let x = 1; x <= 3; x += 1) {
+      const i = at(x, y);
+      px[i] = 255;
+      px[i + 1] = 255;
+      px[i + 2] = 255;
+      px[i + 3] = 255;
+    }
+  }
+  const hole = at(2, 2);
+  px[hole + 3] = 0;
+  const fringe = at(4, 2);
+  px[fringe] = 255;
+  px[fringe + 1] = 255;
+  px[fringe + 2] = 255;
+  px[fringe + 3] = 40;
+  recolorOpaquePixels(px, 20, 80, 200);
+  assert.equal(px[at(1, 1)], 20);
+  assert.equal(px[at(1, 1) + 1], 80);
+  assert.equal(px[at(1, 1) + 2], 200);
+  assert.equal(px[at(1, 1) + 3], 255);
+  assert.equal(px[hole + 3], 0);
+  assert.equal(px[fringe + 3], 0);
+  assert.equal(px[at(0, 0) + 3], 0);
 });
 
 test('默认部队圆点边缘是实心的', () => {

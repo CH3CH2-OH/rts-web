@@ -129,6 +129,8 @@ function pushMapToRooms(map) {
     fixed.levelMarkers = ensureLevelMarkers(map.levelMarkers, map.cities);
     fixed.levels = createdLevelNumbers(fixed.levelMarkers).map((level) => ({ level }));
     fixed.wildTerrain = api.normalizeWildTerrain(map.wildTerrain);
+    fixed.background = typeof map.background === 'string' ? map.background : '';
+    fixed.backgroundMode = map.backgroundMode === 'wild' || map.backgroundMode === 'full' ? map.backgroundMode : '';
     if (fixed.width === map.width && fixed.height === map.height) {
       fixed.terrain = map.terrain.map((row) => row);
       fixed.decor = map.decor.map((row) => row);
@@ -150,6 +152,9 @@ function publicMapPayload(map) {
     grid: map.grid,
     terrain: api.normalizeTerrainGrid(map.terrain, map.width, map.height),
     wildTerrain: api.normalizeWildTerrain(map.wildTerrain),
+    background: typeof map.background === 'string' ? map.background : '',
+    backgroundMode: map.backgroundMode === 'wild' || map.backgroundMode === 'full' ? map.backgroundMode : '',
+    updatedAt: Number(map.updatedAt) || 0,
     decor: normalizeDecorGrid(map.decor, map.width, map.height),
     cellAttrs: normalizeCellAttrGrid(map.cellAttrs, map.width, map.height),
     levelMarkers: ensureLevelMarkers(map.levelMarkers, map.cities),

@@ -29,6 +29,15 @@ import {
 import { drawCellAttrIcons } from '../js/cellAttrIcons.js';
 import { drawGroundBase, drawNaturalFeature } from '../js/mapGround.js';
 import {
+  backgroundCoversCell,
+  cellHiddenByBackground,
+  mapBackgroundImage,
+  mapBackgroundUrl,
+  onMapBackgroundLoad,
+  paintMapBackground,
+  terrainHiddenByBackground,
+} from '../js/mapBackground.js';
+import {
   DECOR_EMPTY,
   DECOR_LIST,
   decorCodeAt,
@@ -6851,13 +6860,34 @@ function terrainAt(x, y) {
   return terrainCodeAt(terrainRows(map)[y], x);
 }
 
-/** 编辑器预览用：单格涂色优先。非城池区地形只在打开该标签时铺到城池外没涂过的格子上。 */
+function cellIsCity(x, y) {
+  return cityIndexOf(cellChar(x, y)) >= 0;
+}
+
+function backgroundModeOfMap(map) {
+  const mode = map && map.backgroundMode;
+  return mode === 'wild' || mode === 'full' ? mode : '';
+}
+
+function mapBackgroundKey(map) {
+  if (!map || !map.background) return '';
+  const img = mapBackgroundImage(map);
+  const ready = img ? `${img.naturalWidth}x${img.naturalHeight}` : 'loading';
+  return `${map.background}|${backgroundModeOfMap(map)}|${map.backgroundStamp || map.updatedAt || ''}|${ready}`;
+}
+
+function readyMapBackground(map) {
+  return map && map.background ? mapBackgroundImage(map) : null;
+}
+
+/** 编辑器预览用：单格涂色优先。非城池区地形只在打开该标签时铺到城池外没涂过的格子上。背景图选择非城池区去地形时，城外不再画地形。 */
 function shownTerrainAt(x, y) {
+  const map = editor.map;
+  if (map && terrainHiddenByBackground(map, x, y, cellIsCity)) return TERRAIN_EMPTY;
   const painted = terrainAt(x, y);
   if (painted !== TERRAIN_EMPTY) return painted;
-  const map = editor.map;
   if (!map || x < 0 || y < 0 || x >= map.width || y >= map.height) return TERRAIN_EMPTY;
-  if (!editor.showWildLayer || cityIndexOf(cellChar(x, y)) >= 0) return TERRAIN_EMPTY;
+  if (!editor.showWildLayer || cellIsCity(x, y)) return TERRAIN_EMPTY;
   return normalizeWildTerrain(map.wildTerrain) || TERRAIN_EMPTY;
 }
 
@@ -7439,6 +7469,107 @@ function renderWildTerrainPalette() {
     box.append(btn);
   }
   renderAssetPager('wild', entries.length, renderWildTerrainPalette);
+  renderWildBackground();
+}
+
+const BACKGROUND_HINTS = {
+  '': '背景图所有地图共用。选一张或再上传，然后选择用法。不使用时，地图仍按地形绘制。',
+  wild: '背景图只铺在城池以外的格子里，这些格子不再画地形。这张图其他地图也能选用。',
+  full: '整张图作为地图背景，城池以外的格子全部隐藏，只留下城池。这张图其他地图也能选用。',
+};
+
+let sharedBackgrounds = [];
+let sharedBackgroundsLoaded = false;
+
+function sharedBackgroundLabel(_url, index) {
+  return `共用背景 ${index + 1}`;
+}
+
+async function loadSharedBackgrounds() {
+  const data = await api('/map-backgrounds');
+  sharedBackgrounds = Array.isArray(data.backgrounds) ? data.backgrounds : [];
+  renderWildBackground();
+}
+
+function renderWildBackground() {
+  const preview = document.getElementById('wildBackgroundPreview');
+  const hint = document.getElementById('wildBackgroundHint');
+  const clearBtn = document.getElementById('clearBackgroundBtn');
+  const select = document.getElementById('sharedBackgroundSelect');
+  const map = editor.map;
+  const mode = backgroundModeOfMap(map);
+  if (!sharedBackgroundsLoaded) {
+    sharedBackgroundsLoaded = true;
+    loadSharedBackgrounds().catch((e) => toast(e.message, 'error'));
+  }
+  if (map && map.background) mapBackgroundImage(map);
+  if (preview) {
+    const url = map && map.background ? mapBackgroundUrl(map) : '';
+    preview.style.backgroundImage = url ? `url("${url}")` : '';
+  }
+  if (hint) hint.textContent = map && map.background ? BACKGROUND_HINTS[mode] : '背景图所有地图共用。从列表里选一张，或再上传一张。';
+  if (clearBtn) clearBtn.disabled = !map || !map.background;
+  if (select) {
+    const current = map && map.background ? map.background : '';
+    const urls = sharedBackgrounds.map((row) => row.url).filter(Boolean);
+    if (current && !urls.includes(current)) urls.unshift(current);
+    select.replaceChildren();
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = '选择共用背景图';
+    select.append(empty);
+    urls.forEach((url, index) => {
+      const option = document.createElement('option');
+      option.value = url;
+      option.textContent = sharedBackgroundLabel(url, index);
+      select.append(option);
+    });
+    select.value = current;
+    select.disabled = !map;
+  }
+  for (const input of document.querySelectorAll('input[name="backgroundMode"]')) {
+    input.checked = input.value === mode;
+    input.disabled = !map;
+  }
+}
+
+async function postMapBackground(body) {
+  if (!editor.map || mapEditDenied()) return null;
+  const data = await api('/map-background', {
+    method: 'POST',
+    body: JSON.stringify({ id: editor.map.id, ...body }),
+  });
+  editor.map.background = data.background || '';
+  editor.map.backgroundMode = backgroundModeOfMap(data);
+  editor.map.updatedAt = data.updatedAt || Date.now();
+  editor.map.backgroundStamp = editor.map.updatedAt;
+  if (editor.map.background && !sharedBackgrounds.some((row) => row.url === editor.map.background)) {
+    sharedBackgrounds.unshift({ url: editor.map.background, updatedAt: editor.map.updatedAt });
+  }
+  renderWildBackground();
+  drawMap();
+  return data;
+}
+
+function uploadMapBackground(file) {
+  if (!file || !editor.map) return;
+  const okType = file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp';
+  if (!okType) {
+    toast('请上传 JPG、PNG 或 WEBP 图片', 'error');
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    toast('图片需小于 10MB', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    postMapBackground({
+      dataUrl: String(reader.result || ''),
+      mode: backgroundModeOfMap(editor.map),
+    }).catch((e) => toastUnlessEditExpired(e));
+  };
+  reader.readAsDataURL(file);
 }
 
 /** 画布坐标 → 六边形格子（不夹在当前 map 尺寸内，负下标也照算） */
@@ -7831,6 +7962,11 @@ function paintCells(ctx, cells, clip) {
     ctx.rect(clip.x, clip.y, clip.w, clip.h);
     ctx.clip();
   }
+  const backgroundImage = readyMapBackground(map);
+  const fullBackground = backgroundModeOfMap(map) === 'full' && !!map.background;
+  if (backgroundImage && !fullBackground) {
+    paintMapBackground(ctx, map, hex, radius, backgroundImage, cells, cellIsCity);
+  }
   if (!editor.hideTerrainLayer) {
     drawGroundBase(ctx, map, {
       radius,
@@ -7848,7 +7984,10 @@ function paintCells(ctx, cells, clip) {
     const decor = decorVisible(cell.x, cell.y);
     const cx = hex.centerX(cell.x, cell.y);
     const cy = hex.centerY(cell.y);
-    if (shown === TERRAIN_EMPTY) {
+    const cityIndex = cityIndexOf(cellChar(cell.x, cell.y));
+    if (fullBackground && cityIndex < 0) continue;
+    const photoGround = backgroundImage && backgroundCoversCell(map, cell.x, cell.y, cellIsCity) && cityIndex < 0;
+    if (shown === TERRAIN_EMPTY && !photoGround) {
       hexPath(ctx, cx, cy, radius, 1.03);
       ctx.fillStyle = cityColorOf(cellChar(cell.x, cell.y));
       ctx.fill();
@@ -7865,6 +8004,7 @@ function paintCells(ctx, cells, clip) {
   }
   const ordered = cells.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x));
   for (const cell of ordered) {
+    if (cellHiddenByBackground(map, cell.x, cell.y, cellIsCity)) continue;
     const cx = hex.centerX(cell.x, cell.y);
     const cy = hex.centerY(cell.y);
     if (!editor.hideTerrainLayer) drawNaturalFeature(ctx, shownTerrainAt(cell.x, cell.y), cx, cy, radius, cell.x, cell.y);
@@ -7997,6 +8137,7 @@ function sameTileContent(store) {
     && store.hideD === !!editor.hideDecorLayer
     && store.showWild === !!editor.showWildLayer
     && store.wild === (map.wildTerrain || '')
+    && store.background === mapBackgroundKey(map)
     && store.style === cityStyleKey(map);
 }
 
@@ -8013,6 +8154,7 @@ function freshTileStore() {
     hideD: !!editor.hideDecorLayer,
     showWild: !!editor.showWildLayer,
     wild: map.wildTerrain || '',
+    background: mapBackgroundKey(map),
     style: cityStyleKey(map),
     tiles: new Map(),
   };
@@ -8352,6 +8494,13 @@ function drawMap() {
   const view = { cssW, cssH };
   flushPendingPaints();
   strokeOutsideGrid(ctx, cssW, cssH, dpr);
+  const fullImage = backgroundModeOfMap(map) === 'full' ? readyMapBackground(map) : null;
+  if (fullImage) {
+    ctx.save();
+    ctx.translate(-vx, -vy);
+    paintMapBackground(ctx, map, hex, radius, fullImage, null, cellIsCity);
+    ctx.restore();
+  }
   drawVisibleTiles(ctx, vx, vy, cssW, cssH);
   paintLevelMarkers(ctx, vx, vy, cssW, cssH);
   paintCellAttrs(ctx, vx, vy);
@@ -8581,6 +8730,8 @@ function croppedMapPayload(map, name) {
     grid,
     terrain: sliceTerrain(map, left, top, width, height),
     wildTerrain: normalizeWildTerrain(map.wildTerrain),
+    background: map.background || '',
+    backgroundMode: backgroundModeOfMap(map),
     decor: sliceDecor(map, left, top, width, height),
     cellAttrs: sliceCellAttrs(map, left, top, width, height),
     levelMarkers,
@@ -8907,6 +9058,8 @@ async function exportMap(id) {
     grid: map.grid,
     terrain: map.terrain || [],
     wildTerrain: map.wildTerrain || '',
+    background: map.background || '',
+    backgroundMode: backgroundModeOfMap(map),
     decor: map.decor || [],
     cellAttrs: map.cellAttrs || [],
     levelMarkers: map.levelMarkers || {},
@@ -8946,6 +9099,8 @@ async function importMapFile(file) {
       grid: source.grid,
       terrain: source.terrain || [],
       wildTerrain: source.wildTerrain || '',
+      background: source.background || '',
+      backgroundMode: source.backgroundMode || '',
       decor: source.decor || [],
       cellAttrs: source.cellAttrs || [],
       levelMarkers: source.levelMarkers || {},
@@ -8992,6 +9147,8 @@ async function loadMap(id) {
   if (!Array.isArray(editor.map.cities)) editor.map.cities = [];
   editor.map.terrain = normalizeTerrainGrid(editor.map.terrain, editor.map.width, editor.map.height);
   editor.map.wildTerrain = normalizeWildTerrain(editor.map.wildTerrain);
+  editor.map.background = typeof editor.map.background === 'string' ? editor.map.background : '';
+  editor.map.backgroundMode = backgroundModeOfMap(editor.map);
   editor.map.decor = normalizeDecorGrid(editor.map.decor, editor.map.width, editor.map.height);
   editor.map.cellAttrs = normalizeCellAttrGrid(editor.map.cellAttrs, editor.map.width, editor.map.height);
   expandEditorCanvas(editor.map);
@@ -9045,6 +9202,8 @@ async function saveMap() {
         grid: editor.map.grid,
         terrain: editor.map.terrain || [],
         wildTerrain: normalizeWildTerrain(editor.map.wildTerrain),
+        background: editor.map.background || '',
+        backgroundMode: backgroundModeOfMap(editor.map),
         decor: editor.map.decor || [],
         cellAttrs: editor.map.cellAttrs || [],
         levelMarkers: ensureLevelMarkers(editor.map.levelMarkers, editor.map.cities),
@@ -10629,6 +10788,55 @@ async function savePlayerTokens(player, general, raw) {
   }
 }
 
+const BOT_TYPE_LABEL = { parallel: '并行', score: '打分', sequence: '顺序', selector: '选择', action: '动作' };
+const BOT_COMMAND_LABEL = {
+  attack: '攻打城池', 'march-to': '行军', 'estate-plunder': '掠夺封地', 'recall-march': '召回部队',
+  'return-conscript': '领主召回征调', 'station-march': '就地驻扎', 'retarget-march': '改打别的城',
+  'retarget-cell': '改去别的格子', 'reinforce-march': '增援', chase: '追击', 'battle-detail': '查看战斗',
+  'battle-dismiss': '关掉战斗', 'abandon-city': '放弃城池', 'city-defense-upgrade': '升级城防',
+  'city-defense-repair': '修复城防', 'move-capital': '迁都', 'recruit-troops': '招兵', 'cancel-recruit': '取消招兵',
+  build: '建造', 'cancel-build': '取消建造', 'demolish-building': '拆除建筑', 'fortress-build': '建造要塞',
+  'fortress-repair': '修复要塞', 'fortress-demolish': '拆除要塞', 'estate-build': '建造封地',
+  'estate-repair': '修复封地', 'estate-demolish': '拆除封地', 'transport-resource': '运送一批资源',
+  'transport-task-create': '建立运输', 'transport-task-pause': '暂停运输', 'transport-task-resume': '继续运输',
+  'transport-task-cancel': '取消运输', 'scheme-block': '封锁', 'scheme-intel': '刺探', 'scheme-steal': '偷取',
+  'scheme-incite': '煽动', 'scheme-fire': '放火', 'scheme-dagger': '行刺', 'scheme-publicity': '宣传',
+  'scheme-claim': '领取计谋', 'lord-skill-use': '使用主公技能', 'hegemony-choice': '争霸抉择', enfeoff: '分封',
+  'vassal-request': '邀请或申请内阁', 'vassal-response': '回应结盟', 'vassal-choice': '选择势力关系',
+  'vassal-garrison-start': '开始驻防', 'vassal-garrison-cancel': '取消驻防', 'vassal-notice-close': '关闭势力通知',
+  'vassal-refresh': '刷新势力', 'vassal-tax': '收税', 'vassal-cabinet': '把附庸设为内阁',
+  'vassal-cabinet-apply': '向领主申请内阁', 'vassal-cabinet-apply-reply': '回复内阁申请',
+  'vassal-cabinet-clear': '取消内阁', 'vassal-gift-city': '把城赠给内阁', 'vassal-gift-reply': '回复赠城',
+  'vassal-deprive': '剥夺附庸', 'vassal-rebel': '叛乱', 'raise-rebel-price': '提高叛乱代价',
+  'vassal-mobilize': '动员附庸', 'troop-conscript': '征调附庸的兵', 'vassal-order-reply': '回复征调',
+  'vassal-order-cancel': '取消征调', 'conscript-target-change': '更改征调目标', 'faction-badge-set': '设置势力徽章',
+  'relief-request': '请求驰援', 'aid-request': '向领主求援', 'aid-cancel': '取消求援', 'relief-reply': '回复驰援',
+  'relief-dispatch': '派出驰援', 'npc-draw': '招募家人', 'npc-abandon': '放弃家人', 'npc-acquire': '获得家人',
+  'gender-set': '设置性别', 'kinship-propose': '提亲', 'kinship-reject': '拒绝结亲', 'kinship-accept': '答应结亲',
+  'npc-marry': '结婚', 'npc-divorce': '离婚', 'npc-breed': '生育', 'npc-captive-execute': '处决俘虏',
+  'npc-captive-notify': '通知俘虏', 'npc-captive-marry': '俘虏成婚', 'npc-captive-station': '俘虏驻守',
+  'npc-captive-recall': '召回俘虏', 'npc-captive-breed': '俘虏生育', 'npc-station': '家人驻守',
+  'npc-office-set': '任命官职', 'npc-city-dismiss': '解除城务', 'npc-recall': '召回家人',
+  'npc-ransom-offer': '提出赎金', 'npc-captive-notice-close': '关闭俘虏通知', 'npc-ransom-reply': '回复赎金',
+  'npc-release': '释放俘虏', 'npc-child-abandon': '放弃孩子', 'npc-child-raise': '抚养孩子',
+  chat: '公共聊天', 'room-chat': '房间聊天', pm: '私聊', 'faction-chat': '势力聊天',
+  'leave-round': '离开本局', stop: '停止操作', 'round-return': '返回本局',
+};
+const BOT_FACT_VALUES = {
+  'victory.roomMode': [['hegemony', '争霸'], ['endless', '无尽']],
+  'victory.victoryMode': [['honor', '荣誉达标'], ['survival', '一方独存'], ['timeout', '时间结算'], ['blood', '血战到底']],
+};
+const BOT_ATTACK_TARGETS = [
+  ['lastHighest', '最后一座最高等级城'],
+  ['leaderCity', '领先者旁边能打的城'],
+];
+const BOT_UNIT_LABEL = [['infantry', '步兵'], ['archer', '弓兵'], ['cavalry', '骑兵']];
+const BOT_OPS = [
+  ['eq', '等于'], ['neq', '不等于'], ['gt', '大于'], ['gte', '大于等于'],
+  ['lt', '小于'], ['lte', '小于等于'], ['exists', '有值'],
+];
+const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null };
+
 function botStatus(text, ok = false) {
   const status = el('botStatus');
   if (!status) return;
@@ -10636,103 +10844,708 @@ function botStatus(text, ok = false) {
   status.className = ok ? 'status-line ok' : 'status-line';
 }
 
-function renderBotNode(node, config) {
-  const card = document.createElement('article');
-  card.className = 'bot-node';
-  const title = document.createElement('h3');
-  title.textContent = node.title;
-  card.append(title);
-  if (node.hint) {
-    const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = node.hint;
-    card.append(hint);
-  }
-  if (node.fields && node.fields.length) {
-    const fields = document.createElement('div');
-    fields.className = 'bot-fields';
-    const row = (config && config[node.id]) || {};
-    for (const field of node.fields) {
-      const label = document.createElement('label');
-      label.append(`${field.label}（${field.min}–${field.max}）`);
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.min = String(field.min);
-      input.max = String(field.max);
-      input.step = '1';
-      input.value = row[field.key] ?? '';
-      input.dataset.botNode = node.id;
-      input.dataset.botKey = field.key;
-      label.append(input);
-      if (field.hint) {
-        const note = document.createElement('span');
-        note.className = 'bot-field-hint';
-        note.textContent = field.hint;
-        label.append(note);
-      }
-      fields.append(label);
-    }
-    card.append(fields);
-  }
-  if (node.children && node.children.length) {
-    const children = document.createElement('div');
-    children.className = 'bot-children';
-    for (const child of node.children) children.append(renderBotNode(child, config));
-    card.append(children);
-  }
-  return card;
+function botCurrentScheme() {
+  return botAdmin.schemes.find((scheme) => scheme.id === botAdmin.schemeId) || botAdmin.schemes[0] || null;
 }
 
-function renderBotTree(data) {
+function botNodeAt(path) {
+  const scheme = botCurrentScheme();
+  if (!scheme || !scheme.root) return null;
+  let node = scheme.root;
+  for (const index of path) {
+    if (!node || !Array.isArray(node.children) || !node.children[index]) return null;
+    node = node.children[index];
+  }
+  return node;
+}
+
+function botParentAt(path) {
+  if (!path.length) return null;
+  return botNodeAt(path.slice(0, -1));
+}
+
+function botMarkDirty() {
+  botStatus('还有未保存的修改。保存后，之后入座的机器人才会抄新方案。');
+}
+
+function botNewId() {
+  return `n${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function botApplyLoaded(data, schemeId) {
+  botAdmin.schemes = Array.isArray(data.schemes) ? data.schemes : [];
+  botAdmin.commands = Array.isArray(data.commands) ? data.commands : [];
+  botAdmin.facts = Array.isArray(data.facts) ? data.facts : [];
+  const wanted = schemeId || botAdmin.schemeId;
+  botAdmin.schemeId = botAdmin.schemes.some((scheme) => scheme.id === wanted)
+    ? wanted
+    : (botAdmin.schemes[0] ? botAdmin.schemes[0].id : 'default');
+  if (!botNodeAt(botAdmin.path)) botAdmin.path = [];
+  renderBotAdmin();
+}
+
+function renderBotAdmin() {
   const root = el('botTree');
   if (!root) return;
   root.replaceChildren();
-  for (const node of data.tree || []) root.append(renderBotNode(node, data.config || {}));
+  root.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
 }
 
-function collectBotConfig() {
-  const config = {};
-  for (const input of document.querySelectorAll('#botTree [data-bot-node]')) {
-    const node = input.dataset.botNode;
-    const key = input.dataset.botKey;
-    if (!config[node]) config[node] = {};
-    config[node][key] = input.value;
+function renderBotSchemeColumn() {
+  const column = document.createElement('section');
+  column.className = 'bot-column';
+  const title = document.createElement('h3');
+  title.textContent = '方案';
+  column.append(title);
+  for (const scheme of botAdmin.schemes) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `bot-scheme-row${scheme.id === botAdmin.schemeId ? ' selected' : ''}`;
+    button.textContent = scheme.name || scheme.id;
+    button.addEventListener('click', () => {
+      botAdmin.schemeId = scheme.id;
+      botAdmin.path = [];
+      renderBotAdmin();
+    });
+    column.append(button);
   }
-  return config;
+  const scheme = botCurrentScheme();
+  if (scheme) {
+    const name = document.createElement('label');
+    name.textContent = '方案名称';
+    const input = document.createElement('input');
+    input.value = scheme.name || '';
+    input.maxLength = 24;
+    input.addEventListener('input', () => {
+      scheme.name = input.value;
+      const row = column.querySelector('.bot-scheme-row.selected');
+      if (row) row.textContent = input.value || scheme.id;
+      botMarkDirty();
+    });
+    name.append(input);
+    column.append(name);
+    const idLine = document.createElement('p');
+    idLine.className = 'hint';
+    idLine.textContent = `编号 ${scheme.id}。房间按这个编号选用，改名称不会换编号。`;
+    column.append(idLine);
+  }
+  const create = document.createElement('div');
+  create.className = 'bot-create';
+  const createInput = document.createElement('input');
+  createInput.placeholder = '新方案名称';
+  createInput.maxLength = 24;
+  const createBtn = document.createElement('button');
+  createBtn.type = 'button';
+  createBtn.className = 'bot-inline-btn';
+  createBtn.textContent = '新建';
+  createBtn.addEventListener('click', () => {
+    const name = createInput.value.trim();
+    if (!name) {
+      botStatus('先写新方案的名称。');
+      return;
+    }
+    if (botAdmin.schemes.length >= 24) {
+      botStatus('最多 24 份方案。');
+      return;
+    }
+    const source = botAdmin.schemes.find((item) => item.id === 'default') || botCurrentScheme();
+    const id = `s${Date.now().toString(36)}`.slice(0, 32);
+    botAdmin.schemes.push({
+      id,
+      name,
+      root: source && source.root ? JSON.parse(JSON.stringify(source.root)) : { id: 'root', type: 'parallel', title: '并行', children: [] },
+    });
+    botAdmin.schemeId = id;
+    botAdmin.path = [];
+    createInput.value = '';
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  create.append(createInput, createBtn);
+  column.append(create);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'bot-inline-btn';
+  remove.textContent = '删除这份方案';
+  remove.disabled = botAdmin.schemes.length < 2;
+  remove.addEventListener('click', () => {
+    const current = botCurrentScheme();
+    if (!current || botAdmin.schemes.length < 2) return;
+    if (!window.confirm(`删除方案「${current.name || current.id}」？已经选它的房间，之后入座会改用默认方案。`)) return;
+    botAdmin.schemes = botAdmin.schemes.filter((item) => item.id !== current.id);
+    botAdmin.schemeId = botAdmin.schemes[0] ? botAdmin.schemes[0].id : 'default';
+    botAdmin.path = [];
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  column.append(remove);
+  return column;
+}
+
+function renderBotOutline() {
+  const column = document.createElement('section');
+  column.className = 'bot-column';
+  const title = document.createElement('h3');
+  title.textContent = '行为树';
+  column.append(title);
+  const scheme = botCurrentScheme();
+  if (!scheme || !scheme.root) {
+    column.append('还没有方案');
+    return column;
+  }
+  column.append(renderBotOutlineNode(scheme.root, [], 0));
+  return column;
+}
+
+function renderBotOutlineNode(node, path, depth) {
+  const wrap = document.createElement('div');
+  const row = document.createElement('div');
+  row.className = `bot-node-row${sameBotPath(path, botAdmin.path) ? ' selected' : ''}`;
+  row.style.marginLeft = `${depth * 14}px`;
+  row.draggable = path.length > 0;
+  row.addEventListener('click', () => {
+    botAdmin.path = path.slice();
+    renderBotAdmin();
+  });
+  row.addEventListener('dragstart', (event) => {
+    botAdmin.drag = path.slice();
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', path.join('/'));
+    event.stopPropagation();
+  });
+  row.addEventListener('dragover', (event) => {
+    if (!botAdmin.drag) return;
+    event.preventDefault();
+    clearBotDropMarks();
+    const place = botDropPlace(row, event, node);
+    row.classList.add(`drop-${place}`);
+    row.dataset.dropPlace = place;
+  });
+  row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after', 'drop-inside'));
+  row.addEventListener('drop', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const place = row.dataset.dropPlace || 'inside';
+    clearBotDropMarks();
+    moveBotNode(botAdmin.drag, path, place);
+    botAdmin.drag = null;
+  });
+  const kind = document.createElement('span');
+  kind.className = 'bot-type';
+  kind.textContent = BOT_TYPE_LABEL[node.type] || node.type;
+  const label = document.createElement('span');
+  label.className = 'bot-row-title';
+  label.textContent = node.title || BOT_TYPE_LABEL[node.type] || node.type;
+  row.append(kind, label);
+  wrap.append(row);
+  for (let index = 0; index < (node.children || []).length; index += 1) {
+    wrap.append(renderBotOutlineNode(node.children[index], path.concat(index), depth + 1));
+  }
+  return wrap;
+}
+
+function sameBotPath(left, right) {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+function clearBotDropMarks() {
+  for (const row of document.querySelectorAll('.bot-node-row')) {
+    row.classList.remove('drop-before', 'drop-after', 'drop-inside');
+  }
+}
+
+function botDropPlace(row, event, node) {
+  const rect = row.getBoundingClientRect();
+  const y = event.clientY - rect.top;
+  if (y < rect.height * 0.28) return 'before';
+  if (y > rect.height * 0.72) return 'after';
+  return node.type === 'action' ? 'after' : 'inside';
+}
+
+function botPathInside(path, ancestor) {
+  return path.length > ancestor.length && ancestor.every((item, index) => item === path[index]);
+}
+
+function moveBotNode(from, to, place) {
+  if (!from || !from.length || sameBotPath(from, to) || botPathInside(to, from)) return;
+  const scheme = botCurrentScheme();
+  if (!scheme) return;
+  const sourceParent = botParentAt(from);
+  if (!sourceParent || !Array.isArray(sourceParent.children)) return;
+  const moving = sourceParent.children[from[from.length - 1]];
+  if (!moving) return;
+  sourceParent.children.splice(from[from.length - 1], 1);
+  let dest = to.slice();
+  if (dest.length && sameBotPath(dest.slice(0, -1), from.slice(0, -1)) && dest[dest.length - 1] > from[from.length - 1]) {
+    dest[dest.length - 1] -= 1;
+  }
+  if (!dest.length && place !== 'inside') {
+    sourceParent.children.splice(from[from.length - 1], 0, moving);
+    return;
+  }
+  if (place === 'inside') {
+    const parent = botNodeAt(dest);
+    if (!parent || parent.type === 'action') {
+      sourceParent.children.splice(from[from.length - 1], 0, moving);
+      return;
+    }
+    if (!Array.isArray(parent.children)) parent.children = [];
+    parent.children.push(moving);
+    botAdmin.path = dest.concat(parent.children.length - 1);
+  } else {
+    const parent = botParentAt(dest) || scheme.root;
+    if (!parent || parent.type === 'action' || !Array.isArray(parent.children)) {
+      sourceParent.children.splice(from[from.length - 1], 0, moving);
+      return;
+    }
+    let index = dest[dest.length - 1] + (place === 'after' ? 1 : 0);
+    if (sameBotPath(dest.slice(0, -1), from.slice(0, -1)) && from[from.length - 1] < dest[dest.length - 1] + (place === 'after' ? 1 : 0)) {
+      index = Math.max(0, index);
+    }
+    parent.children.splice(index, 0, moving);
+    botAdmin.path = dest.slice(0, -1).concat(index);
+  }
+  renderBotAdmin();
+  botMarkDirty();
+}
+
+function renderBotInspector() {
+  const column = document.createElement('section');
+  column.className = 'bot-column';
+  const heading = document.createElement('h3');
+  heading.textContent = '节点';
+  column.append(heading);
+  const node = botNodeAt(botAdmin.path);
+  if (!node) {
+    column.append('选中间的一个节点。');
+    return column;
+  }
+  const fields = document.createElement('div');
+  fields.className = 'bot-fields';
+  fields.append(botTextField('名称', node.title || '', (value) => {
+    node.title = value.slice(0, 24);
+    const selected = document.querySelector('.bot-node-row.selected .bot-row-title');
+    if (selected) selected.textContent = node.title || BOT_TYPE_LABEL[node.type];
+    botMarkDirty();
+  }));
+  const typeLabel = document.createElement('label');
+  typeLabel.textContent = '类型';
+  const type = document.createElement('select');
+  for (const [value, label] of Object.entries(BOT_TYPE_LABEL)) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    type.append(option);
+  }
+  type.value = node.type;
+  type.addEventListener('change', () => {
+    if (type.value === node.type) return;
+    if (type.value === 'action' && node.children && node.children.length && !window.confirm('改成动作后，它下面的节点会去掉。')) {
+      type.value = node.type;
+      return;
+    }
+    node.type = type.value;
+    if (node.type === 'action') {
+      delete node.children;
+      if (node.command === undefined) node.command = null;
+      if (!node.args) node.args = {};
+    } else {
+      delete node.command;
+      delete node.args;
+      delete node.while;
+      if (!Array.isArray(node.children)) node.children = [];
+    }
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  typeLabel.append(type);
+  fields.append(typeLabel);
+  const parent = botParentAt(botAdmin.path);
+  if (parent && parent.type === 'score') fields.append(botScoreFields(node));
+  fields.append(botConditionEditor('条件', node, 'when'));
+  if (node.type === 'action') {
+    fields.append(botCommandField(node));
+    fields.append(botArgsEditor(node));
+    fields.append(botConditionEditor('维持条件', node, 'while'));
+  }
+  column.append(fields);
+  const actions = document.createElement('div');
+  actions.className = 'bot-node-actions';
+  if (node.type !== 'action') {
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = '添加子节点';
+    add.addEventListener('click', () => {
+      if (!Array.isArray(node.children)) node.children = [];
+      node.children.push({ id: botNewId(), type: 'action', title: '新动作', command: null, args: {} });
+      botAdmin.path = botAdmin.path.concat(node.children.length - 1);
+      renderBotAdmin();
+      botMarkDirty();
+    });
+    actions.append(add);
+  }
+  if (botAdmin.path.length) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '删除节点';
+    remove.addEventListener('click', () => {
+      const owner = botParentAt(botAdmin.path);
+      if (!owner || !owner.children) return;
+      owner.children.splice(botAdmin.path[botAdmin.path.length - 1], 1);
+      botAdmin.path = botAdmin.path.slice(0, -1);
+      renderBotAdmin();
+      botMarkDirty();
+    });
+    actions.append(remove);
+  }
+  column.append(actions);
+  return column;
+}
+
+function botTextField(labelText, value, onInput) {
+  const label = document.createElement('label');
+  label.textContent = labelText;
+  const input = document.createElement('input');
+  input.value = value;
+  input.addEventListener('input', () => onInput(input.value));
+  label.append(input);
+  return label;
+}
+
+function botScoreFields(node) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-fields';
+  const spec = node.score && typeof node.score === 'object' ? node.score : { base: node.score };
+  wrap.append(botTextField('分数', spec.base ?? node.score ?? 0, (value) => {
+    const base = Math.round(Number(value) || 0);
+    const prev = node.score && typeof node.score === 'object' ? { ...node.score, base } : { base };
+    node.score = prev.threshold == null && !(prev.add && prev.add.length) && !(prev.sub && prev.sub.length) ? base : prev;
+    botMarkDirty();
+  }));
+  wrap.append(botTextField('门槛', spec.threshold ?? '', (value) => {
+    const base = typeof node.score === 'object' ? (Number(node.score.base) || 0) : (Number(node.score) || 0);
+    const prev = node.score && typeof node.score === 'object' ? { ...node.score } : {};
+    if (value === '') {
+      delete prev.threshold;
+      node.score = prev.add || prev.sub ? { ...prev, base } : base;
+    } else {
+      node.score = { ...prev, base, threshold: Math.round(Number(value) || 0) };
+    }
+    botMarkDirty();
+  }));
+  return wrap;
+}
+
+function botConditionList(node, key) {
+  if (key === 'while') {
+    if (!node.while) return [];
+    return Array.isArray(node.while) ? node.while : [node.while];
+  }
+  return Array.isArray(node.when) ? node.when : [];
+}
+
+function botWriteConditions(node, key, list) {
+  if (key === 'while') {
+    if (!list.length) delete node.while;
+    else node.while = list.length === 1 ? list[0] : list;
+    return;
+  }
+  if (!list.length) delete node.when;
+  else node.when = list;
+}
+
+function botConditionEditor(title, node, key) {
+  const wrap = document.createElement('div');
+  const heading = document.createElement('strong');
+  heading.textContent = title;
+  wrap.append(heading);
+  const list = botConditionList(node, key).map((item) => ({ ...item }));
+  list.forEach((item, index) => wrap.append(botConditionRow(node, key, list, item, index)));
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'bot-inline-btn';
+  add.textContent = '加条件';
+  add.addEventListener('click', () => {
+    const next = botConditionList(node, key).slice();
+    next.push({ op: 'eq', fact: (botAdmin.facts[0] && botAdmin.facts[0].path) || 'query.marchTroops', value: '' });
+    botWriteConditions(node, key, next);
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  wrap.append(add);
+  return wrap;
+}
+
+function botConditionRow(node, key, list, item, index) {
+  const row = document.createElement('div');
+  row.className = 'bot-condition';
+  const fact = document.createElement('select');
+  const paths = new Set(botAdmin.facts.map((entry) => entry.path));
+  if (item.fact && !paths.has(item.fact)) {
+    const extra = document.createElement('option');
+    extra.value = item.fact;
+    extra.textContent = item.fact;
+    fact.append(extra);
+  }
+  for (const entry of botAdmin.facts.filter((item) => item && !/\.(x|y)$/.test(item.path))) {
+    const option = document.createElement('option');
+    option.value = entry.path;
+    option.textContent = entry.label;
+    fact.append(option);
+  }
+  fact.value = item.fact || '';
+  const op = document.createElement('select');
+  for (const [value, label] of BOT_OPS) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    op.append(option);
+  }
+  op.value = item.op || 'eq';
+  const value = botConditionValue(item.fact, item.value, op.value);
+  const write = () => {
+    const next = botConditionList(node, key).slice();
+    let raw = op.value === 'exists' ? undefined : value.value;
+    if (fact.value !== item.fact) {
+      const choices = BOT_FACT_VALUES[fact.value];
+      raw = op.value === 'exists' ? undefined : (choices ? choices[0][0] : 0);
+    }
+    const rowValue = raw == null || raw === '' ? '' : (/^-?\d+(\.\d+)?$/.test(String(raw)) ? Number(raw) : raw);
+    next[index] = { op: op.value, fact: fact.value, ...(raw == null ? {} : { value: rowValue }) };
+    botWriteConditions(node, key, next);
+    botMarkDirty();
+    if (fact.value !== item.fact || (op.value === 'exists') !== (item.op === 'exists')) renderBotAdmin();
+  };
+  fact.addEventListener('change', write);
+  op.addEventListener('change', write);
+  value.addEventListener('input', write);
+  value.addEventListener('change', write);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'bot-inline-btn';
+  remove.textContent = '去掉';
+  remove.addEventListener('click', () => {
+    const next = botConditionList(node, key).slice();
+    next.splice(index, 1);
+    botWriteConditions(node, key, next);
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  row.append(fact, op, value, remove);
+  return row;
+}
+
+function botCommandField(node) {
+  const label = document.createElement('label');
+  label.textContent = '指令';
+  const select = document.createElement('select');
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = '不发指令';
+  select.append(none);
+  const groups = new Map();
+  for (const command of botAdmin.commands) {
+    if (!groups.has(command.group)) groups.set(command.group, []);
+    groups.get(command.group).push(command);
+  }
+  for (const [group, commands] of groups) {
+    const box = document.createElement('optgroup');
+    box.label = group;
+    for (const command of commands) {
+      const option = document.createElement('option');
+      option.value = command.name;
+      option.textContent = BOT_COMMAND_LABEL[command.name] || command.group;
+      box.append(option);
+    }
+    select.append(box);
+  }
+  if (node.command && ![...groups.values()].some((list) => list.some((command) => command.name === node.command))) {
+    const option = document.createElement('option');
+    option.value = node.command;
+    option.textContent = BOT_COMMAND_LABEL[node.command] || '当前操作';
+    select.append(option);
+  }
+  select.value = node.command || '';
+  select.addEventListener('change', () => {
+    node.command = select.value || null;
+    if (node.command === 'attack') {
+      node.args = {
+        cityId: '$query.lastHighest.id',
+        x: '$query.lastHighest.x',
+        y: '$query.lastHighest.y',
+        sources: [{ type: 'city', cityId: '$query.mainCity.id', unitType: 'infantry', troops: 30 }],
+      };
+    } else if (node.command === 'vassal-request') {
+      node.args = { playerId: '$query.lastHighest.ownerId', kind: 'invite' };
+    } else if (node.command === 'recruit-troops') {
+      node.args = { cityId: '$query.mainCity.id', unitType: 'infantry', qty: 10 };
+    } else {
+      node.args = {};
+    }
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  label.append(select);
+  return label;
+}
+
+function botConditionValue(fact, current, op) {
+  if (op === 'exists') {
+    const hidden = document.createElement('input');
+    hidden.hidden = true;
+    return hidden;
+  }
+  const choices = BOT_FACT_VALUES[fact];
+  if (choices) {
+    const select = document.createElement('select');
+    for (const [value, label] of choices) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = choices.some(([value]) => value === current) ? current : choices[0][0];
+    return select;
+  }
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.value = current == null ? '' : String(current);
+  return input;
+}
+
+function botChoiceSelect(choices, current) {
+  const select = document.createElement('select');
+  for (const [value, label] of choices) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  select.value = choices.some(([value]) => value === current) ? current : choices[0][0];
+  return select;
+}
+
+function botArgsEditor(node) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-fields';
+  if (!node.command) return wrap;
+  if (node.command === 'attack') return botAttackFields(node, wrap);
+  if (node.command === 'vassal-request') return botVassalFields(node, wrap);
+  if (node.command === 'recruit-troops') return botRecruitFields(node, wrap);
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = '这项操作不用再填内容。';
+  wrap.append(note);
+  return wrap;
+}
+
+function botAttackFields(node, wrap) {
+  const args = node.args || {};
+  const source = Array.isArray(args.sources) ? args.sources[0] || {} : {};
+  const target = String(args.cityId || '').includes('leaderCity') ? 'leaderCity' : 'lastHighest';
+  const targetSelect = botChoiceSelect(BOT_ATTACK_TARGETS, target);
+  const unitSelect = botChoiceSelect(BOT_UNIT_LABEL, source.unitType || 'infantry');
+  const count = document.createElement('input');
+  count.type = 'number';
+  count.min = '1';
+  count.value = source.troops == null ? '30' : String(source.troops);
+  const write = () => {
+    const picked = targetSelect.value === 'leaderCity' ? 'leaderCity' : 'lastHighest';
+    const city = picked === 'leaderCity' ? '$query.leaderCity' : '$query.lastHighest';
+    node.args = {
+      cityId: `${city}.id`,
+      x: `${city}.x`,
+      y: `${city}.y`,
+      sources: [{
+        type: 'city',
+        cityId: '$query.mainCity.id',
+        unitType: unitSelect.value,
+        troops: Math.max(1, Math.round(Number(count.value) || 1)),
+      }],
+    };
+    botMarkDirty();
+  };
+  targetSelect.addEventListener('change', write);
+  unitSelect.addEventListener('change', write);
+  count.addEventListener('input', write);
+  wrap.append(botLabeled('打哪座城', targetSelect), botLabeled('兵种', unitSelect), botLabeled('从主城出兵', count));
+  return wrap;
+}
+
+function botVassalFields(node, wrap) {
+  const args = node.args || {};
+  const kind = botChoiceSelect([['invite', '邀请对方做我的内阁'], ['apply', '申请做对方的内阁']], args.kind === 'apply' ? 'apply' : 'invite');
+  const who = document.createElement('p');
+  who.className = 'hint';
+  who.textContent = '对象是最后一座最高等级城的城主。';
+  const write = () => {
+    node.args = { playerId: '$query.lastHighest.ownerId', kind: kind.value };
+    botMarkDirty();
+  };
+  kind.addEventListener('change', write);
+  wrap.append(botLabeled('怎么做', kind), who);
+  return wrap;
+}
+
+function botRecruitFields(node, wrap) {
+  const args = node.args || {};
+  const unit = botChoiceSelect(BOT_UNIT_LABEL, args.unitType || 'infantry');
+  const count = document.createElement('input');
+  count.type = 'number';
+  count.min = '1';
+  count.value = args.qty == null ? '10' : String(args.qty);
+  const where = document.createElement('p');
+  where.className = 'hint';
+  where.textContent = '在主城招兵。';
+  const write = () => {
+    node.args = {
+      cityId: '$query.mainCity.id',
+      unitType: unit.value,
+      qty: Math.max(1, Math.round(Number(count.value) || 1)),
+    };
+    botMarkDirty();
+  };
+  unit.addEventListener('change', write);
+  count.addEventListener('input', write);
+  wrap.append(where, botLabeled('兵种', unit), botLabeled('数量', count));
+  return wrap;
+}
+
+function botLabeled(text, field) {
+  const label = document.createElement('label');
+  label.textContent = text;
+  label.append(field);
+  return label;
 }
 
 async function loadBotAdmin() {
   const data = await api('/bots');
-  renderBotTree(data);
+  botApplyLoaded(data);
   botStatus('');
 }
 
 async function saveBotAdmin() {
-  const status = el('botStatus');
   try {
     const data = await api('/bots', {
       method: 'PUT',
-      body: JSON.stringify({ config: collectBotConfig() }),
+      body: JSON.stringify({ schemes: botAdmin.schemes }),
     });
-    renderBotTree(data);
-    botStatus('已保存。机器人上场之后按这一份门槛和权重打分。', true);
-    toast('机器人行为树已保存');
+    botApplyLoaded(data, botAdmin.schemeId);
+    botStatus('已保存。之后入座的机器人按房间选中的方案抄走对应的行为树。', true);
+    toast('机器人方案已保存');
   } catch (err) {
-    if (status) {
-      status.className = 'status-line';
-      status.textContent = err.message || '保存失败';
-    }
+    botStatus(err.message || '保存失败');
     toast(err.message || '保存失败', 'error');
   }
 }
 
 async function resetBotAdmin() {
-  if (!window.confirm('恢复机器人行为树的默认门槛和权重？')) return;
+  if (!window.confirm('恢复成只有默认方案？其它方案会删掉，已经入座的机器人不受影响。')) return;
   try {
     const data = await api('/bots/reset', { method: 'POST', body: '{}' });
-    renderBotTree(data);
-    botStatus('已恢复默认。', true);
-    toast('机器人行为树已恢复默认');
+    botApplyLoaded(data, 'default');
+    botStatus('已恢复默认方案。', true);
+    toast('机器人方案已恢复默认');
   } catch (err) {
     botStatus(err.message || '恢复失败');
     toast(err.message || '恢复失败', 'error');
@@ -11663,6 +12476,50 @@ document.getElementById('assetUploadConfirm')?.addEventListener('click', () => {
   confirmAssetReplace().catch((e) => toast(e.message, 'error'));
 });
 el('saveMapBtn').addEventListener('click', () => saveMap().catch((e) => toastUnlessEditExpired(e)));
+document.getElementById('uploadBackgroundBtn')?.addEventListener('click', () => {
+  if (!editor.map || mapEditDenied()) return;
+  document.getElementById('backgroundFile')?.click();
+});
+document.getElementById('backgroundFile')?.addEventListener('change', (event) => {
+  const file = event.currentTarget.files && event.currentTarget.files[0];
+  event.currentTarget.value = '';
+  uploadMapBackground(file);
+});
+document.getElementById('clearBackgroundBtn')?.addEventListener('click', () => {
+  postMapBackground({ clear: true }).catch((e) => toastUnlessEditExpired(e));
+});
+document.getElementById('sharedBackgroundSelect')?.addEventListener('change', (event) => {
+  const url = event.currentTarget.value;
+  if (!editor.map || !url || url === editor.map.background) {
+    renderWildBackground();
+    return;
+  }
+  postMapBackground({
+    background: url,
+    mode: backgroundModeOfMap(editor.map),
+  }).catch((e) => toastUnlessEditExpired(e));
+});
+document.querySelectorAll('input[name="backgroundMode"]').forEach((input) => {
+  input.addEventListener('change', () => {
+    if (!input.checked || !editor.map) return;
+    const previous = backgroundModeOfMap(editor.map);
+    postMapBackground({ mode: input.value }).then((data) => {
+      if (!data && editor.map) {
+        editor.map.backgroundMode = previous;
+        renderWildBackground();
+      }
+    }).catch((e) => {
+      if (editor.map) editor.map.backgroundMode = previous;
+      renderWildBackground();
+      toastUnlessEditExpired(e);
+    });
+  });
+});
+onMapBackgroundLoad(() => {
+  if (!editor.map) return;
+  renderWildBackground();
+  drawMap();
+});
 el('saveMapAsBtn').addEventListener('click', () => saveMapAs().catch((e) => toastUnlessEditExpired(e)));
 el('deleteMapBtn').addEventListener('click', () => deleteMap().catch((e) => toastUnlessEditExpired(e)));
 el('renameMapBtn').addEventListener('click', () => openMapRename());
@@ -12098,11 +12955,71 @@ let npcDraft = [];
 let npcPortraits = [];
 let npcLoaded = false;
 
+function freshAssetUrl(url) {
+  const base = String(url || '').split('?')[0];
+  return base ? `${base}?v=${Date.now()}` : '';
+}
+
+const PORTRAIT_ACCEPT = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+const PORTRAIT_TYPE_ERROR = '请上传 JPG、PNG 或 WEBP 图片';
+
+function readImageFile(accept, typeError) {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      if (!file) return resolve('');
+      const okType = accept.split(',').some((part) => {
+        const token = part.trim().toLowerCase();
+        if (token.startsWith('.')) return file.name.toLowerCase().endsWith(token);
+        return file.type === token;
+      });
+      if (!okType) return reject(new Error(typeError));
+      if (file.size > 10 * 1024 * 1024) return reject(new Error('图片需小于 10MB'));
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('图片读取失败'));
+      reader.readAsDataURL(file);
+    });
+    input.click();
+  });
+}
+
+async function uploadPortraitAsset(group, id, slot, accept, typeError) {
+  const dataUrl = await readImageFile(accept, typeError);
+  if (!dataUrl) return null;
+  return api('/portrait-assets', {
+    method: 'POST',
+    body: JSON.stringify({ group, id, slot, dataUrl }),
+  });
+}
+
+function portraitUploadButton(label, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn ghost small';
+  button.textContent = label;
+  button.addEventListener('click', () => {
+    onClick(button).catch((error) => toast(error.message || '上传失败', 'error'));
+  });
+  return button;
+}
+
+function npcPortraitSlug(src) {
+  const match = String(src || '').match(/^\/assets\/npc\/([a-z0-9-]+)\.(?:png|jpg|webp)$/);
+  return match ? match[1] : '';
+}
+
 function npcPortraitField(npc) {
   const wrap = document.createElement('div');
   wrap.className = 'npc-admin-portrait';
   const img = document.createElement('img');
-  img.alt = '';
+  img.alt = '立绘';
+  const avatarImg = document.createElement('img');
+  avatarImg.alt = '头像';
+  avatarImg.addEventListener('error', () => avatarImg.classList.add('is-empty'));
   const select = document.createElement('select');
   select.setAttribute('aria-label', `${npc.name || 'NPC'}的立绘`);
   const none = document.createElement('option');
@@ -12116,17 +13033,60 @@ function npcPortraitField(npc) {
     select.append(option);
   }
   const current = String(npc.portrait || '');
-  select.value = [...select.options].some((option) => option.value === current) ? current : '';
+  const currentSlug = npcPortraitSlug(current);
+  const matched = [...select.options].find((option) => option.value === current || (currentSlug && npcPortraitSlug(option.value) === currentSlug));
+  select.value = matched ? matched.value : '';
+  const uploads = document.createElement('div');
+  uploads.className = 'npc-admin-uploads';
   const paint = () => {
-    img.src = select.value || '';
+    const slug = npcPortraitSlug(select.value);
+    const item = npcPortraits.find((row) => row.id === slug || row.src === select.value);
+    const figureSrc = (item && item.src) || select.value;
+    img.src = figureSrc ? (item && item.figureStamp ? `${String(figureSrc).split('?')[0]}?v=${item.figureStamp}` : figureSrc) : '';
     img.classList.toggle('is-empty', !select.value);
+    avatarImg.classList.remove('is-empty');
+    if (item && item.avatar) avatarImg.src = item.avatarStamp ? `${item.avatar}?v=${item.avatarStamp}` : item.avatar;
+    else {
+      avatarImg.classList.add('is-empty');
+      avatarImg.removeAttribute('src');
+    }
+    for (const button of uploads.querySelectorAll('button')) button.disabled = !slug;
   };
+  const uploadNpc = async (slot) => {
+    const slug = npcPortraitSlug(select.value);
+    if (!slug) {
+      toast('先选择立绘', 'error');
+      return;
+    }
+    const data = await uploadPortraitAsset('npc', slug, slot, PORTRAIT_ACCEPT, PORTRAIT_TYPE_ERROR);
+    if (!data) return;
+    const item = npcPortraits.find((row) => row.id === slug);
+    if (slot === 'avatar' && item) {
+      item.avatar = data.url;
+      item.avatarStamp = Date.now();
+    }
+    if (slot === 'figure' && item) {
+      item.src = data.url;
+      item.figureStamp = Date.now();
+      for (const option of select.options) {
+        if (npcPortraitSlug(option.value) === slug) option.value = data.url;
+      }
+      select.value = data.url;
+      npc.portrait = data.url;
+    }
+    paint();
+    toast(slot === 'avatar' ? 'NPC头像已上传' : 'NPC立绘已上传');
+  };
+  uploads.append(
+    portraitUploadButton('上传头像', () => uploadNpc('avatar')),
+    portraitUploadButton('上传立绘', () => uploadNpc('figure')),
+  );
   select.addEventListener('change', () => {
     npc.portrait = select.value;
     paint();
   });
   paint();
-  wrap.append(img, select);
+  wrap.append(avatarImg, img, select, uploads);
   return wrap;
 }
 
@@ -12374,6 +13334,7 @@ function blankLord(id) {
     note: '',
     skillIds: [],
     portrait: '',
+    fadePx: 40,
   };
 }
 
@@ -12401,6 +13362,7 @@ function flattenLord(lord) {
     note: lord.note ?? '',
     skillIds: Array.isArray(lord.skillIds) ? lord.skillIds.map((id) => Number(id)) : [],
     portrait: lord.portrait ?? '',
+    fadePx: lord.fadePx == null || lord.fadePx === '' ? 40 : lord.fadePx,
   };
 }
 
@@ -12415,6 +13377,7 @@ function packLord(row) {
     star: row.star,
     portrait: row.portrait || '',
     note: row.note,
+    fadePx: row.fadePx,
     skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
   };
 }
@@ -12584,10 +13547,13 @@ function renderLordEditor(editor, row, index) {
   const portraitRow = document.createElement('div');
   portraitRow.className = 'lord-portrait-row';
   const preview = document.createElement('img');
-  preview.alt = '';
+  preview.alt = '半身像';
   const avatarPreview = document.createElement('img');
   avatarPreview.className = 'lord-avatar-preview';
-  avatarPreview.alt = '';
+  avatarPreview.alt = '头像';
+  const figurePreview = document.createElement('img');
+  figurePreview.className = 'lord-figure-preview';
+  figurePreview.alt = '立绘';
   const select = document.createElement('select');
   const emptyPortrait = document.createElement('option');
   emptyPortrait.value = '';
@@ -12600,20 +13566,43 @@ function renderLordEditor(editor, row, index) {
     select.append(option);
   }
   select.value = lordPortraits.some((portrait) => portrait.id === row.portrait) ? row.portrait : '';
+  const actions = document.createElement('div');
+  actions.className = 'lord-portrait-actions';
   const paintPortrait = () => {
     const chosen = lordPortraits.find((portrait) => portrait.id === select.value);
     preview.hidden = !chosen;
     preview.src = chosen ? chosen.url : '';
-    preview.alt = chosen ? `${chosen.name}立绘` : '';
+    preview.alt = chosen ? `${chosen.name}半身像` : '';
     avatarPreview.hidden = !chosen || !chosen.avatarUrl;
     avatarPreview.src = chosen && chosen.avatarUrl ? chosen.avatarUrl : '';
     avatarPreview.alt = chosen ? `${chosen.name}头像` : '';
+    figurePreview.hidden = !chosen || !chosen.figureUrl;
+    figurePreview.src = chosen && chosen.figureUrl ? chosen.figureUrl : '';
+    figurePreview.alt = chosen ? `${chosen.name}立绘` : '';
     row.portrait = select.value;
+    for (const button of actions.querySelectorAll('button')) button.disabled = !chosen;
     syncLordAdminFace(index);
   };
+  const uploadLord = (slot, field) => async () => {
+    if (!select.value) {
+      toast('先选择立绘', 'error');
+      return;
+    }
+    const data = await uploadPortraitAsset('lord', select.value, slot, PORTRAIT_ACCEPT, PORTRAIT_TYPE_ERROR);
+    if (!data) return;
+    const chosen = lordPortraits.find((portrait) => portrait.id === select.value);
+    if (chosen) chosen[field] = freshAssetUrl(data.url);
+    paintPortrait();
+    toast(slot === 'bust' ? '半身像已上传' : slot === 'avatar' ? '头像已上传' : '立绘已上传');
+  };
+  actions.append(
+    portraitUploadButton('上传半身像', uploadLord('bust', 'url')),
+    portraitUploadButton('上传头像', uploadLord('avatar', 'avatarUrl')),
+    portraitUploadButton('上传立绘', uploadLord('figure', 'figureUrl')),
+  );
   select.addEventListener('change', paintPortrait);
   paintPortrait();
-  portraitRow.append(preview, avatarPreview, select);
+  portraitRow.append(preview, avatarPreview, figurePreview, select, actions);
   portraitWrap.append(portraitTitle, portraitRow);
   grid.append(
     portraitWrap,
@@ -12624,6 +13613,11 @@ function renderLordEditor(editor, row, index) {
     num('politics', '政治', 0, 99),
     num('commerce', '商业', 0, 99),
     num('military', '军事', 0, 99),
+    lordField(
+      '渐隐宽度',
+      bindLordInput(row, 'fadePx', lordControl('input', row.fadePx ?? 40, { type: 'number', min: '0', max: '400', step: '1' }), index),
+      2,
+    ),
     area('note', '备注', 120),
   );
   appendLordSkillBinds(grid, row);
@@ -13011,6 +14005,7 @@ function flattenSkill(skill) {
     costText: skill.costText ?? '',
     cooldownMs: lordCooldownMsFromStored(skill.cooldown),
     icon: skill.icon ?? '',
+    iconUrl: skill.iconUrl || '',
   };
 }
 
@@ -13100,18 +14095,34 @@ function renderSkillEditor(editor, row, index) {
   iconEmpty.textContent = '选择技能图';
   const paintIcon = () => {
     const chosen = portraits.find((portrait) => portrait.id === row.icon);
-    const hasIcon = Boolean(chosen && chosen.skillIconUrl);
+    const uploaded = /^s\d{7}$/.test(String(row.icon || ''));
+    const src = row.iconPreview || (chosen && chosen.skillIconUrl) || row.iconUrl || '';
+    const hasIcon = Boolean(src);
     iconPreview.hidden = !hasIcon;
-    iconPreview.src = hasIcon ? chosen.skillIconUrl : '';
-    iconPreview.alt = chosen ? `${chosen.name}技能` : '';
+    iconPreview.src = src;
+    iconPreview.alt = uploaded ? '已上传的技能图标' : (chosen ? `${chosen.name}技能` : '');
     iconEmpty.hidden = hasIcon;
-    iconButton.title = chosen ? `更换技能图，当前是${chosen.name}` : '选择技能图';
+    iconButton.title = uploaded ? '已上传本技能的图标' : (chosen ? `更换技能图，当前是${chosen.name}` : '选择技能图');
   };
   iconButton.addEventListener('click', () => {
     openSkillIconPicker(portraits, row.icon, (id) => {
       row.icon = id;
+      row.iconPreview = '';
       paintIcon();
     });
+  });
+  const uploadIcon = portraitUploadButton('上传图标', async () => {
+    if (!row.id) {
+      toast('技能还没有编号', 'error');
+      return;
+    }
+    const data = await uploadPortraitAsset('skill', String(row.id), 'icon', PORTRAIT_ACCEPT, PORTRAIT_TYPE_ERROR);
+    if (!data) return;
+    row.icon = data.icon;
+    row.iconUrl = data.url;
+    row.iconPreview = freshAssetUrl(data.url);
+    paintIcon();
+    toast(data.saved ? '技能图标已上传' : '图标已上传，保存技能库后对局才会使用');
   });
   paintIcon();
   iconButton.append(iconPreview, iconEmpty);
@@ -13246,9 +14257,9 @@ function renderSkillEditor(editor, row, index) {
   headText.className = 'skill-detail-head-text';
   const headMeta = document.createElement('p');
   headMeta.className = 'skill-detail-kicker';
-  headMeta.textContent = `#${row.id ?? ''} · ${row.type || ''} · 点图标更换技能图`;
+  headMeta.textContent = `#${row.id ?? ''} · ${row.type || ''} · 点图标选择，或上传图片`;
   headText.append(title, headMeta);
-  head.append(iconButton, headText);
+  head.append(iconButton, uploadIcon, headText);
   editor.append(head, show.block, behavior.block);
   if (fields.length) editor.append(numbers.block);
   if (cast) editor.append(cast.block);

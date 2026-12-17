@@ -86,10 +86,17 @@ import {
 import { factionRootFrom, hegemonyWinnerFromOwners } from '../hegemony.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
-import { acceptIncomingSkillIds, boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog, readSkillIdSeq, skillIdSeqFromSkills } from '../lords.js';
+import { acceptIncomingSkillIds, boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, lordSkillIconUrl, normalizeLordCatalog, normalizeLordSkillCatalog, readSkillIdSeq, skillIdSeqFromSkills } from '../lords.js';
+import { savePortraitUpload } from '../portraitAssets.js';
+import {
+  listMapBackgrounds,
+  normalizeBackgroundMode,
+  saveSharedBackground,
+  sharedBackgroundUrl,
+} from '../mapBackground.js';
 import { behaviorSchemas, normalizeBehaviorNames, readBehaviorNames } from '../lord-skill-behaviors.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
-import { botTree, defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
+import { botFactChoices, defaultBotSchemes, normalizeBotSchemeStore } from '../botScheme.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
 import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
@@ -424,6 +431,13 @@ function commitMapBody(map, body) {
   map.wildTerrain = api.normalizeWildTerrain(
     body.wildTerrain === undefined ? map.wildTerrain : body.wildTerrain,
   );
+  if (body.background !== undefined || body.backgroundMode !== undefined) {
+    const requested = body.background === undefined ? map.background : body.background;
+    map.background = sharedBackgroundUrl(requested);
+    map.backgroundMode = normalizeBackgroundMode(
+      body.backgroundMode === undefined ? map.backgroundMode : body.backgroundMode,
+    );
+  }
   map.decor = normalizeDecorGrid(
     body.decor === undefined ? map.decor : body.decor,
     width,
@@ -450,8 +464,13 @@ function commitMapBody(map, body) {
   return { map };
 }
 
-function botSchemeList() {
-  return [{ id: 'default', name: '默认方案' }];
+function botAdminPayload() {
+  const schemes = Array.isArray(api.botSchemes) && api.botSchemes.length ? api.botSchemes : defaultBotSchemes();
+  return {
+    schemes,
+    commands: typeof api.botCommandCatalog === 'function' ? api.botCommandCatalog() : [],
+    facts: botFactChoices(),
+  };
 }
 
 function npcAdminPayload() {
@@ -479,7 +498,10 @@ function behaviorNameMap() {
 function skillAdminPayload() {
   const behaviorNames = behaviorNameMap();
   return {
-    skills: api.lordSkillCatalog,
+    skills: (api.lordSkillCatalog || []).map((row) => ({
+      ...row,
+      iconUrl: lordSkillIconUrl(row.icon),
+    })),
     portraits: lordPortraitChoices(),
     lords: api.lordCatalog,
     behaviors: behaviorSchemas(behaviorNames),
@@ -1789,6 +1811,64 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, result);
     }
 
+    if (method === 'POST' && p === '/portrait-assets') {
+      const body = await readJsonBody(req, 15 * 1024 * 1024);
+      const result = savePortraitUpload(body);
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      let saved = false;
+      if (result.group === 'skill') {
+        const skill = (api.lordSkillCatalog || []).find((row) => Number(row.id) === result.skillId);
+        if (skill) {
+          skill.icon = result.icon;
+          dbSaveLordSkills(api.lordSkillCatalog);
+          saved = true;
+        }
+      }
+      console.log(`[后台] 已上传${result.label} ${result.fileId}`);
+      return sendJson(res, 200, { ...result, saved });
+    }
+
+    if (method === 'GET' && p === '/map-backgrounds') {
+      return sendJson(res, 200, { backgrounds: listMapBackgrounds() });
+    }
+
+    if (method === 'POST' && p === '/map-background') {
+      const body = await readJsonBody(req, 15 * 1024 * 1024);
+      const map = findMap(String(body && body.id || ''));
+      if (!map) return sendJson(res, 404, { error: '地图不存在' });
+      const held = holdEditLock('map', map.id, adminUser, map.name);
+      if (!held.ok) return rejectEditLock(res, held);
+      if (body.clear) {
+        map.background = '';
+        map.backgroundMode = '';
+      } else if (body.dataUrl) {
+        const saved = saveSharedBackground(body.dataUrl);
+        if (saved.error) return sendJson(res, 400, { error: saved.error });
+        map.background = saved.background;
+        if (body.mode !== undefined) map.backgroundMode = normalizeBackgroundMode(body.mode);
+      } else if (body.background !== undefined) {
+        const url = sharedBackgroundUrl(body.background);
+        if (!url) return sendJson(res, 400, { error: '这张背景图不存在' });
+        map.background = url;
+        if (body.mode !== undefined) map.backgroundMode = normalizeBackgroundMode(body.mode);
+      } else if (body.mode !== undefined) {
+        map.backgroundMode = normalizeBackgroundMode(body.mode);
+      } else {
+        return sendJson(res, 400, { error: '请上传背景图或选择用法' });
+      }
+      map.updatedAt = Date.now();
+      markMapEditSaved(map.id, adminUser);
+      dbSaveMaps(api.maps);
+      api.pushMapToRooms(map);
+      const label = map.backgroundMode === 'wild' ? '非城池区去地形' : map.backgroundMode === 'full' ? '整张图作为地图背景' : '不使用';
+      console.log(`[后台] ${map.name} 背景图已更新（${label}）`);
+      return sendJson(res, 200, {
+        background: map.background,
+        backgroundMode: map.backgroundMode,
+        updatedAt: map.updatedAt,
+      });
+    }
+
     if (method === 'GET' && p === '/maps') return sendJson(res, 200, { maps: adminState().maps });
 
     if (method === 'POST' && (p === '/map-import' || p === '/maps/import')) {
@@ -2004,24 +2084,25 @@ async function handleAdminApi(req, res, url) {
     }
 
     if (method === 'GET' && p === '/bots') {
-      return sendJson(res, 200, { config: api.botConfig || defaultBotConfig(), tree: botTree(), schemes: botSchemeList() });
+      return sendJson(res, 200, botAdminPayload());
     }
 
     if (method === 'PUT' && p === '/bots') {
-      const body = await readJsonBody(req, 64 * 1024);
-      const parsed = normalizeBotConfig(body.config ?? body);
+      const body = await readJsonBody(req, 256 * 1024);
+      const parsed = normalizeBotSchemeStore(body);
       if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
-      api.botConfig = parsed.config;
-      dbSaveBotConfig(parsed.config);
-      console.log('[后台] 机器人行为树已保存');
-      return sendJson(res, 200, { config: api.botConfig, tree: botTree(), schemes: botSchemeList() });
+      api.botSchemes = parsed.schemes;
+      dbSaveBotConfig({ schemes: parsed.schemes });
+      console.log(`[后台] 机器人方案已保存，共 ${parsed.schemes.length} 份`);
+      return sendJson(res, 200, botAdminPayload());
     }
 
     if (method === 'POST' && p === '/bots/reset') {
-      api.botConfig = defaultBotConfig();
-      dbSaveBotConfig(api.botConfig);
-      console.log('[后台] 机器人行为树已恢复默认');
-      return sendJson(res, 200, { config: api.botConfig, tree: botTree(), schemes: botSchemeList() });
+      const schemes = defaultBotSchemes();
+      api.botSchemes = schemes;
+      dbSaveBotConfig({ schemes });
+      console.log('[后台] 机器人方案已恢复默认');
+      return sendJson(res, 200, botAdminPayload());
     }
 
     if (method === 'GET' && p === '/players') {

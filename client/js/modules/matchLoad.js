@@ -24,9 +24,10 @@ function frameColor(color) {
   return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : '';
 }
 
+/** 预加载卡片用后台配置的半身像。没有半身像时再用头像，最后用玩家头像。 */
 function faceOf(player) {
   const lord = player && player.lord;
-  const portrait = lord && (lord.avatarUrl || lord.portraitUrl);
+  const portrait = lord && (lord.portraitUrl || lord.avatarUrl);
   if (portrait) return portrait;
   return avatarOf(player);
 }

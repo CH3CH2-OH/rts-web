@@ -257,6 +257,14 @@ db.exec(`
     db.exec(`ALTER TABLE maps ADD COLUMN cell_attrs TEXT NOT NULL DEFAULT '[]'`);
     console.log('[存储] maps 表已补 cell_attrs 列');
   }
+  if (!columns.includes('background')) {
+    db.exec(`ALTER TABLE maps ADD COLUMN background TEXT NOT NULL DEFAULT ''`);
+    console.log('[存储] maps 表已补 background 列');
+  }
+  if (!columns.includes('background_mode')) {
+    db.exec(`ALTER TABLE maps ADD COLUMN background_mode TEXT NOT NULL DEFAULT ''`);
+    console.log('[存储] maps 表已补 background_mode 列');
+  }
 }
 
 {
@@ -1170,7 +1178,7 @@ export function loadMaps() {
     return null;
   }
   return db
-    .prepare('SELECT id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, updated_at FROM maps ORDER BY pos, id')
+    .prepare('SELECT id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, background, background_mode, updated_at FROM maps ORDER BY pos, id')
     .all()
     .map((row) => ({
       id: row.id,
@@ -1184,6 +1192,8 @@ export function loadMaps() {
       levelMarkers: parseLevelMarkers(row.level_markers),
       wildTerrain: String(row.wild_terrain || ''),
       cellAttrs: parseTerrain(row.cell_attrs),
+      background: String(row.background || ''),
+      backgroundMode: String(row.background_mode || ''),
       updatedAt: Number(row.updated_at) || 0,
     }));
 }
@@ -1228,8 +1238,8 @@ export function saveMaps(maps) {
   tx(() => {
     db.exec('DELETE FROM maps');
     const insert = db.prepare(`
-      INSERT INTO maps (id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, updated_at, pos)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO maps (id, name, width, height, grid, cities, terrain, decor, level_markers, wild_terrain, cell_attrs, background, background_mode, updated_at, pos)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     maps.forEach((map, i) => {
       insert.run(
@@ -1244,6 +1254,8 @@ export function saveMaps(maps) {
         JSON.stringify(map.levelMarkers || {}),
         String(map.wildTerrain || ''),
         JSON.stringify(map.cellAttrs || []),
+        String(map.background || ''),
+        String(map.backgroundMode || ''),
         Number(map.updatedAt) || Date.now(),
         i,
       );

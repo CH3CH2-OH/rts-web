@@ -13,6 +13,7 @@ import { notifyPanelOpen, onPanelOpen, registerFactionOpener, schedulePaint } fr
 import { isSlitOpen, syncSlit } from './panelMotion.js';
 import { marchView, me, myCities, myDecoys, myPremium, myResources, refs, relations, roundClock, roundRoster, territoryOutline, vassalCosts, getGameMap, tileCodeAt, tileIndexOfCode } from './state.js';
 import { badgeForPlayer, DEFAULT_BADGE_TEXT } from './factionBadge.js';
+import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { invalidateStaticMap, setGiftCityFlash } from './view.js';
 
 let mask = null;
@@ -3004,8 +3005,8 @@ function openCityAidMenu(anchor, targets) {
   }
   document.body.append(menu);
   const rect = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, rect.left)}px`;
-  menu.style.top = `${rect.bottom + 4}px`;
+  menu.style.left = `${toLayoutX(Math.max(8, rect.left))}px`;
+  menu.style.top = `${toLayoutY(rect.bottom + 4)}px`;
   cityAidMenuCloser = (event) => {
     if (event.target instanceof Element && event.target.closest('#cityInfoAidMenu, #cityInfoAction')) return;
     closeCityAidMenu();

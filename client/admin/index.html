@@ -478,7 +478,7 @@
           <select id="ruleBotScheme">
             <option value="default">默认方案</option>
           </select>
-          <p class="field-tip">机器人入局时抄走这份方案。方案在「机器人」页维护，目前只有默认方案。</p>
+          <p class="field-tip">这一房的机器人入局时只抄这里选中的方案。方案在「机器人」页维护，换一份不会改到别的房间。</p>
         </div>
         </section>
         </div>
@@ -1065,6 +1065,23 @@
                     <div class="terrain-palette" id="terrainPalette"></div>
                   </div>
                   <div class="map-asset-pane" data-asset-pane="wild" role="tabpanel" hidden>
+                    <div class="wild-background" id="wildBackground">
+                      <div class="wild-background-preview" id="wildBackgroundPreview" title="背景图预览"></div>
+                      <div class="wild-background-actions">
+                        <select id="sharedBackgroundSelect" class="wild-background-select" aria-label="共用背景图">
+                          <option value="">选择共用背景图</option>
+                        </select>
+                        <button type="button" class="btn ghost small" id="uploadBackgroundBtn">上传背景图</button>
+                        <button type="button" class="btn ghost small" id="clearBackgroundBtn">不使用这张</button>
+                        <input type="file" id="backgroundFile" accept="image/png,image/jpeg,image/webp" hidden>
+                      </div>
+                      <div class="wild-background-modes" role="radiogroup" aria-label="背景图用法">
+                        <label><input type="radio" name="backgroundMode" value="">不使用</label>
+                        <label><input type="radio" name="backgroundMode" value="wild">非城池区去地形</label>
+                        <label><input type="radio" name="backgroundMode" value="full">整张图作为地图背景</label>
+                      </div>
+                      <p class="wild-background-hint" id="wildBackgroundHint"></p>
+                    </div>
                     <div class="terrain-palette" id="wildTerrainPalette"></div>
                   </div>
                   <div class="map-asset-pane" data-asset-pane="decor" role="tabpanel" hidden>
@@ -1174,10 +1191,10 @@
             <button class="admin-tab" type="button" data-npc-tab="npcs">NPC</button>
             <button class="admin-tab" type="button" data-npc-tab="skills">技能库</button>
           </div>
-          <p class="hint" id="lordAdminHint">这里维护主公名单。最初 31 名按武将表 V1.3 全量生成。编号、名字、性别、星级、政治、商业、军事和备注可以改。能力是 0–99，星级是 0–9，编号不能重复。技能从技能库按顺序绑定，最多 8 个，不能重复。保存后记住这一份。恢复默认会把主公和技能库一起盖回最初的 31 对 31。</p>
-          <p class="hint" id="npcAdminHint" hidden>这里维护抽卡卡池。每局开始时复制当前名单，本局所有玩家共用这一份。已抽出的 NPC 在被放弃前不会再被抽到；获取后归该玩家，不再回到卡池。每一行可以指定这名 NPC 的立绘，抽卡卡片和 NPC 头像都用这一张。后代出生时从这些立绘里随机抽一张。抽卡消耗、繁衍天数、繁衍次数、成长天数，以及结婚、离婚、繁衍的消耗，都在「游戏规则」里配置，创建房间时写入快照。保存名单后，正在进行的对局会按新立绘显示。</p>
+          <p class="hint" id="lordAdminHint">这里维护主公名单。最初 31 名按武将表 V1.3 全量生成。编号、名字、性别、星级、政治、商业、军事和备注可以改。能力是 0–99，星级是 0–9，编号不能重复。技能从技能库按顺序绑定，最多 8 个，不能重复。选中一套立绘后，可以上传半身像、头像和主公界面右侧详情用的立绘。渐隐宽度按这一名主公单独保存，单位是像素，0–400，留空按 40，0 表示右侧立绘不渐隐。JPG、PNG、WEBP 都可以，单张小于 10MB，会替换这一套立绘对应的文件。保存后记住这一份。恢复默认会把主公和技能库一起盖回最初的 31 对 31。</p>
+          <p class="hint" id="npcAdminHint" hidden>这里维护抽卡卡池。每局开始时复制当前名单，本局所有玩家共用这一份。已抽出的 NPC 在被放弃前不会再被抽到；获取后归该玩家，不再回到卡池。每一行指定立绘后，可以分别上传头像和立绘图。JPG、PNG、WEBP 都可以，单张小于 10MB。抽卡和详情用立绘图，列表里的小头像优先用头像。后代出生时从这些立绘里随机抽一张。抽卡消耗、繁衍天数、繁衍次数、成长天数，以及结婚、离婚、繁衍的消耗，都在「游戏规则」里配置，创建房间时写入快照。保存名单后，正在进行的对局会按新立绘显示。</p>
           <div class="skill-admin-toolbar" id="skillAdminHint" hidden>
-            <p class="hint">这里维护技能库。技能编号按类型自动分配：主动从 1000001 起，被动从 1100001 起，删除后不回收，新增继续累加。积谷屯粮的编号是 1000001。名称、技能描述、消耗、消耗说明、冷却时间和技能图可以改。技能描述会原样显示在主公界面和大厅，留空则不显示。图穷匕见还可以配置成功率，默认 50%。主公只绑定编号。编号不能重复，最多 200 条。技能图从现有立绘对应的技能图里选，可以不选。删除时如果还有主公绑着这个编号，保存会被拒绝。恢复默认会把技能库和主公名单一起盖回最初的 31 对 31。</p>
+            <p class="hint">这里维护技能库。技能编号按类型自动分配：主动从 1000001 起，被动从 1100001 起，删除后不回收，新增继续累加。积谷屯粮的编号是 1000001。名称、技能描述、消耗、消耗说明、冷却时间和技能图可以改。技能描述会原样显示在主公界面和大厅，留空则不显示。图穷匕见还可以配置成功率，默认 50%。主公只绑定编号。编号不能重复，最多 200 条。技能图可以从现有立绘对应的技能图里选，也可以给这一条技能上传 JPG、PNG 或 WEBP 图标，单张小于 10MB。删除时如果还有主公绑着这个编号，保存会被拒绝。恢复默认会把技能库和主公名单一起盖回最初的 31 对 31。</p>
             <label class="skill-admin-search">搜索
               <input id="skillSearchInput" type="search" placeholder="名称、编号或行为" />
             </label>
@@ -1230,7 +1247,7 @@
       <div class="panel-head">
         <div>
           <h2>机器人</h2>
-          <p class="hint">这里配置服务器上机器人的行为树。最上面是每天结算后的决策，下面每一支是一个目标。保命、屯田、招兵、扩张用权重当分数。结盟和叛乱先把因素加减出来，过了门槛才拿这个分数去和别的目标比。保存后记住这一份，机器人上场之后按这些门槛和权重打分。</p>
+          <p class="hint">每种方案是一棵行为树。左边选择方案，中间拖拽组合节点，右边填写选中节点的条件、分数和指令。房间规则里的「使用方案」决定这一房抄哪一份。已经入座的机器人仍用入座时抄走的那一份。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="botResetBtn" type="button">恢复默认</button>
@@ -1238,7 +1255,7 @@
         </div>
       </div>
       <p class="status-line" id="botStatus"></p>
-      <div id="botTree" class="bot-tree"></div>
+      <div id="botTree" class="bot-admin"></div>
     </section>
 
     <section class="view" id="view-draws" hidden>

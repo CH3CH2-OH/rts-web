@@ -313,6 +313,7 @@ function sendTransportTasks(uid) {
     .map(transportTaskPublic);
   const trades = typeof api.tradeTasksFor === 'function' ? api.tradeTasksFor(uid) : [];
   send(player.ws, { t: 'transport-tasks', tasks: [...tasks, ...trades], incoming: incomingTransportTasksFor(uid) });
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 function broadcastTransportTasks() {

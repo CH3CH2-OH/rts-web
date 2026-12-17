@@ -4,6 +4,7 @@ import { isMatchLoading } from './matchLoad.js';
 import { closePlayerPanel } from './playerPanel.js';
 import { cityClientBox, cityClientPoint, focusTutorialCity, hitCityId, ownMarchClientBox } from './view.js';
 import { showTutorialFinger } from './tutorialFinger.js';
+import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 
 const HINT = {
   farm: ['点击自己的城', '点击建筑', '建造 1 座田地'],
@@ -214,10 +215,10 @@ function openHole(hole, dim, box) {
   }
   if (dim) dim.hidden = true;
   hole.hidden = false;
-  hole.style.left = `${box.left}px`;
-  hole.style.top = `${box.top}px`;
-  hole.style.width = `${box.width}px`;
-  hole.style.height = `${box.height}px`;
+  hole.style.left = `${toLayoutX(box.left)}px`;
+  hole.style.top = `${toLayoutY(box.top)}px`;
+  hole.style.width = `${toLayoutLength(box.width)}px`;
+  hole.style.height = `${toLayoutLength(box.height)}px`;
 }
 
 /** 遮罩在城池建筑上挖开，这座城保持原来的颜色。 */
@@ -361,10 +362,10 @@ function place() {
   const rect = node.getBoundingClientRect();
   hole.hidden = false;
   if (dim) dim.hidden = true;
-  hole.style.left = `${rect.left - 6}px`;
-  hole.style.top = `${rect.top - 6}px`;
-  hole.style.width = `${rect.width + 12}px`;
-  hole.style.height = `${rect.height + 12}px`;
+  hole.style.left = `${toLayoutX(rect.left - 6)}px`;
+  hole.style.top = `${toLayoutY(rect.top - 6)}px`;
+  hole.style.width = `${toLayoutLength(rect.width + 12)}px`;
+  hole.style.height = `${toLayoutLength(rect.height + 12)}px`;
 }
 
 function hit(current, event) {

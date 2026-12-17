@@ -7,6 +7,8 @@
  */
 
 import { bridgeHopState, bridgeTouches, hopFromSchedule, hopsAgree, mergeBridgeWindows, scheduleBias } from '../bridgeMarch.js';
+import { acceptHoverTip } from '../longPressTip.js';
+import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { blocksMarch, cellAttrAt, slowsMarch, SLOW_MARCH_FACTOR } from '../cellAttrs.js';
 import { net } from '../net.js';
 import { garrisonSendRows, marchKindLabel } from '../unitKinds.js';
@@ -2831,8 +2833,8 @@ function sourceSlowPercent(src) {
 function placeStealthTip(mark, tip) {
   const rect = mark.getBoundingClientRect();
   tip.style.position = 'fixed';
-  tip.style.left = `${Math.max(8, rect.left)}px`;
-  tip.style.top = `${rect.bottom + 6}px`;
+  tip.style.left = `${toLayoutX(Math.max(8, rect.left))}px`;
+  tip.style.top = `${toLayoutY(rect.bottom + 6)}px`;
   tip.style.right = 'auto';
   tip.style.zIndex = '40';
 }
@@ -2884,7 +2886,10 @@ function paintUnitKindIcon(name, src) {
 
 function bindNameTip(mark, tip) {
   const place = () => placeStealthTip(mark, tip);
-  mark.addEventListener('mouseenter', place);
+  mark.addEventListener('mouseenter', () => {
+    if (!acceptHoverTip(mark)) return;
+    place();
+  });
   mark.addEventListener('focus', place);
 }
 
@@ -3439,10 +3444,11 @@ function renderAttackSources(reset) {
     why.append(whyBtn, whyTip);
     why.addEventListener('click', (event) => event.stopPropagation());
     why.addEventListener('mouseenter', () => {
+      if (!acceptHoverTip(why)) return;
       const rect = whyBtn.getBoundingClientRect();
       whyTip.style.position = 'fixed';
-      whyTip.style.left = `${Math.max(8, rect.left)}px`;
-      whyTip.style.top = `${rect.bottom + 6}px`;
+      whyTip.style.left = `${toLayoutX(Math.max(8, rect.left))}px`;
+      whyTip.style.top = `${toLayoutY(rect.bottom + 6)}px`;
       whyTip.style.right = 'auto';
       whyTip.style.zIndex = '40';
     });

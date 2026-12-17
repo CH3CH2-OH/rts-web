@@ -11,6 +11,8 @@ import { motionReduced, runSlit } from './panelMotion.js';
 import { mountMapModal, showGameToast } from './modals.js';
 import { paintResourceValues } from '../resourceKinds.js';
 import { getGameMap, hasEnteredGame, lobby, lordHexPick, marchView, me, myCities, myPremium, myResources, refs, relations, roundClock, roundRoster } from './state.js';
+import { acceptHoverTip } from '../longPressTip.js';
+import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 
 const TRAITS = [
   { key: 'politics', name: '政治', effect: '粮产出', configKey: 'traitPoliticsPercent' },
@@ -954,11 +956,14 @@ function progressBar(label, start, total) {
 
 function npcPortraitSrc(raw) {
   const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
-  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+  if (/^\/assets\/npc\/(?:avatars\/)?[a-z0-9-]+\.(?:png|jpg|webp)$/.test(text)) return text;
+  return '';
 }
 
 function npcPortrait(entry, className) {
-  const src = npcPortraitSrc(entry && entry.portrait);
+  const figure = npcPortraitSrc(entry && entry.portrait);
+  const avatar = className === 'npc-avatar' ? npcPortraitSrc(entry && entry.avatar) : '';
+  const src = avatar || figure;
   if (!src) return null;
   const img = document.createElement('img');
   img.className = className;
@@ -1708,14 +1713,17 @@ function placeNpcHelpTip(btn, tip) {
   const spaceAbove = rect.top - gap - margin;
   const above = spaceBelow < 140 && spaceAbove > spaceBelow;
   const limit = Math.max(72, Math.min(320, above ? spaceAbove : spaceBelow));
-  tip.style.width = `${width}px`;
-  tip.style.maxHeight = `${limit}px`;
-  tip.style.left = `${left}px`;
+  tip.style.width = `${toLayoutLength(width)}px`;
+  tip.style.maxHeight = `${toLayoutLength(limit)}px`;
+  tip.style.left = `${toLayoutX(left)}px`;
   tip.style.right = 'auto';
   tip.style.bottom = 'auto';
-  tip.style.top = above ? `${margin}px` : `${rect.bottom + gap}px`;
+  tip.style.top = `${toLayoutY(above ? margin : rect.bottom + gap)}px`;
   tip.style.display = 'block';
-  if (above) tip.style.top = `${Math.max(margin, rect.top - gap - tip.offsetHeight)}px`;
+  if (above) {
+    const height = tip.getBoundingClientRect().height || limit;
+    tip.style.top = `${toLayoutY(Math.max(margin, rect.top - gap - height))}px`;
+  }
 }
 
 function npcHelp() {
@@ -1747,7 +1755,10 @@ function npcHelp() {
     window.removeEventListener('resize', onScroll);
     scrollEl = null;
   };
-  wrap.addEventListener('pointerenter', show);
+  wrap.addEventListener('pointerenter', () => {
+    if (!acceptHoverTip(wrap)) return;
+    show();
+  });
   wrap.addEventListener('pointerleave', hide);
   wrap.addEventListener('focusin', show);
   wrap.addEventListener('focusout', (event) => {
@@ -2091,10 +2102,10 @@ function flyAcquire(slot, id, onDone) {
   const quality = [...slot.querySelector('.draw-card')?.classList || []].find((name) => name.startsWith('npc-quality-'));
   const flyer = document.createElement('div');
   flyer.className = `draw-flyer-wrap ${quality || 'npc-quality-N'}`;
-  flyer.style.left = `${from.left - hostRect.left}px`;
-  flyer.style.top = `${from.top - hostRect.top}px`;
-  flyer.style.width = `${from.width}px`;
-  flyer.style.height = `${from.height}px`;
+  flyer.style.left = `${toLayoutLength(from.left - hostRect.left)}px`;
+  flyer.style.top = `${toLayoutLength(from.top - hostRect.top)}px`;
+  flyer.style.width = `${toLayoutLength(from.width)}px`;
+  flyer.style.height = `${toLayoutLength(from.height)}px`;
   flyer.append(face);
   host.append(flyer);
   slot.classList.add('is-flying');

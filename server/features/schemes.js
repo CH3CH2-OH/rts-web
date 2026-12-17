@@ -737,6 +737,7 @@ function schemeStatePayload(p) {
 }
 
 function sendSchemeState(p) {
+  if (p && p.bot === true && typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
   if (p && p.ws) send(p.ws, schemeStatePayload(p));
 }
 

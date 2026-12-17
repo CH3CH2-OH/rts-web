@@ -8,6 +8,8 @@
  */
 
 import { net } from '../net.js';
+import { acceptHoverTip } from '../longPressTip.js';
+import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { RESOURCE_LABELS, paintResourceValues } from '../resourceKinds.js';
 import {
   daggerCityPick,
@@ -547,9 +549,15 @@ function renderSkillCards(skills) {
 
     button.append(ring, body);
     button.addEventListener('click', () => onSkillClick(skill));
-    button.addEventListener('mouseenter', () => showSkillTip(button));
+    button.addEventListener('mouseenter', () => {
+      if (!acceptHoverTip(button)) return;
+      showSkillTip(button);
+    });
     button.addEventListener('mouseleave', hideSkillTip);
-    button.addEventListener('focus', () => showSkillTip(button));
+    button.addEventListener('focus', () => {
+      if (!acceptHoverTip(button)) return;
+      showSkillTip(button);
+    });
     button.addEventListener('blur', hideSkillTip);
     refs.schemeSkills.append(button);
     skillNodes.set(skill.key, { button, ring, cooldown, duration, cost });
@@ -624,15 +632,16 @@ function showSkillTip(button) {
   tip.textContent = text;
   tip.hidden = false;
   const rect = button.getBoundingClientRect();
-  const width = tip.offsetWidth;
-  const height = tip.offsetHeight;
+  const box = tip.getBoundingClientRect();
+  const width = box.width || tip.offsetWidth;
+  const height = box.height || tip.offsetHeight;
   let left = rect.left;
   let top = rect.bottom + 6;
   if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
   if (left < 8) left = 8;
   if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
-  tip.style.left = `${left}px`;
-  tip.style.top = `${top}px`;
+  tip.style.left = `${toLayoutX(left)}px`;
+  tip.style.top = `${toLayoutY(top)}px`;
 }
 
 function hideSkillTip() {

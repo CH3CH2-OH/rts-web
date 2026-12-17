@@ -1145,6 +1145,44 @@ function compactPublicPlayer(view, prev) {
   return player;
 }
 
+function visibleResourceFacts(viewerUid) {
+  const full = resourcesPayload();
+  const viewerId = (() => {
+    const uid = Number(viewerUid);
+    for (const player of roundParticipantList()) {
+      if (Number(player.uid) === uid) return player.id;
+    }
+    const live = state.players && state.players.get(uid);
+    return live ? live.id : '';
+  })();
+  const players = [];
+  let self = null;
+  for (const raw of full.players) {
+    if (!raw || !raw.id) continue;
+    const view = resourcePublicView(raw);
+    const row = {
+      ...view.shell,
+      cityIds: view.cityIds,
+      cities: [...view.cityMap.values()].map((entry) => entry.city),
+      buildings: { completed: view.completed },
+    };
+    players.push(row);
+    if (viewerId && raw.id === viewerId) self = { ...row, ...resourceSelfPayload(raw) };
+  }
+  return {
+    round: full.round,
+    day: full.day,
+    dayStartedAt: full.dayStartedAt,
+    daySeconds: full.daySeconds,
+    serverNow: full.serverNow,
+    cityShields: full.cityShields,
+    tradeKinds: full.tradeKinds,
+    neutralCities: full.neutralCities,
+    players,
+    self,
+  };
+}
+
 function resourceSelfPayload(raw) {
   return {
     premium: raw.resources && raw.resources.premium,
@@ -1207,6 +1245,7 @@ function emitResourcePatch(head, next, previous, meta, metaChanged, dirty, remov
     if (!selfChanged) sendRaw(viewer.ws, sharedText);
     else send(viewer.ws, { ...shared, self: resourceSelfPayload(view.raw) });
   }
+  if (typeof api.refreshMatchBotFacts === 'function') api.refreshMatchBotFacts();
 }
 
 function flushAllResources() {
@@ -1990,6 +2029,7 @@ Object.assign(api, {
   resetRoundResources,
   resourcesOf,
   resourcesPayload,
+  visibleResourceFacts,
   noteDirtyCityId,
   noteDirtyShell,
   queueResourceFlush,

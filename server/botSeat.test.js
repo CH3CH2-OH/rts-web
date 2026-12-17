@@ -24,6 +24,41 @@ test('bot seats stay empty when the rule is off, nobody is seated, or the room i
   assert.deepEqual(botSeatPlan({ ...base, origin: 'tutorial' }), []);
 });
 
+test('each room copies only the scheme it selected', () => {
+  const room = { id: 'bot-scheme-pick', origin: '', closedSeats: [], state: createRoomState() };
+  rooms.set(room.id, room);
+  const previousCfg = api.cfg;
+  const previousSchemes = api.botSchemes;
+  const previousCatalog = api.lordCatalog;
+  const previousBadge = api.factionBadgeForColor;
+  api.botSchemes = [
+    { id: 'default', name: '默认方案', root: { id: 'root', type: 'parallel', title: '并行', children: [] } },
+    { id: 'hold', name: '固守', root: { id: 'root', type: 'action', title: '待命', command: null, args: {} } },
+  ];
+  api.cfg = () => ({ capacity: 4, bots: { fillEmpty: true, count: 1, schemeId: 'hold' } });
+  api.lordCatalog = [{ id: 7, name: '测试主公' }];
+  api.factionBadgeForColor = () => ({ glyph: '', color: '', key: '' });
+  try {
+    inRoom(room, () => {
+      room.state.players.set(1, { uid: 1, role: 'player', seat: 1, name: '玩家' });
+      api.seatMatchBots();
+      const bot = [...room.state.players.values()].find(isBot);
+      assert.equal(bot.botScheme.id, 'hold');
+      assert.equal(bot.botScheme.root.type, 'action');
+      assert.equal(bot.botScheme.root.command, null);
+    });
+  } finally {
+    rooms.delete(room.id);
+    api.botSchemes = previousSchemes;
+    if (previousCfg === undefined) delete api.cfg;
+    else api.cfg = previousCfg;
+    if (previousCatalog === undefined) delete api.lordCatalog;
+    else api.lordCatalog = previousCatalog;
+    if (previousBadge === undefined) delete api.factionBadgeForColor;
+    else api.factionBadgeForColor = previousBadge;
+  }
+});
+
 test('seating copies the scheme onto the bot and leaving removes only bots', () => {
   const room = { id: 'bot-seat-test', origin: '', closedSeats: [], state: createRoomState() };
   rooms.set(room.id, room);
@@ -47,7 +82,7 @@ test('seating copies the scheme onto the bot and leaving removes only bots', () 
         assert.equal(bot.lordId, 7);
         assert.equal(bot.lordRandom, false);
         assert.equal(bot.botScheme.id, 'default');
-        assert.equal(typeof bot.botScheme.config, 'object');
+        assert.equal(bot.botScheme.root.type, 'parallel');
         assert.ok(bot.uid < 0);
       }
       assert.deepEqual(api.clearMatchBots(), ['机器人1', '机器人2']);

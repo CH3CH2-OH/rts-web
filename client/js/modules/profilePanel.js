@@ -6,7 +6,9 @@
 import { net } from '../net.js';
 import { nicknameError } from '../nickname.js';
 import { avatarOf } from './avatar.js';
+import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { lobby, me, refs } from './state.js';
+import { acceptHoverTip } from '../longPressTip.js';
 
 let pendingAvatar = '';
 let busy = false;
@@ -308,11 +310,11 @@ function placeRankHelp() {
   if (!pop || !card || !block) return;
   const cardRect = card.getBoundingClientRect();
   const blockRect = block.getBoundingClientRect();
-  const width = pop.offsetWidth || 180;
+  const width = pop.getBoundingClientRect().width || pop.offsetWidth || 180;
   let left = cardRect.right + 10;
   if (left + width > window.innerWidth - 8) left = Math.max(8, cardRect.left - width - 10);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${blockRect.top}px`;
+  pop.style.left = `${toLayoutX(left)}px`;
+  pop.style.top = `${toLayoutY(blockRect.top)}px`;
 }
 
 function renderRankHelp() {
@@ -454,9 +456,16 @@ export function initProfilePanel() {
   if (logoutBtn) logoutBtn.addEventListener('click', logout);
 
   const help = el('profileRankHelp');
-  if (help) {
-    help.addEventListener('mouseenter', placeRankHelp);
-    help.addEventListener('focus', placeRankHelp);
+  const helpWrap = help && help.parentElement;
+  if (helpWrap) {
+    helpWrap.addEventListener('mouseenter', () => {
+      if (!acceptHoverTip(helpWrap)) return;
+      placeRankHelp();
+    });
+    help.addEventListener('focus', () => {
+      if (!acceptHoverTip(helpWrap)) return;
+      placeRankHelp();
+    });
   }
 
   document.addEventListener('keydown', (event) => {

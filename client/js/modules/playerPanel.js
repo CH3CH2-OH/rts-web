@@ -38,6 +38,8 @@ import {
   shop,
 } from './state.js';
 import { notifyPanelOpen, onPanelOpen } from './panelBus.js';
+import { acceptHoverTip } from '../longPressTip.js';
+import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
 import { avatarOf } from './avatar.js';
 import { showGameToast } from './modals.js';
@@ -1343,15 +1345,16 @@ function cityCardFood(city, key) {
 function placeCityCardTip(tip, anchor, below) {
   tip.classList.add('is-open');
   const rect = anchor.getBoundingClientRect();
-  const width = tip.offsetWidth;
-  const height = tip.offsetHeight;
+  const box = tip.getBoundingClientRect();
+  const width = box.width || tip.offsetWidth;
+  const height = box.height || tip.offsetHeight;
   let left = below ? rect.right - width : rect.left + (rect.width - width) / 2;
   left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
   let top = below ? rect.bottom + 4 : rect.top - height - 4;
   if (!below && top < 8) top = rect.bottom + 4;
   if (below && top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 4);
-  tip.style.left = `${Math.round(left)}px`;
-  tip.style.top = `${Math.round(top)}px`;
+  tip.style.left = `${Math.round(toLayoutX(left))}px`;
+  tip.style.top = `${Math.round(toLayoutY(top))}px`;
 }
 
 function showCityCardOutputTip(cityId, anchor) {
@@ -1376,7 +1379,11 @@ function showCityCardTroopTip(cityId, anchor, label) {
 }
 
 function bindCityCardHover(anchor, show) {
-  anchor.addEventListener('mouseenter', show);
+  anchor.classList.add('pp-tip-host');
+  anchor.addEventListener('mouseenter', () => {
+    if (!acceptHoverTip(anchor)) return;
+    show();
+  });
   anchor.addEventListener('mouseleave', (event) => {
     const next = event.relatedTarget;
     if (cityCardOutputTip && next && cityCardOutputTip.contains(next)) return;
@@ -2209,13 +2216,17 @@ function transportStallHelp(text) {
   tip.textContent = text;
   const place = () => {
     const rect = btn.getBoundingClientRect();
-    const width = 220;
+    const width = tip.getBoundingClientRect().width || 220;
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     const below = rect.bottom + 6;
-    tip.style.left = `${left}px`;
-    tip.style.top = below + 72 > window.innerHeight ? `${Math.max(8, rect.top - 72)}px` : `${below}px`;
+    const top = below + 72 > window.innerHeight ? Math.max(8, rect.top - 72) : below;
+    tip.style.left = `${toLayoutX(left)}px`;
+    tip.style.top = `${toLayoutY(top)}px`;
   };
-  help.addEventListener('mouseenter', place);
+  help.addEventListener('mouseenter', () => {
+    if (!acceptHoverTip(help)) return;
+    place();
+  });
   help.addEventListener('focusin', place);
   help.append(btn, tip);
   return help;
@@ -3830,7 +3841,12 @@ function officeHolder(cityId, office) {
 
 function npcPortraitSrc(raw) {
   const text = String(raw || '').replace(/^\/img\/npc\//, '/assets/npc/');
-  return /^\/assets\/npc\/[a-z0-9-]+\.png$/.test(text) ? text : '';
+  if (/^\/assets\/npc\/(?:avatars\/)?[a-z0-9-]+\.(?:png|jpg|webp)$/.test(text)) return text;
+  return '';
+}
+
+function npcAvatarSrc(entry) {
+  return npcPortraitSrc(entry && entry.avatar) || npcPortraitSrc(entry && entry.portrait);
 }
 
 function renderNpcView() {
@@ -3853,7 +3869,7 @@ function renderNpcView() {
     }
     const portrait = document.createElement('div');
     portrait.className = 'pp-office-portrait';
-    const portraitSrc = holder ? npcPortraitSrc(holder.portrait) : '';
+    const portraitSrc = holder ? npcAvatarSrc(holder) : '';
     const avatar = document.createElement(portraitSrc ? 'img' : 'span');
     avatar.className = 'pp-office-avatar';
     if (avatar.tagName === 'IMG') {
@@ -4275,17 +4291,18 @@ export function bindCardBonusTip(card, text) {
   card.dataset.bonusTip = '1';
   const place = () => {
     const rect = card.getBoundingClientRect();
-    const width = Math.min(240, Math.max(160, rect.left - 16));
-    tip.style.width = `${width}px`;
-    const height = tip.offsetHeight || 72;
-    let left = rect.left - width - 8;
-    if (left < 8) left = Math.min(window.innerWidth - width - 8, rect.right + 8);
+    const visualWidth = Math.min(240, Math.max(160, rect.left - 16));
+    tip.style.width = `${toLayoutLength(visualWidth)}px`;
+    const height = tip.getBoundingClientRect().height || visualWidth;
+    let left = rect.left - visualWidth - 8;
+    if (left < 8) left = Math.min(window.innerWidth - visualWidth - 8, rect.right + 8);
     let top = rect.top;
     if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
-    tip.style.left = `${Math.max(8, left)}px`;
-    tip.style.top = `${top}px`;
+    tip.style.left = `${toLayoutX(Math.max(8, left))}px`;
+    tip.style.top = `${toLayoutY(top)}px`;
   };
   card.addEventListener('pointerenter', () => {
+    if (!acceptHoverTip(card)) return;
     if (bonusTipNode && bonusTipNode !== tip) hideCardBonusTip();
     watchBonusTip();
     document.body.append(tip);
