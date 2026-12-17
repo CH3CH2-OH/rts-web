@@ -1959,11 +1959,43 @@ let roomSeatLordLoad = null;
 let roomSeatLordsShown = false;
 let roomSeatFocus = 'random';
 let roomSeatFocusDirty = false;
+let roomSeatAck = '';
+let roomSeatConfirmChain = Promise.resolve();
 
-function roomSeatChoiceKey() {
+function roomSeatServerChoice() {
   const mine = (lobby.players || []).find((player) => player && player.id === me.id);
   if (!mine || mine.lordRandom || mine.lordName === '随机' || !(Number(mine.lordId) > 0)) return 'random';
   return String(mine.lordId);
+}
+
+function roomSeatChoiceKey() {
+  const server = roomSeatServerChoice();
+  if (roomSeatAck && server === roomSeatAck) roomSeatAck = '';
+  return roomSeatAck || server;
+}
+
+function rememberRoomSeatChoice(focus) {
+  roomSeatAck = String(focus);
+  const mine = (lobby.players || []).find((player) => player && player.id === me.id);
+  if (mine) {
+    if (roomSeatAck === 'random') {
+      mine.lordId = 0;
+      mine.lordName = '随机';
+      mine.lordRandom = true;
+      mine.lordAvatar = '';
+      mine.lordPortrait = '';
+    } else {
+      const lord = ((roomSeatLordData && roomSeatLordData.lords) || []).find((row) => String(row.id) === roomSeatAck);
+      if (lord) {
+        mine.lordId = Number(lord.id) || 0;
+        mine.lordName = lord.name || '';
+        mine.lordRandom = false;
+        mine.lordAvatar = lord.avatarUrl || lord.portraitUrl || '';
+        mine.lordPortrait = lord.portraitUrl || '';
+      }
+    }
+  }
+  document.dispatchEvent(new CustomEvent('room-lord-local'));
 }
 
 function roomSeatLocked() {
@@ -1971,6 +2003,7 @@ function roomSeatLocked() {
 }
 
 function focusRoomSeatLord(id) {
+  if (roomSeatLocked()) return;
   roomSeatFocus = id;
   roomSeatFocusDirty = true;
   paintRoomSeatLords();
@@ -2061,7 +2094,10 @@ function paintRoomSeatLords() {
       name: lord.name || '主公',
       art: lord.avatarUrl || lord.portraitUrl,
       focus: String(roomSeatFocus) === String(lord.id),
-      onClick: () => focusRoomSeatLord(String(lord.id)),
+      onClick: () => {
+        focusRoomSeatLord(String(lord.id));
+        void confirmRoomSeatLord();
+      },
     }));
   }
   board.scrollTop = scroll;
@@ -2075,12 +2111,14 @@ export function syncRoomSeatLords() {
   const board = el('roomSeatLordBoard');
   if (!body || body.hidden || !board) {
     roomSeatLordsShown = false;
+    roomSeatAck = '';
     return;
   }
   if (!roomSeatLordsShown) {
     roomSeatLordsShown = true;
     roomSeatLordData = null;
     roomSeatFocusDirty = false;
+    roomSeatAck = '';
     roomSeatFocus = roomSeatChoiceKey();
   }
   if (!roomSeatLordData) {
@@ -2102,10 +2140,16 @@ export function syncRoomSeatLords() {
   paintRoomSeatLords();
 }
 
-export async function confirmRoomSeatLord() {
-  if (roomSeatLocked()) return;
+function enqueueRoomSeat(task) {
+  const run = roomSeatConfirmChain.then(task, task);
+  roomSeatConfirmChain = run.then(() => {}, () => {});
+  return run;
+}
+
+async function confirmRoomSeatLordNow() {
+  if (roomSeatLocked()) return false;
   const focus = String(roomSeatFocus);
-  if (focus === String(roomSeatChoiceKey())) return;
+  if (focus === String(roomSeatChoiceKey())) return true;
   const button = el('roomLordSelectBtn');
   if (button) button.disabled = true;
   try {
@@ -2122,11 +2166,27 @@ export async function confirmRoomSeatLord() {
     if (focus !== 'random') roomSeatLordData = data;
     roomSeatFocus = focus;
     roomSeatFocusDirty = true;
+    rememberRoomSeatChoice(focus);
     paintRoomSeatLords();
+    return true;
   } catch (err) {
     showGameToast(err.message || '选择主公失败', 'danger');
     paintRoomSeatLords();
+    return false;
   }
+}
+
+/** 点已拥有的主公，或按底部「选择」，都会提交当前看着的主公。 */
+export function confirmRoomSeatLord() {
+  return enqueueRoomSeat(() => confirmRoomSeatLordNow());
+}
+
+/** 准备或开始前，把正在看的具体主公交出去。看着「随机」时不改已选定的主公。 */
+export function commitViewedRoomLord() {
+  return enqueueRoomSeat(async () => {
+    if (String(roomSeatFocus) === 'random') return true;
+    return confirmRoomSeatLordNow();
+  });
 }
 
 export function initGenerals() {

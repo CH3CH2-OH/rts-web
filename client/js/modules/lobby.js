@@ -12,7 +12,7 @@ import { closeBuildPanel } from './buildPanel.js';
 import { closeTroopPanel } from './troopPanel.js';
 import { cancelAttackMode } from './march.js';
 import { hideRoundResultPanel } from './modals.js';
-import { confirmRoomSeatLord, syncRoomSeatLords } from './generals.js';
+import { commitViewedRoomLord, confirmRoomSeatLord, syncRoomSeatLords } from './generals.js';
 import { createRoomEmptySeat, createRoomSeatCard } from './seatCard.js';
 import { openRoomFriendInvite } from './roomPicker.js';
 import { inGameView, lobby, me, refs, roundClock } from './state.js';
@@ -216,22 +216,42 @@ function renderActions() {
   }
 }
 
+document.addEventListener('room-lord-local', () => renderLobby());
+
 /** 房间里选好主公后可以准备，准备后可以取消。房主点开始时才锁定自己的主公。 */
 export function initLobbyActions() {
   setInterval(paintMatchLordClock, 250);
-  refs.readyBtn.addEventListener('click', () => {
+  let readyLock = false;
+  refs.readyBtn.addEventListener('click', async () => {
     if (lobby.phase === 'countdown' || lobby.phase === 'playing' || lobby.phase === 'result') return;
     if (me.ready) {
       if (lobby.origin === 'match' || lobby.origin === 'ranked') return;
       net.send({ t: 'ready', ready: false });
       return;
     }
-    const mineCard = lobby.players.find((p) => p.id === me.id);
-    if (!(mineCard && mineCard.lordName)) return;
-    net.send({ t: 'ready', ready: true });
+    if (readyLock) return;
+    readyLock = true;
+    try {
+      const ok = await commitViewedRoomLord();
+      if (!ok) return;
+      const mineCard = lobby.players.find((p) => p.id === me.id);
+      if (!(mineCard && mineCard.lordName)) return;
+      net.send({ t: 'ready', ready: true });
+    } finally {
+      readyLock = false;
+    }
   });
-  refs.startGameBtn?.addEventListener('click', () => {
-    net.send({ t: 'start-room' });
+  let startLock = false;
+  refs.startGameBtn?.addEventListener('click', async () => {
+    if (startLock) return;
+    startLock = true;
+    try {
+      const ok = await commitViewedRoomLord();
+      if (!ok) return;
+      net.send({ t: 'start-room' });
+    } finally {
+      startLock = false;
+    }
   });
   document.getElementById('roomLordSelectBtn')?.addEventListener('click', () => {
     confirmRoomSeatLord();
