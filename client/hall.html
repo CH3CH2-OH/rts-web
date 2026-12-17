@@ -1286,7 +1286,7 @@
       </div>
     </div>
 
-    <!-- 玩家创建房间：人数 / 模式 / 游戏规则（规则决定地图） -->
+    <!-- 玩家创建房间：人数 / 游戏规则（规则决定地图）。模式固定为争霸，不在弹窗里选 -->
     <div id="createRoomModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
       <div class="modal-card create-room-card">
         <h2 id="createRoomTitle">创建房间</h2>
@@ -1294,13 +1294,6 @@
           <label for="createRoomCapacity">房间人数</label>
           <input id="createRoomCapacity" type="number" min="1" max="12" step="1" value="6" inputmode="numeric" />
           <span class="create-room-note">1–12 人，房主点「开始」时以当前在座且已准备的玩家开局</span>
-        </div>
-        <div class="create-room-field">
-          <label for="createRoomMode">房间模式</label>
-          <select id="createRoomMode">
-            <option value="hegemony" selected>争霸模式</option>
-            <option value="endless">无尽模式</option>
-          </select>
         </div>
         <div class="create-room-field">
           <label for="createRoomRule">游戏规则</label>

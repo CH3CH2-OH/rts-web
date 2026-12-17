@@ -27,7 +27,6 @@ export const refs = {
   createRoomBtn: document.getElementById('createRoomBtn'),
   createRoomModal: document.getElementById('createRoomModal'),
   createRoomCapacity: document.getElementById('createRoomCapacity'),
-  createRoomMode: document.getElementById('createRoomMode'),
   createRoomRule: document.getElementById('createRoomRule'),
   createRoomHint: document.getElementById('createRoomHint'),
   createRoomCancel: document.getElementById('createRoomCancel'),

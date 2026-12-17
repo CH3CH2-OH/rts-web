@@ -345,6 +345,11 @@ test('创建规则按基础、城池、建筑、战斗、计谋、势力、人�
   assert.match(ruleEdit, /data-rule-tab="faction"/);
   assert.match(ruleEdit, /data-rule-tab="people"/);
   assert.match(ruleEdit, /data-rule-group="economy"[\s\S]*data-rule-entry="opening"/);
+  assert.match(ruleEdit, /data-rule-entry="bots"/);
+  assert.match(ruleEdit, /id="ruleBotFillEmpty"/);
+  assert.match(ruleEdit, /id="ruleBotCount"/);
+  assert.match(ruleEdit, /id="ruleBotScheme"/);
+  assert.match(admin, /bots: \{/);
   assert.doesNotMatch(ruleEdit, /data-rule-tab="opening"/);
   assert.doesNotMatch(ruleEdit, /data-rule-tab-pane="opening"/);
   assert.doesNotMatch(ruleEdit, /data-rule-tab="condition"/);

@@ -2803,6 +2803,7 @@ function startCountdown() {
   }
   // 进入倒计时前套用后台排程的新规则：城池分配、资源初始化都按新规则走
   applyPendingRule(currentRoom());
+  const botNames = typeof api.seatMatchBots === 'function' ? api.seatMatchBots() : [];
   state.phase = 'countdown';
   state.countdown = cfg().countdownSeconds;
 
@@ -2813,7 +2814,12 @@ function startCountdown() {
   // 进入倒计时时分城：优先互不相邻，凑不齐再随机。一人一座，不重复
   api.assignCities();
   sendTo(participants, { t: 'countdown', seconds: state.countdown });
-  sendTo(participants, { t: 'sys', text: `全员已准备，${state.countdown} 秒后开始对局` });
+  sendTo(participants, {
+    t: 'sys',
+    text: botNames.length
+      ? `${botNames.join('、')} 入座。全员已准备，${state.countdown} 秒后开始对局`
+      : `全员已准备，${state.countdown} 秒后开始对局`,
+  });
   broadcastLobby();
   console.log(`[房间] 开始倒计时，本局玩家 ${participants.length} 人`);
   runCountdownTimer();
@@ -2840,6 +2846,7 @@ function cancelCountdown(reason) {
   }
   if (state.phase !== 'countdown') return;
   stopCountdownTimer();
+  if (typeof api.clearMatchBots === 'function') api.clearMatchBots();
   api.clearCityAssignments();
   for (const p of seatedPlayers()) p.color = '';
   state.phase = 'lobby';
@@ -2863,6 +2870,7 @@ function backToLobby() {
   stopRoundTimer();
   api.stopGameClock();
   api.clearCityAssignments();
+  if (typeof api.clearMatchBots === 'function') api.clearMatchBots();
   state.phase = 'lobby';
   state.countdown = 0;
   state.roundPlayers.clear();
@@ -2895,6 +2903,7 @@ function resetRoomToIdle(message = '本局已结束，房间恢复空闲', optio
   // stopGameClock 会停掉行军/建造/计谋计时器并清空资源、建筑、部队、交战、关系、交易等
   api.stopGameClock();
   api.clearCityAssignments();
+  if (typeof api.clearMatchBots === 'function') api.clearMatchBots();
   state.phase = 'lobby';
   state.countdown = 0;
   if (!options.keepRound) state.round = 0;
@@ -3024,11 +3033,13 @@ function resetRoom(actor = '管理员', options = {}) {
 function maybeAutoStart() {
   if (state.phase !== 'lobby') return;
   if (isMatchOrigin(currentRoom())) return;
-  // 玩家自建房间由房主手动点「开始」；后台创建的房间必须坐满且全员准备才自动倒计时
+  // 玩家自建房间由房主手动点「开始」。后台创建的房间要真人全员准备，空位按规则用机器人补满后才自动倒计时
   if (currentRoom()?.playerCreated) return;
-  const seated = seatedPlayers();
-  if (seated.length < cfg().capacity || seated.some((p) => !p.ready)) return;
-  const missing = playersMissingLord(seated);
+  const humans = seatedPlayers().filter((p) => !p.bot);
+  if (!humans.length || humans.some((p) => !p.ready)) return;
+  const extra = typeof api.matchBotSeatPlan === 'function' ? api.matchBotSeatPlan().length : 0;
+  if (humans.length + extra < cfg().capacity) return;
+  const missing = playersMissingLord(humans);
   if (missing.length) {
     broadcast({ t: 'toast', text: lordStartBlockText(missing) });
     return;
@@ -4906,10 +4917,11 @@ function handleRoomRoutes(req, res, url) {
           });
           return;
         }
-        const mode = normalizeRoomMode(body.mode);
+        // 玩家创建房间固定争霸模式，弹窗不再提供模式选择
+        const mode = 'hegemony';
         const baseName = String(acc.name || '玩家').trim().slice(0, 9) || '玩家';
         const roomName = `${baseName}的房间`.slice(0, 12);
-        // 人数/模式是房主本次的选择，其余参数（地图、城池等级、经济、计谋、建筑）沿用规则快照
+        // 人数是房主本次的选择，模式固定争霸；其余参数（地图、城池等级、经济、计谋、建筑）沿用规则快照
         built.config.fixed.capacity = capacity;
         built.config.fixed.roomName = roomName;
         const room = addRoom(roomName, {

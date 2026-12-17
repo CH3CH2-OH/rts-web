@@ -3575,3 +3575,55 @@ input[type="number"] { font-family: var(--mono); }
   .player-admin-layout { grid-template-columns: 1fr; }
   .player-profile-grid { grid-template-columns: 1fr 1fr; }
 }
+
+#rulesForm .rule-cluster > .field:not(.span-row) > #ruleBotFillEmpty {
+  grid-column: 1;
+  grid-row: 2;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  justify-self: start;
+}
+
+.bot-tree { display: flex; flex-direction: column; gap: 12px; }
+.bot-node {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 14px 16px;
+}
+.bot-node h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+.bot-node > .hint { margin: 0 0 10px; }
+.bot-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.bot-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.bot-fields input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.bot-fields .bot-field-hint {
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.bot-children {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0 0 16px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}

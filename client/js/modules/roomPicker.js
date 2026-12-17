@@ -659,24 +659,11 @@ function setCreateHint(text, tone = '') {
 
 function fillCreateRoomOptions(data) {
   const ruleSel = el('createRoomRule');
-  const modeSel = el('createRoomMode');
   const capInput = el('createRoomCapacity');
   const confirm = el('createRoomConfirm');
   if (!ruleSel || !confirm) return;
   createRoomRules = Array.isArray(data && data.rules) ? data.rules : [];
   createRoomOwned = (data && data.ownedRoom) || null;
-  const modes = Array.isArray(data && data.modes) ? data.modes : [];
-
-  if (modeSel && modes.length) {
-    modeSel.innerHTML = '';
-    for (const mode of modes) {
-      const opt = document.createElement('option');
-      opt.value = mode.id;
-      opt.textContent = mode.name;
-      modeSel.appendChild(opt);
-    }
-    if ([...modeSel.options].some((opt) => opt.value === 'hegemony')) modeSel.value = 'hegemony';
-  }
 
   if (capInput) {
     capInput.value = String(createRoomRules[0] ? createRoomRuleLimit(createRoomRules[0]) : 6);
@@ -715,7 +702,6 @@ async function openCreateRoom() {
 
 async function confirmCreateRoom() {
   if (createRoomBusy) return;
-  const modeSel = el('createRoomMode');
   const confirm = el('createRoomConfirm');
   const rule = selectedCreateRoomRule();
   if (!rule) {
@@ -728,7 +714,7 @@ async function confirmCreateRoom() {
     setCreateHint(`所选规则最多容纳 ${limit} 人，请降低人数`, 'down');
     return;
   }
-  const mode = String((modeSel && modeSel.value) || 'hegemony');
+  const mode = 'hegemony';
   createRoomBusy = true;
   if (confirm) {
     confirm.disabled = true;

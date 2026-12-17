@@ -1087,6 +1087,24 @@ export function saveDrawRates(payload) {
   );
 }
 
+/** 机器人行为树数值。没有保存过时返回 null，由调用方用默认树。 */
+export function loadBotConfig() {
+  const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'bot_config'").get();
+  if (!row) return null;
+  try {
+    return JSON.parse(row.payload);
+  } catch {
+    return null;
+  }
+}
+
+export function saveBotConfig(payload) {
+  db.prepare('INSERT OR REPLACE INTO game_rules (scope, payload) VALUES (?, ?)').run(
+    'bot_config',
+    JSON.stringify(payload && typeof payload === 'object' ? payload : {}),
+  );
+}
+
 /* 新用户进入游戏大厅时赠送的主公。id 为空表示还没配过。 */
 export function loadStarterGeneralId() {
   const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'starter_general'").get();

@@ -141,6 +141,7 @@ import * as matchmaking from './features/matchmaking.js';
 import * as generals from './features/generals.js';
 import * as lords from './features/lords.js';
 import * as drawRates from './features/drawRates.js';
+import * as bots from './features/bots.js';
 import * as achievements from './features/achievements.js';
 import * as friends from './features/friends.js';
 import * as tutorial from './features/tutorial.js';
@@ -158,7 +159,7 @@ import {
 export const wsHandlers = mergeWsHandlers([
   accounts.wsHandlers, replay.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
-  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, admin.wsHandlers,
+  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, bots.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
@@ -172,6 +173,7 @@ export const httpClaims = mergeHttpClaims([
   generals.httpClaims,
   lords.httpClaims,
   drawRates.httpClaims,
+  bots.httpClaims,
   achievements.httpClaims,
   cityIcons.httpClaims,
   troopIcons.httpClaims,
@@ -2664,6 +2666,7 @@ const server = http.createServer((req, res) => {
   if (generals.handleHttp(req, res, url)) return;
   if (lords.handleHttp(req, res, url)) return;
   if (drawRates.handleHttp(req, res, url)) return;
+  if (bots.handleHttp(req, res, url)) return;
   if (achievements.handleHttp(req, res, url)) return;
   if (cityIcons.handleHttp(req, res, url)) return;
   if (troopIcons.handleHttp(req, res, url)) return;

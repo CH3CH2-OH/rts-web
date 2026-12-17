@@ -263,6 +263,12 @@ export const DEFAULT_CONFIG = Object.freeze({
   // 幕府五技能参数：消耗（五种货币）、冷却天数、成功率、数量、盗窃可偷种类
   scheme: DEFAULT_SCHEME_CONFIG,
   tradeKinds: DEFAULT_TRADE_KINDS, // 交易允许的资源类型，后台可逐项开关
+  // 空位机器人。fillEmpty 为真时，开局用机器人补空位，人数不超过 count，也不超过还空着的座位。schemeId 指向后台机器人方案。
+  bots: Object.freeze({
+    fillEmpty: false,
+    count: 0,
+    schemeId: 'default',
+  }),
   victoryMode: 'honor', // 胜利条件：honor 荣誉达标 / survival 一方独存 / timeout 时间结算 / blood 血战到底（不自动结束）
   victoryHonor: 200, // 荣誉目标（victoryMode = honor 时生效，1-9999）
 });
@@ -1224,10 +1230,23 @@ export function normalizeConfig(input, base) {
       600,
       DEFAULT_CONFIG.vassalRequestCooldownSeconds,
     ),
+    bots: normalizeBotRule(src.bots, fallback.bots || DEFAULT_CONFIG.bots),
     neutralCity: normalizeNeutralCity(src.neutralCity, fallback.neutralCity || DEFAULT_CONFIG.neutralCity),
     tradeKinds: normalizeTradeKinds(src.tradeKinds, fallback.tradeKinds),
     victoryMode: VICTORY_MODES.includes(src.victoryMode) ? src.victoryMode : fallback.victoryMode,
     victoryHonor: clampInt(src.victoryHonor ?? fallback.victoryHonor, 1, 9999, fallback.victoryHonor),
+  };
+}
+
+/** 规则里的空位机器人：是否补位、最多几名、使用哪一份后台方案。 */
+export function normalizeBotRule(input, base) {
+  const src = input && typeof input === 'object' ? input : {};
+  const fb = base && typeof base === 'object' ? base : DEFAULT_CONFIG.bots;
+  const rawId = String(src.schemeId ?? fb.schemeId ?? 'default').trim();
+  return {
+    fillEmpty: typeof src.fillEmpty === 'boolean' ? src.fillEmpty : fb.fillEmpty === true,
+    count: clampInt(src.count ?? fb.count, 0, 12, 0),
+    schemeId: /^[A-Za-z0-9_-]{1,32}$/.test(rawId) ? rawId : 'default',
   };
 }
 

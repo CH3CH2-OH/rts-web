@@ -58,6 +58,7 @@ import {
   loadSkillIdSeq as dbLoadSkillIdSeq,
   saveSkillIdSeq as dbSaveSkillIdSeq,
   saveDrawRates as dbSaveDrawRates,
+  saveBotConfig as dbSaveBotConfig,
   saveStarterGeneralId as dbSaveStarterGeneralId,
   storageSummary,
   verifyAdminLogin,
@@ -88,6 +89,7 @@ import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc
 import { acceptIncomingSkillIds, boundSkillConflicts, defaultLordCatalog, defaultLordSkillCatalog, lordPortraitChoices, normalizeLordCatalog, normalizeLordSkillCatalog, readSkillIdSeq, skillIdSeqFromSkills } from '../lords.js';
 import { behaviorSchemas, normalizeBehaviorNames, readBehaviorNames } from '../lord-skill-behaviors.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
+import { botTree, defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
 import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
@@ -446,6 +448,10 @@ function commitMapBody(map, body) {
   map.levels = allowedLevels.map((level) => ({ level }));
   map.updatedAt = Date.now();
   return { map };
+}
+
+function botSchemeList() {
+  return [{ id: 'default', name: '默认方案' }];
 }
 
 function npcAdminPayload() {
@@ -1995,6 +2001,27 @@ async function handleAdminApi(req, res, url) {
       dbSaveDrawRates(api.drawRates);
       console.log('[后台] 抽卡概率已恢复默认');
       return sendJson(res, 200, { rates: api.drawRates });
+    }
+
+    if (method === 'GET' && p === '/bots') {
+      return sendJson(res, 200, { config: api.botConfig || defaultBotConfig(), tree: botTree(), schemes: botSchemeList() });
+    }
+
+    if (method === 'PUT' && p === '/bots') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const parsed = normalizeBotConfig(body.config ?? body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      api.botConfig = parsed.config;
+      dbSaveBotConfig(parsed.config);
+      console.log('[后台] 机器人行为树已保存');
+      return sendJson(res, 200, { config: api.botConfig, tree: botTree(), schemes: botSchemeList() });
+    }
+
+    if (method === 'POST' && p === '/bots/reset') {
+      api.botConfig = defaultBotConfig();
+      dbSaveBotConfig(api.botConfig);
+      console.log('[后台] 机器人行为树已恢复默认');
+      return sendJson(res, 200, { config: api.botConfig, tree: botTree(), schemes: botSchemeList() });
     }
 
     if (method === 'GET' && p === '/players') {

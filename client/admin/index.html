@@ -53,6 +53,7 @@
     <button class="rail-btn" data-view="shop">商店管理</button>
     <button class="rail-btn" data-view="hallMall">商城管理</button>
     <button class="rail-btn" data-view="npcs">NPC管理</button>
+    <button class="rail-btn" data-view="bots">机器人</button>
     <button class="rail-btn" data-view="draws">抽卡管理</button>
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
@@ -335,6 +336,7 @@
             <button type="button" class="rule-entry-btn" data-rule-entry="economy">资源</button>
             <button type="button" class="rule-entry-btn is-active" data-rule-entry="map" aria-selected="true">地图</button>
             <button type="button" class="rule-entry-btn" data-rule-entry="opening">开局</button>
+            <button type="button" class="rule-entry-btn" data-rule-entry="bots">机器人</button>
           </div>
         </div>
         <div class="rule-entry-group" data-rule-group="city" hidden>
@@ -457,6 +459,26 @@
           <input id="rankedLordSeconds" type="number" min="5" max="180" step="1" value="30" />
           <span class="unit">秒</span>
           <p class="field-tip">服务器创建排位房间时读取这里的秒数。段位奖励不在规则里，到「排位管理」修改。5–180 秒，默认 30。</p>
+        </div>
+        </section>
+        <section class="rule-cluster" data-rule-entry="bots" hidden>
+        <div class="field">
+          <label for="ruleBotFillEmpty">使用机器人方案</label>
+          <input id="ruleBotFillEmpty" type="checkbox" />
+          <p class="field-tip">勾选后，开局按下面的数量和方案补上空位。不勾选则不使用机器人。已经创建的房间仍用创建时的快照。</p>
+        </div>
+        <div class="field">
+          <label for="ruleBotCount">机器人数量</label>
+          <input id="ruleBotCount" type="number" min="0" max="12" step="1" value="0" />
+          <span class="unit">名</span>
+          <p class="field-tip">最多补这么多名。空位更少时只补空位。0 表示开了也不补。1–12 名上限与房间座位一致。</p>
+        </div>
+        <div class="field">
+          <label for="ruleBotScheme">使用方案</label>
+          <select id="ruleBotScheme">
+            <option value="default">默认方案</option>
+          </select>
+          <p class="field-tip">机器人入局时抄走这份方案。方案在「机器人」页维护，目前只有默认方案。</p>
         </div>
         </section>
         </div>
@@ -1202,6 +1224,21 @@
           <div class="lord-admin-editor skill-admin-editor" id="skillAdminEditor" hidden></div>
         </div>
       </div>
+    </section>
+
+    <section class="view" id="view-bots" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>机器人</h2>
+          <p class="hint">这里配置服务器上机器人的行为树。最上面是每天结算后的决策，下面每一支是一个目标。保命、屯田、招兵、扩张用权重当分数。结盟和叛乱先把因素加减出来，过了门槛才拿这个分数去和别的目标比。保存后记住这一份，机器人上场之后按这些门槛和权重打分。</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn ghost small" id="botResetBtn" type="button">恢复默认</button>
+          <button class="btn primary small" id="botSaveBtn" type="button">保存</button>
+        </div>
+      </div>
+      <p class="status-line" id="botStatus"></p>
+      <div id="botTree" class="bot-tree"></div>
     </section>
 
     <section class="view" id="view-draws" hidden>

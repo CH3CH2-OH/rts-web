@@ -4271,7 +4271,57 @@ function fillRulesValues(d) {
   ruleIncomeDecayPercent = ruleDecayPercentOf(d);
   ruleIncomeDecayFrom = ruleDecayFromOf(d);
   renderRuleIncomeDecay();
+  const bots = d.bots && typeof d.bots === 'object' ? d.bots : {};
+  if (el('ruleBotFillEmpty')) el('ruleBotFillEmpty').checked = bots.fillEmpty === true;
+  if (el('ruleBotCount')) {
+    el('ruleBotCount').value = String(Math.max(0, Math.min(12, Math.round(Number(bots.count) || 0))));
+  }
+  fillRuleBotSchemeOptions(bots.schemeId || 'default');
   paintMsDayHints();
+}
+
+let ruleBotSchemeToken = 0;
+
+function syncRuleBotFields() {
+  const on = el('ruleBotFillEmpty')?.checked === true;
+  const readonly = ruleFormMode === 'view';
+  const count = el('ruleBotCount');
+  const scheme = el('ruleBotScheme');
+  if (count) count.disabled = readonly || !on;
+  if (scheme) scheme.disabled = readonly || !on;
+}
+
+async function fillRuleBotSchemeOptions(selected) {
+  const select = el('ruleBotScheme');
+  if (!select) return;
+  const token = ++ruleBotSchemeToken;
+  let schemes = [{ id: 'default', name: '默认方案' }];
+  try {
+    const data = await api('/bots');
+    if (Array.isArray(data.schemes) && data.schemes.length) schemes = data.schemes;
+  } catch {
+    schemes = [{ id: 'default', name: '默认方案' }];
+  }
+  if (token !== ruleBotSchemeToken) return;
+  const id = String(selected || 'default');
+  select.replaceChildren();
+  const known = new Set();
+  for (const scheme of schemes) {
+    if (!scheme || !scheme.id || known.has(scheme.id)) continue;
+    const option = document.createElement('option');
+    option.value = scheme.id;
+    option.textContent = scheme.name || scheme.id;
+    select.append(option);
+    known.add(scheme.id);
+  }
+  if (!known.has(id)) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = `方案 ${id}`;
+    select.append(option);
+  }
+  select.value = id;
+  syncRuleBotFields();
 }
 
 function fillRulesForm(state) {
@@ -4995,6 +5045,11 @@ function readRulesForm() {
     raidHonorCost: Math.max(0, Math.min(9999, Math.round(Number(refs.fRaidHonorCost.value) || 0))),
     seizeGarrisonSeconds: Math.max(1, Math.min(600, Math.round(Number(refs.fSeizeGarrisonSeconds.value) || 30))),
     occupationShieldDays: Math.max(0, Math.min(30, Math.round(Number(refs.fOccupationShieldDays.value) || 0))),
+    bots: {
+      fillEmpty: el('ruleBotFillEmpty') ? el('ruleBotFillEmpty').checked === true : false,
+      count: Math.max(0, Math.min(12, Math.round(Number(el('ruleBotCount') && el('ruleBotCount').value) || 0))),
+      schemeId: String((el('ruleBotScheme') && el('ruleBotScheme').value) || 'default'),
+    },
     settleCountdownMs: (() => {
       const raw = refs.fSettleCountdownMs.value;
       if (raw === '' || raw === null || raw === undefined) return 30000;
@@ -5129,6 +5184,7 @@ function applyRuleFormMode() {
   if (refs.rulesForm) {
     refs.rulesForm.querySelectorAll('input, select, textarea').forEach((c) => { c.disabled = readonly; });
   }
+  syncRuleBotFields();
   if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.disabled = readonly;
   if (refs.dirtyPill) refs.dirtyPill.hidden = readonly;
   if (refs.ruleEditHint) {
@@ -5401,6 +5457,12 @@ function renderRuleView(rule) {
   sec('匹配', [
     ['匹配主公倒计时', `${match.matchLordSeconds || 30} 秒`],
     ['排位主公倒计时', `${match.rankedLordSeconds || 30} 秒`],
+  ]);
+  const bots = d.bots && typeof d.bots === 'object' ? d.bots : {};
+  sec('机器人', [
+    ['使用机器人方案', bots.fillEmpty === true ? '使用' : '不使用'],
+    ['机器人数量', `${Math.max(0, Math.min(12, Math.round(Number(bots.count) || 0)))} 名`],
+    ['使用方案', bots.schemeId || 'default'],
   ]);
 
   const decayPercent = ruleDecayPercentOf(d);
@@ -10567,6 +10629,116 @@ async function savePlayerTokens(player, general, raw) {
   }
 }
 
+function botStatus(text, ok = false) {
+  const status = el('botStatus');
+  if (!status) return;
+  status.textContent = text || '';
+  status.className = ok ? 'status-line ok' : 'status-line';
+}
+
+function renderBotNode(node, config) {
+  const card = document.createElement('article');
+  card.className = 'bot-node';
+  const title = document.createElement('h3');
+  title.textContent = node.title;
+  card.append(title);
+  if (node.hint) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = node.hint;
+    card.append(hint);
+  }
+  if (node.fields && node.fields.length) {
+    const fields = document.createElement('div');
+    fields.className = 'bot-fields';
+    const row = (config && config[node.id]) || {};
+    for (const field of node.fields) {
+      const label = document.createElement('label');
+      label.append(`${field.label}（${field.min}–${field.max}）`);
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = String(field.min);
+      input.max = String(field.max);
+      input.step = '1';
+      input.value = row[field.key] ?? '';
+      input.dataset.botNode = node.id;
+      input.dataset.botKey = field.key;
+      label.append(input);
+      if (field.hint) {
+        const note = document.createElement('span');
+        note.className = 'bot-field-hint';
+        note.textContent = field.hint;
+        label.append(note);
+      }
+      fields.append(label);
+    }
+    card.append(fields);
+  }
+  if (node.children && node.children.length) {
+    const children = document.createElement('div');
+    children.className = 'bot-children';
+    for (const child of node.children) children.append(renderBotNode(child, config));
+    card.append(children);
+  }
+  return card;
+}
+
+function renderBotTree(data) {
+  const root = el('botTree');
+  if (!root) return;
+  root.replaceChildren();
+  for (const node of data.tree || []) root.append(renderBotNode(node, data.config || {}));
+}
+
+function collectBotConfig() {
+  const config = {};
+  for (const input of document.querySelectorAll('#botTree [data-bot-node]')) {
+    const node = input.dataset.botNode;
+    const key = input.dataset.botKey;
+    if (!config[node]) config[node] = {};
+    config[node][key] = input.value;
+  }
+  return config;
+}
+
+async function loadBotAdmin() {
+  const data = await api('/bots');
+  renderBotTree(data);
+  botStatus('');
+}
+
+async function saveBotAdmin() {
+  const status = el('botStatus');
+  try {
+    const data = await api('/bots', {
+      method: 'PUT',
+      body: JSON.stringify({ config: collectBotConfig() }),
+    });
+    renderBotTree(data);
+    botStatus('已保存。机器人上场之后按这一份门槛和权重打分。', true);
+    toast('机器人行为树已保存');
+  } catch (err) {
+    if (status) {
+      status.className = 'status-line';
+      status.textContent = err.message || '保存失败';
+    }
+    toast(err.message || '保存失败', 'error');
+  }
+}
+
+async function resetBotAdmin() {
+  if (!window.confirm('恢复机器人行为树的默认门槛和权重？')) return;
+  try {
+    const data = await api('/bots/reset', { method: 'POST', body: '{}' });
+    renderBotTree(data);
+    botStatus('已恢复默认。', true);
+    toast('机器人行为树已恢复默认');
+  } catch (err) {
+    botStatus(err.message || '恢复失败');
+    toast(err.message || '恢复失败', 'error');
+  }
+}
+
 async function loadClientVersion() {
   const data = await api('/version');
   const input = el('clientVersionInput');
@@ -10623,7 +10795,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
@@ -10676,6 +10848,7 @@ function switchView(view) {
   if (view === 'hallMall') loadHallMallAdmin();
   if (view === 'npcs') setNpcAdminTab(npcAdminTab);
   if (view === 'draws') loadDrawAdmin();
+  if (view === 'bots') loadBotAdmin().catch((err) => toast(err.message, 'error'));
   if (view === 'achievements') loadAchievementAdmin();
   if (view === 'rankedQueue') {
     if (snapshot) {
@@ -10818,6 +10991,8 @@ if (el('tutorialRuleSelect')) {
 if (el('saveClientVersionBtn')) {
   el('saveClientVersionBtn').addEventListener('click', () => saveClientVersion());
 }
+if (el('botSaveBtn')) el('botSaveBtn').addEventListener('click', () => saveBotAdmin());
+if (el('botResetBtn')) el('botResetBtn').addEventListener('click', () => resetBotAdmin());
 if (el('saveRankedQueueBtn')) {
   el('saveRankedQueueBtn').addEventListener('click', () => saveQueueSize('ranked'));
 }
@@ -11141,6 +11316,9 @@ function showRuleEntry(id) {
   hideHelpTip();
   syncRuleEditorSticky();
 }
+
+const ruleBotFillEmpty = el('ruleBotFillEmpty');
+if (ruleBotFillEmpty) ruleBotFillEmpty.addEventListener('change', syncRuleBotFields);
 
 const ruleEntryNav = document.getElementById('ruleEntryNav');
 if (ruleEntryNav) {
