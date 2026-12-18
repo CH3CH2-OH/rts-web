@@ -99,29 +99,42 @@ export function troopMarkerImage(code) {
  * 返回设备像素上的整数矩形，宽高就是精灵本身。
  */
 /**
- * 空格子上同一势力（含同一玩家）的驻军支数。
- * 大于 1 时图标按这个倍数缩小；单独一支、城池格、别的势力都保持 1。
- * rows: { id, stand, group, troops }。stand 为空表示不是空格子。
+ * 同一格子上有兵力的驻军支数。城池领地格也算，不同势力停在一起也一起数。
+ * 单独一支、没有落点、兵力为 0 的都是 1。
+ * rows: { id, stand, troops }。stand 为空表示这支不占格子。
  */
 export function garrisonIconDivisors(rows) {
   const counts = new Map();
   const list = Array.isArray(rows) ? rows : [];
   for (const row of list) {
-    if (!row || !row.stand || !row.group) continue;
+    if (!row || !row.stand) continue;
     if (Math.max(0, Number(row.troops) || 0) <= 0) continue;
-    const key = `${row.stand}|${row.group}`;
+    const key = String(row.stand);
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   const out = new Map();
   for (const row of list) {
     if (!row || row.id === undefined || row.id === null) continue;
-    const key = row.stand && row.group && Math.max(0, Number(row.troops) || 0) > 0
-      ? `${row.stand}|${row.group}`
-      : '';
+    const key = row.stand && Math.max(0, Number(row.troops) || 0) > 0 ? String(row.stand) : '';
     const n = key ? counts.get(key) || 0 : 0;
     out.set(String(row.id), n > 1 ? n : 1);
   }
   return out;
+}
+
+/**
+ * 单支图标宽为格子宽度的一半。
+ * 多支同格时缩小并拉开，让整圈仍落在格子内，图标之间也能分开。
+ */
+export function troopIconLayout(cellWidth, count) {
+  const width = Math.max(0, Number(cellWidth) || 0);
+  const n = Math.max(1, Math.round(Number(count) || 1));
+  const half = width / 2;
+  if (n <= 1 || width <= 0) return { size: half, shift: 0 };
+  const sin = Math.sin(Math.PI / n);
+  const distFactor = 0.9 / (2 * sin);
+  const size = Math.min(half, (width * 0.46) / (distFactor + 0.5));
+  return { size, shift: size * distFactor };
 }
 
 /**
@@ -447,6 +460,42 @@ function mirrorSprite(source) {
   return flipped;
 }
 
+/** 接近白色的是可上色的剪影，其余不透明像素是黑色描边。 */
+export function splitDefaultMarkerMask(data, width, height) {
+  const count = width * height;
+  const fill = new Uint8Array(count);
+  const outline = new Uint8Array(count);
+  const n = Math.min(count, data.length / 4);
+  for (let p = 0, i = 0; p < n; p += 1, i += 4) {
+    if (data[i + 3] < 128) continue;
+    if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200) fill[p] = 1;
+    else outline[p] = 1;
+  }
+  return { fill, outline };
+}
+
+/** 白块换成玩家颜色，黑边盖在上面。同一格两边都有时留黑边。 */
+export function paintDefaultMarkerPixels(px, size, fill, outline, ox, oy, dw, dh, red, green, blue) {
+  for (let y = 0; y < dh; y += 1) {
+    for (let x = 0; x < dw; x += 1) {
+      const src = y * dw + x;
+      const onOutline = outline[src];
+      if (!onOutline && !fill[src]) continue;
+      const i = ((oy + y) * size + (ox + x)) * 4;
+      if (onOutline) {
+        px[i] = 0;
+        px[i + 1] = 0;
+        px[i + 2] = 0;
+      } else {
+        px[i] = red;
+        px[i + 1] = green;
+        px[i + 2] = blue;
+      }
+      px[i + 3] = 255;
+    }
+  }
+}
+
 function readDefaultMask() {
   if (defaultMask) return defaultMask;
   if (!defaultImage || typeof document === 'undefined') return null;
@@ -459,16 +508,12 @@ function readDefaultMask() {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   ctx.drawImage(defaultImage, 0, 0);
-  const data = ctx.getImageData(0, 0, w, h).data;
-  const solid = new Uint8Array(w * h);
-  for (let p = 0, i = 0; p < solid.length; p += 1, i += 4) {
-    if (data[i + 3] >= 128) solid[p] = 1;
-  }
-  defaultMask = { w, h, solid };
+  const split = splitDefaultMarkerMask(ctx.getImageData(0, 0, w, h).data, w, h);
+  defaultMask = { w, h, fill: split.fill, outline: split.outline };
   return defaultMask;
 }
 
-/** 方阵用低分辨率剪影绘制，不再把细碎边缘都收成实心。 */
+/** 方阵用低分辨率剪影绘制，不再把细碎边缘都收成实心。黑边单独缩小，避免被玩家颜色盖住。 */
 function paintDefaultMarker(size, color) {
   const mask = readDefaultMask();
   if (!mask) return null;
@@ -482,25 +527,26 @@ function paintDefaultMarker(size, color) {
   const dh = Math.max(1, Math.round(mask.h * fit));
   const ox = Math.floor((size - dw) / 2);
   const oy = Math.floor((size - dh) / 2);
-  const fitted = coverMask(mask.solid, mask.w, mask.h, dw, dh);
   const image = ctx.createImageData(size, size);
-  const px = image.data;
   const [red, green, blue] = color;
-  for (let y = 0; y < dh; y += 1) {
-    for (let x = 0; x < dw; x += 1) {
-      if (!fitted[y * dw + x]) continue;
-      const i = ((oy + y) * size + (ox + x)) * 4;
-      px[i] = red;
-      px[i + 1] = green;
-      px[i + 2] = blue;
-      px[i + 3] = 255;
-    }
-  }
+  paintDefaultMarkerPixels(
+    image.data,
+    size,
+    coverMask(mask.fill, mask.w, mask.h, dw, dh),
+    coverMask(mask.outline, mask.w, mask.h, dw, dh),
+    ox,
+    oy,
+    dw,
+    dh,
+    red,
+    green,
+    blue,
+  );
   ctx.putImageData(image, 0, 0);
   return canvas;
 }
 
-/** 没选皮肤时的方阵。原图白色换成该玩家颜色，盾牌上的圆孔保持镂空。 */
+/** 没选皮肤时的方阵。白色换成该玩家颜色，黑色描边保持黑色，盾牌上的圆孔保持镂空。 */
 export function troopDefaultSprite(color, pixelSize, minSize = 24) {
   if (!defaultImage || typeof document === 'undefined') return null;
   const native = Math.max(defaultImage.naturalWidth || defaultImage.width, defaultImage.naturalHeight || defaultImage.height);

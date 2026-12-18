@@ -13,7 +13,7 @@ import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerS
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
-import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDefaultSprite, troopDotSprite, troopFacesRight, troopMarkerSprite } from '../troopMarkers.js';
+import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDefaultSprite, troopDotSprite, troopFacesRight, troopIconLayout, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { net } from '../net.js';
@@ -1645,7 +1645,7 @@ function marchSharesMyFaction(march) {
   return factionGroupKey(march.playerId) === factionGroupKey(me.id);
 }
 
-/** 空格子上，同一势力或同一玩家的驻军要按支数缩小。城池格不缩。 */
+/** 同一格子上的驻军支数。城池领地格上的多支也要一起缩小。 */
 function emptyCellGarrisonCrowd(gameMap, marches) {
   const rows = [];
   for (const march of marches) {
@@ -1653,12 +1653,11 @@ function emptyCellGarrisonCrowd(gameMap, marches) {
     let stand = '';
     if (march.status === 'garrison' && Math.max(0, Number(march.troops) || 0) > 0) {
       const cell = troopStandCell(gameMap, marchRoute(march), 0);
-      if (cell && cellCityIndex(gameMap, cell.x, cell.y) < 0) stand = `${cell.x},${cell.y}`;
+      if (cell) stand = `${cell.x},${cell.y}`;
     }
     rows.push({
       id: march.id,
       stand,
-      group: factionGroupKey(march.playerId),
       troops: march.troops,
     });
   }
@@ -1684,7 +1683,7 @@ function garrisonStackShift(gameMap, march, radius) {
   const index = ids.indexOf(String(march.id));
   if (index < 0) return null;
   const angle = (index / ids.length) * Math.PI * 2 - Math.PI / 2;
-  const dist = Math.min(radius * 0.42, 14);
+  const dist = troopIconLayout(radius * Math.sqrt(3), ids.length).shift;
   return { dx: Math.cos(angle) * dist, dy: Math.sin(angle) * dist };
 }
 
@@ -2419,18 +2418,19 @@ function drawTroopMarker(item, layout, dotRadius) {
     const snapped = snapMarkerWorld(item.x, item.y);
     item = { ...item, x: snapped.x, y: snapped.y };
   }
-  const divisor = item.crowd > 1 ? item.crowd : 1;
-  // 皮肤立绘约为格子宽度的一半。默认方阵按格子本身的宽度画，不再收小。
-  const iconScale = item.iconCode ? 0.9 : Math.sqrt(3);
-  const iconSize = Math.max(14, layout.radius * iconScale) / divisor;
-  const markerRadius = dotRadius / divisor;
+  const cellWidth = layout.radius * Math.sqrt(3);
+  const fitted = troopIconLayout(cellWidth, item.crowd);
+  const iconSize = fitted.size;
+  const crowdScale = cellWidth > 0 ? fitted.size / (cellWidth / 2) : 1;
+  const markerRadius = dotRadius * crowdScale;
   const pixelSize = iconSize * (camera.scale || 1) * (dpr || 1);
+  const minSprite = item.crowd > 1 ? 4 : 24;
   const sprite = item.iconCode
-    ? troopMarkerSprite(item.iconCode, pixelSize, divisor > 1 ? 4 : 24, item.faceRight)
-    : troopDefaultSprite(item.color, pixelSize, divisor > 1 ? 4 : 24);
+    ? troopMarkerSprite(item.iconCode, pixelSize, minSprite, item.faceRight)
+    : troopDefaultSprite(item.color, pixelSize, minSprite);
   if (item.blink > 0.05) {
     g.beginPath();
-    g.arc(item.x, item.y, (sprite ? iconSize * 0.55 : markerRadius) + (4 + 7 * item.blink) / divisor, 0, Math.PI * 2);
+    g.arc(item.x, item.y, (sprite ? iconSize * 0.55 : markerRadius) + (4 + 7 * item.blink) * crowdScale, 0, Math.PI * 2);
     g.fillStyle = `rgba(255, 214, 90, ${0.45 * item.blink})`;
     g.fill();
   }
@@ -2442,7 +2442,7 @@ function drawTroopMarker(item, layout, dotRadius) {
       blitMarkerSprite(dot, item.x, item.y, glide);
     } else {
       g.beginPath();
-      g.arc(item.x, item.y, markerRadius + 1.2 / camera.scale / divisor, 0, Math.PI * 2);
+      g.arc(item.x, item.y, markerRadius + 1.2 / camera.scale * crowdScale, 0, Math.PI * 2);
       g.fillStyle = 'rgba(4, 10, 11, 0.9)';
       g.fill();
       g.beginPath();
@@ -2454,7 +2454,7 @@ function drawTroopMarker(item, layout, dotRadius) {
       g.stroke();
     }
   }
-  const hitRadius = sprite ? sprite.width / (2 * (dpr || 1)) : 16 / divisor;
+  const hitRadius = sprite ? sprite.width / (2 * (dpr || 1)) : 16 * crowdScale;
   addMarkerHit(
     item.march,
     item.x * camera.scale + camera.panX,

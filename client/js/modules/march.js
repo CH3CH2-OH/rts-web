@@ -2710,24 +2710,6 @@ function fillTroopCount(num, troops, decoys, separate) {
   num.append(mark);
 }
 
-function syncSourceOperate(operate, src) {
-  const text = attackSourceStatus(src).text;
-  const city = !!(src && src.type === 'city');
-  const heldDecoy = decoyHeldInCity(src);
-  const locked = city || heldDecoy || conscriptLocked(src) || text === '征调中' || text === '守城中';
-  const returning = sourceReturning(src);
-  operate.disabled = locked || returning;
-  operate.title = city
-    ? '城池守军不能操作'
-    : heldDecoy
-      ? '城内疑军和守军一样，用数量派出'
-      : returning
-      ? '返程中的部队不能操作'
-      : text === '守城中'
-        ? '守城中不能操作'
-        : (locked ? '征调期间不能操作这支部队' : '打开这支部队的驻军、变更目标和召回');
-}
-
 function sourceHasDecoys() {
   return false;
 }
@@ -3017,12 +2999,8 @@ function paintAttackSourceText(row, src) {
     station.classList.add('hidden');
   }
   let rebuilt = false;
-  if (stock) {
-    const statusText = attackSourceStatus(src).text;
-    if (src.type === 'city' || sourceReturning(src) || statusText === '征调中' || statusText === '守城中' || conscriptLocked(src)) stock.dataset.mode = '';
-    if (stock.dataset.mode === 'ops') paintAttackSourceOps(stock, src);
-    else rebuilt = paintAttackSourceCards(stock, src, detail);
-  }
+  if (stock) rebuilt = paintAttackSourceCards(stock, src, detail);
+  syncAttackSourceCommands(row, src);
   const why = row.querySelector('.ap-source-why');
   const whyTip = row.querySelector('.ap-source-why-tip');
   if (why) why.classList.toggle('hidden', !detail.extra);
@@ -3050,7 +3028,7 @@ function paintStatNumber(num, value, valueClass) {
 
 function paintAttackSourceCards(stock, src, detail) {
   const key = attackSourceCardKey(src, detail);
-  if (stock.dataset.card === key && stock.querySelector('.ap-source-card')) return false;
+  if (stock.dataset.card === key && stock.querySelector('.ap-source-card') && !stock.querySelector(':scope > .ap-source-op')) return false;
   const status = attackSourceStatus(src);
   const route = detail.route;
   const routeText = route ? `${route.value}${route.unit}` : '—';
@@ -3059,66 +3037,45 @@ function paintAttackSourceCards(stock, src, detail) {
   const troopsNum = sourceStatNumber(stock, '数量');
   const routeNum = sourceStatNumber(stock, '路程');
   const stationNum = sourceStatNumber(stock, '驻地');
-  if (statusNum && troopsNum && routeNum && stationNum && stock.querySelector(':scope > .ap-source-op')) {
+  if (statusNum && troopsNum && routeNum && stationNum && !stock.querySelector(':scope > .ap-source-op')) {
     paintStatNumber(statusNum, status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent');
     fillTroopCount(troopsNum, detail.troops, detail.decoys, detail.decoysSeparate);
     paintStatNumber(routeNum, routeText, routeClass);
     const stationChanged = paintStatNumber(stationNum, src.stationName || '—', '');
     if (route && Number.isFinite(route.ms)) routeNum.dataset.routeMs = String(Math.round(route.ms));
     else delete routeNum.dataset.routeMs;
-    const operate = stock.querySelector(':scope > .ap-source-op');
-    if (operate) syncSourceOperate(operate, src);
     stock.dataset.card = key;
     return stationChanged;
   }
   stock.dataset.card = key;
   stock.replaceChildren();
-  const operate = document.createElement('button');
-  operate.type = 'button';
-  operate.className = 'ap-source-op';
-  operate.textContent = '操作';
-  syncSourceOperate(operate, src);
-  operate.addEventListener('click', (event) => {
-    event.stopPropagation();
-    event.preventDefault();
-    if (operate.disabled) return;
-    stock.dataset.mode = 'ops';
-    paintAttackSourceOps(stock, src);
-  });
   stock.append(
     sourceStatCard('状态', status.text, status.tone === 'ready' ? 'is-ready' : 'is-spent'),
     sourceStatCard('数量', String(detail.troops)),
     sourceStatCard('路程', routeText, routeClass, route && route.ms),
     sourceStatCard('驻地', src.stationName || '—'),
-    operate,
   );
   const countNum = sourceStatNumber(stock, '数量');
   if (countNum) fillTroopCount(countNum, detail.troops, detail.decoys, detail.decoysSeparate);
   return true;
 }
 
-function paintAttackSourceOps(stock, src) {
-  let station = stock.querySelector('[data-march-cmd="station"]');
-  let retarget = stock.querySelector('[data-march-cmd="retarget"]');
-  let recall = stock.querySelector('[data-march-cmd="recall"]');
-  let back = stock.querySelector('[data-march-cmd="back"]');
-  if (!station || !retarget || !recall || !back) {
-    stock.replaceChildren();
+function syncAttackSourceCommands(row, src) {
+  const meta = row.querySelector('.ap-source-meta');
+  if (!meta) return;
+  let cmds = meta.querySelector(':scope > .ap-source-cmds');
+  let station = cmds && cmds.querySelector('[data-march-cmd="station"]');
+  let retarget = cmds && cmds.querySelector('[data-march-cmd="retarget"]');
+  let recall = cmds && cmds.querySelector('[data-march-cmd="recall"]');
+  if (!cmds || !station || !retarget || !recall) {
+    cmds = document.createElement('div');
+    cmds.className = 'ap-source-cmds';
     station = attackSourceCommand('station', '驻军');
     retarget = attackSourceCommand('retarget', '变更目标');
     recall = attackSourceCommand('recall', '召回');
-    back = attackSourceCommand('back', '返回');
     const run = (kind, button, event) => {
       event.stopPropagation();
       event.preventDefault();
-      if (kind === 'back') {
-        stock.dataset.mode = '';
-        const row = stock.closest('.ap-source-row');
-        const entry = attackPanelState.rows.find((item) => item.row === row);
-        if (entry) paintAttackSourceText(entry.row, entry.src);
-        return;
-      }
-      const row = stock.closest('.ap-source-row');
       const entry = attackPanelState.rows.find((item) => item.row === row);
       const march = marchOfAttackSource(entry ? entry.src : src);
       if (!march || button.disabled) return;
@@ -3127,10 +3084,29 @@ function paintAttackSourceOps(stock, src) {
     station.addEventListener('click', (event) => run('station', station, event));
     retarget.addEventListener('click', (event) => run('retarget', retarget, event));
     recall.addEventListener('click', (event) => run('recall', recall, event));
-    back.addEventListener('click', (event) => run('back', back, event));
-    stock.append(station, retarget, recall, back);
+    cmds.append(station, retarget, recall);
+    meta.append(cmds);
   }
   applyOwnMarchCommands({ station, retarget, recall }, marchOfAttackSource(src));
+  const text = attackSourceStatus(src).text;
+  const city = !!(src && src.type === 'city');
+  const heldDecoy = decoyHeldInCity(src);
+  const locked = city || heldDecoy || conscriptLocked(src) || text === '征调中' || text === '守城中';
+  const returning = sourceReturning(src);
+  if (!locked && !returning) return;
+  const title = city
+    ? '城池守军不能操作'
+    : heldDecoy
+      ? '城内疑军和守军一样，用数量派出'
+      : returning
+        ? '返程中的部队不能操作'
+        : text === '守城中'
+          ? '守城中不能操作'
+          : '征调期间不能操作这支部队';
+  for (const button of [station, retarget, recall]) {
+    button.disabled = true;
+    button.title = title;
+  }
 }
 
 function marchOfAttackSource(src) {

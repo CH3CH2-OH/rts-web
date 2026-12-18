@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { connectedMarkerIndexes, coverMask, crispSpriteRect, garrisonIconDivisors, markerDiscPixels, recolorOpaquePixels, sealSpriteHoles, solidifySpritePixels, troopFacesRight, unitIconFile } from './troopMarkers.js';
+import { connectedMarkerIndexes, coverMask, crispSpriteRect, garrisonIconDivisors, markerDiscPixels, paintDefaultMarkerPixels, recolorOpaquePixels, sealSpriteHoles, solidifySpritePixels, splitDefaultMarkerMask, troopFacesRight, troopIconLayout, unitIconFile } from './troopMarkers.js';
 
 test('行军标记贴图按整数像素原样贴上，移动时不缩放', () => {
   const parked = crispSpriteRect(100, 80, 48, 48);
@@ -37,25 +37,37 @@ test('行军中的标记保留亚像素位置，同一像素内的两帧不会�
   assert.notEqual(earlier.x, later.x);
 });
 
-test('空格子上同一势力或同一玩家的多支驻军按支数缩小', () => {
+test('同一格子上的多支驻军一起缩小', () => {
   const divisors = garrisonIconDivisors([
-    { id: 'a1', stand: '3,4', group: 'faction:lord', troops: 10 },
-    { id: 'a2', stand: '3,4', group: 'faction:lord', troops: 8 },
-    { id: 'vassal', stand: '3,4', group: 'faction:lord', troops: 6 },
-    { id: 'enemy', stand: '3,4', group: 'faction:other', troops: 9 },
-    { id: 'alone', stand: '1,1', group: 'faction:lord', troops: 4 },
-    { id: 'city', stand: '', group: 'faction:lord', troops: 12 },
-    { id: 'city2', stand: '', group: 'faction:lord', troops: 7 },
-    { id: 'empty', stand: '3,4', group: 'faction:lord', troops: 0 },
+    { id: 'a1', stand: '3,4', troops: 10 },
+    { id: 'a2', stand: '3,4', troops: 8 },
+    { id: 'vassal', stand: '3,4', troops: 6 },
+    { id: 'enemy', stand: '3,4', troops: 9 },
+    { id: 'alone', stand: '1,1', troops: 4 },
+    { id: 'city', stand: '8,2', troops: 12 },
+    { id: 'city2', stand: '8,2', troops: 7 },
+    { id: 'unstaged', stand: '', troops: 12 },
+    { id: 'empty', stand: '3,4', troops: 0 },
   ]);
-  assert.equal(divisors.get('a1'), 3);
-  assert.equal(divisors.get('a2'), 3);
-  assert.equal(divisors.get('vassal'), 3);
-  assert.equal(divisors.get('enemy'), 1);
+  assert.equal(divisors.get('a1'), 4);
+  assert.equal(divisors.get('a2'), 4);
+  assert.equal(divisors.get('vassal'), 4);
+  assert.equal(divisors.get('enemy'), 4);
   assert.equal(divisors.get('alone'), 1);
-  assert.equal(divisors.get('city'), 1);
-  assert.equal(divisors.get('city2'), 1);
+  assert.equal(divisors.get('city'), 2);
+  assert.equal(divisors.get('city2'), 2);
+  assert.equal(divisors.get('unstaged'), 1);
   assert.equal(divisors.get('empty'), 1);
+});
+
+test('单支图标是格子宽度的一半，多支同格时收进格子', () => {
+  const single = troopIconLayout(100, 1);
+  assert.equal(single.size, 50);
+  assert.equal(single.shift, 0);
+  const crowded = troopIconLayout(100, 4);
+  assert.ok(crowded.size < 50);
+  assert.ok(crowded.size > 30);
+  assert.ok(crowded.shift + crowded.size / 2 <= 46.01);
 });
 
 test('行军往右时皮肤镜像，往左保持原画朝向', () => {
@@ -159,6 +171,33 @@ test('方阵缩小后细缝留着，成块的形状留下', () => {
   assert.equal(same[6], 1);
   assert.equal(same[5], 0);
   assert.equal(same[2], 1);
+});
+
+test('默认方阵白块上色，黑边保持黑色，镂空保持透明', () => {
+  const width = 3;
+  const height = 1;
+  const data = new Uint8ClampedArray(width * height * 4);
+  data.set([
+    255, 255, 255, 255,
+    0, 0, 0, 255,
+    0, 0, 0, 0,
+  ]);
+  const mask = splitDefaultMarkerMask(data, width, height);
+  assert.deepEqual(Array.from(mask.fill), [1, 0, 0]);
+  assert.deepEqual(Array.from(mask.outline), [0, 1, 0]);
+  const size = 3;
+  const px = new Uint8ClampedArray(size * size * 4);
+  paintDefaultMarkerPixels(px, size, mask.fill, mask.outline, 0, 0, width, height, 200, 40, 180);
+  assert.equal(px[0], 200);
+  assert.equal(px[1], 40);
+  assert.equal(px[2], 180);
+  assert.equal(px[3], 255);
+  assert.equal(px[4], 0);
+  assert.equal(px[5], 0);
+  assert.equal(px[6], 0);
+  assert.equal(px[7], 255);
+  assert.equal(px[8], 0);
+  assert.equal(px[11], 0);
 });
 
 test('默认方阵把白色换成玩家颜色，镂空和虚边保持透明', () => {

@@ -13076,6 +13076,23 @@ button.tiny {
   align-items: flex-start;
 }
 
+#apSources.ap-source-board > .ap-source-row {
+  flex: 0 0 auto;
+  height: auto;
+  overflow: visible;
+}
+
+#apSources .ap-source-cmds {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+#apSources .ap-source-cmds > .ap-source-op {
+  height: 46px;
+}
+
 .ap-decoy-toggle {
   display: flex;
   align-items: center;
@@ -13090,6 +13107,13 @@ button.tiny {
 .ap-source-board .ap-source-row.has-decoy {
   height: auto;
   min-height: 104px;
+  overflow: visible;
+}
+
+#apSources.ap-source-board > .ap-source-row.has-decoy {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 0;
   overflow: visible;
 }
 
