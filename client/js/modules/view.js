@@ -18,6 +18,7 @@ import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameIma
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { incomeCitySwitchTargets } from '../cityIncomeSwitch.js';
 import { mapClickHoldsInfoPanels } from '../infoPanelMapHold.js';
+import { neutralCityClickClosesCityOps } from '../neutralCityOpsClose.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -3934,12 +3935,19 @@ function showCityInfoForHit(hit, attackHandled = false) {
     return;
   }
   showCityInfoTag(city);
+  const owner = ownerOfCity(city);
+  const closeCityOps = neutralCityClickClosesCityOps({
+    cityOpsOpen: true,
+    neutral: !owner,
+    mapHold: mapClickHoldsInfoPanels(currentMapClickHoldFlags()),
+  });
   window.dispatchEvent(new CustomEvent('rts:focus-city', {
     detail: {
       cityId: city.id,
       x: hit.x,
       y: hit.y,
       attackHandled: attackHandled === true,
+      closeCityOps,
     },
   }));
 }

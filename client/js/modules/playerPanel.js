@@ -5276,7 +5276,12 @@ export function initPlayerPanel() {
     openOwnCityView(detail.cityId, detail.view);
   });
   window.addEventListener('rts:focus-city', (event) => {
-    focusCityPanelFromMap(event.detail && event.detail.cityId);
+    const detail = event.detail || {};
+    if (detail.closeCityOps === true) {
+      if (cityOpsOpen()) closePlayerPanel();
+      return;
+    }
+    focusCityPanelFromMap(detail.cityId);
   });
   const outTab = document.getElementById('ppTransportTabOut');
   const inTab = document.getElementById('ppTransportTabIn');
