@@ -750,6 +750,11 @@ function toggleNoticePanel() {
   setNoticePanelOpen(!isSlitOpen(refs.noticePanel));
 }
 
+/** 离开对局、右键或点地图时收回通知面板 */
+export function closeNoticePanel() {
+  setNoticePanelOpen(false);
+}
+
 function selectTab(tab) {
   if (!TABS.some((item) => item.id === tab)) return;
   if (detailOpen) setBattleDetail(false);

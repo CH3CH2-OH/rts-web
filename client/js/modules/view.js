@@ -16,6 +16,8 @@ import { marchKindLabel } from '../unitKinds.js';
 import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopMarker, loadTroopMarkerImages, troopDefaultSprite, troopDotSprite, troopFacesRight, troopIconLayout, troopMarkerSprite } from '../troopMarkers.js';
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
+import { incomeCitySwitchTargets } from '../cityIncomeSwitch.js';
+import { mapClickHoldsInfoPanels } from '../infoPanelMapHold.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
@@ -3451,6 +3453,7 @@ function hideCityInfoTag() {
   const tag = document.getElementById('cityInfoTag');
   if (!tag || tag.hidden) return;
   closeCityAidMenu();
+  syncCityInfoSwitch(null, false);
   window.dispatchEvent(new CustomEvent('rts:city-info-hidden'));
   tag.classList.remove('is-open');
   const finish = () => {
@@ -3523,6 +3526,54 @@ function cityInfoEarns(roster) {
   const decay = roster.daily && roster.daily.detail ? Number(roster.daily.detail.decayPercent) : NaN;
   if (Number.isFinite(decay)) return decay < 100;
   return true;
+}
+
+function ownCitiesForSwitch() {
+  return (myCities.list || []).filter((city) => city && city.isVassal !== true);
+}
+
+function syncCityInfoSwitch(city, own) {
+  const box = document.getElementById('cityInfoSwitch');
+  if (!box) return;
+  const targets = own && city && !forceGameView
+    ? incomeCitySwitchTargets(ownCitiesForSwitch(), city.id, cityInfoEarns, 2)
+    : [];
+  box.hidden = targets.length === 0;
+  const stamp = targets.map((item) => `${item.id}:${item.name || ''}`).join('|');
+  if (box.dataset.stamp === stamp) return;
+  box.dataset.stamp = stamp;
+  box.replaceChildren();
+  for (const target of targets) {
+    const button = document.createElement('button');
+    const name = target.name || '城池';
+    button.type = 'button';
+    button.dataset.citySwitch = String(target.id);
+    button.textContent = name;
+    button.title = `切换到「${name}」`;
+    button.setAttribute('aria-label', `切换到${name}`);
+    box.append(button);
+  }
+}
+
+function switchOwnIncomeCity(cityId) {
+  const city = mapCityForSwitch(cityId);
+  if (!city) return;
+  const own = cityInfoIsOwn(city)
+    || (myCities.list || []).some((item) => item && String(item.id) === String(city.id) && item.isVassal !== true);
+  if (!own) return;
+  showCityInfoTag(city);
+  selectCityCore(city);
+  panToCity(city);
+  pulseCity(city);
+  markSceneDirty();
+  window.dispatchEvent(new CustomEvent('rts:focus-city', {
+    detail: { cityId: city.id, x: city.x, y: city.y },
+  }));
+  if (cityOpsMirror.open) {
+    window.dispatchEvent(new CustomEvent('rts:open-city-ops', {
+      detail: { cityId: city.id, view: cityOpsMirror.view || 'detail' },
+    }));
+  }
 }
 
 const CITY_INFO_FOOD_TYPES = ['infantry', 'archer', 'cavalry'];
@@ -3641,6 +3692,29 @@ function cityFromMapId(cityId) {
   const id = String(cityId || '');
   if (!gameMap || !id) return null;
   return (gameMap.cities || []).find((city) => city && String(city.id) === id) || null;
+}
+
+/** 切换按钮上的城：先对地图 id，对不上再用自己名册里的坐标找回地图上的城。 */
+function mapCityForSwitch(cityId) {
+  const id = String(cityId || '');
+  if (!id) return null;
+  const fromMap = cityFromMapId(id);
+  if (fromMap) return fromMap;
+  const roster = (myCities.list || []).find((city) => city && String(city.id) === id) || null;
+  if (!roster) return null;
+  const gameMap = getGameMap();
+  const bySpot = gameMap && Array.isArray(gameMap.cities)
+    ? gameMap.cities.find((city) => city && Number(city.x) === Number(roster.x) && Number(city.y) === Number(roster.y))
+    : null;
+  return bySpot || roster;
+}
+
+function selectCityCore(city) {
+  if (!city || !Number.isInteger(Number(city.x)) || !Number.isInteger(Number(city.y))) return;
+  const x = Number(city.x);
+  const y = Number(city.y);
+  selected = { x, y };
+  if (refs.canvas) refs.canvas.dataset.selected = `${x + 1},${y + 1}`;
 }
 
 let cityOpsMirror = { open: false, view: '', cityId: '' };
@@ -3804,6 +3878,7 @@ function showCityInfoTag(city) {
   if (head) head.hidden = !own && !label;
   tag.classList.toggle('has-ops', own);
   tag.dataset.cityId = String(city.id || '');
+  syncCityInfoSwitch(city, own);
   const opening = tag.hidden || !tag.classList.contains('is-open');
   tag.hidden = false;
   if (opening) {
@@ -5325,6 +5400,27 @@ function marchMarkerAtPointer(clientX, clientY) {
   return best;
 }
 
+function currentMapClickHoldFlags() {
+  return {
+    attackTargetPicking: attackTargetPicking(),
+    schemeCityPick: schemeCityPick.active === true,
+    daggerCityPick: daggerCityPick.active === true,
+    fortressPick: fortressPick.active === true,
+    reinforcePick: reinforcePick.active === true,
+    retargetPick: retargetPick.active === true,
+    lordHexPick: lordHexPick.active === true,
+    transportPick: !!(refs.canvas && refs.canvas.dataset.transportPick === '1'),
+    giftPick: !!(refs.canvas && refs.canvas.dataset.giftPick === '1'),
+  };
+}
+
+/** 普通点地图时收起势力、进程、通知。选攻打目标或其它要点地图的操作进行中则留下。 */
+function dismissInfoPanelsFromMapClick() {
+  if (!inGameView()) return;
+  if (mapClickHoldsInfoPanels(currentMapClickHoldFlags())) return;
+  window.dispatchEvent(new Event('rts:dismiss-info-panels'));
+}
+
 function onCanvasClick(e) {
   if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) {
     ignoreNextClick = false;
@@ -5334,6 +5430,7 @@ function onCanvasClick(e) {
     ignoreNextClick = false;
     return;
   }
+  dismissInfoPanelsFromMapClick();
   if (schemeCityPick.active) {
     const picked = cellFromPointer(e.clientX, e.clientY, true);
     window.dispatchEvent(new CustomEvent('rts:scheme-city', {
@@ -5437,6 +5534,7 @@ function onCanvasPointerDown(e) {
     releaseOutdoorPick();
     if (schemeCityPick.active) window.dispatchEvent(new Event('rts:scheme-city-cancel'));
     if (daggerCityPick.active) window.dispatchEvent(new Event('rts:dagger-city-cancel'));
+    if (inGameView()) window.dispatchEvent(new Event('rts:dismiss-info-panels'));
     return;
   }
   if (attackTargetPicking() || daggerCityPick.active || schemeCityPick.active) {
@@ -5652,12 +5750,30 @@ export function initView() {
     syncCityInfoTools();
   });
   const cityInfoTag = document.getElementById('cityInfoTag');
+  const cityInfoSwitch = document.getElementById('cityInfoSwitch');
+  if (cityInfoSwitch && cityInfoSwitch.dataset.bound !== '1') {
+    cityInfoSwitch.dataset.bound = '1';
+    cityInfoSwitch.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    cityInfoSwitch.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest('button[data-city-switch]') : null;
+      if (!button || !cityInfoSwitch.contains(button)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      switchOwnIncomeCity(button.dataset.citySwitch);
+    });
+  }
   if (cityInfoTag && cityInfoTag.dataset.bound !== '1') {
     cityInfoTag.dataset.bound = '1';
     cityInfoTag.addEventListener('click', (event) => {
       const button = event.target instanceof Element ? event.target.closest('button') : null;
       if (!button || !cityInfoTag.contains(button)) return;
       event.stopPropagation();
+      if (button.dataset.citySwitch) {
+        switchOwnIncomeCity(button.dataset.citySwitch);
+        return;
+      }
       if (button.id === 'cityInfoAction') {
         const city = cityFromMapId(cityInfoTag.dataset.cityId);
         if (!city) return;

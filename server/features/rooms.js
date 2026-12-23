@@ -1831,6 +1831,7 @@ function beginGame() {
   state.round += 1;
   state.roundStartedAt = Date.now();
   const participants = readyPlayers();
+  if (typeof api.assignOpeningFactionBadges === 'function') api.assignOpeningFactionBadges(participants);
   if (typeof api.beginReplay === 'function') {
     const map = typeof api.roomMap === 'function' ? api.roomMap() : null;
     const input = replayBeginInput(
@@ -1862,6 +1863,9 @@ function beginGame() {
       badgeText: String(p.badgeText || ''),
       badgeColor: String(p.badgeColor || ''),
       badgeTextColor: String(p.badgeTextColor || ''),
+      badgeOpenText: String(p.badgeOpenText || ''),
+      badgeOpenColor: String(p.badgeOpenColor || ''),
+      badgeOpenTextColor: String(p.badgeOpenTextColor || ''),
       lordId: Number(p.lordId) || (isMatchOrigin(currentRoom()) ? 0 : (typeof api.lordPickOf === 'function' ? api.lordPickOf(p.uid) : 0)),
       cityId: api.playerCity(p)?.id || state.cityAssignments.get(p.uid) || '',
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',
@@ -2551,6 +2555,12 @@ function restoreRoundSnapshotFromDisk() {
     state.dayStartedAt = Number(snap.dayStartedAt) || Date.now();
     state.roundPlayers = new Set(snap.roundPlayers || snap.profiles.map((p) => p.uid));
     state.roundProfiles = new Map((snap.profiles || []).map((p) => [p.uid, p]));
+    if (typeof api.applyFactionBadgeFields === 'function') {
+      for (const [uid, profile] of state.roundProfiles) {
+        const online = state.players.get(uid);
+        if (online) api.applyFactionBadgeFields(online, profile);
+      }
+    }
     state.playerTraits = new Map();
     let assignedTraits = false;
     for (const [uid, raw] of snap.playerTraits || []) {
@@ -2816,6 +2826,7 @@ function startCountdown() {
   const participants = readyPlayers();
   // 颜色在倒计时开始时由服务器统一分配，并随 lobby 推送刷新玩家列表
   assignPlayerColors();
+  if (typeof api.assignOpeningFactionBadges === 'function') api.assignOpeningFactionBadges(participants);
   // 进入倒计时时分城：优先互不相邻，凑不齐再随机。一人一座，不重复
   api.assignCities();
   sendTo(participants, { t: 'countdown', seconds: state.countdown });
@@ -2853,7 +2864,10 @@ function cancelCountdown(reason) {
   stopCountdownTimer();
   if (typeof api.clearMatchBots === 'function') api.clearMatchBots();
   api.clearCityAssignments();
-  for (const p of seatedPlayers()) p.color = '';
+  for (const p of seatedPlayers()) {
+    p.color = '';
+    if (typeof api.clearFactionBadgeFields === 'function') api.clearFactionBadgeFields(p);
+  }
   state.phase = 'lobby';
   state.countdown = 0;
   broadcastLobby();
@@ -2891,6 +2905,7 @@ function backToLobby() {
   for (const p of seatedPlayers()) {
     p.ready = false;
     p.color = '';
+    if (typeof api.clearFactionBadgeFields === 'function') api.clearFactionBadgeFields(p);
   }
   broadcastLobby();
 }
@@ -2931,6 +2946,7 @@ function resetRoomToIdle(message = '本局已结束，房间恢复空闲', optio
     p.ready = false;
     p.inGame = false;
     p.color = '';
+    if (typeof api.clearFactionBadgeFields === 'function') api.clearFactionBadgeFields(p);
     p.resources = null;
     p.dailyOutput = null;
   }
@@ -2999,6 +3015,7 @@ function resetRoom(actor = '管理员', options = {}) {
   for (const p of allPlayers()) {
     p.ready = false;
     p.color = '';
+    if (typeof api.clearFactionBadgeFields === 'function') api.clearFactionBadgeFields(p);
     p.inGame = false;
     p.resources = null;
     p.dailyOutput = null;
@@ -3458,6 +3475,11 @@ function handleRoomConnection(ws, req) {
     badge: api.factionBadgeForColor(color).glyph,
     badgeColor: api.factionBadgeForColor(color).color,
     badgeKey: api.factionBadgeForColor(color).key,
+    badgeText: '',
+    badgeTextColor: '',
+    badgeOpenText: '',
+    badgeOpenColor: '',
+    badgeOpenTextColor: '',
     ready: reservedSeat
       ? state.phase !== 'lobby'
       : (parkedOffline ? !!parkedOffline.ready : false),
@@ -3473,6 +3495,7 @@ function handleRoomConnection(ws, req) {
     windowStart: Date.now(),
     windowCount: 0,
   };
+  if (profile && typeof api.applyFactionBadgeFields === 'function') api.applyFactionBadgeFields(client, profile);
   state.players.set(acc.uid, client);
   if (room.origin === 'tutorial' && room.tutorial && Number(room.tutorial.uid) === Number(acc.uid)) {
     sendTutorialStep(ws, room);
@@ -3976,6 +3999,7 @@ function forceMatchPreload(room, options = {}) {
   clearMatchFlow(room);
   clearMatchJoinTimer(room);
   assignPlayerColors();
+  if (typeof api.assignOpeningFactionBadges === 'function') api.assignOpeningFactionBadges(readyPlayers());
   api.assignCities();
   beginGame();
   room.matchFlowPhase = 'started';

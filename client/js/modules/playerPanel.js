@@ -1968,18 +1968,19 @@ function openTransportTaskModal() {
   const repeatCard = document.createElement('label');
   repeatCard.className = 'transport-task-place transport-task-periodic';
   const repeatLabel = document.createElement('span');
-  repeatLabel.textContent = '周期';
+  repeatLabel.textContent = '周期自动运输';
   const repeatCheck = document.createElement('input');
   repeatCheck.type = 'checkbox';
-  repeatCheck.setAttribute('aria-label', '周期');
-  repeatCard.append(repeatLabel, repeatCheck);
+  repeatCheck.setAttribute('aria-label', '周期自动运输');
+  repeatCard.append(repeatCheck, repeatLabel);
   const side = document.createElement('div');
   side.className = 'transport-task-side';
 
   const amounts = [];
   const addAmount = (kind, label, extra = {}) => {
     const cap = Math.max(0, Math.floor(Number(extra.max) || 0));
-    const field = document.createElement('label');
+    const step = kind === 'money' || kind === 'food' ? 100 : 1;
+    const field = document.createElement('div');
     field.className = 'transport-task-resource';
     const name = document.createElement('span');
     name.className = 'transport-amount-name';
@@ -2001,12 +2002,51 @@ function openTransportTaskModal() {
     amount.step = '1';
     amount.value = '0';
     amount.dataset.kind = kind;
+    amount.dataset.step = String(step);
     if (extra.unitType) amount.dataset.unit = extra.unitType;
     amount.title = `这座城可运出的${label} ${cap}`;
     amount.setAttribute('aria-label', `${label}数量`);
-    amount.addEventListener('input', () => clampTransportAmount(amount));
-    field.append(name, amount);
+    amount.addEventListener('input', () => {
+      clampTransportAmount(amount);
+      syncTransportAmountButtons(amount);
+    });
+    const stepper = document.createElement('div');
+    stepper.className = 'transport-amount-stepper';
+    const minus = document.createElement('button');
+    minus.type = 'button';
+    minus.className = 'transport-amount-step';
+    minus.dataset.dir = '-';
+    minus.textContent = '-';
+    minus.setAttribute('aria-label', `减少${label}`);
+    minus.addEventListener('click', () => bumpTransportAmount(amount, -step));
+    const plus = document.createElement('button');
+    plus.type = 'button';
+    plus.className = 'transport-amount-step';
+    plus.dataset.dir = '+';
+    plus.textContent = '+';
+    plus.setAttribute('aria-label', `增加${label}`);
+    plus.addEventListener('click', () => bumpTransportAmount(amount, step));
+    stepper.append(minus, amount, plus);
+    const fills = document.createElement('div');
+    fills.className = 'transport-amount-fills';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'transport-amount-fill';
+    allBtn.dataset.fill = 'all';
+    allBtn.textContent = '全部';
+    allBtn.setAttribute('aria-label', `${label}全部`);
+    allBtn.addEventListener('click', () => fillTransportAmount(amount, 'all'));
+    const halfBtn = document.createElement('button');
+    halfBtn.type = 'button';
+    halfBtn.className = 'transport-amount-fill';
+    halfBtn.dataset.fill = 'half';
+    halfBtn.textContent = '一半';
+    halfBtn.setAttribute('aria-label', `${label}一半`);
+    halfBtn.addEventListener('click', () => fillTransportAmount(amount, 'half'));
+    fills.append(allBtn, halfBtn);
+    field.append(name, stepper, fills);
     amounts.push(amount);
+    syncTransportAmountButtons(amount);
     return field;
   };
   const resources = current.resources || {};
@@ -2693,14 +2733,61 @@ function transportTaskRatio(task) {
   return Math.min(1, Math.max(0, (serverNowMs() - start) / span));
 }
 
+function transportAmountCap(input) {
+  return Math.max(0, Math.floor(Number(input && input.max) || 0));
+}
+
+function transportAmountValue(input) {
+  if (!input || input.value === '') return 0;
+  const amount = Math.floor(Number(input.value));
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function setTransportAmount(input, value) {
+  if (!input) return;
+  const cap = transportAmountCap(input);
+  let amount = Math.floor(Number(value));
+  if (!Number.isFinite(amount) || amount < 0) amount = 0;
+  if (amount > cap) amount = cap;
+  input.value = String(amount);
+  syncTransportAmountButtons(input);
+}
+
+function bumpTransportAmount(input, delta) {
+  setTransportAmount(input, transportAmountValue(input) + delta);
+}
+
+function fillTransportAmount(input, mode) {
+  const cap = transportAmountCap(input);
+  setTransportAmount(input, mode === 'half' ? Math.floor(cap / 2) : cap);
+}
+
+function syncTransportAmountButtons(input) {
+  const field = input && input.closest('.transport-task-resource');
+  if (!field) return;
+  const cap = transportAmountCap(input);
+  const amount = Math.max(0, Math.min(cap, transportAmountValue(input)));
+  const minus = field.querySelector('.transport-amount-step[data-dir="-"]');
+  const plus = field.querySelector('.transport-amount-step[data-dir="+"]');
+  if (minus) minus.disabled = amount <= 0;
+  if (plus) plus.disabled = amount >= cap;
+  for (const button of field.querySelectorAll('.transport-amount-fill')) {
+    button.disabled = cap <= 0;
+  }
+}
+
 function clampTransportAmount(input) {
-  const cap = Math.max(0, Math.floor(Number(input.max) || 0));
-  if (input.value === '') return;
+  const cap = transportAmountCap(input);
+  if (input.value === '') {
+    syncTransportAmountButtons(input);
+    return;
+  }
   let amount = Math.floor(Number(input.value));
   if (!Number.isFinite(amount) || amount < 0) amount = 0;
   if (amount > cap) amount = cap;
   const next = String(amount);
   if (input.value !== next) input.value = next;
+  syncTransportAmountButtons(input);
 }
 
 function refreshTransportAmountCaps(city) {
@@ -2718,12 +2805,14 @@ function refreshTransportAmountCaps(city) {
     input.max = String(cap);
     const label = (input.getAttribute('aria-label') || '').replace(/数量$/, '');
     input.title = `这座城可运出的${label} ${cap}`;
-    const have = input.parentElement && input.parentElement.querySelector('.transport-amount-have');
+    const field = input.closest('.transport-task-resource');
+    const have = field && field.querySelector('.transport-amount-have');
     if (have) {
       have.textContent = String(cap);
       have.title = `可运出 ${cap}`;
     }
     clampTransportAmount(input);
+    syncTransportAmountButtons(input);
   }
 }
 
@@ -3743,7 +3832,7 @@ export function toggleTaskPanel() {
   setTaskPanelOpen(!isSlitOpen(refs.taskPanel));
 }
 
-/** 离开对局时强制收回任务面板 */
+/** 离开对局、右键或点地图时收回进程面板 */
 export function closeTaskPanel() {
   setTaskPanelOpen(false);
 }

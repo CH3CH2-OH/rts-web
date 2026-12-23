@@ -34,14 +34,17 @@ let giftPick = null;
 function syncGiftFlash() {
   if (!giftPick) {
     setGiftCityFlash([]);
+    if (refs.canvas) delete refs.canvas.dataset.giftPick;
     return;
   }
+  if (refs.canvas) refs.canvas.dataset.giftPick = '1';
   setGiftCityFlash(lordGiftCities().map((city) => city && city.id), giftPick.cityId);
 }
 
 function clearGiftPick() {
   giftPick = null;
   setGiftCityFlash([]);
+  if (refs.canvas) delete refs.canvas.dataset.giftPick;
 }
 let actionPanel = null;
 
@@ -1308,6 +1311,7 @@ function setPanelOpen(open) {
   }
   if (open) notifyPanelOpen('vassal');
   panelOpen = open;
+  if (!open) clearGiftPick();
   syncSlit(refs.vassalPanel, open);
   if (!open && refs.minePanel) refs.minePanel.classList.add('hidden');
   const btn = refs.gameOps && refs.gameOps.querySelector('[data-action="subordinate"]');
@@ -1325,6 +1329,11 @@ export function toggleVassalPanel() {
   if (!refs.vassalPanel) return;
   if (refs.gameOps && refs.gameOps.classList.contains('hidden')) return;
   setPanelOpen(!isSlitOpen(refs.vassalPanel));
+}
+
+/** 离开对局、右键或点地图时收回势力面板 */
+export function closeVassalPanel() {
+  setPanelOpen(false);
 }
 
 /* --------------------------- 战后附庸 / 劫掠 --------------------------- */

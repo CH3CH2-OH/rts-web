@@ -125,6 +125,13 @@ const FACTION_BADGES = [
   { key: 'ring', glyph: '⬣' },
 ];
 
+/** 开局随机徽章文字。同一局里尽量不重复。 */
+const OPENING_BADGE_TEXTS = [
+  '甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸',
+  '子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉',
+  '乾', '坤', '震', '巽',
+];
+
 function factionBadgeForColor(raw) {
   const canonical = api.canonicalColor(raw);
   const hex = canonical ? canonical.hex : (String(raw || '').match(/^#[0-9a-f]{6}$/i) ? String(raw) : FACTION_COLORS[0].hex);
@@ -148,6 +155,93 @@ function normalizeFactionBadgeText(raw) {
 function normalizeFactionBadgeColor(raw) {
   const text = String(raw || '').trim();
   return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : '';
+}
+
+function badgeTextColorFor(hex) {
+  const color = normalizeFactionBadgeColor(hex) || FACTION_COLORS[0].hex;
+  const r = parseInt(color.slice(1, 3), 16) || 0;
+  const g = parseInt(color.slice(3, 5), 16) || 0;
+  const b = parseInt(color.slice(5, 7), 16) || 0;
+  const luma = (r * 299 + g * 587 + b * 114) / 1000;
+  return luma >= 160 ? '#061312' : '#f4f7f6';
+}
+
+function shuffleCopy(list, random = Math.random) {
+  const next = list.slice();
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    const swap = next[i];
+    next[i] = next[j];
+    next[j] = swap;
+  }
+  return next;
+}
+
+function openingFactionBadgePlan(count, random = Math.random) {
+  const size = Math.max(0, Math.floor(Number(count) || 0));
+  const colors = shuffleCopy(FACTION_COLORS.map((item) => item.hex.toLowerCase()), random);
+  const texts = shuffleCopy(OPENING_BADGE_TEXTS, random);
+  const plan = [];
+  for (let i = 0; i < size; i += 1) {
+    const color = colors[i % colors.length];
+    const text = texts[i % texts.length];
+    plan.push({
+      text,
+      color,
+      textColor: badgeTextColorFor(color),
+    });
+  }
+  return plan;
+}
+
+function writeOpeningFactionBadge(player, badge) {
+  if (!player || !badge) return;
+  player.badgeText = badge.text;
+  player.badgeColor = badge.color;
+  player.badgeTextColor = badge.textColor;
+  player.badgeOpenText = badge.text;
+  player.badgeOpenColor = badge.color;
+  player.badgeOpenTextColor = badge.textColor;
+}
+
+function clearFactionBadgeFields(player) {
+  if (!player) return;
+  player.badgeText = '';
+  player.badgeColor = '';
+  player.badgeTextColor = '';
+  player.badgeOpenText = '';
+  player.badgeOpenColor = '';
+  player.badgeOpenTextColor = '';
+}
+
+function restoreOpeningFactionBadge(player) {
+  if (!player) return false;
+  const text = normalizeFactionBadgeText(player.badgeOpenText);
+  const color = normalizeFactionBadgeColor(player.badgeOpenColor);
+  const textColor = normalizeFactionBadgeColor(player.badgeOpenTextColor);
+  if (!text && !color && !textColor) return false;
+  player.badgeText = text;
+  player.badgeColor = color;
+  player.badgeTextColor = textColor || badgeTextColorFor(color);
+  return true;
+}
+
+function assignOpeningFactionBadges(players) {
+  const list = (Array.isArray(players) ? players : []).filter((player) => player && player.role === 'player');
+  const pending = list.filter((player) => !normalizeFactionBadgeText(player.badgeOpenText));
+  if (!pending.length) return;
+  const plan = openingFactionBadgePlan(pending.length);
+  pending.forEach((player, index) => writeOpeningFactionBadge(player, plan[index]));
+}
+
+function applyFactionBadgeFields(target, source) {
+  if (!target || !source) return;
+  target.badgeText = String(source.badgeText || '');
+  target.badgeColor = String(source.badgeColor || '');
+  target.badgeTextColor = String(source.badgeTextColor || '');
+  target.badgeOpenText = String(source.badgeOpenText || '');
+  target.badgeOpenColor = String(source.badgeOpenColor || '');
+  target.badgeOpenTextColor = String(source.badgeOpenTextColor || '');
 }
 
 function effectiveFactionBadgeOf(uid) {
@@ -191,14 +285,22 @@ function onFactionBadgeSet(p, msg) {
     send(p.ws, { t: 'toast', text: '文字颜色无效' });
     return;
   }
-  p.badgeText = normalizeFactionBadgeText(rawText);
-  p.badgeColor = normalizeFactionBadgeColor(colorInput);
-  p.badgeTextColor = normalizeFactionBadgeColor(textColorInput);
+  const reset = !rawText && !colorInput && !textColorInput;
+  if (reset && restoreOpeningFactionBadge(p)) {
+    // 恢复开局随机到的文字和底色
+  } else {
+    p.badgeText = normalizeFactionBadgeText(rawText);
+    p.badgeColor = normalizeFactionBadgeColor(colorInput);
+    p.badgeTextColor = normalizeFactionBadgeColor(textColorInput);
+  }
   const profile = relationProfile(p.uid);
   if (profile) {
     profile.badgeText = p.badgeText;
     profile.badgeColor = p.badgeColor;
     profile.badgeTextColor = p.badgeTextColor;
+    profile.badgeOpenText = p.badgeOpenText || '';
+    profile.badgeOpenColor = p.badgeOpenColor || '';
+    profile.badgeOpenTextColor = p.badgeOpenTextColor || '';
   }
   if (typeof api.noteDirtyShell === 'function') {
     api.noteDirtyShell(p.uid);
@@ -210,7 +312,7 @@ function onFactionBadgeSet(p, msg) {
   }
   broadcastRelations();
   if (typeof api.saveRoundSnapshotNow === 'function') api.saveRoundSnapshotNow();
-  send(p.ws, { t: 'toast', text: p.badgeText || p.badgeColor || p.badgeTextColor ? '势力徽章已更新' : '势力徽章已恢复默认' });
+  send(p.ws, { t: 'toast', text: reset ? '势力徽章已恢复默认' : '势力徽章已更新' });
 }
 
 function detachDirectVassals(uid) {
@@ -4227,6 +4329,10 @@ Object.assign(api, {
   vassalLordOf,
   factionRootUid,
   effectiveFactionBadgeOf,
+  assignOpeningFactionBadges,
+  clearFactionBadgeFields,
+  applyFactionBadgeFields,
+  openingFactionBadgePlan,
   detachDirectVassals,
   checkHegemonyVictory,
   promptHegemonySoloIfNeeded,

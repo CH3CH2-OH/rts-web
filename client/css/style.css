@@ -209,6 +209,50 @@ textarea,
   height: 165px;
 }
 
+.city-info-tag.is-own.is-open {
+  overflow: visible;
+}
+
+.city-info-switch {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  width: max-content;
+  height: calc(100% - 32px);
+}
+
+.city-info-switch[hidden] {
+  display: none;
+}
+
+.city-info-switch button {
+  min-width: 44px;
+  max-width: 76px;
+  height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 150, 140, 0.9);
+  border-radius: 3px;
+  background: rgba(176, 48, 48, 0.96);
+  color: #fff6f4;
+  font-weight: 600;
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.city-info-switch button:hover {
+  border-color: #ffd0c8;
+  background: rgba(196, 58, 52, 0.98);
+  color: #fff;
+}
+
 .city-info-head {
   flex: 0 0 28px;
   height: 28px;
@@ -3114,14 +3158,14 @@ body.opening-input-lock .stage {
 .transport-task-form .transport-task-periodic {
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 4px;
   color: var(--text);
 }
 
 .transport-task-form .transport-task-periodic input {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   margin: 0;
   flex: 0 0 auto;
   accent-color: var(--accent);
@@ -3139,6 +3183,10 @@ body.opening-input-lock .stage {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+
+#ppTransportOutPane .transport-stock-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 #ppTransportOutPane .transport-task-foot .transport-task-periodic,
@@ -3186,7 +3234,7 @@ body.opening-input-lock .stage {
 
 #ppTransportOutPane .transport-troop-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -3216,9 +3264,80 @@ body.opening-input-lock .stage {
   padding: 6px;
 }
 
+#ppTransportOutPane .transport-stock-grid .transport-task-resource,
+#ppTransportOutPane .transport-troop-grid .transport-task-resource,
+#ppTransportOutPane .transport-task-foot .transport-task-resource {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name fills"
+    "step step";
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+}
+
 #ppTransportOutPane .transport-troop-grid .transport-task-resource {
-  padding: 6px;
   background: rgba(8, 18, 24, 0.45);
+}
+
+#ppTransportOutPane .transport-stock-grid .transport-amount-name,
+#ppTransportOutPane .transport-troop-grid .transport-amount-name,
+#ppTransportOutPane .transport-task-foot .transport-amount-name {
+  grid-area: name;
+}
+
+#ppTransportOutPane .transport-troop-grid .transport-amount-name {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+#ppTransportOutPane .transport-troop-grid .transport-amount-have {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+#ppTransportOutPane .transport-stock-grid .transport-amount-stepper,
+#ppTransportOutPane .transport-troop-grid .transport-amount-stepper,
+#ppTransportOutPane .transport-task-foot .transport-amount-stepper {
+  grid-area: step;
+  width: 100%;
+  min-width: 0;
+}
+
+#ppTransportOutPane .transport-stock-grid .transport-amount-step,
+#ppTransportOutPane .transport-troop-grid .transport-amount-step,
+#ppTransportOutPane .transport-task-foot .transport-amount-step {
+  flex-basis: 28px;
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+}
+
+#ppTransportOutPane .transport-stock-grid .transport-amount-fills,
+#ppTransportOutPane .transport-troop-grid .transport-amount-fills,
+#ppTransportOutPane .transport-task-foot .transport-amount-fills {
+  grid-area: fills;
+  display: flex;
+  gap: 4px;
+}
+
+#ppTransportOutPane .transport-stock-grid .transport-amount-fill,
+#ppTransportOutPane .transport-troop-grid .transport-amount-fill,
+#ppTransportOutPane .transport-task-foot .transport-amount-fill {
+  min-width: 40px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 26px;
 }
 
 #ppTransportOutPane .transport-task-form .transport-task-periodic:has(input:checked) {
@@ -3248,14 +3367,84 @@ body.opening-input-lock .stage {
   margin: 0;
 }
 
+#ppTransportOutPane .transport-amount-stepper {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+#ppTransportOutPane .transport-amount-step {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(63, 224, 200, 0.4);
+  border-radius: 3px;
+  background: rgba(63, 224, 200, 0.08);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#ppTransportOutPane .transport-amount-step:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#ppTransportOutPane .transport-amount-stepper input[type="number"] {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  text-align: center;
+}
+
+#ppTransportOutPane .transport-amount-fills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+}
+
+#ppTransportOutPane .transport-amount-fill {
+  height: 22px;
+  padding: 0 2px;
+  border: 1px solid rgba(63, 224, 200, 0.35);
+  border-radius: 3px;
+  background: rgba(8, 18, 24, 0.45);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+#ppTransportOutPane .transport-amount-fill:hover:not(:disabled),
+#ppTransportOutPane .transport-amount-step:hover:not(:disabled) {
+  border-color: rgba(63, 224, 200, 0.7);
+  background: rgba(63, 224, 200, 0.16);
+}
+
+#ppTransportOutPane .transport-amount-fill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 #ppTransportOutPane .transport-task-form .transport-task-periodic {
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 4px;
 }
 
 #ppTransportOutPane .transport-task-form .transport-task-periodic input {
+  width: 24px;
+  height: 24px;
   align-self: center;
+}
+
+#ppTransportOutPane .transport-task-form .transport-task-periodic span {
+  line-height: 24px;
 }
 
 #ppTransportOutPane .transport-task-head {
