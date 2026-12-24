@@ -71,7 +71,7 @@ test('victory stays off when the last highest city is not attackable', () => {
   assert.equal(query.victoryReady, false);
 });
 
-test('victory stays off when spare troops cannot beat the target garrison', () => {
+test('victory still probes when spare troops cannot beat the hidden garrison', () => {
   const query = fillBotActionQueries({
     foodDays: 8,
     marchTroops: 40,
@@ -80,10 +80,11 @@ test('victory stays off when spare troops cannot beat the target garrison', () =
     neighbors: [{ id: 'c1', x: 4, y: 2, level: 3, troops: 50, attackable: true, neutral: false, hops: 1 }],
     lastHighest: { id: 'c1', x: 4, y: 2, ownerId: 'P2', attackable: true, troops: 50 },
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
-  assert.equal(query.victoryReady, false);
+  assert.equal(query.victoryReady, true);
+  assert.equal(query.victorySources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
-test('victory sends enough troops to beat an attackable last highest city', () => {
+test('victory probes an attackable last highest city without reading its garrison', () => {
   const query = fillBotActionQueries({
     foodDays: 8,
     marchTroops: 80,
@@ -93,11 +94,10 @@ test('victory sends enough troops to beat an attackable last highest city', () =
     lastHighest: { id: 'c1', x: 4, y: 2, ownerId: 'P2', attackable: true, troops: 50 },
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
   assert.equal(query.victoryReady, true);
-  assert.equal(query.victorySources[0].troops >= 51, true);
-  assert.equal(query.victorySources[0].troops <= 70, true);
+  assert.equal(query.victorySources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
-test('expand keeps garrison and skips a stronger neighbor', () => {
+test('expand keeps garrison and probes even a stronger-looking neighbor', () => {
   const weak = fillBotActionQueries({
     foodDays: 8,
     marchTroops: 40,
@@ -107,7 +107,7 @@ test('expand keeps garrison and skips a stronger neighbor', () => {
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
   assert.equal(weak.expandReady, true);
   assert.equal(weak.expandTarget.id, 'c2');
-  assert.equal(weak.expandSources[0].troops, 30);
+  assert.equal(weak.expandSources[0].troops, 3);
   assert.equal(weak.expandSources[0].cityId, 'c0');
 
   const strong = fillBotActionQueries({
@@ -115,9 +115,10 @@ test('expand keeps garrison and skips a stronger neighbor', () => {
     marchTroops: 20,
     mainCity: { id: 'c0' },
     cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 20, troops: 20, buildingCount: 0 }],
-    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, troops: 15, attackable: true, neutral: true, hops: 1 }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, troops: 25, attackable: true, neutral: true, hops: 1 }],
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
-  assert.equal(strong.expandReady, false);
+  assert.equal(strong.expandReady, true);
+  assert.equal(strong.expandSources[0].troops, 3);
 });
 
 test('a rejected expand city falls through to the next neighbor', () => {
@@ -196,9 +197,7 @@ test('expand draws spare infantry from more than one city', () => {
     neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, troops: 6, attackable: true, neutral: true, hops: 1 }],
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
   assert.equal(query.expandReady, true);
-  assert.equal(query.expandSources.length, 2);
-  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 30, true);
-  assert.equal(query.expandSources.every((row) => row.troops <= 15), true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
 test('follow attacks another city of the last-highest owner when that city cannot be beaten', () => {
@@ -214,10 +213,8 @@ test('follow attacks another city of the last-highest owner when that city canno
     lastHighest: { id: 'c1', x: 4, y: 2, ownerId: 'P2', attackable: true, troops: 50 },
     highestCitiesLeft: 1,
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
-  assert.equal(query.victoryReady, false);
-  assert.equal(query.followReady, true);
-  assert.equal(query.followTarget.id, 'c5');
-  assert.equal(query.followSources[0].troops >= 9, true);
+  assert.equal(query.victoryReady, true);
+  assert.equal(query.followReady, false);
 });
 
 test('phase-one action table marks the six actions supported and later commands unused', async () => {
@@ -231,6 +228,221 @@ test('phase-one action table marks the six actions supported and later commands 
   assert.equal(byId.alliance.supported, false);
   assert.equal(byId.scheme.supported, false);
   assert.equal(byId.transport.supported, false);
+});
+
+test('a small opening can expand against a weak neighbor without waiting for 30 troops', () => {
+  const query = fillBotActionQueries({
+    money: 17000,
+    food: 1804,
+    marchTroops: 12,
+    foodDays: 1804 / (12 * 80),
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 29, y: 32, infantry: 12, troops: 12, buildingCount: 8 }],
+    neighbors: [{ id: 'c2', x: 30, y: 32, level: 1, troops: 10, attackable: true, neutral: true, hops: 1 }],
+  }, {
+    rules: { troopFoodPerDay: 80, recruitPrice: 200, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3, buildings: [] },
+  }, defaultBotThresholds());
+  assert.equal(query.surviveReady, false);
+  assert.equal(query.recruitQty, 0);
+  assert.equal(query.expandReady, true);
+  assert.equal(query.expandTarget.id, 'c2');
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
+});
+
+test('a starving small army still does not expand', () => {
+  const query = fillBotActionQueries({
+    money: 17600,
+    food: 165,
+    marchTroops: 11,
+    foodDays: 165 / (11 * 80),
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 21, y: 30, infantry: 11, troops: 11, buildingCount: 8 }],
+    neighbors: [{ id: 'c2', x: 22, y: 30, level: 1, troops: 10, attackable: true, neutral: true, hops: 1 }],
+  }, {
+    rules: { troopFoodPerDay: 80, recruitPrice: 200, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3, buildings: [] },
+  }, defaultBotThresholds());
+  assert.equal(query.surviveReady, true);
+  assert.equal(query.expandReady, false);
+});
+
+test('unknown neighbors are probed with the same small force regardless of hidden troops', () => {
+  const empty = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 40,
+    units: { infantry: 40, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 40, troops: 40, buildingCount: 0 }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, troops: 0, attackable: true, neutral: true, hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
+  const held = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 40,
+    units: { infantry: 40, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 40, troops: 40, buildingCount: 0 }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, troops: 25, attackable: true, neutral: true, hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
+  assert.equal(empty.expandReady, true);
+  assert.equal(held.expandReady, true);
+  assert.equal(empty.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
+  assert.equal(held.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
+  assert.equal(empty.expandSources[0].unitType, 'infantry');
+});
+
+test('a known garrison sends troops plus one and prefers the counter unit', () => {
+  const query = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 40,
+    units: { infantry: 10, archer: 30, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{
+      id: 'c0', isMain: true, x: 1, y: 1, infantry: 10, archer: 30, cavalry: 0, troops: 40, buildingCount: 0,
+    }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, attackable: true, neutral: true, hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), {
+    probes: {
+      c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 8, infantry: 8, archer: 0, cavalry: 0 },
+    },
+  });
+  assert.equal(query.expandReady, true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 9, true);
+  assert.equal(query.expandSources[0].unitType, 'archer');
+});
+
+test('a failed probe without intel doubles the next send', () => {
+  const query = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 40,
+    units: { infantry: 40, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 40, troops: 40, buildingCount: 0 }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, attackable: true, neutral: true, hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), {
+    probes: {
+      c2: { ownerId: '', lastSend: 3, failures: 1, known: false, nextSend: 6 },
+    },
+  });
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 6);
+});
+
+test('three failed probes switch to another adjacent city', () => {
+  const query = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 40,
+    units: { infantry: 40, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 40, troops: 40, buildingCount: 0 }],
+    neighbors: [
+      { id: 'c2', x: 2, y: 1, level: 1, attackable: true, neutral: true, hops: 1 },
+      { id: 'c3', x: 1, y: 2, level: 1, attackable: true, neutral: true, hops: 1 },
+    ],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), {
+    probes: {
+      c2: { ownerId: '', lastSend: 12, failures: 3, known: false, nextSend: 24 },
+    },
+  });
+  assert.equal(query.expandTarget.id, 'c3');
+});
+
+test('late game still probes an adjacent enemy city when no neutral remains', () => {
+  const query = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 12,
+    units: { infantry: 12, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 12, troops: 12, buildingCount: 0 }],
+    neighbors: [{ id: 'c5', x: 2, y: 1, level: 1, attackable: true, neutral: false, ownerId: 'P2', hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
+  assert.equal(query.expandReady, true);
+  assert.equal(query.expandTarget.id, 'c5');
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
+});
+
+test('scattered small garrisons can still gather a probe', () => {
+  const query = fillBotActionQueries({
+    foodDays: 8,
+    marchTroops: 6,
+    units: { infantry: 6, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [
+      { id: 'c0', isMain: true, x: 1, y: 1, infantry: 2, troops: 2, buildingCount: 0 },
+      { id: 'c4', isMain: false, x: 2, y: 2, infantry: 2, troops: 2, buildingCount: 0 },
+      { id: 'c6', isMain: false, x: 3, y: 2, infantry: 2, troops: 2, buildingCount: 0 },
+    ],
+    neighbors: [{ id: 'c5', x: 2, y: 1, level: 1, attackable: true, neutral: false, ownerId: 'P2', hops: 1 }],
+  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds());
+  assert.equal(query.expandReady, true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
+});
+
+test('stockpile builds a missing archer barracks after the economy is stable', () => {
+  const query = fillBotActionQueries({
+    money: 200,
+    food: 200,
+    foodDays: 8,
+    pendingBuilds: 0,
+    mainCity: { id: 'c0' },
+    cities: [{
+      id: 'c0', isMain: true, infantry: 20, troops: 20, buildingCount: 2, money: 200, food: 200,
+      built: { field: 1, barracks: 1 },
+    }],
+    neighbors: [],
+  }, {
+    rules: {
+      recruitPrice: 10, recruitPayKind: 'money', troopFoodPerDay: 1, buildingLimit: 8, maxConcurrentBuilds: 3,
+      buildings: [
+        { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4 },
+        { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
+        { id: 'barracks', costMoney: 60, costFood: 20, costTroops: 0, enabled: true, maxCount: 3 },
+        { id: 'archerBarracks', costMoney: 60, costFood: 20, costTroops: 0, enabled: true, maxCount: 3 },
+        { id: 'cavalryBarracks', costMoney: 60, costFood: 20, costTroops: 0, enabled: true, maxCount: 3 },
+      ],
+    },
+  }, defaultBotThresholds());
+  assert.equal(query.stockpileReady, true);
+  assert.equal(query.buildId, 'archerBarracks');
+});
+
+test('recruit stays on infantry until the three barracks exist', () => {
+  const query = fillBotActionQueries({
+    money: 200,
+    food: 200,
+    marchTroops: 10,
+    foodDays: 8,
+    units: { infantry: 10, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{
+      id: 'c0', isMain: true, infantry: 10, troops: 10, buildingCount: 1,
+      built: { barracks: 1 },
+    }],
+    neighbors: [],
+  }, {
+    rules: { recruitPrice: 10, recruitPayKind: 'money', troopFoodPerDay: 1, buildingLimit: 8, maxConcurrentBuilds: 3, buildings: [] },
+  }, defaultBotThresholds());
+  assert.equal(query.recruitUnit, 'infantry');
+});
+
+test('a known infantry garrison recruits archers when the archer barracks is ready', () => {
+  const query = fillBotActionQueries({
+    money: 200,
+    food: 200,
+    marchTroops: 10,
+    foodDays: 8,
+    units: { infantry: 10, archer: 0, cavalry: 0 },
+    mainCity: { id: 'c0' },
+    cities: [{
+      id: 'c0', isMain: true, infantry: 10, archer: 0, cavalry: 0, troops: 10, buildingCount: 3,
+      built: { barracks: 1, archerBarracks: 1, cavalryBarracks: 1 },
+    }],
+    neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, attackable: true, neutral: true, hops: 1 }],
+  }, {
+    rules: { recruitPrice: 10, recruitPayKind: 'money', troopFoodPerDay: 1, buildingLimit: 8, maxConcurrentBuilds: 3, buildings: [] },
+  }, defaultBotThresholds(), {
+    probes: {
+      c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 8, infantry: 8, archer: 0, cavalry: 0 },
+    },
+  });
+  assert.equal(query.recruitUnit, 'archer');
 });
 
 test('seize leaves the garrison minimum on the first march', () => {

@@ -1870,6 +1870,8 @@ function beginGame() {
       cityId: api.playerCity(p)?.id || state.cityAssignments.get(p.uid) || '',
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',
       cityIds: api.playerCities(p).map((city) => city.id),
+      botBrain: p.bot === true ? (p.botBrain === 'weights' ? 'weights' : 'scheme') : '',
+      botSchemeId: p.bot === true && p.botScheme && p.botScheme.id ? String(p.botScheme.id) : '',
     });
   }
   state.playerTraits.clear();
@@ -2786,6 +2788,7 @@ function restoreRoundSnapshotFromDisk() {
         for (const pending of queue || []) api.scheduleBuildCompletion(uid, pending);
       }
       api.startMarchTimer();
+      if (typeof api.restoreMatchBots === 'function') api.restoreMatchBots();
       api.alignGameClock();
       scheduleRoundTimer();
       if (state.settleCountdown && settleWait > 0) {

@@ -3,7 +3,7 @@
  * 动作的指令名必须来自指令表。事实路径读 botFacts，query 路径读下面算好的查询。
  */
 
-import { defaultBotThresholds, fillBotActionQueries, applyRejectedFallbacks } from './botActions.js';
+import { defaultBotThresholds, fillBotActionQueries, applyRejectedFallbacks, syncBotProbes, rememberProbeAttack } from './botActions.js';
 
 export function defaultBotScheme() {
   return {
@@ -125,7 +125,7 @@ export function defaultBotScheme() {
               then: {
                 type: 'action',
                 command: 'cancel-recruit',
-                args: { cityId: '$query.mainCity.id', unitType: 'infantry' },
+                args: { cityId: '$query.mainCity.id', unitType: '$query.recruitingUnit' },
               },
             },
             {
@@ -147,7 +147,7 @@ export function defaultBotScheme() {
               then: {
                 type: 'action',
                 command: 'recruit-troops',
-                args: { cityId: '$query.mainCity.id', unitType: 'infantry', qty: '$query.recruitQty' },
+                args: { cityId: '$query.mainCity.id', unitType: '$query.recruitUnit', qty: '$query.recruitQty' },
               },
             },
           ],
@@ -172,21 +172,7 @@ function cityStock(city) {
   };
 }
 
-function neighborTroops(facts, city) {
-  const resources = facts && facts.resources ? facts.resources : {};
-  const neutrals = Array.isArray(resources.neutralCities) ? resources.neutralCities : [];
-  const neutral = neutrals.find((row) => row && (row.cityId === city.id || row.id === city.id));
-  if (neutral) return Math.max(0, Math.floor(Number(neutral.troops) || 0));
-  const players = Array.isArray(resources.players) ? resources.players : [];
-  for (const player of players) {
-    const owned = player && Array.isArray(player.cities) ? player.cities : [];
-    const hit = owned.find((row) => row && row.id === city.id);
-    if (hit) return cityStock(hit).troops;
-  }
-  return 0;
-}
-
-export function botQueries(facts, map, selfId) {
+export function botQueries(facts, map, selfId, mind) {
   const resources = facts && facts.resources ? facts.resources : {};
   const players = Array.isArray(resources.players) ? resources.players : [];
   const self = resources.self || players.find((player) => player && player.id === selfId) || null;
@@ -212,7 +198,6 @@ export function botQueries(facts, map, selfId) {
     y: last.y,
     ownerId: last.ownerId || '',
     attackable: last.attackable === true,
-    troops: neighborTroops(facts, last),
   } : null;
   const owned = self && Array.isArray(self.cities) ? self.cities : [];
   const main = owned.find((city) => city && city.isMain) || owned[0] || null;
@@ -260,8 +245,8 @@ export function botQueries(facts, map, selfId) {
     archer: sum.archer + city.archer,
     cavalry: sum.cavalry + city.cavalry,
   }), { infantry: 0, archer: 0, cavalry: 0 });
-  const garrisonMin = 10;
-  const marchableTroops = queryCities.reduce((sum, city) => sum + Math.max(0, city.infantry - garrisonMin), 0);
+  const garrisonMin = defaultBotThresholds().garrisonMin;
+  const marchableTroops = queryCities.reduce((sum, city) => sum + Math.max(0, city.troops - garrisonMin), 0);
   const neighbors = [];
   const seen = new Set();
   for (const city of cities) {
@@ -279,7 +264,6 @@ export function botQueries(facts, map, selfId) {
         level: Number(other.level) || 1,
         ownerId: other.ownerId || '',
         attackable: true,
-        troops: neighborTroops(facts, other),
         hops: 1,
         neutral: !other.ownerId,
       });
@@ -308,7 +292,6 @@ export function botQueries(facts, map, selfId) {
       y: leaderCity.y,
       ownerId: leaderCity.ownerId || '',
       attackable: true,
-      troops: neighborTroops(facts, leaderCity),
     } : null,
     pendingBuilds: pending,
     freeSlots: 0,
@@ -320,8 +303,9 @@ export function botQueries(facts, map, selfId) {
     victoryTarget: null,
     victorySources: [],
     seizeOffer: seizeOffers[0] || null,
+    probes: syncBotProbes(mind, facts, map, selfId),
   };
-  return fillBotActionQueries(query, facts, defaultBotThresholds());
+  return fillBotActionQueries(query, facts, defaultBotThresholds(), { probes: query.probes });
 }
 
 export function botFactStamp(facts, query) {
@@ -525,7 +509,7 @@ export function botFactChoices() {
     { path: 'query.freeSlots', label: '空建筑位' },
     { path: 'query.seizeOffer.offerId', label: '待占领城池' },
     { path: 'query.lastHighest.attackable', label: '最后一座最高城能打' },
-    { path: 'query.lastHighest.troops', label: '最后一座最高城守军' },
+    { path: 'query.recruitUnit', label: '这次招兵兵种' },
     { path: 'query.followReady', label: '该跟着赢' },
     { path: 'query.followTarget.id', label: '跟着赢的目标' },
   ];
@@ -536,6 +520,7 @@ export function schemeHasPhaseOneActions(scheme) {
   return text.includes('query.expandReady')
     && text.includes('query.stockpileReady')
     && text.includes('query.recruitQty')
+    && text.includes('query.recruitUnit')
     && text.includes('win-follow');
 }
 
@@ -685,12 +670,13 @@ export function normalizeBotSchemeStore(raw) {
 
 export function runBotScheme({ scheme, facts, map, selfId, mind, stamp }) {
   const tree = scheme || defaultBotScheme();
-  const baseQuery = botQueries(facts, map, selfId);
+  const baseQuery = botQueries(facts, map, selfId, mind);
   const nextStamp = stamp || botFactStamp(facts, baseQuery);
   const query = applyRejectedFallbacks(baseQuery, mind && mind.rejected, nextStamp);
   const state = {
     branches: { ...(mind && mind.branches) },
     rejected: { ...(mind && mind.rejected) },
+    probes: { ...(query.probes || {}) },
   };
   const issues = [];
   const ctx = { facts: facts || {}, query, mind: state, stamp: nextStamp, issues };
@@ -699,6 +685,12 @@ export function runBotScheme({ scheme, facts, map, selfId, mind, stamp }) {
     for (const child of root.children || []) considerBranch(child, ctx);
   } else if (root) {
     considerBranch({ ...root, id: root.id || 'root' }, ctx);
+  }
+  for (const issue of issues) {
+    if (issue && issue.command === 'attack' && issue.args && issue.args.cityId) {
+      const neighbor = (query.neighbors || []).find((row) => row && row.id === issue.args.cityId);
+      state.probes = rememberProbeAttack(state.probes, issue.args.cityId, neighbor && neighbor.ownerId, issue.args.sources);
+    }
   }
   return { mind: state, issues, query, stamp: nextStamp };
 }

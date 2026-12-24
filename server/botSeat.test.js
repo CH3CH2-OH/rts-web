@@ -147,6 +147,47 @@ test('each seated bot copies its roster name and brain', () => {
   }
 });
 
+test('snapshot restore puts match bots back on their old seats', () => {
+  const room = { id: 'bot-restore-seat', origin: '', closedSeats: [], state: createRoomState() };
+  rooms.set(room.id, room);
+  const previousCfg = api.cfg;
+  const previousRoster = api.botRoster;
+  const previousCatalog = api.lordCatalog;
+  const previousBadge = api.factionBadgeForColor;
+  api.botRoster = [];
+  api.cfg = () => ({ capacity: 5, bots: { fillEmpty: true, count: 1, schemeId: 'default' } });
+  api.lordCatalog = [{ id: 7, name: '测试主公' }];
+  api.factionBadgeForColor = () => ({ glyph: '', color: '', key: '' });
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.roundPlayers = new Set([219, -1]);
+      room.state.roundLeft = new Set();
+      room.state.roundProfiles = new Map([
+        [219, { uid: 219, id: 'P-219', name: '1234', seat: 1 }],
+        [-1, { uid: -1, id: 'B1', name: '机器人1', seat: 2, cityId: 'c-huang', homeCityId: 'c-huang', cityIds: ['c-huang'], lordId: 7 }],
+      ]);
+      api.restoreMatchBots();
+      const bot = room.state.players.get(-1);
+      assert.equal(!!bot, true);
+      assert.equal(isBot(bot), true);
+      assert.equal(bot.name, '机器人1');
+      assert.equal(bot.seat, 2);
+      assert.equal(bot.botBrain, 'scheme');
+      assert.equal(bot.cityId, 'c-huang');
+    });
+  } finally {
+    rooms.delete(room.id);
+    api.botRoster = previousRoster;
+    if (previousCfg === undefined) delete api.cfg;
+    else api.cfg = previousCfg;
+    if (previousCatalog === undefined) delete api.lordCatalog;
+    else api.lordCatalog = previousCatalog;
+    if (previousBadge === undefined) delete api.factionBadgeForColor;
+    else api.factionBadgeForColor = previousBadge;
+  }
+});
+
 test('an empty roster still seats scheme bots from the room scheme', () => {
   const room = { id: 'bot-roster-fallback', origin: '', closedSeats: [], state: createRoomState() };
   rooms.set(room.id, room);

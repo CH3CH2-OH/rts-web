@@ -1,3 +1,9 @@
+import { UNIT_TYPES, hitDamage } from './unitTypes.js';
+
+const PROBE_TROOPS = 3;
+const PROBE_FAIL_SWITCH = 3;
+const BARRACKS_ORDER = ['barracks', 'archerBarracks', 'cavalryBarracks'];
+
 export function defaultBotThresholds() {
   return {
     surviveFoodDays: 1,
@@ -32,10 +38,214 @@ function cityHasRecruitJob(city) {
   return Array.isArray(city.recruits) && city.recruits.length > 0;
 }
 
-export function fillBotActionQueries(query, facts, thresholds) {
+function cityRecruitUnit(city) {
+  if (city && city.recruit && city.recruit.unitType) return city.recruit.unitType;
+  const row = city && Array.isArray(city.recruits) ? city.recruits.find((item) => item && item.unitType) : null;
+  return (row && row.unitType) || '';
+}
+
+function cityUnit(city, unitType) {
+  if (!city) return 0;
+  if (city[unitType] != null) return Math.max(0, Math.floor(Number(city[unitType]) || 0));
+  if (unitType === 'infantry') return Math.max(0, Math.floor(Number(city.troops) || 0));
+  return 0;
+}
+
+function cityTroops(city) {
+  const typed = UNIT_TYPES.reduce((sum, type) => sum + cityUnit(city, type), 0);
+  return typed > 0 ? typed : Math.max(0, Math.floor(Number(city && city.troops) || 0));
+}
+
+function ownMarchTo(facts, cityId) {
+  if (!cityId) return false;
+  return ((facts && facts.marches) || []).some((march) => (
+    march && march.isOwn && String(march.targetCityId || '') === String(cityId) && march.status !== 'returning'
+  ));
+}
+
+function ownBattleIntel(facts, cityId, selfId) {
+  for (const battle of (facts && facts.battles) || []) {
+    if (!battle || String(battle.cityId || '') !== String(cityId)) continue;
+    const attackers = Array.isArray(battle.attackerPlayers) ? battle.attackerPlayers : [];
+    const own = attackers.some((row) => row && (row.id === selfId || Number(row.uid) === Number(facts && facts.uid)))
+      || (battle.attacker && (battle.attacker.id === selfId || Number(battle.attacker.uid) === Number(facts && facts.uid)));
+    if (!own) continue;
+    const kinds = { infantry: 0, archer: 0, cavalry: 0 };
+    for (const row of battle.defenderPlayers || []) {
+      for (const kind of row.kinds || []) {
+        if (kinds[kind.unitType] == null) continue;
+        kinds[kind.unitType] += Math.max(0, Math.floor(Number(kind.troops) || 0));
+      }
+    }
+    const typed = kinds.infantry + kinds.archer + kinds.cavalry;
+    const troops = Math.max(typed, Math.max(0, Math.floor(Number(battle.defenderTroops) || 0)));
+    if (typed <= 0 && troops > 0) kinds.infantry = troops;
+    return { troops, ...kinds };
+  }
+  return null;
+}
+
+export function syncBotProbes(mind, facts, map, selfId) {
+  const probes = {};
+  const cities = map && Array.isArray(map.cities) ? map.cities : [];
+  for (const [cityId, row] of Object.entries((mind && mind.probes) || {})) {
+    if (!row) continue;
+    const city = cities.find((item) => item && item.id === cityId) || null;
+    if (city && city.ownerId === selfId) continue;
+    const ownerId = city ? (city.ownerId || '') : (row.ownerId || '');
+    if (city && String(ownerId) !== String(row.ownerId || '')) continue;
+    const next = {
+      ownerId,
+      lastSend: Math.max(0, Math.floor(Number(row.lastSend) || 0)),
+      failures: Math.max(0, Math.floor(Number(row.failures) || 0)),
+      known: row.known === true,
+      troops: Math.max(0, Math.floor(Number(row.troops) || 0)),
+      infantry: Math.max(0, Math.floor(Number(row.infantry) || 0)),
+      archer: Math.max(0, Math.floor(Number(row.archer) || 0)),
+      cavalry: Math.max(0, Math.floor(Number(row.cavalry) || 0)),
+      nextSend: Math.max(0, Math.floor(Number(row.nextSend) || 0)),
+      out: row.out === true,
+    };
+    const intel = ownBattleIntel(facts, cityId, selfId);
+    if (intel) {
+      next.known = true;
+      next.troops = intel.troops;
+      next.infantry = intel.infantry;
+      next.archer = intel.archer;
+      next.cavalry = intel.cavalry;
+    }
+    if (ownMarchTo(facts, cityId)) {
+      next.out = true;
+    } else if (row.out) {
+      next.out = false;
+      next.failures += 1;
+      if (!next.known) next.nextSend = Math.max(1, (next.lastSend || PROBE_TROOPS) * 2);
+    }
+    probes[cityId] = next;
+  }
+  return probes;
+}
+
+export function rememberProbeAttack(probes, cityId, ownerId, sources) {
+  if (!cityId) return probes || {};
+  const next = { ...(probes || {}) };
+  const lastSend = (sources || []).reduce((sum, row) => sum + Math.max(0, Math.floor(Number(row && row.troops) || 0)), 0);
+  const prev = next[cityId] || {};
+  next[cityId] = {
+    ownerId: ownerId || '',
+    lastSend,
+    failures: Math.max(0, Math.floor(Number(prev.failures) || 0)),
+    known: prev.known === true,
+    troops: Math.max(0, Math.floor(Number(prev.troops) || 0)),
+    infantry: Math.max(0, Math.floor(Number(prev.infantry) || 0)),
+    archer: Math.max(0, Math.floor(Number(prev.archer) || 0)),
+    cavalry: Math.max(0, Math.floor(Number(prev.cavalry) || 0)),
+    nextSend: Math.max(0, Math.floor(Number(prev.nextSend) || 0)),
+    out: true,
+  };
+  return next;
+}
+
+function barracksReady(city) {
+  return BARRACKS_ORDER.every((id) => Math.max(0, Math.floor(Number(city && city.built && city.built[id]) || 0)) >= 1);
+}
+
+function canRecruitUnit(city, unitType) {
+  if (unitType === 'infantry') return true;
+  if (unitType === 'archer') return Math.max(0, Math.floor(Number(city && city.built && city.built.archerBarracks) || 0)) >= 1;
+  if (unitType === 'cavalry') return Math.max(0, Math.floor(Number(city && city.built && city.built.cavalryBarracks) || 0)) >= 1;
+  return false;
+}
+
+function counterType(defenderType) {
+  return UNIT_TYPES.find((type) => hitDamage(type, defenderType) === 2) || 'infantry';
+}
+
+function knownMajorityType(probe) {
+  if (!probe || probe.known !== true) return '';
+  let best = 'infantry';
+  let most = -1;
+  for (const type of UNIT_TYPES) {
+    const count = Math.max(0, Math.floor(Number(probe[type]) || 0));
+    if (count > most) {
+      most = count;
+      best = type;
+    }
+  }
+  return most > 0 ? best : 'infantry';
+}
+
+function preferredAttackUnit(query, target) {
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (probe && probe.known) return counterType(knownMajorityType(probe));
+  const units = query.units || {};
+  if (Math.max(0, Number(units.infantry) || 0) > 0) return 'infantry';
+  let best = 'infantry';
+  let most = -1;
+  for (const type of UNIT_TYPES) {
+    const count = Math.max(0, Number(units[type]) || 0);
+    if (count > most) {
+      most = count;
+      best = type;
+    }
+  }
+  return best;
+}
+
+function sendNeed(query, target) {
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (probe && probe.known) return Math.max(1, Math.floor(Number(probe.troops) || 0) + 1);
+  if (probe && probe.nextSend) return Math.max(1, Math.floor(Number(probe.nextSend) || 0));
+  if (probe && probe.failures > 0 && !probe.known) return Math.max(1, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) * 2));
+  return PROBE_TROOPS;
+}
+
+function unitOrder(preferred) {
+  return [preferred, ...UNIT_TYPES.filter((type) => type !== preferred)];
+}
+
+function pickRecruitUnit(query, main) {
+  const target = query.expandTarget || query.victoryTarget || query.followTarget || null;
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (probe && probe.known) {
+    const want = counterType(knownMajorityType(probe));
+    const have = Math.max(0, Number(query.units && query.units[want]) || 0);
+    if (canRecruitUnit(main, want) && have < sendNeed(query, target)) return want;
+  }
+  if (!barracksReady(main)) return 'infantry';
+  const options = UNIT_TYPES.filter((type) => canRecruitUnit(main, type));
+  options.sort((a, b) => (
+    (Math.max(0, Number(query.units && query.units[a]) || 0) - Math.max(0, Number(query.units && query.units[b]) || 0))
+    || UNIT_TYPES.indexOf(a) - UNIT_TYPES.indexOf(b)
+  ));
+  return options[0] || 'infantry';
+}
+
+function pickBuild(city, query, rules, thresholds) {
+  const field = buildingCost(rules, 'field');
+  const market = buildingCost(rules, 'market');
+  const foodTight = Number(query.foodDays) < thresholds.recruitFoodDaysAfter;
+  const wantField = field && (Number(query.foodDays) <= Number(query.money) || !market);
+  const preferred = wantField ? field : market;
+  const fallback = preferred === field ? market : field;
+  const economy = canBuildHere(city, query, preferred)
+    ? preferred
+    : (canBuildHere(city, query, fallback) ? fallback : null);
+  if (foodTight && economy) return economy;
+  for (const id of BARRACKS_ORDER) {
+    const def = buildingCost(rules, id);
+    const have = Math.max(0, Math.floor(Number(city && city.built && city.built[id]) || 0));
+    if (have >= 1) continue;
+    if (canBuildHere(city, query, def)) return def;
+  }
+  return economy;
+}
+
+export function fillBotActionQueries(query, facts, thresholds, mind) {
   const rules = (facts && facts.rules) || {};
   const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
   const next = { ...query };
+  next.probes = (mind && mind.probes) || query.probes || {};
   const price = Math.max(1, Math.floor(Number(rules.recruitPrice) || 1));
   const pay = rules.recruitPayKind === 'food' ? Number(query.food) || 0 : Number(query.money) || 0;
   const afford = Math.floor(pay / price);
@@ -54,21 +264,14 @@ export function fillBotActionQueries(query, facts, thresholds) {
   next.surviveReady = Number(query.foodDays) < t.surviveFoodDays;
   const main = (query.cities || []).find((row) => row && row.isMain) || (query.cities || [])[0] || query.mainCity;
   next.recruiting = cityHasRecruitJob(main);
-  next.recruitReady = !next.surviveReady && recruitQty >= 1 && !!query.mainCity && !next.recruiting;
+  next.recruitingUnit = cityRecruitUnit(main) || 'infantry';
 
-  const field = buildingCost(rules, 'field');
-  const market = buildingCost(rules, 'market');
   const city = (query.cities || []).find((row) => row && row.isMain) || (query.cities || [])[0] || null;
   const pending = Number(query.pendingBuilds) || 0;
   const limit = Math.max(0, Math.floor(Number(rules.buildingLimit) || 0));
   const slots = city && limit > 0 ? Math.max(0, limit - (Number(city.buildingCount) || 0)) : 0;
   next.freeSlots = slots;
-  const wantField = field && (Number(query.foodDays) <= Number(query.money) || !market);
-  const preferred = wantField ? field : market;
-  const fallback = preferred === field ? market : field;
-  const pick = canBuildHere(city, query, preferred)
-    ? preferred
-    : (canBuildHere(city, query, fallback) ? fallback : null);
+  const pick = pickBuild(city, query, rules, t);
   const canPay = !!pick;
   next.stockpileReady = !next.surviveReady && slots > 0 && pending < (Number(rules.maxConcurrentBuilds) || 0) && !!canPay;
   next.buildCityId = next.stockpileReady ? city.id : '';
@@ -77,6 +280,9 @@ export function fillBotActionQueries(query, facts, thresholds) {
   Object.assign(next, pickExpand(next, t));
   Object.assign(next, pickVictory(next, t));
   Object.assign(next, pickFollow(next, t));
+  next.recruitUnit = pickRecruitUnit(next, main);
+  next.recruitReady = !next.surviveReady && recruitQty >= 1 && !!query.mainCity && !next.recruiting
+    && canRecruitUnit(main, next.recruitUnit);
   return next;
 }
 
@@ -96,12 +302,6 @@ function parseRejectedKey(key) {
   }
 }
 
-function targetGarrison(query, target) {
-  const neighbor = (query.neighbors || []).find((row) => row && target && row.id === target.id);
-  if (neighbor) return Math.max(0, Math.floor(Number(neighbor.troops) || 0));
-  return Math.max(0, Math.floor(Number(target && target.troops) || 0));
-}
-
 function targetIsAttackable(query, target) {
   if (!target || !target.id) return false;
   if (target.attackable === true) return true;
@@ -114,21 +314,37 @@ function cityDistance(city, target) {
     + Math.abs((Number(city.y) || 0) - (Number(target.y) || 0));
 }
 
-function pickAttackSources(query, target, need, minSend, garrisonMin) {
-  const want = Math.max(need, minSend);
+function collectAttackSources(query, target, want, garrisonMin, preferred) {
   const cities = [...(query.cities || [])].filter((row) => row && row.id);
   cities.sort((a, b) => cityDistance(a, target) - cityDistance(b, target) || String(a.id).localeCompare(String(b.id)));
   const sources = [];
   let left = want;
-  for (const city of cities) {
-    const spare = Math.max(0, (Number(city.infantry) || Number(city.troops) || 0) - garrisonMin);
-    if (spare < 1) continue;
-    const take = Math.min(spare, left);
-    sources.push({ type: 'city', cityId: city.id, unitType: 'infantry', troops: take });
-    left -= take;
-    if (left <= 0) break;
+  for (const unitType of unitOrder(preferred)) {
+    for (const city of cities) {
+      const spareTotal = Math.max(0, cityTroops(city) - garrisonMin);
+      const already = sources.filter((row) => row.cityId === city.id).reduce((sum, row) => sum + row.troops, 0);
+      const spare = Math.max(0, Math.min(cityUnit(city, unitType), spareTotal - already));
+      if (spare < 1) continue;
+      const take = Math.min(spare, left);
+      sources.push({ type: 'city', cityId: city.id, unitType, troops: take });
+      left -= take;
+      if (left <= 0) return sources;
+    }
   }
-  return left <= 0 ? sources : [];
+  return sources;
+}
+
+function pickAttackSources(query, target, need, garrisonMin) {
+  const want = Math.max(1, Math.floor(Number(need) || 0));
+  const keep = Math.max(0, Math.floor(Number(garrisonMin) || 0));
+  const preferred = preferredAttackUnit(query, target);
+  const total = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0);
+  if (total < 1) return [];
+  const send = Math.min(want, total);
+  const preferredSources = collectAttackSources(query, target, send, keep, preferred);
+  const preferredCount = preferredSources.reduce((sum, row) => sum + row.troops, 0);
+  if (preferredCount >= send) return preferredSources;
+  return collectAttackSources(query, target, send, 0, preferred);
 }
 
 function attackPlan(query, raw, thresholds) {
@@ -136,21 +352,28 @@ function attackPlan(query, raw, thresholds) {
   const target = raw && raw.id
     ? { id: raw.id, x: raw.x, y: raw.y, ownerId: raw.ownerId || '' }
     : null;
-  const need = target ? Math.max(t.expandMinTroops, targetGarrison(query, raw) + 1) : 0;
   const sources = target && targetIsAttackable(query, raw)
-    ? pickAttackSources(query, raw, need, t.expandMinTroops, t.garrisonMin)
+    ? pickAttackSources(query, raw, sendNeed(query, raw), t.garrisonMin)
     : [];
   return { target, sources, ready: sources.length > 0 };
 }
 
 function pickVictory(query, thresholds) {
+  const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
   const raw = query.lastHighest && query.lastHighest.id ? query.lastHighest : (query.leaderCity || null);
   const plan = attackPlan(query, raw, thresholds);
   return {
     victoryTarget: plan.target,
     victorySources: plan.sources,
-    victoryReady: plan.ready,
+    victoryReady: plan.ready && Number(query.foodDays) >= t.surviveFoodDays,
   };
+}
+
+function neighborOpen(query, row) {
+  if (!row || !row.attackable) return false;
+  const probe = query.probes && query.probes[row.id];
+  if (probe && probe.out) return false;
+  return true;
 }
 
 function pickFollow(query, thresholds) {
@@ -159,27 +382,43 @@ function pickFollow(query, thresholds) {
   if (!last || !last.id || !last.ownerId) return empty;
   if (pickVictory(query, thresholds).victoryReady) return empty;
   const candidates = (query.neighbors || [])
-    .filter((row) => row && row.attackable && row.ownerId === last.ownerId && row.id !== last.id)
-    .sort((a, b) => (a.troops - b.troops) || String(a.id).localeCompare(String(b.id)));
+    .filter((row) => neighborOpen(query, row) && row.ownerId === last.ownerId && row.id !== last.id)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
   for (const row of candidates) {
     const plan = attackPlan(query, row, thresholds);
     if (!plan.ready) continue;
-    return { followTarget: plan.target, followSources: plan.sources, followReady: true };
+    return {
+      followTarget: plan.target,
+      followSources: plan.sources,
+      followReady: plan.ready && Number(query.foodDays) >= defaultBotThresholds().surviveFoodDays,
+    };
   }
   return empty;
 }
 
+function expandCandidates(query) {
+  const neighbors = (query.neighbors || []).filter((row) => neighborOpen(query, row));
+  const fresh = neighbors.filter((row) => {
+    const probe = query.probes && query.probes[row.id];
+    return !(probe && probe.failures >= PROBE_FAIL_SWITCH);
+  });
+  const pool = fresh.length ? fresh : neighbors;
+  pool.sort((a, b) => (
+    Number(b.neutral) - Number(a.neutral)
+    || (Number(a.hops) || 0) - (Number(b.hops) || 0)
+    || String(a.id).localeCompare(String(b.id))
+  ));
+  return pool;
+}
+
 function pickExpand(query, thresholds) {
   const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
-  const neighbors = (query.neighbors || []).filter((row) => row && row.attackable && row.neutral && row.level === 1);
-  neighbors.sort((a, b) => (a.hops - b.hops) || (a.troops - b.troops) || String(a.id).localeCompare(String(b.id)));
-  const target = neighbors[0] || null;
-  const need = target ? Math.max(t.expandMinTroops, (Number(target.troops) || 0) + 1) : 0;
-  const expandSources = target ? pickAttackSources(query, target, need, t.expandMinTroops, t.garrisonMin) : [];
+  const target = expandCandidates(query)[0] || null;
+  const expandSources = target ? pickAttackSources(query, target, sendNeed(query, target), t.garrisonMin) : [];
   return {
     expandTarget: target,
     expandSources,
-    expandReady: expandSources.length > 0 && Number(query.foodDays) >= t.expandFoodDaysAfter,
+    expandReady: expandSources.length > 0 && Number(query.foodDays) >= t.surviveFoodDays,
   };
 }
 
@@ -213,7 +452,7 @@ export function applyRejectedFallbacks(query, rejected, stamp, thresholds) {
   Object.assign(next, pickExpand(next, thresholds));
   if (next.victoryTarget && blockedCities.has(next.victoryTarget.id)) {
     const alt = (next.neighbors || []).find((row) => row && row.attackable) || null;
-    next.lastHighest = alt ? { id: alt.id, x: alt.x, y: alt.y, ownerId: alt.ownerId || '', attackable: true, troops: alt.troops } : null;
+    next.lastHighest = alt ? { id: alt.id, x: alt.x, y: alt.y, ownerId: alt.ownerId || '', attackable: true } : null;
     next.leaderCity = next.lastHighest;
     Object.assign(next, pickVictory(next, thresholds));
   }
@@ -224,7 +463,9 @@ export function applyRejectedFallbacks(query, rejected, stamp, thresholds) {
   let qty = Math.max(0, Math.floor(Number(next.recruitQty) || 0));
   while (qty >= 1 && blockedRecruit.has(qty)) qty -= 1;
   next.recruitQty = qty;
-  next.recruitReady = !next.surviveReady && qty >= 1 && !!next.mainCity && !next.recruiting;
+  const main = (next.cities || []).find((row) => row && row.isMain) || (next.cities || [])[0] || next.mainCity;
+  next.recruitReady = !next.surviveReady && qty >= 1 && !!next.mainCity && !next.recruiting
+    && canRecruitUnit(main, next.recruitUnit || 'infantry');
   return next;
 }
 
@@ -247,7 +488,7 @@ export function surviveIssues(facts, query) {
     issues.push({
       branch: 'survive',
       command: 'cancel-recruit',
-      args: { cityId, unitType: 'infantry' },
+      args: { cityId, unitType: query.recruitingUnit || query.recruitUnit || 'infantry' },
       while: { op: 'lt', fact: 'query.foodDays', value: 1 },
       title: '保命',
     });

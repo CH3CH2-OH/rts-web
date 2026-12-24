@@ -323,5 +323,5 @@ test('a weights bot thinks with runBotWeights', async () => {
     botMind: { day: 0, actions: 0, goal: '', rejected: {} },
   };
   const result = thinkBot(player);
-  assert.equal(result.issues.some((issue) => issue.command === 'recruit-troops'), true);
+  assert.equal(result.issues.some((issue) => issue.command === 'attack'), true);
 });

@@ -62,7 +62,7 @@ test('weights expand when troops and food are enough', () => {
   });
   const attack = result.issues.find((issue) => issue.command === 'attack');
   assert.equal(attack.args.cityId, 'c2');
-  assert.equal(attack.args.sources[0].troops >= 30, true);
+  assert.equal(attack.args.sources[0].troops, 3);
 });
 
 test('weights switch expand target after that city is rejected', () => {
@@ -111,8 +111,9 @@ test('weights skip recruit while the main city is already recruiting', () => {
   assert.equal(result.issues.some((issue) => issue.command === 'recruit-troops'), false);
 });
 
-test('weights stockpile when recruit is already running and expand is not ready', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 6 });
+test('weights stockpile when recruit is already running', () => {
+  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  sample.map.cities[1].attackable = false;
   sample.facts.resources.self.cities[0].recruit = { cityId: 'c0', unitType: 'infantry', total: 8, done: 1 };
   const result = runBotWeights({
     config: defaultBotConfig(),
@@ -124,7 +125,7 @@ test('weights stockpile when recruit is already running and expand is not ready'
   assert.equal(build.args.id, 'field');
 });
 
-test('weights attack the last highest city when expand is not ready and troops can win', () => {
+test('weights probe the last highest city when no neutral neighbor remains', () => {
   const sample = world({ food: 400, money: 20, troops: 80, neighborTroops: 6 });
   sample.facts.resources.self.cities[0].recruit = { cityId: 'c0', unitType: 'infantry', total: 8, done: 1 };
   sample.map.cities[1].level = 3;
@@ -145,10 +146,10 @@ test('weights attack the last highest city when expand is not ready and troops c
   const attack = result.issues.find((issue) => issue.command === 'attack');
   assert.equal(!!attack, true);
   assert.equal(attack.args.cityId, 'c2');
-  assert.equal(attack.args.sources[0].troops >= 41, true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
-test('weights skip victory when spare troops cannot beat the last highest city', () => {
+test('weights still probe the last highest city when spare troops look too few', () => {
   const sample = world({ food: 400, money: 20, troops: 40, neighborTroops: 6 });
   sample.facts.resources.self.cities[0].recruit = { cityId: 'c0', unitType: 'infantry', total: 8, done: 1 };
   sample.map.cities[1].level = 3;
@@ -164,11 +165,14 @@ test('weights skip victory when spare troops cannot beat the last highest city',
     ...sample,
     selfId: 'B1',
   });
-  assert.equal(result.issues.some((issue) => issue.command === 'attack'), false);
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
 test('weights keep the same goal for the rest of the day', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 6 });
+  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  sample.map.cities[1].attackable = false;
   const first = runBotWeights({
     config: defaultBotConfig(),
     ...sample,
@@ -191,13 +195,15 @@ test('weights keep the same goal for the rest of the day', () => {
 });
 
 test('weights pick a new goal on the next day', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 6 });
+  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  sample.map.cities[1].attackable = false;
   const first = runBotWeights({
     config: defaultBotConfig(),
     ...sample,
     selfId: 'B1',
   });
   sample.facts.resources.day = 4;
+  sample.map.cities[1].attackable = true;
   sample.facts.resources.self.cities[0].resources.infantry = 40;
   sample.facts.resources.self.cities[0].resources.troops = 40;
   sample.facts.resources.self.resources.troops = 40;
@@ -211,10 +217,24 @@ test('weights pick a new goal on the next day', () => {
   assert.equal(second.issues.some((issue) => issue.command === 'attack'), true);
 });
 
-test('weights recruit when expand is not ready', () => {
+test('weights expand from a small opening when a weak neighbor can be beaten', () => {
   const result = runBotWeights({
     config: defaultBotConfig(),
-    ...world({ food: 400, money: 200, troops: 12, neighborTroops: 6 }),
+    ...world({ food: 1804, money: 17000, troops: 12, neighborTroops: 10 }),
+    selfId: 'B1',
+  });
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.cityId, 'c2');
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0), 3);
+});
+
+test('weights recruit when expand is not ready', () => {
+  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  sample.map.cities[1].attackable = false;
+  const result = runBotWeights({
+    config: defaultBotConfig(),
+    ...sample,
     selfId: 'B1',
   });
   assert.equal(result.issues.some((issue) => issue.command === 'recruit-troops'), true);

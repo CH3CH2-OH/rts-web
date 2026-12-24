@@ -1,5 +1,5 @@
 import { defaultBotConfig, normalizeBotConfig } from './botConfig.js';
-import { fillBotActionQueries, surviveIssues, applyRejectedFallbacks } from './botActions.js';
+import { fillBotActionQueries, surviveIssues, applyRejectedFallbacks, rememberProbeAttack } from './botActions.js';
 import { botFactStamp, botQueries } from './botScheme.js';
 
 function thresholdsOf(config) {
@@ -15,8 +15,8 @@ function thresholdsOf(config) {
 export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
   const parsed = normalizeBotConfig(config || defaultBotConfig());
   const weights = parsed.ok ? parsed.config : defaultBotConfig();
-  const base = botQueries(facts, map, selfId);
-  const filled = fillBotActionQueries(base, facts, thresholdsOf(weights));
+  const base = botQueries(facts, map, selfId, mind);
+  const filled = fillBotActionQueries(base, facts, thresholdsOf(weights), { probes: base.probes });
   const nextStamp = stamp || botFactStamp(facts, filled);
   const query = applyRejectedFallbacks(filled, mind && mind.rejected, nextStamp, thresholdsOf(weights));
   const day = Math.max(0, Math.floor(Number(facts && facts.resources && facts.resources.day) || 0));
@@ -26,6 +26,7 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
     goal: mind && mind.goal || '',
     rejected: { ...(mind && mind.rejected) },
     branches: { ...((mind && mind.branches) || {}) },
+    probes: { ...(query.probes || {}) },
   };
   if (nextMind.day !== day) {
     nextMind.day = day;
@@ -42,7 +43,7 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
     } } : null,
     query.recruitReady ? { id: 'recruit', weight: weights.recruit.weight, issue: {
       branch: 'recruit', command: 'recruit-troops', title: '招兵',
-      args: { cityId: query.mainCity.id, unitType: 'infantry', qty: query.recruitQty },
+      args: { cityId: query.mainCity.id, unitType: query.recruitUnit || 'infantry', qty: query.recruitQty },
     } } : null,
     query.expandReady && !marchOut ? { id: 'expand', weight: weights.expand.weight, issue: {
       branch: 'expand', command: 'attack', title: '扩张',
@@ -85,5 +86,11 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
     issue.key = key;
     return nextMind.rejected[key] !== nextStamp;
   });
+  for (const issue of kept) {
+    if (issue && issue.command === 'attack' && issue.args && issue.args.cityId) {
+      const neighbor = (query.neighbors || []).find((row) => row && row.id === issue.args.cityId);
+      nextMind.probes = rememberProbeAttack(nextMind.probes, issue.args.cityId, neighbor && neighbor.ownerId, issue.args.sources);
+    }
+  }
   return { mind: nextMind, issues: kept, query, stamp: nextStamp };
 }

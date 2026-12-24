@@ -187,8 +187,8 @@ function seatMatchBots() {
       botScheme: entry.brain === 'scheme' ? schemeSnapshot(entry.schemeId) : schemeSnapshot(rule.schemeId),
       botWeightConfig: entry.brain === 'weights' ? weightSnapshot() : null,
       botMind: entry.brain === 'weights'
-        ? { day: 0, actions: 0, goal: '', rejected: {} }
-        : { branches: {}, rejected: {} },
+        ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
+        : { branches: {}, rejected: {}, probes: {} },
       botCommands: botCommandCatalog(),
       ip: '',
       ws: null,
@@ -206,6 +206,61 @@ function seatMatchBots() {
     names.push(name);
   }
   if (names.length) console.log(`[机器人] ${names.join('、')} 入座`);
+  return names;
+}
+
+function restoreMatchBots() {
+  if (!state.players || !state.roundPlayers) return [];
+  const rule = roomBotRule();
+  const names = [];
+  for (const rawUid of state.roundPlayers) {
+    const uid = Number(rawUid);
+    if (!(uid < 0)) continue;
+    if (state.roundLeft && state.roundLeft.has(uid)) continue;
+    const existing = state.players.get(uid);
+    if (existing && isBot(existing)) continue;
+    const profile = (state.roundProfiles && state.roundProfiles.get(uid)) || {};
+    const brain = profile.botBrain === 'weights' ? 'weights' : 'scheme';
+    const schemeId = profile.botSchemeId || rule.schemeId;
+    const player = {
+      uid,
+      id: profile.id || `B${Math.abs(uid)}`,
+      name: profile.name || `机器人${Math.abs(uid)}`,
+      avatar: profile.avatar || '',
+      lordId: Number(profile.lordId) || 0,
+      lordRandom: false,
+      role: 'player',
+      seat: Number(profile.seat) || 0,
+      color: profile.color || '',
+      badge: profile.badgeText || '',
+      badgeColor: profile.badgeColor || '',
+      badgeKey: '',
+      ready: true,
+      bot: true,
+      botBrain: brain,
+      botScheme: brain === 'scheme' ? schemeSnapshot(schemeId) : schemeSnapshot(rule.schemeId),
+      botWeightConfig: brain === 'weights' ? weightSnapshot() : null,
+      botMind: brain === 'weights'
+        ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
+        : { branches: {}, rejected: {}, probes: {} },
+      botCommands: botCommandCatalog(),
+      ip: '',
+      ws: null,
+      token: '',
+      inGame: true,
+      cityId: profile.cityId || '',
+      homeCityId: profile.homeCityId || profile.cityId || '',
+      cityIds: Array.isArray(profile.cityIds) ? profile.cityIds.slice() : [],
+      joinedAt: Date.now(),
+      seq: state.nextSeq++,
+      windowStart: Date.now(),
+      windowCount: 0,
+    };
+    if (typeof api.applyFactionBadgeFields === 'function') api.applyFactionBadgeFields(player, profile);
+    state.players.set(uid, player);
+    names.push(player.name);
+  }
+  if (names.length) console.log(`[机器人] ${names.join('、')} 按快照回到座位`);
   return names;
 }
 
@@ -751,7 +806,7 @@ function stepBotMind(player) {
   player.botMind = result.mind;
   const day = player.botFacts.resources && player.botFacts.resources.day;
   const issues = [...result.issues];
-  const query = result.query || botQueries(player.botFacts, player.botMap, selfId);
+  const query = result.query || botQueries(player.botFacts, player.botMap, selfId, player.botMind);
   if (query.surviveReady) {
     for (const extra of surviveIssues(player.botFacts, query)) {
       if (extra.command === 'cancel-recruit' && issues.some((issue) => issue.command === 'cancel-recruit')) continue;
@@ -968,6 +1023,7 @@ Object.assign(api, {
   isBot,
   matchBotSeatPlan: planForRoom,
   seatMatchBots,
+  restoreMatchBots,
   clearMatchBots,
   collectBotFacts,
   refreshMatchBotFacts,
