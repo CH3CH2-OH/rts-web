@@ -217,3 +217,64 @@ test('fact collection keeps own transports and shipments into own cities', () =>
     }
   }
 });
+
+test('fact collection adds room rules and this bot seize offers', () => {
+  const room = { id: 'bot-facts-rules', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    cfg: api.cfg,
+    roomBuildings: api.roomBuildings,
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    seizeGarrisonRows: api.seizeGarrisonRows,
+  };
+  api.cfg = () => ({
+    victoryMode: 'honor',
+    troopFoodPerDay: 80,
+    recruitPrice: 200,
+    recruitPayKind: 'money',
+    buildingLimit: 8,
+    maxConcurrentBuilds: 3,
+  });
+  api.roomBuildings = () => ([
+    { id: 'field', costMoney: 200, costFood: 0, costTroops: 1, enabled: true, maxCount: 4 },
+    { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
+  ]);
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({ players: [], self: null, day: 2 });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: `U${uid}`, name: `玩家${uid}` });
+  api.seizeGarrisonRows = (offer) => [{ marchId: 'M1', troops: 12 }];
+  try {
+    inRoom(room, () => {
+      room.state.players.set(-2, { uid: -2, id: 'B2', role: 'player', bot: true });
+      room.state.vassalOffers.set('V-1', {
+        id: 'V-1', attackerUid: -2, cityId: 'c9', expiresAt: Date.now() + 30_000,
+        canVassal: false, neutral: true, resolved: false,
+      });
+      room.state.vassalOffers.set('V-2', {
+        id: 'V-2', attackerUid: 8, cityId: 'c8', expiresAt: Date.now() + 30_000,
+        canVassal: false, neutral: true, resolved: false,
+      });
+      const facts = collectBotFacts(-2);
+      assert.equal(facts.rules.troopFoodPerDay, 80);
+      assert.equal(facts.rules.recruitPrice, 200);
+      assert.equal(facts.rules.buildings[0].id, 'field');
+      assert.equal(facts.rules.buildings[0].maxCount, 4);
+      assert.deepEqual(facts.seizeOffers.map((row) => row.offerId), ['V-1']);
+      assert.equal(facts.seizeOffers[0].marches[0].troops, 12);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});

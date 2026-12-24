@@ -5471,7 +5471,7 @@ function renderRuleView(rule) {
   sec('机器人', [
     ['使用机器人方案', bots.fillEmpty === true ? '使用' : '不使用'],
     ['机器人数量', `${Math.max(0, Math.min(12, Math.round(Number(bots.count) || 0)))} 名`],
-    ['使用方案', bots.schemeId || 'default'],
+    ['回退方案', bots.schemeId || 'default'],
   ]);
 
   const decayPercent = ruleDecayPercentOf(d);
@@ -10829,13 +10829,57 @@ const BOT_FACT_VALUES = {
 const BOT_ATTACK_TARGETS = [
   ['lastHighest', '最后一座最高等级城'],
   ['leaderCity', '领先者旁边能打的城'],
+  ['expandTarget', '扩张目标'],
+  ['followTarget', '跟着赢的目标'],
 ];
 const BOT_UNIT_LABEL = [['infantry', '步兵'], ['archer', '弓兵'], ['cavalry', '骑兵']];
 const BOT_OPS = [
   ['eq', '等于'], ['neq', '不等于'], ['gt', '大于'], ['gte', '大于等于'],
   ['lt', '小于'], ['lte', '小于等于'], ['exists', '有值'],
 ];
-const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null };
+const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null, weights: null, roster: [], actionTable: [] };
+
+const BOT_WEIGHT_FIELDS = [
+  { section: 'daily', key: 'maxActions', label: '每天最多指令', min: 1, max: 8, fallback: 3 },
+  { section: 'survive', key: 'weight', label: '保命权重', min: 0, max: 100, fallback: 100 },
+  { section: 'survive', key: 'foodDays', label: '粮不足天数', min: 0, max: 30, fallback: 1 },
+  { section: 'stockpile', key: 'weight', label: '屯田权重', min: 0, max: 100, fallback: 40 },
+  { section: 'recruit', key: 'weight', label: '招兵权重', min: 0, max: 100, fallback: 55 },
+  { section: 'recruit', key: 'foodDaysAfter', label: '招完仍要养的天数', min: 0, max: 30, fallback: 2 },
+  { section: 'expand', key: 'weight', label: '扩张权重', min: 0, max: 100, fallback: 70 },
+  { section: 'expand', key: 'minTroops', label: '最低出征兵力', min: 0, max: 99999, fallback: 30 },
+  { section: 'expand', key: 'garrisonMin', label: '守军下限', min: 0, max: 99999, fallback: 10 },
+  { section: 'expand', key: 'foodDaysAfter', label: '出征后仍要养的天数', min: 0, max: 30, fallback: 2 },
+];
+
+function botDefaultWeights() {
+  return {
+    daily: { maxActions: 3 },
+    survive: { weight: 100, foodDays: 1 },
+    stockpile: { weight: 40 },
+    recruit: { weight: 55, foodDaysAfter: 2 },
+    expand: { weight: 70, minTroops: 30, garrisonMin: 10, foodDaysAfter: 2 },
+  };
+}
+
+function botWeightValue(section, key, fallback) {
+  const row = botAdmin.weights && botAdmin.weights[section];
+  const value = row && row[key];
+  return Number.isFinite(Number(value)) ? Number(value) : fallback;
+}
+
+function botEnsureWeights() {
+  if (!botAdmin.weights || typeof botAdmin.weights !== 'object') botAdmin.weights = botDefaultWeights();
+  for (const field of BOT_WEIGHT_FIELDS) {
+    if (!botAdmin.weights[field.section] || typeof botAdmin.weights[field.section] !== 'object') {
+      botAdmin.weights[field.section] = {};
+    }
+    if (!Number.isFinite(Number(botAdmin.weights[field.section][field.key]))) {
+      botAdmin.weights[field.section][field.key] = field.fallback;
+    }
+  }
+  return botAdmin.weights;
+}
 
 function botStatus(text, ok = false) {
   const status = el('botStatus');
@@ -10865,7 +10909,7 @@ function botParentAt(path) {
 }
 
 function botMarkDirty() {
-  botStatus('还有未保存的修改。保存后，之后入座的机器人才会抄新方案。');
+  botStatus('还有未保存的修改。保存后，之后入座的机器人才会抄新名单、权重和方案。');
 }
 
 function botNewId() {
@@ -10876,6 +10920,14 @@ function botApplyLoaded(data, schemeId) {
   botAdmin.schemes = Array.isArray(data.schemes) ? data.schemes : [];
   botAdmin.commands = Array.isArray(data.commands) ? data.commands : [];
   botAdmin.facts = Array.isArray(data.facts) ? data.facts : [];
+  botAdmin.weights = data.weights && typeof data.weights === 'object' ? data.weights : botDefaultWeights();
+  botAdmin.actionTable = Array.isArray(data.actionTable) ? data.actionTable : [];
+  botAdmin.roster = Array.isArray(data.roster) ? data.roster.map((row) => ({
+    name: row && row.name ? String(row.name) : '',
+    brain: row && (row.brain === 'scheme' || row.brain === 'weights') ? row.brain : '',
+    schemeId: row && row.schemeId ? String(row.schemeId) : 'default',
+  })) : [];
+  botEnsureWeights();
   const wanted = schemeId || botAdmin.schemeId;
   botAdmin.schemeId = botAdmin.schemes.some((scheme) => scheme.id === wanted)
     ? wanted
@@ -10888,7 +10940,151 @@ function renderBotAdmin() {
   const root = el('botTree');
   if (!root) return;
   root.replaceChildren();
-  root.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
+  const tree = document.createElement('div');
+  tree.className = 'bot-admin-tree';
+  tree.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
+  root.append(renderBotRosterPanel(), renderBotWeightsPanel(), renderBotActionTable(), tree);
+}
+
+function renderBotRosterPanel() {
+  const panel = document.createElement('section');
+  panel.className = 'bot-column bot-roster-panel';
+  const title = document.createElement('h3');
+  title.textContent = '名单';
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。大脑为权重决策时不选方案。';
+  panel.append(title, hint);
+  const table = document.createElement('div');
+  table.className = 'bot-roster-table';
+  const head = document.createElement('div');
+  head.className = 'bot-roster-row bot-roster-head';
+  head.append('名字', '大脑', '方案');
+  table.append(head);
+  botAdmin.roster.forEach((row, index) => {
+    const line = document.createElement('div');
+    line.className = 'bot-roster-row';
+    const name = document.createElement('input');
+    name.value = row.name || '';
+    name.maxLength = 12;
+    name.placeholder = `机器人${index + 1}`;
+    name.addEventListener('input', () => {
+      row.name = name.value;
+      botMarkDirty();
+    });
+    const brain = document.createElement('select');
+    for (const [value, label] of [['', '未写，回退方案树'], ['scheme', '方案树'], ['weights', '权重决策']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      brain.append(option);
+    }
+    brain.value = row.brain || '';
+    const scheme = document.createElement('select');
+    for (const item of botAdmin.schemes) {
+      const option = document.createElement('option');
+      option.value = item.id;
+      option.textContent = item.name || item.id;
+      scheme.append(option);
+    }
+    scheme.value = botAdmin.schemes.some((item) => item.id === row.schemeId) ? row.schemeId : (botAdmin.schemes[0] ? botAdmin.schemes[0].id : 'default');
+    scheme.disabled = row.brain === 'weights';
+    brain.addEventListener('change', () => {
+      row.brain = brain.value;
+      scheme.disabled = row.brain === 'weights';
+      botMarkDirty();
+    });
+    scheme.addEventListener('change', () => {
+      row.schemeId = scheme.value;
+      botMarkDirty();
+    });
+    line.append(name, brain, scheme);
+    table.append(line);
+  });
+  panel.append(table);
+  const actions = document.createElement('div');
+  actions.className = 'bot-node-actions';
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'bot-inline-btn';
+  add.textContent = '增加一名';
+  add.disabled = botAdmin.roster.length >= 12;
+  add.addEventListener('click', () => {
+    if (botAdmin.roster.length >= 12) return;
+    botAdmin.roster.push({ name: '', brain: 'scheme', schemeId: botAdmin.schemeId || 'default' });
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'bot-inline-btn';
+  remove.textContent = '删除最后一名';
+  remove.disabled = botAdmin.roster.length < 1;
+  remove.addEventListener('click', () => {
+    if (!botAdmin.roster.length) return;
+    botAdmin.roster.pop();
+    renderBotAdmin();
+    botMarkDirty();
+  });
+  actions.append(add, remove);
+  panel.append(actions);
+  return panel;
+}
+
+function renderBotActionTable() {
+  const panel = document.createElement('section');
+  panel.className = 'bot-column bot-action-panel';
+  const title = document.createElement('h3');
+  title.textContent = '动作对照';
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '第一期已经会发的动作，和指令表里还没接上的动作。';
+  panel.append(title, hint);
+  const table = document.createElement('div');
+  table.className = 'bot-action-table';
+  for (const row of botAdmin.actionTable) {
+    const line = document.createElement('div');
+    line.className = 'bot-action-row';
+    const name = document.createElement('strong');
+    name.textContent = row.title || row.id;
+    const state = document.createElement('span');
+    state.textContent = row.supported ? '已支持' : '未支持';
+    const commands = document.createElement('span');
+    commands.textContent = Array.isArray(row.commands) ? row.commands.join('、') : '';
+    line.append(name, state, commands);
+    table.append(line);
+  }
+  panel.append(table);
+  return panel;
+}
+
+function renderBotWeightsPanel() {
+  const panel = document.createElement('section');
+  panel.className = 'bot-column bot-weights-panel';
+  const title = document.createElement('h3');
+  title.textContent = '权重';
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '权重决策机器人共用这一份。方案树机器人也用这里的每天最多指令。';
+  panel.append(title, hint);
+  const fields = document.createElement('div');
+  fields.className = 'bot-fields bot-weight-fields';
+  const weights = botEnsureWeights();
+  for (const field of BOT_WEIGHT_FIELDS) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(field.min);
+    input.max = String(field.max);
+    input.step = '1';
+    input.value = String(botWeightValue(field.section, field.key, field.fallback));
+    input.addEventListener('input', () => {
+      weights[field.section][field.key] = Math.round(Number(input.value));
+      botMarkDirty();
+    });
+    fields.append(botLabeled(field.label, input));
+  }
+  panel.append(fields);
+  return panel;
 }
 
 function renderBotSchemeColumn() {
@@ -11439,10 +11635,25 @@ function botArgsEditor(node) {
   return wrap;
 }
 
+function botAttackTargetKey(cityId) {
+  const text = String(cityId || '');
+  if (text.includes('leaderCity')) return 'leaderCity';
+  if (text.includes('expandTarget')) return 'expandTarget';
+  if (text.includes('followTarget')) return 'followTarget';
+  return 'lastHighest';
+}
+
+function botAttackSourceQuery(target) {
+  if (target === 'expandTarget') return '$query.expandSources';
+  if (target === 'followTarget') return '$query.followSources';
+  return '$query.victorySources';
+}
+
 function botAttackFields(node, wrap) {
   const args = node.args || {};
+  const querySources = typeof args.sources === 'string' && args.sources.startsWith('$query.');
   const source = Array.isArray(args.sources) ? args.sources[0] || {} : {};
-  const target = String(args.cityId || '').includes('leaderCity') ? 'leaderCity' : 'lastHighest';
+  const target = botAttackTargetKey(args.cityId);
   const targetSelect = botChoiceSelect(BOT_ATTACK_TARGETS, target);
   const unitSelect = botChoiceSelect(BOT_UNIT_LABEL, source.unitType || 'infantry');
   const count = document.createElement('input');
@@ -11450,25 +11661,30 @@ function botAttackFields(node, wrap) {
   count.min = '1';
   count.value = source.troops == null ? '30' : String(source.troops);
   const write = () => {
-    const picked = targetSelect.value === 'leaderCity' ? 'leaderCity' : 'lastHighest';
-    const city = picked === 'leaderCity' ? '$query.leaderCity' : '$query.lastHighest';
+    const picked = BOT_ATTACK_TARGETS.some(([value]) => value === targetSelect.value) ? targetSelect.value : 'lastHighest';
+    const city = `$query.${picked}`;
     node.args = {
       cityId: `${city}.id`,
       x: `${city}.x`,
       y: `${city}.y`,
-      sources: [{
-        type: 'city',
-        cityId: '$query.mainCity.id',
-        unitType: unitSelect.value,
-        troops: Math.max(1, Math.round(Number(count.value) || 1)),
-      }],
+      sources: botAttackSourceQuery(picked),
     };
     botMarkDirty();
   };
   targetSelect.addEventListener('change', write);
-  unitSelect.addEventListener('change', write);
-  count.addEventListener('input', write);
-  wrap.append(botLabeled('打哪座城', targetSelect), botLabeled('兵种', unitSelect), botLabeled('从主城出兵', count));
+  if (!querySources) {
+    unitSelect.addEventListener('change', write);
+    count.addEventListener('input', write);
+  }
+  wrap.append(botLabeled('打哪座城', targetSelect));
+  if (querySources) {
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.textContent = '出征兵力和出发城按当前查询计算，可从多座城一起出。';
+    wrap.append(note);
+  } else {
+    wrap.append(botLabeled('兵种', unitSelect), botLabeled('从主城出兵', count));
+  }
   return wrap;
 }
 
@@ -11528,10 +11744,10 @@ async function saveBotAdmin() {
   try {
     const data = await api('/bots', {
       method: 'PUT',
-      body: JSON.stringify({ schemes: botAdmin.schemes }),
+      body: JSON.stringify({ schemes: botAdmin.schemes, weights: botEnsureWeights(), roster: botAdmin.roster }),
     });
     botApplyLoaded(data, botAdmin.schemeId);
-    botStatus('已保存。之后入座的机器人按房间选中的方案抄走对应的行为树。', true);
+    botStatus('已保存。之后入座的机器人按名单抄走名字和大脑。', true);
     toast('机器人方案已保存');
   } catch (err) {
     botStatus(err.message || '保存失败');
@@ -11540,7 +11756,7 @@ async function saveBotAdmin() {
 }
 
 async function resetBotAdmin() {
-  if (!window.confirm('恢复成只有默认方案？其它方案会删掉，已经入座的机器人不受影响。')) return;
+  if (!window.confirm('恢复成只有默认方案？其它方案会删掉，名单清空，权重回到默认。已经入座的机器人不受影响。')) return;
   try {
     const data = await api('/bots/reset', { method: 'POST', body: '{}' });
     botApplyLoaded(data, 'default');

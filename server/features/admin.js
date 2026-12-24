@@ -96,7 +96,9 @@ import {
 } from '../mapBackground.js';
 import { behaviorSchemas, normalizeBehaviorNames, readBehaviorNames } from '../lord-skill-behaviors.js';
 import { defaultDrawRates, normalizeDrawRates } from '../drawRates.js';
+import { defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
 import { botFactChoices, defaultBotSchemes, normalizeBotSchemeStore } from '../botScheme.js';
+import { botPhaseOneActionTable } from '../botActions.js';
 import { GENERALS, generalById, publicGeneral } from '../generalsTable.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
 import { planSeizeGarrisonByMarch } from '../seizeGarrison.js';
@@ -466,10 +468,15 @@ function commitMapBody(map, body) {
 
 function botAdminPayload() {
   const schemes = Array.isArray(api.botSchemes) && api.botSchemes.length ? api.botSchemes : defaultBotSchemes();
+  const weights = api.botWeights && typeof api.botWeights === 'object' ? api.botWeights : defaultBotConfig();
+  const roster = Array.isArray(api.botRoster) ? api.botRoster : [];
   return {
     schemes,
     commands: typeof api.botCommandCatalog === 'function' ? api.botCommandCatalog() : [],
     facts: botFactChoices(),
+    weights,
+    roster,
+    actionTable: botPhaseOneActionTable(),
   };
 }
 
@@ -2092,7 +2099,13 @@ async function handleAdminApi(req, res, url) {
       const parsed = normalizeBotSchemeStore(body);
       if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
       api.botSchemes = parsed.schemes;
-      dbSaveBotConfig({ schemes: parsed.schemes });
+      if (body.weights !== undefined) {
+        const parsedWeights = normalizeBotConfig(body.weights);
+        if (!parsedWeights.ok) return sendJson(res, 400, { error: parsedWeights.error });
+        api.botWeights = parsedWeights.config;
+      }
+      if (body.roster !== undefined) api.botRoster = body.roster;
+      dbSaveBotConfig({ schemes: api.botSchemes, weights: api.botWeights, roster: api.botRoster });
       console.log(`[后台] 机器人方案已保存，共 ${parsed.schemes.length} 份`);
       return sendJson(res, 200, botAdminPayload());
     }
@@ -2100,7 +2113,9 @@ async function handleAdminApi(req, res, url) {
     if (method === 'POST' && p === '/bots/reset') {
       const schemes = defaultBotSchemes();
       api.botSchemes = schemes;
-      dbSaveBotConfig({ schemes });
+      api.botWeights = defaultBotConfig();
+      api.botRoster = [];
+      dbSaveBotConfig({ schemes, weights: api.botWeights, roster: [] });
       console.log('[后台] 机器人方案已恢复默认');
       return sendJson(res, 200, botAdminPayload());
     }

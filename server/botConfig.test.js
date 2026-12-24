@@ -60,3 +60,20 @@ test('the tree keeps alliance and rebel under the daily decision', () => {
   const alliance = root.children.find((node) => node.id === 'alliance');
   assert.deepEqual(alliance.children.map((node) => node.id), ['seek', 'take', 'promote']);
 });
+
+test('admin bot payload includes the phase-one action table', async () => {
+  const { botPhaseOneActionTable } = await import('./botActions.js');
+  const rows = botPhaseOneActionTable();
+  assert.equal(rows.some((row) => row.id === 'expand' && row.supported === true), true);
+  assert.equal(rows.some((row) => row.id === 'alliance' && row.supported === false), true);
+});
+
+test('admin bot payload shape keeps weights and roster beside schemes', async () => {
+  const { defaultBotConfig, normalizeBotConfig } = await import('./botConfig.js');
+  const { normalizeBotRoster } = await import('./botRoster.js');
+  const weights = normalizeBotConfig({ weights: defaultBotConfig() });
+  const roster = normalizeBotRoster([{ name: '张角', brain: 'weights' }]);
+  assert.equal(weights.ok, true);
+  assert.equal(weights.config.daily.maxActions, 3);
+  assert.equal(roster.roster[0].brain, 'weights');
+});

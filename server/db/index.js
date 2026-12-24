@@ -1095,7 +1095,7 @@ export function saveDrawRates(payload) {
   );
 }
 
-/** 机器人行为树数值。没有保存过时返回 null，由调用方用默认树。 */
+/** 机器人方案、权重和名单。没有保存过时返回 null，由调用方用默认值。 */
 export function loadBotConfig() {
   const row = db.prepare("SELECT payload FROM game_rules WHERE scope = 'bot_config'").get();
   if (!row) return null;

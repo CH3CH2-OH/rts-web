@@ -3647,10 +3647,48 @@ input[type="number"] { font-family: var(--mono); }
 }
 
 .bot-admin {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-admin-tree {
   display: grid;
   grid-template-columns: 200px minmax(260px, 340px) minmax(320px, 1fr);
   gap: 12px;
   align-items: start;
+}
+.bot-roster-panel,
+.bot-weights-panel,
+.bot-action-panel { min-height: 0; }
+.bot-action-table { display: flex; flex-direction: column; gap: 6px; }
+.bot-action-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 100px) minmax(56px, 72px) minmax(160px, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 13px;
+}
+.bot-roster-table { display: flex; flex-direction: column; gap: 6px; }
+.bot-roster-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 180px) minmax(140px, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.bot-roster-head { color: var(--dim); font-size: 12px; }
+.bot-roster-row input,
+.bot-roster-row select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+.bot-weight-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
 }
 .bot-column {
   border: 1px solid var(--border);
@@ -3720,5 +3758,6 @@ input[type="number"] { font-family: var(--mono); }
 .bot-create { display: flex; gap: 6px; margin-top: 12px; }
 .bot-create input { flex: 1; min-width: 0; }
 @media (max-width: 1100px) {
-  .bot-admin { grid-template-columns: 1fr; }
+  .bot-admin-tree { grid-template-columns: 1fr; }
+  .bot-roster-row { grid-template-columns: 1fr; }
 }

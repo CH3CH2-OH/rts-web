@@ -3,6 +3,8 @@
  * 动作的指令名必须来自指令表。事实路径读 botFacts，query 路径读下面算好的查询。
  */
 
+import { defaultBotThresholds, fillBotActionQueries, applyRejectedFallbacks } from './botActions.js';
+
 export function defaultBotScheme() {
   return {
     id: 'default',
@@ -18,12 +20,29 @@ export function defaultBotScheme() {
           title: '胜负',
           children: [
             {
+              id: 'expand',
+              title: '扩张',
+              when: [{ op: 'eq', fact: 'query.expandReady', value: true }],
+              score: 70,
+              then: {
+                type: 'action',
+                command: 'attack',
+                args: {
+                  cityId: '$query.expandTarget.id',
+                  x: '$query.expandTarget.x',
+                  y: '$query.expandTarget.y',
+                  sources: '$query.expandSources',
+                },
+                while: { op: 'eq', fact: 'query.expandReady', value: true },
+              },
+            },
+            {
               id: 'win-self',
               title: '自己赢',
               when: [
                 { op: 'eq', fact: 'victory.roomMode', value: 'hegemony' },
                 { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
-                { op: 'gte', fact: 'query.marchTroops', value: 30 },
+                { op: 'eq', fact: 'query.victoryReady', value: true },
                 { op: 'exists', fact: 'query.mainCity.id' },
               ],
               score: 80,
@@ -34,7 +53,7 @@ export function defaultBotScheme() {
                   cityId: '$query.lastHighest.id',
                   x: '$query.lastHighest.x',
                   y: '$query.lastHighest.y',
-                  sources: [{ type: 'city', cityId: '$query.mainCity.id', unitType: 'infantry', troops: 30 }],
+                  sources: '$query.victorySources',
                 },
                 while: { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
               },
@@ -45,25 +64,20 @@ export function defaultBotScheme() {
               when: [
                 { op: 'eq', fact: 'victory.roomMode', value: 'hegemony' },
                 { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
-                { op: 'lt', fact: 'query.marchTroops', value: 30 },
+                { op: 'eq', fact: 'query.followReady', value: true },
+                { op: 'exists', fact: 'query.followTarget.id' },
               ],
               score: 60,
               then: {
-                type: 'selector',
-                children: [
-                  {
-                    type: 'action',
-                    title: '邀请内阁',
-                    command: 'vassal-request',
-                    args: { playerId: '$query.lastHighest.ownerId', kind: 'invite' },
-                  },
-                  {
-                    type: 'action',
-                    title: '申请内阁',
-                    command: 'vassal-request',
-                    args: { playerId: '$query.lastHighest.ownerId', kind: 'apply' },
-                  },
-                ],
+                type: 'action',
+                command: 'attack',
+                args: {
+                  cityId: '$query.followTarget.id',
+                  x: '$query.followTarget.x',
+                  y: '$query.followTarget.y',
+                  sources: '$query.followSources',
+                },
+                while: { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
               },
             },
             {
@@ -72,6 +86,7 @@ export function defaultBotScheme() {
               when: [
                 { op: 'eq', fact: 'victory.victoryMode', value: 'honor' },
                 { op: 'gt', fact: 'query.leaderAhead', value: 0 },
+                { op: 'eq', fact: 'query.victoryReady', value: true },
                 { op: 'exists', fact: 'query.leaderCity.id' },
                 { op: 'exists', fact: 'query.mainCity.id' },
               ],
@@ -83,7 +98,7 @@ export function defaultBotScheme() {
                   cityId: '$query.leaderCity.id',
                   x: '$query.leaderCity.x',
                   y: '$query.leaderCity.y',
-                  sources: [{ type: 'city', cityId: '$query.mainCity.id', unitType: 'infantry', troops: 30 }],
+                  sources: '$query.victorySources',
                 },
                 while: { op: 'gt', fact: 'query.leaderAhead', value: 0 },
               },
@@ -105,22 +120,34 @@ export function defaultBotScheme() {
             {
               id: 'survive',
               title: '保命',
-              when: [{ op: 'lt', fact: 'query.foodDays', value: 1 }],
+              when: [{ op: 'eq', fact: 'query.surviveReady', value: true }],
               score: 100,
-              then: { type: 'action', command: null },
+              then: {
+                type: 'action',
+                command: 'cancel-recruit',
+                args: { cityId: '$query.mainCity.id', unitType: 'infantry' },
+              },
+            },
+            {
+              id: 'stockpile',
+              title: '屯田',
+              when: [{ op: 'eq', fact: 'query.stockpileReady', value: true }],
+              score: 40,
+              then: {
+                type: 'action',
+                command: 'build',
+                args: { cityId: '$query.buildCityId', id: '$query.buildId', qty: 1 },
+              },
             },
             {
               id: 'recruit',
               title: '招兵',
-              when: [
-                { op: 'gte', fact: 'query.foodDays', value: 2 },
-                { op: 'exists', fact: 'query.mainCity.id' },
-              ],
+              when: [{ op: 'eq', fact: 'query.recruitReady', value: true }],
               score: 55,
               then: {
                 type: 'action',
                 command: 'recruit-troops',
-                args: { cityId: '$query.mainCity.id', unitType: 'infantry', qty: 10 },
+                args: { cityId: '$query.mainCity.id', unitType: 'infantry', qty: '$query.recruitQty' },
               },
             },
           ],
@@ -130,6 +157,35 @@ export function defaultBotScheme() {
   };
 }
 
+function cityStock(city) {
+  const stock = city && city.resources ? city.resources : {};
+  const infantry = Math.max(0, Math.floor(Number(stock.infantry != null ? stock.infantry : stock.troops) || 0));
+  const archer = Math.max(0, Math.floor(Number(stock.archer) || 0));
+  const cavalry = Math.max(0, Math.floor(Number(stock.cavalry) || 0));
+  return {
+    money: Math.max(0, Math.floor(Number(stock.money) || 0)),
+    food: Math.max(0, Math.floor(Number(stock.food) || 0)),
+    infantry,
+    archer,
+    cavalry,
+    troops: Math.max(0, Math.floor(Number(stock.troops) || (infantry + archer + cavalry))),
+  };
+}
+
+function neighborTroops(facts, city) {
+  const resources = facts && facts.resources ? facts.resources : {};
+  const neutrals = Array.isArray(resources.neutralCities) ? resources.neutralCities : [];
+  const neutral = neutrals.find((row) => row && (row.cityId === city.id || row.id === city.id));
+  if (neutral) return Math.max(0, Math.floor(Number(neutral.troops) || 0));
+  const players = Array.isArray(resources.players) ? resources.players : [];
+  for (const player of players) {
+    const owned = player && Array.isArray(player.cities) ? player.cities : [];
+    const hit = owned.find((row) => row && row.id === city.id);
+    if (hit) return cityStock(hit).troops;
+  }
+  return 0;
+}
+
 export function botQueries(facts, map, selfId) {
   const resources = facts && facts.resources ? facts.resources : {};
   const players = Array.isArray(resources.players) ? resources.players : [];
@@ -137,6 +193,12 @@ export function botQueries(facts, map, selfId) {
   const selfRoot = (self && (self.factionRootId || self.id)) || selfId || '';
   const troops = Math.max(0, Number(self && self.resources && self.resources.troops) || 0);
   const food = Math.max(0, Number(self && self.resources && self.resources.food) || 0);
+  const money = Math.max(0, Number(self && self.resources && self.resources.money) || 0);
+  const honor = Math.max(0, Number(self && self.resources && self.resources.honor) || 0);
+  const rules = facts && facts.rules ? facts.rules : {};
+  const rawUpkeep = rules.troopFoodPerDay;
+  const upkeep = rawUpkeep == null || rawUpkeep === '' ? 1 : Math.max(0, Math.floor(Number(rawUpkeep) || 0));
+  const foodDays = troops <= 0 ? (food > 0 ? 99 : 0) : (upkeep <= 0 ? 99 : food / (troops * upkeep));
   const cities = map && Array.isArray(map.cities) ? map.cities : [];
   let maxLevel = 0;
   for (const city of cities) maxLevel = Math.max(maxLevel, Number(city && city.level) || 0);
@@ -144,28 +206,122 @@ export function botQueries(facts, map, selfId) {
   const left = highest.filter((city) => city.factionRootId !== selfRoot);
   left.sort((a, b) => Number(b.attackable) - Number(a.attackable));
   const last = left[0] || null;
+  const lastHighest = last ? {
+    id: last.id,
+    x: last.x,
+    y: last.y,
+    ownerId: last.ownerId || '',
+    attackable: last.attackable === true,
+    troops: neighborTroops(facts, last),
+  } : null;
   const owned = self && Array.isArray(self.cities) ? self.cities : [];
   const main = owned.find((city) => city && city.isMain) || owned[0] || null;
   let leader = null;
   for (const player of players) {
     if (!player || player.id === (self && self.id)) continue;
-    const honor = Number(player.resources && player.resources.honor) || 0;
-    if (!leader || honor > leader.honor) leader = { id: player.id, honor };
+    const otherHonor = Number(player.resources && player.resources.honor) || 0;
+    if (!leader || otherHonor > leader.honor) leader = { id: player.id, honor: otherHonor };
   }
   const selfHonor = Number(self && self.resources && self.resources.honor) || 0;
   const leaderCity = leader
     ? cities.find((city) => city && city.ownerId === leader.id && city.attackable) || null
     : null;
-  return {
+  const ownedIds = new Set(owned.map((city) => city && city.id).filter(Boolean));
+  const completed = self && self.buildings && Array.isArray(self.buildings.completed) ? self.buildings.completed : [];
+  const pendingRows = self && self.buildings && Array.isArray(self.buildings.pending) ? self.buildings.pending : [];
+  const queryCities = owned.map((city) => {
+    const stock = cityStock(city);
+    const built = {};
+    for (const row of [...completed, ...pendingRows]) {
+      if (!row || !row.id) continue;
+      const cityId = row.cityId || (main && main.id) || '';
+      if (String(cityId) !== String(city.id)) continue;
+      built[row.id] = (built[row.id] || 0) + 1;
+    }
+    return {
+      id: city.id,
+      isMain: city.isMain === true,
+      x: city.x,
+      y: city.y,
+      money: stock.money,
+      food: stock.food,
+      infantry: stock.infantry,
+      archer: stock.archer,
+      cavalry: stock.cavalry,
+      troops: stock.troops,
+      buildingCount: Math.max(0, Math.floor(Number(city.buildingCount) || 0)),
+      built,
+      recruit: city.recruit || null,
+      recruits: Array.isArray(city.recruits) ? city.recruits : [],
+    };
+  });
+  const units = queryCities.reduce((sum, city) => ({
+    infantry: sum.infantry + city.infantry,
+    archer: sum.archer + city.archer,
+    cavalry: sum.cavalry + city.cavalry,
+  }), { infantry: 0, archer: 0, cavalry: 0 });
+  const garrisonMin = 10;
+  const marchableTroops = queryCities.reduce((sum, city) => sum + Math.max(0, city.infantry - garrisonMin), 0);
+  const neighbors = [];
+  const seen = new Set();
+  for (const city of cities) {
+    if (!city) continue;
+    if (!ownedIds.has(city.id) && city.factionRootId !== selfRoot) continue;
+    for (const id of city.neighborIds || []) {
+      if (seen.has(id)) continue;
+      const other = cities.find((row) => row && row.id === id);
+      if (!other || !other.attackable) continue;
+      seen.add(id);
+      neighbors.push({
+        id: other.id,
+        x: other.x,
+        y: other.y,
+        level: Number(other.level) || 1,
+        ownerId: other.ownerId || '',
+        attackable: true,
+        troops: neighborTroops(facts, other),
+        hops: 1,
+        neutral: !other.ownerId,
+      });
+    }
+  }
+  const pending = self && self.buildings && Array.isArray(self.buildings.pending) ? self.buildings.pending.length : 0;
+  const seizeOffers = facts && Array.isArray(facts.seizeOffers) ? facts.seizeOffers : [];
+  const query = {
     marchTroops: troops,
-    foodDays: troops > 0 ? food / troops : (food > 0 ? 99 : 0),
+    foodDays,
+    money,
+    food,
+    honor,
+    units,
+    cities: queryCities,
+    marchableTroops,
+    neighbors,
     highestCitiesLeft: left.length,
     ownHighestCount: highest.length - left.length,
-    lastHighest: last ? { id: last.id, x: last.x, y: last.y, ownerId: last.ownerId || '' } : null,
+    lastHighest,
     mainCity: main ? { id: main.id } : null,
     leaderAhead: leader ? leader.honor - selfHonor : 0,
-    leaderCity: leaderCity ? { id: leaderCity.id, x: leaderCity.x, y: leaderCity.y } : null,
+    leaderCity: leaderCity ? {
+      id: leaderCity.id,
+      x: leaderCity.x,
+      y: leaderCity.y,
+      ownerId: leaderCity.ownerId || '',
+      attackable: true,
+      troops: neighborTroops(facts, leaderCity),
+    } : null,
+    pendingBuilds: pending,
+    freeSlots: 0,
+    recruitQty: 0,
+    buildCityId: '',
+    buildId: '',
+    expandTarget: null,
+    expandSources: [],
+    victoryTarget: null,
+    victorySources: [],
+    seizeOffer: seizeOffers[0] || null,
   };
+  return fillBotActionQueries(query, facts, defaultBotThresholds());
 }
 
 export function botFactStamp(facts, query) {
@@ -301,11 +457,19 @@ function commandBlocked(ctx, picked) {
   return !!(picked && picked.command && ctx.mind.rejected[commandKey(ctx.branch, picked)] === ctx.stamp);
 }
 
+function ownMarchTo(facts, cityId) {
+  if (!cityId) return false;
+  return ((facts && facts.marches) || []).some((march) => (
+    march && march.isOwn && String(march.targetCityId || '') === String(cityId) && march.status !== 'returning'
+  ));
+}
+
 function considerBranch(node, ctx) {
   const branch = node.id || ctx.branch;
   ctx.branch = branch;
   const held = ctx.mind.branches[branch];
-  if (held && held.command && whenOk(held.while, ctx.facts, ctx.query)) return;
+  if (held && held.command === 'attack' && ownMarchTo(ctx.facts, held.args && held.args.cityId)) return;
+  if (held && held.command && held.command !== 'attack' && held.while && whenOk(held.while, ctx.facts, ctx.query)) return;
   if (held && held.command) {
     ctx.issues.push({ branch, release: true, previous: held });
     ctx.mind.branches[branch] = null;
@@ -347,7 +511,32 @@ export function botFactChoices() {
     { path: 'query.mainCity.id', label: '主城' },
     { path: 'query.leaderAhead', label: '领先者高出的荣誉' },
     { path: 'query.leaderCity.id', label: '领先者旁边能打的城' },
+    { path: 'query.money', label: '自己的钱' },
+    { path: 'query.food', label: '自己的粮' },
+    { path: 'query.recruitQty', label: '这次招兵数量' },
+    { path: 'query.expandTarget.id', label: '扩张目标' },
+    { path: 'query.buildId', label: '要盖的建筑' },
+    { path: 'query.buildCityId', label: '要盖建筑的城' },
+    { path: 'query.surviveReady', label: '该保命' },
+    { path: 'query.stockpileReady', label: '该屯田' },
+    { path: 'query.recruitReady', label: '该招兵' },
+    { path: 'query.expandReady', label: '该扩张' },
+    { path: 'query.victoryReady', label: '该攻坚' },
+    { path: 'query.freeSlots', label: '空建筑位' },
+    { path: 'query.seizeOffer.offerId', label: '待占领城池' },
+    { path: 'query.lastHighest.attackable', label: '最后一座最高城能打' },
+    { path: 'query.lastHighest.troops', label: '最后一座最高城守军' },
+    { path: 'query.followReady', label: '该跟着赢' },
+    { path: 'query.followTarget.id', label: '跟着赢的目标' },
   ];
+}
+
+export function schemeHasPhaseOneActions(scheme) {
+  const text = JSON.stringify(scheme || {});
+  return text.includes('query.expandReady')
+    && text.includes('query.stockpileReady')
+    && text.includes('query.recruitQty')
+    && text.includes('win-follow');
 }
 
 function schemeNodeId(raw, used, fallback) {
@@ -496,8 +685,9 @@ export function normalizeBotSchemeStore(raw) {
 
 export function runBotScheme({ scheme, facts, map, selfId, mind, stamp }) {
   const tree = scheme || defaultBotScheme();
-  const query = botQueries(facts, map, selfId);
-  const nextStamp = stamp || botFactStamp(facts, query);
+  const baseQuery = botQueries(facts, map, selfId);
+  const nextStamp = stamp || botFactStamp(facts, baseQuery);
+  const query = applyRejectedFallbacks(baseQuery, mind && mind.rejected, nextStamp);
   const state = {
     branches: { ...(mind && mind.branches) },
     rejected: { ...(mind && mind.rejected) },

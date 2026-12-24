@@ -1670,6 +1670,7 @@ function advanceDay() {
   }
   api.saveRoundSnapshotNow();
   api.checkHonorVictory();
+  if (typeof api.tickMatchBotsDaily === 'function') api.tickMatchBotsDaily();
   const first = players[0]?.dailyOutput;
   console.log(
     `[对局] 第 ${state.day} 天：${players.length} 名玩家结算，每人 钱+${first ? first.money : 0} 粮+${first ? first.food : 0} 兵+${first ? first.troops : 0}（有主城每日最低系统产出 钱${api.cfg().minDailyMoney}/粮${api.cfg().minDailyFood}，无主城建筑暂停入账，兵粮消耗 ${api.cfg().troopFoodPerDay}/兵）`,
@@ -1687,6 +1688,7 @@ function startGameClock() {
   state.dayStartedAt = Date.now();
   state.dayTimer = setInterval(advanceDay, api.cfg().daySeconds * 1000);
   api.startRecruitTicker();
+  if (typeof api.tickMatchBotsDaily === 'function') api.tickMatchBotsDaily();
 }
 
 function alignGameClock() {
@@ -1700,6 +1702,7 @@ function alignGameClock() {
     state.dayTimer = setInterval(advanceDay, dayMs);
   }, wait);
   api.startRecruitTicker();
+  if (typeof api.tickMatchBotsDaily === 'function') api.tickMatchBotsDaily();
 }
 
 function stopGameClock() {

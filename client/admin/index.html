@@ -474,11 +474,11 @@
           <p class="field-tip">最多补这么多名。空位更少时只补空位。0 表示开了也不补。1–12 名上限与房间座位一致。</p>
         </div>
         <div class="field">
-          <label for="ruleBotScheme">使用方案</label>
+          <label for="ruleBotScheme">回退方案</label>
           <select id="ruleBotScheme">
             <option value="default">默认方案</option>
           </select>
-          <p class="field-tip">这一房的机器人入局时只抄这里选中的方案。方案在「机器人」页维护，换一份不会改到别的房间。</p>
+          <p class="field-tip">名单缺项或没写大脑时，这一名按方案树入座并抄这份方案。方案在「机器人」页维护，换一份不会改到别的房间。</p>
         </div>
         </section>
         </div>
@@ -1247,7 +1247,7 @@
       <div class="panel-head">
         <div>
           <h2>机器人</h2>
-          <p class="hint">每种方案是一棵行为树。左边选择方案，中间拖拽组合节点，右边填写选中节点的条件、分数和指令。房间规则里的「使用方案」决定这一房抄哪一份。已经入座的机器人仍用入座时抄走的那一份。</p>
+          <p class="hint">名单决定每名机器人的名字和大脑。方案树走行为树，权重决策走下面这一份权重。左边选择方案，中间拖拽组合节点，右边填写选中节点。房间规则里的「回退方案」只在名单缺项或没写大脑时使用。已经入座的机器人仍用入座时抄走的那一份。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="botResetBtn" type="button">恢复默认</button>

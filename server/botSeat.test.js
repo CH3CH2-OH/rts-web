@@ -99,3 +99,82 @@ test('seating copies the scheme onto the bot and leaving removes only bots', () 
     else api.factionBadgeForColor = previousBadge;
   }
 });
+
+test('each seated bot copies its roster name and brain', () => {
+  const room = { id: 'bot-roster-seat', origin: '', closedSeats: [], state: createRoomState() };
+  rooms.set(room.id, room);
+  const previousCfg = api.cfg;
+  const previousSchemes = api.botSchemes;
+  const previousRoster = api.botRoster;
+  const previousWeights = api.botWeights;
+  const previousCatalog = api.lordCatalog;
+  const previousBadge = api.factionBadgeForColor;
+  api.botSchemes = [
+    { id: 'default', name: '默认方案', root: { id: 'root', type: 'parallel', title: '并行', children: [] } },
+    { id: 'hold', name: '固守', root: { id: 'root', type: 'action', title: '待命', command: null, args: {} } },
+  ];
+  api.botRoster = [
+    { name: '张角', brain: 'scheme', schemeId: 'hold' },
+    { name: '陈平', brain: 'weights', schemeId: '' },
+  ];
+  api.botWeights = { daily: { maxActions: 3 } };
+  api.cfg = () => ({ capacity: 4, bots: { fillEmpty: true, count: 2, schemeId: 'default' } });
+  api.lordCatalog = [{ id: 7, name: '测试主公' }];
+  api.factionBadgeForColor = () => ({ glyph: '', color: '', key: '' });
+  try {
+    inRoom(room, () => {
+      room.state.players.set(1, { uid: 1, role: 'player', seat: 1, name: '玩家' });
+      api.seatMatchBots();
+      const bots = [...room.state.players.values()].filter(isBot).sort((a, b) => a.seat - b.seat);
+      assert.equal(bots[0].name, '张角');
+      assert.equal(bots[0].botBrain, 'scheme');
+      assert.equal(bots[0].botScheme.id, 'hold');
+      assert.equal(bots[1].name, '陈平');
+      assert.equal(bots[1].botBrain, 'weights');
+      assert.equal(bots[1].botWeightConfig.daily.maxActions, 3);
+    });
+  } finally {
+    rooms.delete(room.id);
+    api.botSchemes = previousSchemes;
+    api.botRoster = previousRoster;
+    api.botWeights = previousWeights;
+    if (previousCfg === undefined) delete api.cfg;
+    else api.cfg = previousCfg;
+    if (previousCatalog === undefined) delete api.lordCatalog;
+    else api.lordCatalog = previousCatalog;
+    if (previousBadge === undefined) delete api.factionBadgeForColor;
+    else api.factionBadgeForColor = previousBadge;
+  }
+});
+
+test('an empty roster still seats scheme bots from the room scheme', () => {
+  const room = { id: 'bot-roster-fallback', origin: '', closedSeats: [], state: createRoomState() };
+  rooms.set(room.id, room);
+  const previousCfg = api.cfg;
+  const previousRoster = api.botRoster;
+  const previousCatalog = api.lordCatalog;
+  const previousBadge = api.factionBadgeForColor;
+  api.botRoster = [];
+  api.cfg = () => ({ capacity: 4, bots: { fillEmpty: true, count: 1, schemeId: 'default' } });
+  api.lordCatalog = [{ id: 7, name: '测试主公' }];
+  api.factionBadgeForColor = () => ({ glyph: '', color: '', key: '' });
+  try {
+    inRoom(room, () => {
+      room.state.players.set(1, { uid: 1, role: 'player', seat: 1, name: '玩家' });
+      api.seatMatchBots();
+      const bot = [...room.state.players.values()].find(isBot);
+      assert.equal(bot.name, '机器人1');
+      assert.equal(bot.botBrain, 'scheme');
+      assert.equal(bot.botScheme.id, 'default');
+    });
+  } finally {
+    rooms.delete(room.id);
+    api.botRoster = previousRoster;
+    if (previousCfg === undefined) delete api.cfg;
+    else api.cfg = previousCfg;
+    if (previousCatalog === undefined) delete api.lordCatalog;
+    else api.lordCatalog = previousCatalog;
+    if (previousBadge === undefined) delete api.factionBadgeForColor;
+    else api.factionBadgeForColor = previousBadge;
+  }
+});

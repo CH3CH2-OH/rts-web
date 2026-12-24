@@ -4,18 +4,42 @@
  * 事实更新后按方案树走一轮：并行的胜负和过日子各最多发一条指令。
  */
 
-import { loadBotConfig as dbLoadBotConfig } from '../db/index.js';
+import { loadBotConfig as dbLoadBotConfig, saveBotConfig as dbSaveBotConfig } from '../db/index.js';
 import { citiesTouch } from '../attackTarget.js';
-import { defaultBotScheme, normalizeBotSchemeStore, runBotScheme } from '../botScheme.js';
+import { defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
+import { normalizeBotRoster, rosterEntryForIndex } from '../botRoster.js';
+import { seizeChoiceArgs, defaultBotThresholds, surviveIssues } from '../botActions.js';
+import { botQueries, defaultBotScheme, normalizeBotScheme, normalizeBotSchemeStore, runBotScheme, schemeHasPhaseOneActions } from '../botScheme.js';
+import { runBotWeights } from '../botWeights.js';
 import { dispatchMessage } from '../registry.js';
 import { api, currentRoom, inRoom, publishBinding, rooms, send, state } from '../runtime.js';
 
-const storedSchemes = normalizeBotSchemeStore(dbLoadBotConfig());
-let botSchemes = storedSchemes.schemes;
+const stored = dbLoadBotConfig() || {};
+const storedSchemes = normalizeBotSchemeStore(stored);
+let botSchemes = storedSchemes.schemes.map((scheme) => {
+  if (!scheme || scheme.id !== 'default' || schemeHasPhaseOneActions(scheme)) return scheme;
+  const parsed = normalizeBotScheme(defaultBotScheme());
+  return parsed.ok ? parsed.scheme : scheme;
+});
+let botWeights = (() => {
+  const parsed = normalizeBotConfig(stored.weights);
+  return parsed.ok ? parsed.config : defaultBotConfig();
+})();
+let botRoster = normalizeBotRoster(stored.roster).roster;
+if (JSON.stringify(botSchemes) !== JSON.stringify(storedSchemes.schemes)) {
+  dbSaveBotConfig({ schemes: botSchemes, weights: botWeights, roster: botRoster });
+}
 
 publishBinding('botSchemes', () => botSchemes, (value) => {
   const parsed = normalizeBotSchemeStore({ schemes: value });
   botSchemes = parsed.schemes;
+});
+publishBinding('botWeights', () => botWeights, (value) => {
+  const parsed = normalizeBotConfig(value);
+  botWeights = parsed.ok ? parsed.config : defaultBotConfig();
+});
+publishBinding('botRoster', () => botRoster, (value) => {
+  botRoster = normalizeBotRoster(value).roster;
 });
 
 const SKIP_ORIGINS = new Set(['match', 'ranked', 'tutorial']);
@@ -106,6 +130,11 @@ function schemeSnapshot(schemeId) {
   return JSON.parse(JSON.stringify(scheme));
 }
 
+function weightSnapshot() {
+  const parsed = normalizeBotConfig(api.botWeights || defaultBotConfig());
+  return JSON.parse(JSON.stringify(parsed.ok ? parsed.config : defaultBotConfig()));
+}
+
 function pickLordId() {
   const list = Array.isArray(api.lordCatalog) ? api.lordCatalog : [];
   if (!list.length) return 0;
@@ -134,7 +163,8 @@ function seatMatchBots() {
   for (const seat of seats) {
     const uid = nextBotUid();
     const lordId = pickLordId();
-    const name = `机器人${seats.indexOf(seat) + 1}`;
+    const entry = rosterEntryForIndex(api.botRoster, seats.indexOf(seat), { schemeId: rule.schemeId });
+    const name = entry.name;
     const badge = typeof api.factionBadgeForColor === 'function'
       ? api.factionBadgeForColor('')
       : { glyph: '', color: '', key: '' };
@@ -153,7 +183,12 @@ function seatMatchBots() {
       badgeKey: badge.key || '',
       ready: true,
       bot: true,
-      botScheme: schemeSnapshot(rule.schemeId),
+      botBrain: entry.brain,
+      botScheme: entry.brain === 'scheme' ? schemeSnapshot(entry.schemeId) : schemeSnapshot(rule.schemeId),
+      botWeightConfig: entry.brain === 'weights' ? weightSnapshot() : null,
+      botMind: entry.brain === 'weights'
+        ? { day: 0, actions: 0, goal: '', rejected: {} }
+        : { branches: {}, rejected: {} },
       botCommands: botCommandCatalog(),
       ip: '',
       ws: null,
@@ -170,7 +205,7 @@ function seatMatchBots() {
     state.players.set(uid, player);
     names.push(name);
   }
-  if (names.length) console.log(`[机器人] ${names.join('、')} 入座，方案 ${rule.schemeId}`);
+  if (names.length) console.log(`[机器人] ${names.join('、')} 入座`);
   return names;
 }
 
@@ -268,6 +303,50 @@ function victoryFacts() {
     roundStartedAt,
     endsAt: timed ? roundStartedAt + roundSeconds * 1000 : 0,
   };
+}
+
+function ruleFacts() {
+  const conf = typeof api.cfg === 'function' ? api.cfg() || {} : {};
+  const fromRoom = typeof api.roomBuildings === 'function' ? api.roomBuildings() : null;
+  const buildings = Array.isArray(fromRoom) && fromRoom.length
+    ? fromRoom
+    : (Array.isArray(conf.buildings) ? conf.buildings : []);
+  return {
+    troopFoodPerDay: Math.max(0, Math.floor(Number(conf.troopFoodPerDay) || 0)),
+    recruitPrice: Math.max(1, Math.floor(Number(conf.recruitPrice) || 1)),
+    recruitPayKind: conf.recruitPayKind || 'money',
+    buildingLimit: Math.max(0, Math.floor(Number(conf.buildingLimit) || 0)),
+    maxConcurrentBuilds: Math.max(0, Math.floor(Number(conf.maxConcurrentBuilds) || 0)),
+    buildings: buildings.map((row) => ({
+      id: row && row.id ? String(row.id) : '',
+      costMoney: Math.max(0, Math.floor(Number(row && row.costMoney) || 0)),
+      costFood: Math.max(0, Math.floor(Number(row && row.costFood) || 0)),
+      costTroops: Math.max(0, Math.floor(Number(row && row.costTroops) || 0)),
+      enabled: row && row.enabled !== false,
+      maxCount: Math.max(0, Math.floor(Number(row && row.maxCount) || 0)),
+    })).filter((row) => row.id),
+  };
+}
+
+function seizeOfferFacts(uid) {
+  const id = Number(uid);
+  const now = Date.now();
+  const rows = [];
+  if (!state.vassalOffers) return rows;
+  for (const offer of state.vassalOffers.values()) {
+    if (!offer || offer.resolved || Number(offer.attackerUid) !== id) continue;
+    if (Number(offer.expiresAt) && now > Number(offer.expiresAt)) continue;
+    const marches = typeof api.seizeGarrisonRows === 'function' ? api.seizeGarrisonRows(offer) : [];
+    rows.push({
+      offerId: offer.id,
+      cityId: offer.cityId || '',
+      expiresAt: Number(offer.expiresAt) || 0,
+      canVassal: offer.canVassal !== false,
+      neutral: offer.neutral === true,
+      marches: marches.map((row) => ({ marchId: row.marchId, troops: row.troops })),
+    });
+  }
+  return rows;
 }
 
 function schemeFacts(uid) {
@@ -395,6 +474,8 @@ export function collectBotFacts(uid) {
     collectedAt: Date.now(),
     serverNow: Number(march.serverNow) || Date.now(),
     victory: victoryFacts(),
+    rules: ruleFacts(),
+    seizeOffers: seizeOfferFacts(uid),
     resources: typeof api.visibleResourceFacts === 'function' ? api.visibleResourceFacts(uid) : null,
     marches: Array.isArray(march.marches) ? march.marches : [],
     battles: Array.isArray(march.battles) ? march.battles : [],
@@ -561,10 +642,33 @@ function botRoutePreview(uid, fromCityId, toCityId) {
 
 let refreshingFacts = false;
 
-function commandRejected(issued) {
+export function botFactsReady(facts) {
+  const self = facts && facts.resources && facts.resources.self;
+  const cities = self && self.cities;
+  if (!Array.isArray(cities) || !cities.length) return false;
+  const res = self.resources || {};
+  return (Number(res.troops) || 0) > 0 || (Number(res.food) || 0) > 0 || (Number(res.money) || 0) > 0;
+}
+
+export function botFactsAreStale(facts, now = Date.now(), maxAgeMs = 2000) {
+  const collected = Number(facts && facts.collectedAt) || 0;
+  if (!collected) return true;
+  return (Number(now) || Date.now()) - collected > Math.max(0, Number(maxAgeMs) || 0);
+}
+
+export function commandRejected(issued) {
   if (!issued || issued.ok === false) return true;
   if (issued.result && issued.result.ok === false) return true;
-  return (issued.notes || []).some((note) => note && (note.t === 'toast' || note.ok === false));
+  const notes = Array.isArray(issued.notes) ? issued.notes : [];
+  if (notes.some((note) => note && (note.ok === false || note.t === 'scheme-fail' || note.t === 'march-recall-denied'))) {
+    return true;
+  }
+  if (notes.some((note) => note && (note.ok === true || note.t === 'build-started' || note.t === 'march-recalled' || note.cancelled === true))) {
+    return false;
+  }
+  const toasts = notes.filter((note) => note && note.t === 'toast');
+  if (!toasts.length) return false;
+  return !toasts.some((note) => /^(已从|已出征|已召回)/.test(String(note.text || '')));
 }
 
 function releaseHeldAttack(player, previous) {
@@ -576,26 +680,105 @@ function releaseHeldAttack(player, previous) {
   }
 }
 
-function stepBotMind(player) {
-  if (state.phase !== 'playing' || !player.botFacts) return;
-  const selfId = player.id;
-  const result = runBotScheme({
+export function capBotIssues(mind, issues, { day, maxActions }) {
+  const next = { ...(mind || {}), rejected: { ...((mind && mind.rejected) || {}) } };
+  const today = Math.max(0, Math.floor(Number(day) || 0));
+  if (next.day !== today) {
+    next.day = today;
+    next.actions = 0;
+  }
+  const cap = Math.max(1, Math.min(8, Math.floor(Number(maxActions) || 3)));
+  const kept = [];
+  for (const issue of issues || []) {
+    if (!issue || !issue.command) {
+      kept.push(issue);
+      continue;
+    }
+    if ((Number(next.actions) || 0) >= cap) continue;
+    kept.push(issue);
+    next.actions = (Number(next.actions) || 0) + 1;
+  }
+  return { mind: next, issues: kept };
+}
+
+function issueSeizeIfNeeded(player) {
+  const offers = (player.botFacts && player.botFacts.seizeOffers) || [];
+  const offer = offers[0];
+  if (!offer) return false;
+  const garrisonMin = defaultBotThresholds().garrisonMin;
+  const issued = issueBotCommand(player.uid, 'vassal-choice', seizeChoiceArgs(offer, garrisonMin));
+  return !commandRejected(issued);
+}
+
+function botMaxActions(player) {
+  const fromPlayer = player && player.botWeightConfig && player.botWeightConfig.daily
+    ? player.botWeightConfig.daily.maxActions
+    : null;
+  const fromApi = api.botWeights && api.botWeights.daily ? api.botWeights.daily.maxActions : null;
+  return fromPlayer || fromApi || 3;
+}
+
+export function thinkBot(player) {
+  if (player.botBrain === 'weights') {
+    return runBotWeights({
+      config: player.botWeightConfig,
+      facts: player.botFacts,
+      map: player.botMap,
+      selfId: player.id,
+      mind: player.botMind,
+    });
+  }
+  return runBotScheme({
     scheme: player.botScheme,
     facts: player.botFacts,
     map: player.botMap,
-    selfId,
+    selfId: player.id,
     mind: player.botMind,
   });
+}
+
+function stepBotMind(player) {
+  if (state.phase !== 'playing' || !player.botFacts) return;
+  if (botFactsAreStale(player.botFacts)) {
+    player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
+    syncBotMap(player);
+    if (botFactsReady(player.botFacts)) issueSeizeIfNeeded(player);
+  }
+  if (!botFactsReady(player.botFacts)) return;
+  const selfId = player.id;
+  const previousMind = player.botMind || {};
+  const result = thinkBot(player);
   player.botMind = result.mind;
-  for (const issue of result.issues) {
+  const day = player.botFacts.resources && player.botFacts.resources.day;
+  const issues = [...result.issues];
+  const query = result.query || botQueries(player.botFacts, player.botMap, selfId);
+  if (query.surviveReady) {
+    for (const extra of surviveIssues(player.botFacts, query)) {
+      if (extra.command === 'cancel-recruit' && issues.some((issue) => issue.command === 'cancel-recruit')) continue;
+      if (issues.some((issue) => issue.command === extra.command && JSON.stringify(issue.args) === JSON.stringify(extra.args))) continue;
+      issues.push(extra);
+    }
+  }
+  const capped = capBotIssues({
+    ...result.mind,
+    day: previousMind.day,
+    actions: previousMind.actions,
+  }, issues, { day, maxActions: botMaxActions(player) });
+  player.botMind = {
+    ...player.botMind,
+    ...capped.mind,
+    thoughtDay: Math.max(0, Math.floor(Number(day) || 0)),
+  };
+  for (const issue of capped.issues) {
     if (issue.release) releaseHeldAttack(player, issue.previous);
     if (!issue.command) continue;
     const issued = issueBotCommand(player.uid, issue.command, issue.args || {});
     if (commandRejected(issued)) {
       player.botMind.rejected[issue.key] = result.stamp;
-      player.botMind.branches[issue.branch] = null;
+      if (player.botMind.branches) player.botMind.branches[issue.branch] = null;
       continue;
     }
+    if (!player.botMind.branches) player.botMind.branches = {};
     player.botMind.branches[issue.branch] = {
       command: issue.command,
       args: issue.args || {},
@@ -605,6 +788,20 @@ function stepBotMind(player) {
   }
 }
 
+function botThoughtDay(player) {
+  return Math.max(0, Math.floor(Number(player && player.botMind && player.botMind.thoughtDay) || 0));
+}
+
+function botFactDay(player) {
+  return Math.max(0, Math.floor(Number(player && player.botFacts && player.botFacts.resources && player.botFacts.resources.day) || 0));
+}
+
+function refreshBotFactsOnly(player) {
+  player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
+  syncBotMap(player);
+  if (state.phase === 'playing' && botFactsReady(player.botFacts)) issueSeizeIfNeeded(player);
+}
+
 function refreshMatchBotFacts() {
   if (refreshingFacts || !state.players) return 0;
   refreshingFacts = true;
@@ -612,9 +809,29 @@ function refreshMatchBotFacts() {
     let count = 0;
     for (const player of state.players.values()) {
       if (!isBot(player)) continue;
-      player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
-      syncBotMap(player);
-      stepBotMind(player);
+      refreshBotFactsOnly(player);
+      if (botFactsReady(player.botFacts) && botThoughtDay(player) !== botFactDay(player)) {
+        stepBotMind(player);
+      }
+      count += 1;
+    }
+    return count;
+  } finally {
+    refreshingFacts = false;
+  }
+}
+
+function tickMatchBotsDaily() {
+  if (refreshingFacts || !state.players) return 0;
+  refreshingFacts = true;
+  try {
+    let count = 0;
+    for (const player of state.players.values()) {
+      if (!isBot(player)) continue;
+      refreshBotFactsOnly(player);
+      if (botFactsReady(player.botFacts) && botThoughtDay(player) !== botFactDay(player)) {
+        stepBotMind(player);
+      }
       count += 1;
     }
     return count;
@@ -659,7 +876,6 @@ function patchMatchBotFacts(patch) {
         }
       }
     }
-    facts.collectedAt = Date.now();
     if (patch.serverNow) facts.serverNow = patch.serverNow;
     count += 1;
   }
@@ -707,23 +923,43 @@ function issueBotCommand(uid, name, args) {
   if (player.windowCount > COMMAND_RATE) return { ok: false, text: '操作过快，请稍候' };
   const msg = { ...(args && typeof args === 'object' ? args : {}), t: command };
   const notes = [];
-  const captureSend = (ws, payload) => {
-    if (payload && (payload.t === 'toast' || payload.t === 'scheme-fail' || String(payload.t || '').endsWith('-result'))) {
+  const remember = (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const type = String(payload.t || '');
+    if (type === 'toast' || type === 'scheme-fail' || type === 'build-started' || type === 'march-recalled' || type === 'march-recall-denied' || type.endsWith('-result')) {
       notes.push(payload);
     }
+  };
+  const captureSend = (ws, payload) => {
+    remember(payload);
     send(ws, payload);
   };
+  const previousWs = player.ws;
+  player.ws = {
+    readyState: 1,
+    send(data) {
+      try {
+        remember(JSON.parse(data));
+      } catch {
+        // 机器人回执只收 JSON
+      }
+    },
+  };
   let result;
-  inRoom(currentRoom(), () => {
-    if (state.phase === 'playing' && !IDLE_IGNORE.has(command) && typeof api.notePlayerAction === 'function') {
-      api.notePlayerAction(currentRoom());
-    }
-    result = dispatchMessage(api.wsHandlers || {}, player, msg, {
-      state,
-      send: captureSend,
-      operationBlocked: typeof api.operationBlocked === 'function' ? api.operationBlocked : () => false,
+  try {
+    inRoom(currentRoom(), () => {
+      if (state.phase === 'playing' && !IDLE_IGNORE.has(command) && typeof api.notePlayerAction === 'function') {
+        api.notePlayerAction(currentRoom());
+      }
+      result = dispatchMessage(api.wsHandlers || {}, player, msg, {
+        state,
+        send: captureSend,
+        operationBlocked: typeof api.operationBlocked === 'function' ? api.operationBlocked : () => false,
+      });
     });
-  });
+  } finally {
+    player.ws = previousWs;
+  }
   return { ok: true, name: command, notes, result };
 }
 
@@ -735,10 +971,15 @@ Object.assign(api, {
   clearMatchBots,
   collectBotFacts,
   refreshMatchBotFacts,
+  tickMatchBotsDaily,
   patchMatchBotFacts,
   botRoutePreview,
   botCommandCatalog,
   issueBotCommand,
+  commandRejected,
+  capBotIssues,
+  botFactsAreStale,
+  botFactsReady,
 });
 /* END API */
 
