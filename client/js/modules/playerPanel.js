@@ -4750,7 +4750,13 @@ function outdoorBuildRow(kind) {
     if (outdoorPlotsLeft(current.id) <= 0) return;
     if (cityLedgerMoney(current) < next.money) return;
     const picking = fortressPick.active && fortressPick.kind === kind && fortressPick.cityId === current.id;
-    if (picking) return;
+    if (picking) {
+      if (location.pathname.startsWith('/m/')) {
+        stopFortressPick();
+        refreshOutdoorBuildCards(current);
+      }
+      return;
+    }
     if (kind === 'fortress') startFortressPick(current.id);
     else startEstatePick(kind, current.id);
     refreshOutdoorBuildCards(current);

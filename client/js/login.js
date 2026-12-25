@@ -11,6 +11,10 @@
 import { accountUid, hallPath, readStoredToken } from './accountUrl.js';
 import { hallPathWithTutorial } from './tutorialEntry.js';
 import { decideFunloomEntry } from './funloomEntry.js';
+import { loginBasePath } from './clientKind.js';
+import { installPwa } from './pwa.js';
+
+installPwa();
 
 const MODE = {
   login: {
@@ -320,7 +324,7 @@ async function completeFunloomCallback() {
     const expectedState = sessionStorage.getItem('funloom.oauth.state') || '';
     const externalUserId = sessionStorage.getItem('funloom.oauth.externalUserId') || '';
     clearFunloomState();
-    history.replaceState(null, '', '/login');
+    history.replaceState(null, '', loginBasePath(location.pathname));
 
     if (result.error) {
       setError(result.error === 'access_denied' ? '已取消 Funloom 登录' : 'Funloom 登录未完成');
@@ -350,7 +354,7 @@ async function completeFunloomCallback() {
     finish(data);
     return true;
   } catch (err) {
-    history.replaceState(null, '', '/login');
+    history.replaceState(null, '', loginBasePath(location.pathname));
     setError(err.message || 'Funloom 登录失败，请重试');
     busy(false);
     return true;
@@ -428,7 +432,7 @@ async function boot() {
   }
   if (next === 'blocked') {
     clearToken();
-    history.replaceState(null, '', '/login');
+    history.replaceState(null, '', loginBasePath(location.pathname));
     revealLogin();
     setError('该账号已被禁止登录');
     return;

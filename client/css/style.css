@@ -18461,6 +18461,7 @@ button.tiny {
   gap: 6px 12px;
   margin-bottom: 12px;
 }
+.create-room-field[hidden] { display: none; }
 .create-room-field label { color: var(--dim, #8fb0ad); font-size: 13px; }
 .create-room-field input,
 .create-room-field select {
@@ -18960,3 +18961,104 @@ body.is-zoom-fit .ops-status {
     z-index: 2;
   }
 }
+
+.workshop-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workshop-nav[hidden] { display: none; }
+.workshop-nav .hall-menu-btn.active {
+  border-color: #3fe0c8;
+  color: #fff;
+}
+.workshop-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workshop-browse {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.workshop-browse[hidden] { display: none; }
+#workshopBrowse.is-mine {
+  grid-template-columns: minmax(0, 1fr);
+}
+#workshopBrowse.is-mine .workshop-preview-pane { display: none; }
+.workshop-card {
+  border: 1px solid rgba(63, 224, 200, 0.28);
+  background: rgba(8, 18, 17, 0.72);
+  color: #d7ece8;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.workshop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  min-height: 0;
+}
+.workshop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+}
+.workshop-card.active {
+  border-color: #3fe0c8;
+  color: #fff;
+}
+.workshop-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+.workshop-preview {
+  display: block;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 280px;
+  border: 1px solid rgba(63, 224, 200, 0.28);
+  background: #08110f;
+}
+.workshop-preview[hidden] { display: none; }
+.workshop-editor { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1 1 auto; }
+.workshop-editor[hidden],
+.workshop-list[hidden] { display: none; }
+.workshop-editor-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#workshopPage .btn {
+  padding: 6px 12px;
+  border: 1px solid rgba(63, 224, 200, 0.28);
+  background: rgba(8, 18, 17, 0.72);
+  color: #d7ece8;
+  cursor: pointer;
+}
+#workshopPage .btn.tiny { padding: 2px 7px; font-size: 11px; }
+#workshopPage .panel {
+  border: 1px solid rgba(63, 224, 200, 0.18);
+  background: rgba(8, 18, 17, 0.72);
+  padding: 8px;
+}
+
+#pwaOfflineHint {
+  position: fixed;
+  left: 50%;
+  top: 16px;
+  z-index: 80;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(12, 18, 18, 0.88);
+  color: #f4ead8;
+  font: 14px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  pointer-events: none;
+}
+#pwaOfflineHint[hidden] { display: none; }

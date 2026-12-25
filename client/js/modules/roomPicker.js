@@ -33,7 +33,7 @@ let pickingGeneral = false;
 let gameRoomRevealed = false;
 let lordRemainUntil = 0;
 let lordCountdownTimer = null;
-const ROOM_PICKER_TIP = '可以直接加入管理后台创建的房间；也可以自己创建房间，由你当房主选择人数、模式和规则地图。';
+const ROOM_PICKER_TIP = '可以直接加入管理后台创建的房间；也可以自己创建房间，由你当房主选择人数、规则和地图。';
 
 function el(id) {
   return document.getElementById(id);
@@ -89,7 +89,7 @@ function setLobbyBodyVisible(visible) {
 }
 
 function hideHallPages() {
-  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'rankedPage', 'matchPage']) {
+  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage', 'matchPage']) {
     const node = el(id);
     if (node) node.hidden = true;
   }
@@ -460,7 +460,11 @@ export function setCurrentRoomName(name, code) {
 
 let createRoomBusy = false;
 let createRoomRules = [];
+let createRoomMaps = { official: [], mine: [], favorites: [] };
 let createRoomOwned = null;
+let createRoomBetaAccess = false;
+let createRoomDefaultReady = false;
+let createRoomDefaultRuleId = '';
 
 const CREATE_ROOM_CITY_COLORS = [
   '#6e64d8', '#4b9e6b', '#c76060', '#4f91c2', '#b18a42',
@@ -479,8 +483,20 @@ function createRoomCapacity() {
   return Math.max(1, Math.min(12, Math.round(Number(capInput && capInput.value) || 6)));
 }
 
-function createRoomRuleLimit(rule) {
-  return Math.max(1, Math.min(12, Math.round(Number(rule && (rule.capacity ?? rule.maxPlayers)) || 12)));
+function createRoomMapLimit(map) {
+  return Math.max(0, Math.min(12, Math.round(Number(map && map.levelOne) || 0)));
+}
+
+function selectedCreateRoomMap() {
+  const sel = el('createRoomMap');
+  const value = sel ? String(sel.value || '') : '';
+  const split = value.indexOf(':');
+  if (split < 0) return null;
+  const kind = value.slice(0, split);
+  const id = value.slice(split + 1);
+  const group = kind === 'official' ? createRoomMaps.official : kind === 'draft' ? createRoomMaps.mine : kind === 'favorite' ? createRoomMaps.favorites : [];
+  const map = (group || []).find((item) => String(item.id) === id) || null;
+  return map ? { kind, id, map } : null;
 }
 
 function selectedCreateRoomRule() {
@@ -507,8 +523,8 @@ function drawCreateRoomMap() {
   const empty = el('createRoomMapEmpty');
   const caption = el('createRoomMapCaption');
   if (!canvas || !empty) return;
-  const rule = selectedCreateRoomRule();
-  const map = rule && rule.map;
+  const picked = selectedCreateRoomMap();
+  const map = picked && picked.map;
   if (!map || !Number(map.width) || !Number(map.height) || !Array.isArray(map.grid) || !map.grid.length) {
     clearCreateRoomMap();
     return;
@@ -592,55 +608,102 @@ function renderCreateRoomMap() {
 function updateCreateRoomState() {
   const confirm = el('createRoomConfirm');
   const confirmCapacity = createRoomCapacity();
-  const eligible = createRoomRules.filter((rule) => createRoomRuleLimit(rule) >= confirmCapacity);
   const selected = selectedCreateRoomRule();
+  const picked = selectedCreateRoomMap();
+  const mapLimit = createRoomMapLimit(picked && picked.map);
   const note = el('createRoomRuleNote');
-  if (note) {
-    note.textContent = eligible.length
-      ? `只显示能容纳 ${confirmCapacity} 人的规则（共 ${eligible.length} 套）${selected ? `；当前规则最多 ${createRoomRuleLimit(selected)} 人` : ''}`
-      : `没有能容纳 ${confirmCapacity} 人的规则，请降低人数`;
+  if (note) note.textContent = '可选择全部已保存规则';
+  const ruleField = el('createRoomRuleField');
+  if (ruleField) ruleField.hidden = !createRoomBetaAccess;
+  const mapNote = el('createRoomMapNote');
+  if (mapNote) {
+    mapNote.textContent = mapLimit
+      ? `这张地图有 ${mapLimit} 座 1 级城，最多 ${mapLimit} 人`
+      : '可选官方地图、自己保存的地图和收藏的地图';
   }
   if (createRoomOwned) {
     if (confirm) confirm.disabled = true;
     setCreateHint(`你已有一个未结束的房间「${createRoomOwned.name}」，请先回到该房间或等它解散`, 'down');
     return;
   }
-  if (!createRoomRules.length) {
+  if (!createRoomDefaultReady) {
     if (confirm) confirm.disabled = true;
-    setCreateHint('管理后台还没有保存可用的游戏规则（需要先配置地图并保存规则）', 'down');
+    setCreateHint('请先到管理后台指定自创房间规则', 'down');
     return;
   }
-  if (!eligible.length) {
+  if (createRoomBetaAccess && !createRoomRules.length) {
     if (confirm) confirm.disabled = true;
-    setCreateHint(`没有能容纳 ${confirmCapacity} 人的游戏规则，请降低房间人数`, 'down');
+    setCreateHint('管理后台还没有保存可用的游戏规则', 'down');
+    return;
+  }
+  if (!picked) {
+    if (confirm) confirm.disabled = true;
+    setCreateHint('请选择游戏地图', 'down');
+    return;
+  }
+  if (confirmCapacity > mapLimit) {
+    if (confirm) confirm.disabled = true;
+    setCreateHint(`所选地图最多容纳 ${mapLimit} 人，请降低人数或换一张地图`, 'down');
     return;
   }
   if (confirm) confirm.disabled = false;
-  setCreateHint('人数和模式只影响本房间；地图与城池、经济等参数沿用所选规则');
+  setCreateHint('人数只影响本房间；地图在创建时选定，进房后不能再换');
 }
 
 function renderCreateRoomRules() {
   const ruleSel = el('createRoomRule');
   const capInput = el('createRoomCapacity');
   if (!ruleSel) return;
-  const capacity = createRoomCapacity();
   const previousId = ruleSel.value;
-  const eligible = createRoomRules.filter((rule) => createRoomRuleLimit(rule) >= capacity);
   ruleSel.innerHTML = '';
-  for (const rule of eligible) {
+  for (const rule of createRoomRules) {
     const opt = document.createElement('option');
     opt.value = rule.id;
     opt.textContent = rule.name;
-    opt.dataset.capacity = String(createRoomRuleLimit(rule));
     ruleSel.appendChild(opt);
   }
-  ruleSel.disabled = !eligible.length;
-  if (eligible.length) {
-    ruleSel.value = eligible.some((rule) => rule.id === previousId) ? previousId : eligible[0].id;
+  ruleSel.disabled = !createRoomRules.length;
+  if (createRoomRules.length) {
+    const preferred = createRoomRules.some((rule) => rule.id === previousId)
+      ? previousId
+      : (createRoomRules.some((rule) => rule.id === createRoomDefaultRuleId) ? createRoomDefaultRuleId : createRoomRules[0].id);
+    ruleSel.value = preferred;
   }
-  if (capInput && !capInput.value) capInput.value = String(createRoomRules[0] ? createRoomRuleLimit(createRoomRules[0]) : 6);
+  renderCreateRoomMaps();
+  const picked = selectedCreateRoomMap();
+  const limit = createRoomMapLimit(picked && picked.map);
+  if (capInput) {
+    capInput.max = String(Math.max(1, limit || 1));
+    if (!capInput.value) capInput.value = String(limit || 6);
+    else if (limit && Number(capInput.value) > limit) capInput.value = String(limit);
+  }
   updateCreateRoomState();
   renderCreateRoomMap();
+}
+
+function renderCreateRoomMaps() {
+  const mapSel = el('createRoomMap');
+  if (!mapSel) return;
+  const previous = mapSel.value;
+  mapSel.innerHTML = '';
+  const addGroup = (label, kind, rows) => {
+    if (!rows.length) return;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const map of rows) {
+      const opt = document.createElement('option');
+      opt.value = `${kind}:${map.id}`;
+      opt.textContent = `${map.name || '未命名地图'} · ${map.levelOne || 0} 座 1 级城`;
+      group.appendChild(opt);
+    }
+    mapSel.appendChild(group);
+  };
+  addGroup('官方地图', 'official', createRoomMaps.official || []);
+  addGroup('我的地图', 'draft', createRoomMaps.mine || []);
+  addGroup('我的收藏', 'favorite', createRoomMaps.favorites || []);
+  const values = [...mapSel.querySelectorAll('option')].map((opt) => opt.value);
+  mapSel.value = values.includes(previous) ? previous : (values[0] || '');
+  mapSel.disabled = !values.length;
 }
 
 function closeCreateRoom() {
@@ -662,12 +725,22 @@ function fillCreateRoomOptions(data) {
   const capInput = el('createRoomCapacity');
   const confirm = el('createRoomConfirm');
   if (!ruleSel || !confirm) return;
+  createRoomBetaAccess = data && data.betaAccess === true;
+  createRoomDefaultReady = data && data.defaultRuleReady === true;
+  createRoomDefaultRuleId = data && data.defaultRuleId ? String(data.defaultRuleId) : '';
   createRoomRules = Array.isArray(data && data.rules) ? data.rules : [];
+  const ruleField = el('createRoomRuleField');
+  if (ruleField) ruleField.hidden = !createRoomBetaAccess;
+  createRoomMaps = data && data.maps && typeof data.maps === 'object'
+    ? {
+      official: Array.isArray(data.maps.official) ? data.maps.official : [],
+      mine: Array.isArray(data.maps.mine) ? data.maps.mine : [],
+      favorites: Array.isArray(data.maps.favorites) ? data.maps.favorites : [],
+    }
+    : { official: [], mine: [], favorites: [] };
   createRoomOwned = (data && data.ownedRoom) || null;
 
-  if (capInput) {
-    capInput.value = String(createRoomRules[0] ? createRoomRuleLimit(createRoomRules[0]) : 6);
-  }
+  if (capInput) capInput.value = '6';
   renderCreateRoomRules();
 }
 
@@ -684,10 +757,12 @@ async function openCreateRoom() {
   }
   clearCreateRoomMap();
   const ruleNote = el('createRoomRuleNote');
-  if (ruleNote) ruleNote.textContent = '正在加载可容纳当前人数的规则…';
+  if (ruleNote) ruleNote.textContent = '正在加载可选规则…';
+  const ruleField = el('createRoomRuleField');
+  if (ruleField) ruleField.hidden = true;
   modal.classList.remove('hidden');
   confirm.disabled = true;
-  setCreateHint('正在加载可选规则…');
+  setCreateHint('正在加载可选地图…');
   try {
     const res = await fetch(`/api/player-room-options?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
     const data = await res.json().catch(() => null);
@@ -695,23 +770,32 @@ async function openCreateRoom() {
     if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || '加载失败');
     fillCreateRoomOptions(data);
   } catch (err) {
-    setCreateHint(err.message || '加载可选规则失败，请稍后重试', 'down');
-    if (ruleNote) ruleNote.textContent = '规则加载失败';
+    setCreateHint(err.message || '加载可选地图失败，请稍后重试', 'down');
+    if (ruleNote) ruleNote.textContent = '地图加载失败';
   }
 }
 
 async function confirmCreateRoom() {
   if (createRoomBusy) return;
   const confirm = el('createRoomConfirm');
+  if (!createRoomDefaultReady) {
+    setCreateHint('请先到管理后台指定自创房间规则', 'down');
+    return;
+  }
   const rule = selectedCreateRoomRule();
-  if (!rule) {
+  if (createRoomBetaAccess && !rule) {
     setCreateHint('请选择游戏规则', 'down');
     return;
   }
+  const picked = selectedCreateRoomMap();
+  if (!picked) {
+    setCreateHint('请选择游戏地图', 'down');
+    return;
+  }
   const capacity = createRoomCapacity();
-  const limit = createRoomRuleLimit(rule);
+  const limit = createRoomMapLimit(picked.map);
   if (capacity > limit) {
-    setCreateHint(`所选规则最多容纳 ${limit} 人，请降低人数`, 'down');
+    setCreateHint(`所选地图最多容纳 ${limit} 人，请降低人数`, 'down');
     return;
   }
   const mode = 'hegemony';
@@ -725,7 +809,14 @@ async function confirmCreateRoom() {
     const res = await fetch('/api/player-rooms', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: net.token, ruleId: rule.id, capacity, mode }),
+      body: JSON.stringify({
+        token: net.token,
+        ruleId: createRoomBetaAccess && rule ? rule.id : '',
+        capacity,
+        mode,
+        mapKind: picked.kind,
+        mapId: picked.id,
+      }),
     });
     const data = await res.json().catch(() => null);
     if (res.status === 404) throw new Error('创建房间接口未启用，服务端可能尚未重启，请重启服务端后重试');
@@ -1094,11 +1185,14 @@ async function openRoomSettings() {
   if (!modal) return;
   const settings = lobby.roomSettings || {};
   const host = !!(me.isHost && lobby.playerCreated && lobby.phase === 'lobby');
+  const showRule = !!(host && lobby.betaAccess);
   const capacity = el('roomSettingsCapacity');
   const mode = el('roomSettingsMode');
   const rule = el('roomSettingsRule');
+  const ruleField = el('roomSettingsRuleField');
   const save = el('roomSettingsSave');
   const hint = el('roomSettingsHint');
+  if (ruleField) ruleField.hidden = !showRule;
   if (capacity) {
     capacity.value = String(settings.capacity || lobby.capacity || 6);
     capacity.disabled = !host;
@@ -1114,7 +1208,7 @@ async function openRoomSettings() {
     current.value = settings.ruleId || '';
     current.textContent = settings.ruleLabel || '当前规则';
     rule.append(current);
-    if (host && net.token) {
+    if (showRule && net.token) {
       try {
         const res = await fetch(`/api/player-room-options?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
         const data = await res.json();
@@ -1148,11 +1242,13 @@ function closeRoomSettings() {
 }
 
 function saveRoomSettings() {
+  const settings = lobby.roomSettings || {};
+  const host = !!(me.isHost && lobby.playerCreated && lobby.phase === 'lobby');
   net.send({
     t: 'room-settings',
     capacity: Number(el('roomSettingsCapacity')?.value) || lobby.capacity,
     mode: el('roomSettingsMode')?.value || '',
-    ruleId: el('roomSettingsRule')?.value || '',
+    ruleId: (host && lobby.betaAccess ? el('roomSettingsRule')?.value : '') || settings.ruleId || '',
   });
   closeRoomSettings();
 }
@@ -1222,6 +1318,9 @@ export function initRoomPicker() {
   el('createRoomRule')?.addEventListener('change', () => {
     updateCreateRoomState();
     renderCreateRoomMap();
+  });
+  el('createRoomMap')?.addEventListener('change', () => {
+    renderCreateRoomRules();
   });
 
   el('roomSettingsBtn')?.addEventListener('click', () => openRoomSettings());
@@ -1298,7 +1397,7 @@ export function initRoomPicker() {
       const list = el('roomList');
       if (list) list.hidden = true;
       setRoomNavVisible(false);
-      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'rankedPage', 'matchPage']) {
+      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage', 'matchPage']) {
         const node = el(id);
         if (node) node.hidden = true;
       }

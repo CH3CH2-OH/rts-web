@@ -12,6 +12,7 @@ const PAGE_TITLES = {
   generalPage: '主公',
   bagPage: '背包',
   settingsPage: '设置',
+  workshopPage: '创意工坊',
   rankedPage: '排位',
   matchPage: '匹配组队',
 };
@@ -39,7 +40,7 @@ export function setHallHomeStage(on) {
 }
 
 const PAGES = Object.keys(PAGE_TITLES);
-const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage']);
+const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage']);
 
 function setHallProfileHidden(hidden) {
   const profile = el('lobbyHeadProfile');
@@ -84,6 +85,8 @@ export function showHallHome() {
   setHallPageTitle('');
   const premiumNav = el('shopPremiumNav');
   if (premiumNav) premiumNav.hidden = true;
+  const workshopNav = el('workshopNav');
+  if (workshopNav) workshopNav.hidden = true;
   setHallProfileHidden(false);
   const hint = el('roomPickerHint');
   if (hint) hint.hidden = false;
@@ -100,6 +103,8 @@ export function openPage(id) {
   setHallPageTitle(PAGE_TITLES[id] || '');
   const premiumNav = el('shopPremiumNav');
   if (premiumNav) premiumNav.hidden = id !== 'shopPage';
+  const workshopNav = el('workshopNav');
+  if (workshopNav) workshopNav.hidden = id !== 'workshopPage';
   setLordOwnTabsVisible(id === 'generalPage');
   setHallProfileHidden(HIDE_PROFILE_PAGES.has(id));
   const hint = el('roomPickerHint');

@@ -288,6 +288,7 @@ export const lobby = {
   origin: '',
   roomName: '',
   roomCode: '',
+  betaAccess: false,
 };
 
 /** 对局地图（由 game-start 下发；对局不限时，没有计时状态） */

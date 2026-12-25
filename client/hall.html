@@ -4,17 +4,26 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>游戏大厅 · 局域网 Web 游戏</title>
+  <script src="/js/clientKindBoot.js"></script>
+  <script src="/js/pwaBoot.js"></script>
   <link rel="icon" href="/favicon.png" type="image/png" />
+  <link rel="manifest" href="/manifest-pc.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="MiniSLG" />
+  <meta name="theme-color" content="#1c1814" />
   <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/workshop-map.css" />
   <script>
     // 地址栏里的 token 属于这个标签页；没有的话再看本机最近一次登录
     try {
       const urlToken = new URLSearchParams(location.search).get('token') || '';
       const stored = localStorage.getItem('rts.account.token') || '';
       const hasToken = urlToken.length >= 16 || stored.length >= 16;
-      if (!hasToken) location.replace('/');
+      const next = (window.rtsPwaBoot && window.rtsPwaBoot.loggedOutPath(location.pathname)) || '/';
+      if (!hasToken) location.replace(next);
     } catch {
-      location.replace('/');
+      location.replace((window.rtsPwaBoot && window.rtsPwaBoot.loggedOutPath(location.pathname)) || '/');
     }
   </script>
 </head>
@@ -865,6 +874,11 @@
                     <button id="shopPremiumPlus" class="shop-premium-plus" type="button" aria-label="购买元宝"></button>
                   </div>
                 </div>
+                <div id="workshopNav" class="workshop-nav" hidden>
+                  <button id="workshopMineBtn" class="hall-menu-btn" type="button">我的</button>
+                  <button id="workshopNewBtn" class="hall-menu-btn" type="button">新建</button>
+                  <button id="workshopFavoritesBtn" class="hall-menu-btn" type="button">收藏</button>
+                </div>
                 <div id="hallPageBackWrap" class="room-nav-actions" hidden>
                   <button id="hallPageBack" class="hall-back-btn" type="button">返回</button>
                 </div>
@@ -1039,6 +1053,7 @@
                 </div>
               </section>
               <section id="settingsPage" class="hall-page" hidden>
+                <button id="workshopOpenBtn" class="hall-menu-btn" type="button">创意工坊</button>
                 <label class="settings-row" for="replayRecordToggle">
                   <span>记录回放</span>
                   <input id="replayRecordToggle" type="checkbox" />
@@ -1053,6 +1068,103 @@
                   <button type="submit">打开回放</button>
                 </form>
                 <p id="replayCodeError" class="profile-hint error" aria-live="polite"></p>
+              </section>
+              <section id="workshopPage" class="hall-page" hidden>
+                <div class="workshop-toolbar">
+                  <button id="workshopSaveBtn" class="hall-menu-btn" type="button" hidden>保存</button>
+                  <button id="workshopPublishBtn" class="hall-menu-btn" type="button" hidden>发布</button>
+                  <button id="workshopUnpublishBtn" class="hall-menu-btn" type="button" hidden>下架</button>
+                  <button id="workshopDeleteBtn" class="hall-menu-btn" type="button" hidden>删除</button>
+                  <button id="workshopCloseEditorBtn" class="hall-menu-btn" type="button" hidden>返回列表</button>
+                </div>
+                <p id="workshopStatus" class="hall-page-note"></p>
+                <div id="workshopBrowse" class="workshop-browse">
+                  <div id="workshopList" class="workshop-list"></div>
+                  <div class="workshop-preview-pane">
+                    <canvas id="workshopPreview" class="workshop-preview" width="320" height="180" hidden></canvas>
+                    <button id="workshopFavoriteBtn" class="hall-menu-btn" type="button" hidden>收藏</button>
+                    <button id="workshopUnfavoriteBtn" class="hall-menu-btn" type="button" hidden>取消收藏</button>
+                  </div>
+                </div>
+                <div id="workshopEditor" class="workshop-editor" hidden>
+                  <div class="workshop-editor-bar">
+                    <label>地图名称 <input id="workshopMapName" maxlength="24" /></label>
+                    <button type="button" class="btn ghost small zoom-btn" id="zoomOutBtn">－</button>
+                    <span class="zoom-label" id="zoomLabel">100%</span>
+                    <button type="button" class="btn ghost small zoom-btn" id="zoomInBtn">＋</button>
+                    <button type="button" class="btn ghost small" id="mapDragBtn" aria-pressed="false">拖拽</button>
+                    <button type="button" class="btn ghost small" id="toggleTerrainBtn" aria-pressed="false">隐藏地形</button>
+                    <button type="button" class="btn ghost small" id="toggleDecorBtn" aria-pressed="false">隐藏装饰</button>
+                    <button type="button" class="btn ghost small" id="toggleAttrMarksBtn" aria-pressed="false">隐藏属性</button>
+                    <p class="map-head-status" id="mapStatus" hidden></p>
+                  </div>
+                  <div class="map-layout">
+                    <div class="map-main">
+                      <div class="panel map-editor">
+                        <p class="map-drag-hint" id="mapDragHint" hidden>拖拽模式：按住左键拖动视野。再点「拖拽」或按右键即可退出。</p>
+                        <div class="canvas-wrap">
+                          <canvas id="mapCanvas" width="720" height="480"></canvas>
+                        </div>
+                      </div>
+                      <div class="panel map-assets">
+                        <div class="map-asset-body">
+                          <div class="map-asset-bar">
+                            <div class="map-asset-tabs" role="tablist">
+                              <button type="button" class="map-asset-tab active" data-asset-tab="terrain" role="tab" aria-selected="true">地形</button>
+                              <button type="button" class="map-asset-tab" data-asset-tab="wild" role="tab" aria-selected="false">非城池区地形</button>
+                              <button type="button" class="map-asset-tab" data-asset-tab="decor" role="tab" aria-selected="false">装饰</button>
+                              <button type="button" class="map-asset-tab" data-asset-tab="marker" role="tab" aria-selected="false">核心点标志</button>
+                              <button type="button" class="map-asset-tab" data-asset-tab="attr" role="tab" aria-selected="false">格子属性</button>
+                            </div>
+                            <div class="map-asset-tools">
+                              <select id="decorGroupSelect" class="asset-group-select" hidden aria-label="装饰分类"></select>
+                              <select id="markerGroupSelect" class="asset-group-select" hidden aria-label="核心点标志分类"></select>
+                              <select id="levelMarkerSelect" class="asset-group-select level-marker-select" data-asset-tool="marker" hidden aria-label="核心点等级"></select>
+                              <div class="asset-pager" id="assetPager"></div>
+                              <button type="button" class="btn ghost small" id="eraseTerrainBtn" data-asset-tool="terrain">擦除</button>
+                              <button type="button" class="btn ghost small" id="eraseDecorBtn" data-asset-tool="decor" hidden>擦除装饰</button>
+                              <button type="button" class="btn ghost small" id="addLevelMarkerBtn" data-asset-tool="marker" hidden>＋ 新增等级</button>
+                              <button type="button" class="btn ghost small" id="removeLevelMarkerBtn" data-asset-tool="marker" hidden>删除等级</button>
+                              <button type="button" class="btn ghost small" id="attrMarchBtn" data-asset-tool="attr" hidden>禁行军</button>
+                              <button type="button" class="btn ghost small" id="attrBuildBtn" data-asset-tool="attr" hidden>禁建筑</button>
+                              <button type="button" class="btn ghost small" id="attrSlowBtn" data-asset-tool="attr" hidden>减速</button>
+                              <button type="button" class="btn ghost small" id="attrClearBtn" data-asset-tool="attr" hidden>清除属性</button>
+                            </div>
+                          </div>
+                          <div class="map-asset-stage">
+                            <div class="map-asset-pane" data-asset-pane="attr" role="tabpanel" hidden>
+                              <p class="attr-legend">禁行军画禁行箭头，部队会绕开，也不能在这一格驻军。禁建筑画房屋禁令，核心点在这一格的城不能建造。减速画沙漏，离开这一格的行军耗时加倍。在地图上涂抹即可。</p>
+                            </div>
+                            <div class="map-asset-pane" data-asset-pane="terrain" role="tabpanel">
+                              <div class="terrain-palette" id="terrainPalette"></div>
+                            </div>
+                            <div class="map-asset-pane" data-asset-pane="wild" role="tabpanel" hidden>
+                              <div class="terrain-palette" id="wildTerrainPalette"></div>
+                            </div>
+                            <div class="map-asset-pane" data-asset-pane="decor" role="tabpanel" hidden>
+                              <div class="decor-palette" id="decorPalette"></div>
+                            </div>
+                            <div class="map-asset-pane" data-asset-pane="marker" role="tabpanel" hidden>
+                              <div id="levelMarkerPalette" class="level-marker-palette"></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <aside class="panel city-panel">
+                      <h3>城池</h3>
+                      <div class="city-tools">
+                        <button type="button" class="tile-btn" id="brushErase">空地（擦除）</button>
+                        <button type="button" class="btn ghost small" id="addCityBtn">＋ 新增城池</button>
+                        <button type="button" class="btn ghost small" id="copyCityLayoutBtn">复制布局</button>
+                        <button type="button" class="btn ghost small" id="inspectCityBtn">查看城池</button>
+                        <input id="cityFilter" class="city-filter" type="search" placeholder="搜索城池名" />
+                      </div>
+                      <ul class="city-list" id="cityList"></ul>
+                      <div class="city-pager" id="cityPager" hidden></div>
+                    </aside>
+                  </div>
+                </div>
               </section>
               <p id="roomPickerHint" class="hall-menu-hint">正在检查登录状态…</p>
               <ul id="roomList" class="room-list" hidden></ul>
@@ -1248,11 +1360,11 @@
             <option value="endless">无尽模式</option>
           </select>
         </div>
-        <div class="create-room-field">
+        <div class="create-room-field" id="roomSettingsRuleField" hidden>
           <label for="roomSettingsRule">游戏规则</label>
           <select id="roomSettingsRule"></select>
         </div>
-        <p id="roomSettingsNote" class="create-room-note">所有人都可以查看，只有房主可以修改。</p>
+        <p id="roomSettingsNote" class="create-room-note">人数和模式所有人都可以查看，只有房主可以修改。游戏规则只对开启内测资格的房主显示。</p>
         <p id="roomSettingsHint" class="profile-hint" aria-live="polite"></p>
         <div class="modal-actions">
           <button id="roomSettingsCancel" class="ghost" type="button">关闭</button>
@@ -1287,7 +1399,7 @@
       </div>
     </div>
 
-    <!-- 玩家创建房间：人数 / 游戏规则（规则决定地图）。模式固定为争霸，不在弹窗里选 -->
+    <!-- 玩家创建房间：人数 / 游戏地图；内测资格开启时才显示游戏规则。模式固定为争霸，不在弹窗里选 -->
     <div id="createRoomModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
       <div class="modal-card create-room-card">
         <h2 id="createRoomTitle">创建房间</h2>
@@ -1296,15 +1408,20 @@
           <input id="createRoomCapacity" type="number" min="1" max="12" step="1" value="6" inputmode="numeric" />
           <span class="create-room-note">1–12 人，房主点「开始」时以当前在座且已准备的玩家开局</span>
         </div>
-        <div class="create-room-field">
+        <div class="create-room-field" id="createRoomRuleField" hidden>
           <label for="createRoomRule">游戏规则</label>
           <select id="createRoomRule"></select>
-          <span id="createRoomRuleNote" class="create-room-note">只显示能容纳当前人数的规则，地图由规则决定</span>
+          <span id="createRoomRuleNote" class="create-room-note">可选择全部已保存规则</span>
+        </div>
+        <div class="create-room-field">
+          <label for="createRoomMap">游戏地图</label>
+          <select id="createRoomMap"></select>
+          <span id="createRoomMapNote" class="create-room-note">可选官方地图、自己保存的地图和收藏的地图</span>
         </div>
         <div class="create-room-map-field">
           <label>地图预览</label>
           <div class="create-room-map-preview">
-            <canvas id="createRoomMapCanvas" aria-label="所选规则的地图预览"></canvas>
+            <canvas id="createRoomMapCanvas" aria-label="所选地图预览"></canvas>
             <span id="createRoomMapEmpty" class="create-room-map-empty hidden">暂无地图预览</span>
             <span id="createRoomMapCaption" class="create-room-map-caption"></span>
           </div>

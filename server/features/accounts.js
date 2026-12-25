@@ -468,6 +468,7 @@ function createUser(username, name, avatar = '', avatarDefault = false, password
     avatarDefault: !!avatarDefault,
     passwordHash: String(passwordHash || ''),
     tutorialDone: false,
+    betaAccess: false,
   };
   accounts.users[key] = user;
   saveAccounts();

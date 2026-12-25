@@ -26,12 +26,15 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { collectLanHosts, ensureLanHttpsCert, findOpenSsl, HTTPS_PORT } from './lanHttps.js';
+// HTTPS 端口固定 3443，和 HTTP 3000 分开。
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../client/js/decor.js';
 import {
   DATA_DIR,
@@ -145,6 +148,7 @@ import * as bots from './features/bots.js';
 import * as achievements from './features/achievements.js';
 import * as friends from './features/friends.js';
 import * as tutorial from './features/tutorial.js';
+import * as workshop from './features/workshop.js';
 import * as cityIcons from './features/cityIcons.js';
 import * as troopIcons from './features/troopIcons.js';
 import * as avatarFrames from './features/avatarFrames.js';
@@ -159,7 +163,7 @@ import {
 export const wsHandlers = mergeWsHandlers([
   accounts.wsHandlers, replay.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
-  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, bots.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, admin.wsHandlers,
+  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, bots.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, workshop.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
@@ -180,6 +184,7 @@ export const httpClaims = mergeHttpClaims([
   avatarFrames.httpClaims,
   shop.httpClaims,
   tutorial.httpClaims,
+  workshop.httpClaims,
   versionFeature.httpClaims,
   admin.httpClaims,
   [{ method: 'GET', pathname: '/api/health' }],
@@ -2474,6 +2479,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 function serveStatic(req, res) {
@@ -2517,6 +2523,8 @@ function serveStatic(req, res) {
   }
   if (pathname === '/login' || pathname === '/login/') pathname = '/login.html';
   if (pathname === '/hall' || pathname === '/hall/') pathname = '/hall.html';
+  if (pathname === '/m/login' || pathname === '/m/login/') pathname = '/m/login.html';
+  if (pathname === '/m/hall' || pathname === '/m/hall/') pathname = '/m/hall.html';
   // 管理后台单独入口：/admin 与 /admin/ 都指向后台首页
   if (pathname === '/admin' || pathname === '/admin/') pathname = '/admin/index.html';
 
@@ -2654,7 +2662,7 @@ function serveStatic(req, res) {
 /* HTTP + WebSocket                                                    */
 /* ------------------------------------------------------------------ */
 
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
 
   if (funloom.handleHttp(req, res, url)) return;
@@ -2674,6 +2682,7 @@ const server = http.createServer((req, res) => {
   if (avatarFrames.handleHttp(req, res, url)) return;
   if (shop.handleHttp(req, res, url)) return;
   if (tutorial.handleHttp(req, res, url)) return;
+  if (workshop.handleHttp(req, res, url)) return;
   if (versionFeature.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
 
@@ -2685,10 +2694,16 @@ const server = http.createServer((req, res) => {
   }
 
   serveStatic(req, res);
-});
+}
 
-const wss = new WebSocketServer({ server, path: '/ws' });
-wss.on('connection', (ws, req) => api.handleConnection(ws, req));
+function attachWs(target) {
+  const wss = new WebSocketServer({ server: target, path: '/ws' });
+  wss.on('connection', (ws, req) => api.handleConnection(ws, req));
+  return wss;
+}
+
+const server = http.createServer(handleRequest);
+attachWs(server);
 
 function healthPayload() {
   const first = rooms.values().next().value;
@@ -2720,6 +2735,32 @@ function boot() {
 }
 boot();
 
+function startHttps(lan) {
+  try {
+    const hosts = collectLanHosts(os.networkInterfaces());
+    const cert = ensureLanHttpsCert({
+      dataDir: DATA_DIR,
+      hosts,
+      opensslPath: findOpenSsl(),
+    });
+    const httpsServer = https.createServer({
+      key: fs.readFileSync(cert.keyPath),
+      cert: fs.readFileSync(cert.certPath),
+    }, handleRequest);
+    attachWs(httpsServer);
+    httpsServer.on('error', (err) => {
+      console.log(`  HTTPS 没开起来: ${err && err.message ? err.message : err}`);
+    });
+    httpsServer.listen(HTTPS_PORT, HOST, () => {
+      console.log(`  本机 HTTPS:  https://localhost:${HTTPS_PORT}`);
+      for (const ip of lan) console.log(`  局域网 HTTPS: https://${ip}:${HTTPS_PORT}`);
+      console.log(`  WebSocket:  wss://<同一地址>:${HTTPS_PORT}/ws`);
+    });
+  } catch (err) {
+    console.log(`  HTTPS 没开起来: ${err && err.message ? err.message : err}`);
+  }
+}
+
 function start() {
   server.listen(PORT, HOST, () => {
   api.startShopScheduleTimer();
@@ -2739,6 +2780,7 @@ function start() {
   for (const ip of lan) console.log(`  局域网访问: http://${ip}:${PORT}`);
   console.log(`  WebSocket:  ws://<同一地址>:${PORT}/ws`);
   console.log(`  管理后台:   http://localhost:${PORT}/admin  （局域网同地址 /admin）`);
+  startHttps(lan);
   console.log(`  座位：${api.cfg().capacity} 名玩家（无房主），满员且全员准备后开始；地图 ${api.roomMap()?.name || '无'}`);
   const summary = storageSummary();
   console.log(

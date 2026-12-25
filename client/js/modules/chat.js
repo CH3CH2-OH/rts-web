@@ -553,7 +553,7 @@ export function dismissHallPopups() {
   document.dispatchEvent(new CustomEvent('hall-dismiss-popups'));
 }
 
-const HALL_CHAT_HIDDEN_PAGES = ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'rankedPage'];
+const HALL_CHAT_HIDDEN_PAGES = ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage'];
 
 /** 商城、观星、主公、背包、设置、排位介绍不显示局外聊天区。大厅、房间、匹配组队、排位组队保留。 */
 function hallPageHidesChat() {

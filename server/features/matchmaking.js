@@ -28,7 +28,8 @@ function matchPreset(mode) {
   const settings = getMatchSettings();
   const id = mode === 'ranked' ? settings.rankedRuleId : settings.matchRuleId;
   if (!id || typeof api.matchRuleSummary !== 'function') return null;
-  const summary = api.matchRuleSummary(id);
+  const mapId = mode === 'ranked' ? settings.rankedMapId : settings.matchMapId;
+  const summary = api.matchRuleSummary(id, mapId);
   if (!summary) return null;
   return {
     mode: summary.mode,

@@ -174,10 +174,13 @@ test('内阁叛乱后，原本绕进城内的路线改走更快的城外路', ()
     width: 4,
     height: 2,
     grid: [
-      row(['00', '00', '00', '..']),
-      row(['..', '..', '..', '..']),
+      row(['00', '00', '00', '01']),
+      row(['01', '01', '01', '01']),
     ],
-    cities: [{ id: 'cab', x: 0, y: 0 }],
+    cities: [
+      { id: 'cab', x: 0, y: 0 },
+      { id: 'out', x: 3, y: 1 },
+    ],
   };
   const env = installPaceRoom(map, [['cab', 2]]);
   const detour = [

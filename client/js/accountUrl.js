@@ -3,6 +3,8 @@
  * 同一个浏览器的不同标签页不再共用一份 localStorage 凭证，各用地址栏里的账号。
  */
 
+import { hallBasePath } from './clientKind.js';
+
 const TOKEN_KEY = 'rts.account.token';
 
 export function uidFromPlayerId(id) {
@@ -44,12 +46,15 @@ export function hallPath(uid, token) {
   if (uid != null && String(uid) !== '') query.set('uid', String(uid));
   if (token) query.set('token', token);
   const search = query.toString();
-  return search ? `/hall?${search}` : '/hall';
+  const base = hallBasePath(typeof location === 'undefined' ? '/hall' : location.pathname);
+  return search ? `${base}?${search}` : base;
 }
 
 /** 把当前大厅地址补上 uid、token，不刷新页面。 */
 export function writeHallQuery(uid, token) {
-  if (!token || !location.pathname.startsWith('/hall')) return;
+  if (!token) return;
+  const path = location.pathname;
+  if (path !== '/hall' && path !== '/hall/' && path !== '/m/hall' && path !== '/m/hall/') return;
   const url = new URL(location.href);
   if (uid != null && String(uid) !== '') url.searchParams.set('uid', String(uid));
   url.searchParams.set('token', token);

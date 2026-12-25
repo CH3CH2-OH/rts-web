@@ -22,6 +22,12 @@ import { neutralCityClickClosesCityOps } from '../neutralCityOpsClose.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
 import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import {
+  createMapTouchState,
+  mapTouchPointerDown,
+  mapTouchPointerMove,
+  mapTouchPointerUp,
+} from '../mapTouch.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
@@ -926,8 +932,8 @@ function nearestZoomIndex(scale) {
   return best;
 }
 
-/** 以窗口中心为锚点缩放到指定倍率，目标状态经过边界限制 */
-function zoomTo(nextScale) {
+/** 以指定锚点缩放到指定倍率，目标状态经过边界限制。未给锚点时用窗口中心。 */
+function zoomTo(nextScale, anchorX, anchorY) {
   if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
   cancelOpeningTour();
   const gameMap = getGameMap();
@@ -942,8 +948,8 @@ function zoomTo(nextScale) {
     return;
   }
 
-  const ax = w / 2;
-  const ay = h / 2;
+  const ax = Number.isFinite(anchorX) ? anchorX : w / 2;
+  const ay = Number.isFinite(anchorY) ? anchorY : h / 2;
   const oldScale = camera.targetScale || 1;
   const mapX = (ax - camera.targetPanX) / oldScale;
   const mapY = (ay - camera.targetPanY) / oldScale;
@@ -954,6 +960,29 @@ function zoomTo(nextScale) {
   camera.targetPanY = rawPan.panY;
   startCameraTicker();
   updateOps();
+}
+
+function zoomAt(nextScale, anchorX, anchorY) {
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
+  const gameMap = getGameMap();
+  if (!gameMap || !inGameView()) return;
+  const w = refs.canvas.clientWidth;
+  const h = refs.canvas.clientHeight;
+  const layout = mapLayout(w, h, gameMap);
+  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
+  const ax = Number.isFinite(anchorX) ? anchorX : w / 2;
+  const ay = Number.isFinite(anchorY) ? anchorY : h / 2;
+  const oldScale = camera.scale || 1;
+  const mapX = (ax - camera.panX) / oldScale;
+  const mapY = (ay - camera.panY) / oldScale;
+  const rawPan = clampCamera(ax - mapX * scale, ay - mapY * scale, scale, w, h, layout);
+  camera.scale = scale;
+  camera.targetScale = scale;
+  camera.panX = rawPan.panX;
+  camera.panY = rawPan.panY;
+  camera.targetPanX = rawPan.panX;
+  camera.targetPanY = rawPan.panY;
+  markSceneDirty();
 }
 
 /** 一次只进或退一个缩放档。 */
@@ -5370,6 +5399,22 @@ function cellFromPointer(clientX, clientY, allowEmpty = false) {
 
 let ignoreNextClick = false;
 let drag = null;
+let mapTouchState = createMapTouchState();
+
+function mobileMapTouch() {
+  return typeof location !== 'undefined' && location.pathname.startsWith('/m/');
+}
+
+function canvasPointer(e) {
+  const c = refs.canvas;
+  const rect = c.getBoundingClientRect();
+  return {
+    id: e.pointerId,
+    x: (e.clientX - rect.left) * (c.clientWidth / rect.width || 1),
+    y: (e.clientY - rect.top) * (c.clientHeight / rect.height || 1),
+    t: performance.now(),
+  };
+}
 
 /** 点中地图上任意一支还有兵的部队标记 */
 function marchMarkerAtPointer(clientX, clientY) {
@@ -5532,6 +5577,49 @@ function onCanvasClick(e) {
   selected = hit && selected && hit.x === selected.x && hit.y === selected.y ? null : hit;
   refs.canvas.dataset.selected = selected ? `${selected.x + 1},${selected.y + 1}` : '';
   markSceneDirty();
+}
+
+function onMobileCanvasPointerDown(e) {
+  const gameMap = getGameMap();
+  if (!gameMap || !inGameView()) return;
+  if (!openingTourAcceptsPointer(openingTour && openingTour.phase)) return;
+  mapTouchState = mapTouchPointerDown(mapTouchState, canvasPointer(e));
+  try {
+    refs.canvas.setPointerCapture?.(e.pointerId);
+  } catch {
+    // 合成事件没有活动指针时，捕获失败不影响触摸逻辑
+  }
+  e.preventDefault();
+}
+
+function onMobileCanvasPointerMove(e) {
+  if (!inGameView()) return;
+  const moved = mapTouchPointerMove(mapTouchState, canvasPointer(e));
+  mapTouchState = moved.state;
+  if (moved.pinchScale) {
+    zoomAt(camera.scale * moved.pinchScale, moved.pinchCenter.x, moved.pinchCenter.y);
+    const pts = Object.values(mapTouchState.pointers);
+    if (pts.length >= 2) {
+      mapTouchState.pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    }
+    return;
+  }
+  if (!moved.panDx && !moved.panDy) return;
+  const w = refs.canvas.clientWidth;
+  const h = refs.canvas.clientHeight;
+  const layout = mapLayout(w, h, getGameMap());
+  const clamped = clampCamera(camera.panX + moved.panDx, camera.panY + moved.panDy, camera.scale, w, h, layout);
+  camera.panX = clamped.panX;
+  camera.panY = clamped.panY;
+  camera.targetPanX = camera.panX;
+  camera.targetPanY = camera.panY;
+  markSceneDirty();
+}
+
+function onMobileCanvasPointerUp(e) {
+  const up = mapTouchPointerUp(mapTouchState, canvasPointer(e));
+  mapTouchState = up.state;
+  if (up.tap) onCanvasClick(e);
 }
 
 function onCanvasPointerDown(e) {
@@ -5715,7 +5803,7 @@ function endDrag(e) {
 export function initView() {
   g = refs.canvas.getContext('2d');
 
-  refs.canvas.addEventListener('click', onCanvasClick);
+  if (!mobileMapTouch()) refs.canvas.addEventListener('click', onCanvasClick);
   if (document.body.dataset.openingInputLock !== '1') {
     document.body.dataset.openingInputLock = '1';
     const swallowOpeningPointer = (event) => {
@@ -5815,10 +5903,17 @@ export function initView() {
       if (row) beginEstatePlunder(row);
     });
   }
-  refs.canvas.addEventListener('pointerdown', onCanvasPointerDown);
-  refs.canvas.addEventListener('pointermove', onCanvasPointerMove);
-  refs.canvas.addEventListener('pointerup', endDrag);
-  refs.canvas.addEventListener('pointercancel', endDrag);
+  if (mobileMapTouch()) {
+    refs.canvas.addEventListener('pointerdown', onMobileCanvasPointerDown);
+    refs.canvas.addEventListener('pointermove', onMobileCanvasPointerMove);
+    refs.canvas.addEventListener('pointerup', onMobileCanvasPointerUp);
+    refs.canvas.addEventListener('pointercancel', onMobileCanvasPointerUp);
+  } else {
+    refs.canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    refs.canvas.addEventListener('pointermove', onCanvasPointerMove);
+    refs.canvas.addEventListener('pointerup', endDrag);
+    refs.canvas.addEventListener('pointercancel', endDrag);
+  }
   refs.canvas.addEventListener('pointerleave', () => {
     const hadHover = !!marchHoverId || !!attackHover || !!battleHoverId;
     marchHoverId = '';

@@ -14,6 +14,7 @@ import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRecharg
 import { avatarElement, avatarOf } from './avatar.js';
 import { enforceNicknameLock, enforcePasswordLock } from './profilePanel.js';
 import { toLayoutX, toLayoutY } from '../stageScale.js';
+import { loginBasePath } from '../clientKind.js';
 import { claimReplay } from './replay.js';
 import { loadTerrainImages } from '../terrain.js';
 import { loadDecorImages } from '../decor.js';
@@ -770,7 +771,7 @@ function leaveMatch() {
     return;
   }
   net.forgetToken();
-  location.replace('/login?switch=1');
+  location.replace(`${loginBasePath(location.pathname)}?switch=1`);
 }
 
 /** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的攻打、势力、任务 */
@@ -1117,6 +1118,7 @@ function applyLobby(msg) {
   lobby.pendingInvites = Array.isArray(msg.pendingInvites) ? msg.pendingInvites : [];
   lobby.startManual = !!msg.startManual;
   lobby.roomSettings = msg.roomSettings || null;
+  lobby.betaAccess = msg.betaAccess === true;
   lobby.origin = msg.origin || '';
   if (msg.roomCode) lobby.roomCode = msg.roomCode;
   const lordRemain = Math.max(0, Number(msg.matchLordRemainMs) || 0);
@@ -1187,7 +1189,7 @@ export function initSession() {
     setStatus('账号已在其他窗口登录', 'down');
     refs.readyBtn.disabled = true;
     net.forgetToken();
-    location.replace('/login?revoked=1');
+    location.replace(`${loginBasePath(location.pathname)}?revoked=1`);
   });
 
   // 被管理员或房主移出房间：停止重连，清空对局画面并回到大厅选房
@@ -1270,7 +1272,7 @@ export function initSession() {
   // token 失效（已被顶号换发新凭证）：清掉本机这张，回登录页重新换一个
   net.on('authfail', () => {
     net.forgetToken();
-    location.replace('/login');
+    location.replace(loginBasePath(location.pathname));
   });
 
   net.on('login', applyLogin);

@@ -314,6 +314,9 @@ db.exec(`
     console.log('[存储] match_settings 表已补 ranked_rule_id 列');
   }
   ensureTutorialRuleColumn(db);
+  ensureMatchMapColumns(db);
+  ensurePlayerRoomRuleColumn(db);
+  ensureWorkshopTables(db);
   if (columns.length && !columns.includes('match_player_count')) {
     db.exec(`ALTER TABLE match_settings ADD COLUMN match_player_count INTEGER NOT NULL DEFAULT 12`);
     console.log('[存储] match_settings 表已补 match_player_count 列');
@@ -392,6 +395,7 @@ db.exec(`
   }
   ensureReplayEnabledColumn(db);
   ensureTutorialColumn(db);
+  ensureBetaAccessColumn(db);
 }
 
 export function ensureReplayEnabledColumn(database) {
@@ -436,6 +440,20 @@ export function writeTutorialDone(database, uid, done) {
   database.prepare('UPDATE users SET tutorial_done = ? WHERE uid = ?').run(done ? 1 : 0, Number(uid));
 }
 
+export function ensureBetaAccessColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
+  if (!columns.length || columns.includes('beta_access')) return;
+  database.exec('ALTER TABLE users ADD COLUMN beta_access INTEGER NOT NULL DEFAULT 0');
+  console.log('[存储] users 表已补 beta_access 列');
+}
+
+export function ensurePlayerRoomRuleColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(match_settings)').all().map((column) => column.name);
+  if (!columns.length || columns.includes('player_room_rule_id')) return;
+  database.exec(`ALTER TABLE match_settings ADD COLUMN player_room_rule_id TEXT NOT NULL DEFAULT ''`);
+  console.log('[存储] match_settings 表已补 player_room_rule_id 列');
+}
+
 export function getTutorialDone(uid) {
   return readTutorialDone(db, uid);
 }
@@ -463,6 +481,158 @@ export function writeTutorialRuleId(database, ruleId) {
     return;
   }
   database.prepare('UPDATE match_settings SET tutorial_rule_id = ? WHERE id = 1').run(value);
+}
+
+export function ensureWorkshopTables(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS workshop_drafts (
+      id TEXT PRIMARY KEY,
+      owner_uid INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      listed INTEGER NOT NULL DEFAULT 0,
+      latest_version INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workshop_versions (
+      draft_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      published_at INTEGER NOT NULL,
+      PRIMARY KEY (draft_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS workshop_favorites (
+      id TEXT PRIMARY KEY,
+      owner_uid INTEGER NOT NULL,
+      source_draft_id TEXT NOT NULL,
+      source_version INTEGER NOT NULL,
+      author_uid INTEGER NOT NULL,
+      author_name TEXT NOT NULL,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+export function ensureMatchMapColumns(database) {
+  const cols = database.prepare('PRAGMA table_info(match_settings)').all().map((row) => row.name);
+  if (!cols.length) return;
+  if (!cols.includes('match_map_id')) database.exec(`ALTER TABLE match_settings ADD COLUMN match_map_id TEXT NOT NULL DEFAULT ''`);
+  if (!cols.includes('ranked_map_id')) database.exec(`ALTER TABLE match_settings ADD COLUMN ranked_map_id TEXT NOT NULL DEFAULT ''`);
+  if (!cols.includes('tutorial_map_id')) database.exec(`ALTER TABLE match_settings ADD COLUMN tutorial_map_id TEXT NOT NULL DEFAULT ''`);
+}
+
+function parseJsonObject(raw, fallback) {
+  try {
+    const value = JSON.parse(raw || '');
+    return value && typeof value === 'object' ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function draftFromRow(row) {
+  const map = parseJsonObject(row.payload, {});
+  return {
+    id: String(row.id),
+    ownerUid: Number(row.owner_uid),
+    name: String(row.name || map.name || ''),
+    map,
+    listed: Number(row.listed) === 1,
+    latestVersion: Number(row.latest_version) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+  };
+}
+
+export function loadWorkshopDrafts() {
+  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, updated_at FROM workshop_drafts ORDER BY updated_at DESC, id').all().map(draftFromRow);
+}
+
+export function saveWorkshopDraft(draft) {
+  const map = draft && draft.map && typeof draft.map === 'object' ? draft.map : {};
+  db.prepare(`
+    INSERT INTO workshop_drafts (id, owner_uid, name, payload, listed, latest_version, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      owner_uid = excluded.owner_uid,
+      name = excluded.name,
+      payload = excluded.payload,
+      listed = excluded.listed,
+      latest_version = excluded.latest_version,
+      updated_at = excluded.updated_at
+  `).run(
+    String(draft.id),
+    Number(draft.ownerUid),
+    String(draft.name || map.name || ''),
+    JSON.stringify(map),
+    draft.listed === true ? 1 : 0,
+    Number(draft.latestVersion) || 0,
+    Number(draft.updatedAt) || Date.now(),
+  );
+}
+
+export function deleteWorkshopDraft(id) {
+  db.prepare('DELETE FROM workshop_drafts WHERE id = ?').run(String(id));
+}
+
+export function loadWorkshopVersions() {
+  return db.prepare('SELECT draft_id, version, payload, published_at FROM workshop_versions ORDER BY draft_id, version').all().map((row) => ({
+    draftId: String(row.draft_id),
+    version: Number(row.version) || 0,
+    map: parseJsonObject(row.payload, {}),
+    publishedAt: Number(row.published_at) || 0,
+  }));
+}
+
+export function insertWorkshopVersion(row) {
+  db.prepare(`
+    INSERT INTO workshop_versions (draft_id, version, payload, published_at)
+    VALUES (?, ?, ?, ?)
+  `).run(
+    String(row.draftId),
+    Number(row.version) || 0,
+    JSON.stringify(row.map || {}),
+    Number(row.publishedAt) || Date.now(),
+  );
+}
+
+export function loadWorkshopFavorites() {
+  return db.prepare(`
+    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at
+    FROM workshop_favorites ORDER BY created_at DESC, id
+  `).all().map((row) => ({
+    id: String(row.id),
+    ownerUid: Number(row.owner_uid),
+    sourceDraftId: String(row.source_draft_id),
+    sourceVersion: Number(row.source_version) || 0,
+    authorUid: Number(row.author_uid),
+    authorName: String(row.author_name || ''),
+    name: String(row.name || ''),
+    map: parseJsonObject(row.payload, {}),
+    createdAt: Number(row.created_at) || 0,
+  }));
+}
+
+export function saveWorkshopFavorite(row) {
+  db.prepare(`
+    INSERT INTO workshop_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(row.id),
+    Number(row.ownerUid),
+    String(row.sourceDraftId),
+    Number(row.sourceVersion) || 0,
+    Number(row.authorUid) || 0,
+    String(row.authorName || ''),
+    String(row.name || ''),
+    JSON.stringify(row.map || {}),
+    Number(row.createdAt) || Date.now(),
+  );
+}
+
+export function deleteWorkshopFavorite(id) {
+  db.prepare('DELETE FROM workshop_favorites WHERE id = ?').run(String(id));
 }
 
 export function setTutorialRuleId(ruleId) {
@@ -575,6 +745,7 @@ export function loadAccounts() {
       avatarCustom: Number(row.avatar_custom) === 1,
       replayEnabled: Number(row.replay_enabled) === 1,
       tutorialDone: Number(row.tutorial_done) === 1,
+      betaAccess: Number(row.beta_access) === 1,
     };
   }
 
@@ -601,9 +772,9 @@ export function saveAccounts(accounts) {
         username_key, uid, id, name, username, color, created_at, last_seen, last_ip,
         premium, star_disks, avatar, password_hash, login_banned, chat_banned,
         funloom_user_id, external_user_id, name_custom, avatar_custom, replay_enabled,
-        tutorial_done
+        tutorial_done, beta_access
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [key, user] of Object.entries(accounts.users || {})) {
       insertUser.run(
@@ -628,6 +799,7 @@ export function saveAccounts(accounts) {
         user.avatarCustom ? 1 : 0,
         user.replayEnabled ? 1 : 0,
         user.tutorialDone ? 1 : 0,
+        user.betaAccess ? 1 : 0,
       );
     }
 
@@ -1851,6 +2023,7 @@ export function queuePlayerCount(value) {
 export function getMatchSettings() {
   const row = db.prepare(`
     SELECT match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
+           match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id,
            rewards, match_lord_seconds, ranked_lord_seconds,
            match_player_count, ranked_player_count, rank_ladder
     FROM match_settings WHERE id = 1
@@ -1875,6 +2048,10 @@ export function getMatchSettings() {
     matchRuleId: row ? String(row.match_rule_id || '') : '',
     rankedRuleId: row ? String(row.ranked_rule_id || '') : '',
     tutorialRuleId: row ? String(row.tutorial_rule_id || '') : '',
+    matchMapId: row ? String(row.match_map_id || '') : '',
+    rankedMapId: row ? String(row.ranked_map_id || '') : '',
+    tutorialMapId: row ? String(row.tutorial_map_id || '') : '',
+    playerRoomRuleId: row ? String(row.player_room_rule_id || '') : '',
     matchLordSeconds: lordSelectSeconds(row && row.match_lord_seconds),
     rankedLordSeconds: lordSelectSeconds(row && row.ranked_lord_seconds),
     matchPlayerCount: queuePlayerCount(row && row.match_player_count),
@@ -1903,16 +2080,21 @@ export function saveMatchSettings(settings) {
   db.prepare(`
     INSERT INTO match_settings (
       id, match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
+      match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id,
       rewards, match_lord_seconds, ranked_lord_seconds,
       match_player_count, ranked_player_count, rank_ladder
     )
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       match_draft_id = excluded.match_draft_id,
       ranked_draft_id = excluded.ranked_draft_id,
       match_rule_id = excluded.match_rule_id,
       ranked_rule_id = excluded.ranked_rule_id,
       tutorial_rule_id = excluded.tutorial_rule_id,
+      match_map_id = excluded.match_map_id,
+      ranked_map_id = excluded.ranked_map_id,
+      tutorial_map_id = excluded.tutorial_map_id,
+      player_room_rule_id = excluded.player_room_rule_id,
       rewards = excluded.rewards,
       match_lord_seconds = excluded.match_lord_seconds,
       ranked_lord_seconds = excluded.ranked_lord_seconds,
@@ -1925,6 +2107,10 @@ export function saveMatchSettings(settings) {
     String(current.matchRuleId != null ? current.matchRuleId : previous.matchRuleId),
     String(current.rankedRuleId != null ? current.rankedRuleId : previous.rankedRuleId),
     String(current.tutorialRuleId != null ? current.tutorialRuleId : previous.tutorialRuleId),
+    String(current.matchMapId != null ? current.matchMapId : previous.matchMapId),
+    String(current.rankedMapId != null ? current.rankedMapId : previous.rankedMapId),
+    String(current.tutorialMapId != null ? current.tutorialMapId : previous.tutorialMapId),
+    String(current.playerRoomRuleId != null ? current.playerRoomRuleId : previous.playerRoomRuleId),
     JSON.stringify(current.rewards != null ? current.rewards : (previous.rewards || {})),
     lordSelectSeconds(current.matchLordSeconds != null ? current.matchLordSeconds : previous.matchLordSeconds),
     lordSelectSeconds(current.rankedLordSeconds != null ? current.rankedLordSeconds : previous.rankedLordSeconds),
@@ -1933,6 +2119,31 @@ export function saveMatchSettings(settings) {
     JSON.stringify(rankPack),
   );
 }
+
+function migrateQueueMapsFromRules() {
+  const settings = getMatchSettings();
+  if (settings.matchMapId && settings.rankedMapId && settings.tutorialMapId) return;
+  const rules = loadRuleSets();
+  const mapOf = (ruleId) => {
+    const rule = rules.find((item) => String(item.id) === String(ruleId || ''));
+    return rule && rule.mapId ? String(rule.mapId) : '';
+  };
+  const next = {
+    ...settings,
+    matchMapId: settings.matchMapId || mapOf(settings.matchRuleId),
+    rankedMapId: settings.rankedMapId || mapOf(settings.rankedRuleId),
+    tutorialMapId: settings.tutorialMapId || mapOf(settings.tutorialRuleId),
+  };
+  if (
+    next.matchMapId === settings.matchMapId
+    && next.rankedMapId === settings.rankedMapId
+    && next.tutorialMapId === settings.tutorialMapId
+  ) return;
+  saveMatchSettings(next);
+  console.log('[存储] 已把规则里原来的地图填到匹配、排位、教学地图');
+}
+
+migrateQueueMapsFromRules();
 
 export function savePlayerTitle(uid, titleId, titleText) {
   db.prepare(`

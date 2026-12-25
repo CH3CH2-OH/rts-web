@@ -214,6 +214,7 @@ const MESSAGE_NAMES = [
   'npc-captive-execute', 'npc-captive-notify', 'npc-captive-marry', 'npc-captive-station', 'npc-captive-recall',
   'npc-captive-breed', 'npc-station', 'npc-city-dismiss', 'npc-office-set', 'npc-recall', 'npc-ransom-offer',
   'npc-captive-notice-close', 'npc-ransom-reply', 'npc-release', 'npc-child-abandon', 'npc-child-raise',
+  'tutorial-ack', 'tutorial-saw', 'tutorial-skip',
 ];
 
 test('index registers every current message and http path once', async () => {
@@ -298,16 +299,25 @@ test('client surfaces mention rank fields', () => {
 test('导入地图时保留文件里的原编号', async () => {
   const { importedMapId } = await import('./features/admin.js');
   const admin = fs.readFileSync(new URL('../client/admin/admin.js', import.meta.url), 'utf8');
+  const editor = fs.readFileSync(new URL('../client/js/mapEditorCore.js', import.meta.url), 'utf8');
   const server = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
   assert.equal(importedMapId('map-mxfhmheg7'), 'map-mxfhmheg7');
   assert.equal(importedMapId(' map-1 '), 'map-1');
   assert.equal(importedMapId(''), '');
   assert.equal(importedMapId('../map-1'), null);
-  assert.match(admin, /id: map\.id/);
-  assert.match(admin, /\/maps\/import/);
+  assert.match(editor, /id: map\.id/);
+  assert.match(editor, /\/maps\/import/);
   assert.match(admin, /请先导入这张地图，再导入规则/);
   assert.match(server, /keptId: Boolean\(requested\)/);
   assert.match(server, /按原编号更新地图/);
+});
+
+test('规则城池等级不再要求先选地图', () => {
+  const admin = fs.readFileSync(new URL('../client/admin/admin.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../client/admin/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="ruleMapSelect"/);
+  assert.doesNotMatch(admin, /先选择地图/);
+  assert.match(admin, /\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10\]/);
 });
 
 test('创建规则按基础、城池、建筑、战斗、计谋、势力、人物分组', () => {

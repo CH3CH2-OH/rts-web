@@ -303,6 +303,7 @@ function adminState(roomId = '') {
         width: m.width,
         height: m.height,
         updatedAt: m.updatedAt,
+        levelOne: typeof api.mapLevelOneCount === 'function' ? api.mapLevelOneCount(m) : 0,
       })),
       buildings: runtime.buildings.map((b) => ({ ...b })),
       buildingDefaults: DEFAULT_BUILDINGS.map((b) => ({ ...b })),
@@ -752,6 +753,7 @@ function playerDossier(user) {
     loginBanned: !!user.loginBanned,
     chatBanned: !!user.chatBanned,
     tutorialDone: user.tutorialDone === true,
+    betaAccess: user.betaAccess === true,
     generals: generalRows(api.lordCatalog, loadGeneralRecord(user.uid)),
   };
 }
@@ -971,9 +973,10 @@ async function handleAdminApi(req, res, url) {
         ? pack.playerCount
         : Math.min(12, Math.max(1, Math.round(Number(body && body.count) || 12)));
       const ruleId = ranked ? current.rankedRuleId : current.matchRuleId;
-      const summary = ruleId && typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(ruleId) : null;
+      const mapId = ranked ? current.rankedMapId : current.matchMapId;
+      const summary = ruleId && typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(ruleId, mapId) : null;
       if (summary && summary.levelOneCities < count) {
-        return sendJson(res, 400, { error: `这套规则只有 ${summary.levelOneCities} 座 1 级城，开房人数不能超过 ${summary.levelOneCities}` });
+        return sendJson(res, 400, { error: `这张地图只有 ${summary.levelOneCities} 座 1 级城，开房人数不能超过 ${summary.levelOneCities}` });
       }
       const next = {
         ...current,
@@ -992,29 +995,38 @@ async function handleAdminApi(req, res, url) {
 
     if (method === 'PUT' && p === '/match-room-rules') {
       const body = await readJsonBody(req, 16 * 1024);
-      const check = (ruleId, label) => {
+      const current = getMatchSettings();
+      const check = (ruleId, mapId, label, need) => {
         const id = String(ruleId || '');
         if (!id) return `请选择${label}使用的游戏规则`;
-        const summary = typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(id) : null;
-        if (!summary) return `${label}的游戏规则不存在，或还没有选择地图`;
-        const current = getMatchSettings();
-        const need = label === '排位房间' ? current.rankedPlayerCount : current.matchPlayerCount;
+        if (!api.maps.find((item) => item.id === String(mapId || ''))) return `请选择${label}使用的官方地图`;
+        const summary = typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(id, mapId) : null;
+        if (!summary) return `${label}的游戏规则不存在，或官方地图不可用`;
         if (summary.levelOneCities < need) {
           return `${label}的地图只有 ${summary.levelOneCities} 座 1 级城，开房人数是 ${need}`;
         }
         return '';
       };
-      const matchError = check(body && body.matchRuleId, '匹配房间');
+      const matchMapId = String((body && body.matchMapId) || current.matchMapId || '');
+      const rankedMapId = String((body && body.rankedMapId) || current.rankedMapId || '');
+      const matchError = check(body && body.matchRuleId, matchMapId, '匹配房间', current.matchPlayerCount);
       if (matchError) return sendJson(res, 400, { error: matchError });
-      const rankedError = check(body && body.rankedRuleId, '排位房间');
+      const rankedError = check(body && body.rankedRuleId, rankedMapId, '排位房间', current.rankedPlayerCount);
       if (rankedError) return sendJson(res, 400, { error: rankedError });
-      const current = getMatchSettings();
+      const playerRoomRuleId = String((body && body.playerRoomRuleId) || '');
+      if (!playerRoomRuleId) return sendJson(res, 400, { error: '请选择自创房间使用的游戏规则' });
+      if (!ruleSets.find((item) => item.id === playerRoomRuleId)) {
+        return sendJson(res, 400, { error: '自创房间的游戏规则不存在' });
+      }
       saveMatchSettings({
         ...current,
         matchRuleId: String(body.matchRuleId),
         rankedRuleId: String(body.rankedRuleId),
+        matchMapId,
+        rankedMapId,
+        playerRoomRuleId,
       });
-      console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId}，排位房间使用规则 ${body.rankedRuleId}`);
+      console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId} 地图 ${matchMapId}，排位房间使用规则 ${body.rankedRuleId} 地图 ${rankedMapId}，自创房间使用规则 ${playerRoomRuleId}`);
       return sendJson(res, 200, adminState());
     }
 
@@ -1026,12 +1038,15 @@ async function handleAdminApi(req, res, url) {
         console.log('[后台] 已关闭新手引导');
         return sendJson(res, 200, adminState());
       }
-      const snapshot = typeof api.tutorialSnapshot === 'function' ? api.tutorialSnapshot(ruleId) : null;
-      if (!snapshot) return sendJson(res, 400, { error: '这套游戏规则不存在，或还没有选择地图' });
+      const mapId = String((body && body.mapId) || '');
+      if (!api.maps.find((item) => item.id === mapId)) return sendJson(res, 400, { error: '请选择新手引导使用的官方地图' });
+      const snapshot = typeof api.tutorialSnapshot === 'function' ? api.tutorialSnapshot(ruleId, mapId) : null;
+      if (!snapshot) return sendJson(res, 400, { error: '这套游戏规则不存在，或官方地图不可用' });
       const error = tutorialRuleError(snapshot);
       if (error) return sendJson(res, 400, { error });
+      saveMatchSettings({ ...getMatchSettings(), tutorialMapId: mapId });
       setTutorialRuleId(ruleId);
-      console.log(`[后台] 新手引导使用规则 ${ruleId}`);
+      console.log(`[后台] 新手引导使用规则 ${ruleId} 地图 ${mapId}`);
       return sendJson(res, 200, adminState());
     }
 
@@ -1213,16 +1228,14 @@ async function handleAdminApi(req, res, url) {
       if (!name) return sendJson(res, 400, { error: '请填写规则名称' });
       if (ruleSets.some((item) => item.name === name)) return sendJson(res, 409, { error: '已有同名规则配置' });
       const fixed = normalizeConfig(body.config || body, api.config.applied);
-      const mapId = String(body.mapId || '');
-      const map = api.maps.find((item) => item.id === mapId) || null;
-      if (!map) return sendJson(res, 400, { error: '请选择这套规则使用的游戏地图' });
-      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, api.normalizeCityLevels(map.levels), fixed.startTroops);
+      const allLevels = Array.from({ length: 10 }, (_, i) => ({ level: i + 1 }));
+      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, allLevels, fixed.startTroops);
       const ruleSet = {
         id: `rule-set-${gate.nextRuleSetSeq++}`,
         name,
         createdAt: Date.now(),
         fixed,
-        mapId: map.id,
+        mapId: String(body.mapId || ''),
         cityLevels,
         buildings: api.normalizeRuleBuildings(body.buildings),
         match: storeRuleMatch(body.match),
@@ -1302,13 +1315,10 @@ async function handleAdminApi(req, res, url) {
         return sendJson(res, 409, { error: '已有同名规则配置' });
       }
       const fixed = normalizeConfig(body.config || body, api.config.applied);
-      const mapId = String(body.mapId || '');
-      const map = api.maps.find((item) => item.id === mapId) || null;
-      if (!map) return sendJson(res, 400, { error: '请选择这套规则使用的游戏地图' });
-      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, api.normalizeCityLevels(map.levels), fixed.startTroops);
+      const allLevels = Array.from({ length: 10 }, (_, i) => ({ level: i + 1 }));
+      const cityLevels = api.normalizeCityLevelDefaults(body.cityLevels, allLevels, fixed.startTroops);
       ruleSet.name = name;
       ruleSet.fixed = fixed;
-      ruleSet.mapId = map.id;
       ruleSet.cityLevels = cityLevels;
       if (body.buildings !== undefined) ruleSet.buildings = api.normalizeRuleBuildings(body.buildings);
       if (body.match !== undefined) {
@@ -1346,8 +1356,10 @@ async function handleAdminApi(req, res, url) {
       if ([...rooms.values()].some((r) => r.name === name)) {
         return sendJson(res, 409, { error: '已有同名房间，换一个房间名称' });
       }
-      const built = api.roomCreationConfig(body.rule);
-      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+      const map = api.maps.find((item) => item.id === String(body.mapId || '')) || null;
+      if (!map) return sendJson(res, 400, { error: '请选择官方地图' });
+      const built = api.roomCreationConfig(body.rule, map);
+      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在' });
       const draft = {
         id: `room-draft-${gate.nextRoomDraftSeq++}`,
         name,
@@ -1382,8 +1394,10 @@ async function handleAdminApi(req, res, url) {
       if ([...rooms.values()].some((r) => r.id !== (linked && linked.id) && r.name === name)) {
         return sendJson(res, 409, { error: '已有同名房间，换一个房间名称' });
       }
-      const built = api.roomCreationConfig(body.rule);
-      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+      const map = api.maps.find((item) => item.id === String(body.mapId || draft.mapId || '')) || null;
+      if (!map) return sendJson(res, 400, { error: '请选择官方地图' });
+      const built = api.roomCreationConfig(body.rule, map);
+      if (!built) return sendJson(res, 400, { error: '选择的游戏规则不存在' });
       draft.name = name;
       draft.ruleId = built.ruleId;
       draft.ruleLabel = built.ruleLabel;
@@ -1502,10 +1516,12 @@ async function handleAdminApi(req, res, url) {
           config,
         };
       } else {
-        built = api.roomCreationConfig(body.rule);
+        const map = api.maps.find((item) => item.id === String(body.mapId || '')) || null;
+        if (!map) return sendJson(res, 400, { error: '请选择官方地图' });
+        built = api.roomCreationConfig(body.rule, map);
         if (built) built.mode = api.normalizeRoomMode(body.mode);
       }
-      if (!built || !built.config) return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+      if (!built || !built.config) return sendJson(res, 400, { error: '选择的游戏规则不存在，或官方地图不可用' });
 
       // 座位是「创建房间」时的参数，不再属于游戏规则；上限受所选地图 1 级城数量约束
       const capacity = Math.max(1, Math.min(12, Math.round(Number(body.capacity) || 6)));
@@ -1599,9 +1615,9 @@ async function handleAdminApi(req, res, url) {
               : '对局进行中';
           return sendJson(res, 409, { error: `房间${busyLabel}，需等待本局结束、房间回到空闲大厅后才能更新规则` });
         }
-        const built = api.roomCreationConfig(ruleId);
+        const built = api.roomCreationConfig(ruleId, target.fixedMap);
         if (!built || !built.config) {
-          return sendJson(res, 400, { error: '选择的游戏规则不存在，或该规则还没有选择地图' });
+          return sendJson(res, 400, { error: '选择的游戏规则不存在' });
         }
         target.pendingRule = {
           ruleId: built.ruleId,
@@ -2126,7 +2142,7 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, { players });
     }
 
-    const playerRoute = p.match(/^\/players\/(\d+)(?:\/(premium|generals|tokens|restrictions|tutorial|delete))?$/);
+    const playerRoute = p.match(/^\/players\/(\d+)(?:\/(premium|generals|tokens|restrictions|tutorial|delete|beta))?$/);
     if (playerRoute) {
       const uid = Number(playerRoute[1]);
       const user = playerByUid(uid);
@@ -2174,6 +2190,15 @@ async function handleAdminApi(req, res, url) {
         user.tutorialDone = body.tutorialDone;
         api.saveAccounts();
         console.log(`[后台] ${adminUser} 把 ${user.name}(${uid}) 的引导状态改为${body.tutorialDone ? '已完成' : '未完成'}`);
+        return sendJson(res, 200, { player: playerDossier(user) });
+      }
+      if (action === 'beta') {
+        if (!body || typeof body.betaAccess !== 'boolean') {
+          return sendJson(res, 400, { error: '请选择是否开启内测资格' });
+        }
+        user.betaAccess = body.betaAccess;
+        api.saveAccounts();
+        console.log(`[后台] ${adminUser} 把 ${user.name}(${uid}) 的内测资格改为${body.betaAccess ? '开启' : '关闭'}`);
         return sendJson(res, 200, { player: playerDossier(user) });
       }
       if (action === 'premium') {
@@ -2255,6 +2280,9 @@ Object.assign(api, {
   noteAdminLoginFail,
   handleAdminApi,
   handleHttp,
+  hiddenMapAssets() {
+    return loadHiddenMapAssets();
+  },
 });
 /* END API */
 

@@ -9,6 +9,7 @@ import { avatarOf } from './avatar.js';
 import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { lobby, me, refs } from './state.js';
 import { acceptHoverTip } from '../longPressTip.js';
+import { loginBasePath } from '../clientKind.js';
 
 let pendingAvatar = '';
 let busy = false;
@@ -146,7 +147,7 @@ async function saveForcedPassword() {
     if (!res.ok || !data.ok) throw new Error(data.error || '保存失败，请重试');
     net.close();
     net.forgetToken();
-    location.replace('/login?password=1');
+    location.replace(`${loginBasePath(location.pathname)}?password=1`);
   } catch (err) {
     if (error) error.textContent = err.message || '保存失败，请重试';
     busy = false;
@@ -381,7 +382,7 @@ function selectedTitle() {
 function logout() {
   net.close();
   net.forgetToken();
-  location.replace('/login?switch=1');
+  location.replace(`${loginBasePath(location.pathname)}?switch=1`);
 }
 
 export function initProfilePanel() {

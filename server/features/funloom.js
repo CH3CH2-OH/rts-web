@@ -71,7 +71,9 @@ function configuredEnv() {
 
 function redirectFromRequest(req) {
   const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const proto = forwarded === 'https' || forwarded === 'http' ? forwarded : 'http';
+  const proto = forwarded === 'https' || forwarded === 'http'
+    ? forwarded
+    : (req.socket && req.socket.encrypted ? 'https' : 'http');
   const host = String(req.headers.host || 'localhost');
   return `${proto}://${host}/login`;
 }

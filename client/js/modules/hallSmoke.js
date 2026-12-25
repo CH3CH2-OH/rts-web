@@ -38,6 +38,11 @@ export function initHallSmoke() {
   if (openBtn) openBtn.addEventListener('click', openHallSettings);
   document.addEventListener('keydown', (event) => {
     const page = document.getElementById('settingsPage');
+    const workshop = document.getElementById('workshopPage');
+    if (event.key === 'Escape' && workshop && !workshop.hidden) {
+      document.getElementById('hallPageBack')?.click();
+      return;
+    }
     if (event.key === 'Escape' && page && !page.hidden) showHallHome();
   });
 }

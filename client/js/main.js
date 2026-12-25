@@ -15,7 +15,10 @@
  *   modals.js  提示弹窗（房间已满等）
  */
 
+import { installPwa } from './pwa.js';
 import { initBuildPanel } from './modules/buildPanel.js';
+
+installPwa();
 import { initChat } from './modules/chat.js';
 import { initLobbyActions } from './modules/lobby.js';
 import { initMarch } from './modules/march.js';
@@ -41,6 +44,7 @@ import { initAchievements } from './modules/achievements.js';
 import { initRoomBroadcast } from './modules/roomBroadcast.js';
 import { initView } from './modules/view.js';
 import { initTutorial } from './modules/tutorial.js';
+import { initWorkshop } from './modules/workshop.js';
 import { installLongPressTips } from './longPressTip.js';
 import { installStageZoom } from './stageScale.js';
 
@@ -75,6 +79,7 @@ initInfoPanelDismiss();
 initAchievements();
 initRoomPicker();
 initTutorial();
+initWorkshop();
 initMatchmaking({ enterRoom });
 initProfilePanel();
 // 登录后先进游戏大厅：服务端判定断线重连才弹「回到原房间」，否则显示房间卡片列表

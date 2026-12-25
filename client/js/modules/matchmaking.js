@@ -83,7 +83,7 @@ function hideHallMenu() {
   if (menu) menu.hidden = true;
   const top = el('hallBar');
   if (top) top.hidden = true;
-  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'rankedPage', 'matchPage']) {
+  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage', 'matchPage']) {
     const node = el(id);
     if (node) node.hidden = true;
   }

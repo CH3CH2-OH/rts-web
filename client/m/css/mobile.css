@@ -1,0 +1,868 @@
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #060c0d;
+  touch-action: pan-x pan-y;
+}
+
+#mobileStage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: center center;
+  margin-left: -960px;
+  margin-top: -540px;
+  container-type: size;
+}
+
+#mobileSafe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+}
+
+#mobileStage .login-bg,
+#mobileStage .hall-stage-bg,
+#mobileStage .lord-scene-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+#mobileStage .hall-stage-bg {
+  display: block;
+  background: #060c0d;
+}
+
+#mobileStage:has(.hall-home:not([hidden])) .hall-stage-bg {
+  background: #1c1814 url("/assets/ui/hall/hall-home-bg.jpg") left center / cover no-repeat;
+}
+
+#mobileStage:has(.lobby-card.is-room-catalog) .hall-stage-bg,
+#mobileStage:has(.lobby-card.is-game-room) .hall-stage-bg,
+#mobileStage:has(.lobby-card.is-match-party) .hall-stage-bg,
+#mobileStage:has(.lobby-card.is-room-lord) .hall-stage-bg,
+#mobileStage:has(#shopPage:not([hidden])) .hall-stage-bg {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
+    linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
+}
+
+#mobileStage:has(#stargazePage:not([hidden])) .hall-stage-bg {
+  background: #1c1814 url("/assets/ui/hall/gaze-bg.jpg") 72% 42% / cover no-repeat;
+}
+
+#mobileStage:has(#rankedPage:not([hidden])) .hall-stage-bg {
+  background: #1c1814 url("/assets/ui/ranked/ranked-hall-bg.jpg") center / cover no-repeat;
+}
+
+#mobileStage:has(#bagPage:not([hidden])) .hall-stage-bg,
+#mobileStage:has(#settingsPage:not([hidden])) .hall-stage-bg,
+#mobileStage:has(#workshopPage:not([hidden])) .hall-stage-bg {
+  background: rgba(8, 20, 21, 0.94);
+}
+
+#mobileStage:has(#lobby[hidden]) .hall-stage-bg {
+  background: #0a1211;
+}
+
+#mobileStage:has(#generalPage:not([hidden]):not(.match-lord)) .hall-stage-bg,
+#mobileStage:has(.lobby-card.has-lord-scene) .hall-stage-bg {
+  background: #1a120c;
+}
+
+#mobileStage .hall-home {
+  background: transparent;
+}
+
+#mobileStage .overlay,
+#mobileStage .lobby-card,
+#mobileStage .lobby-card.is-room-catalog,
+#mobileStage .lobby-card.is-game-room,
+#mobileStage .lobby-card.is-match-party,
+#mobileStage .lobby-card.is-room-lord,
+#mobileStage .lobby-card.has-lord-scene,
+#mobileStage .lobby-card:has(#shopPage:not([hidden])),
+#mobileStage .lobby-card:has(#stargazePage:not([hidden])),
+#mobileStage .lobby-card:has(#rankedPage:not([hidden])),
+#mobileStage #shopPage,
+#mobileStage #stargazePage,
+#mobileStage #rankedPage {
+  background: transparent;
+}
+
+#mobileStage .gaze-home-bg,
+#mobileStage .gaze-home-shade {
+  display: none;
+}
+
+#mobileStage:has(#lobby:not([hidden])) #game {
+  visibility: hidden;
+}
+
+#rotateHint {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #060c0d;
+  color: #cfe3e1;
+  font-size: 28px;
+}
+
+#rotateHint[hidden] {
+  display: none;
+}
+
+#mobileStage .login-bg,
+#mobileStage .login-stage,
+#mobileStage .health-note,
+#mobileStage .build-version,
+#mobileStage .age-tip,
+#mobileStage .age-sheet {
+  position: absolute;
+}
+
+#mobileStage .login-stage {
+  inset: 0;
+  min-height: 0;
+  padding: 24px 80px 248px;
+  overflow: auto;
+  align-items: safe center;
+}
+
+#mobileStage .login-card {
+  width: min(1200px, 100%);
+  max-height: 100%;
+  margin-top: 80px;
+  padding: 52px 60px 44px;
+  overflow: auto;
+}
+
+#mobileStage .login-card input,
+#mobileStage .login-card button:not(.oauth-btn),
+#mobileStage #submitBtn {
+  min-height: 100px;
+  font-size: 28px;
+}
+
+#mobileStage .login-card .field {
+  margin-bottom: 22px;
+}
+
+#mobileStage .field-label {
+  margin-bottom: 8px;
+  font-size: 22px;
+}
+
+#mobileStage .register-only .field {
+  margin-bottom: 8px;
+}
+
+#mobileStage .avatar-pick-row {
+  min-height: 60px;
+  gap: 16px;
+}
+
+#mobileStage .avatar-preview,
+#mobileStage .avatar-placeholder {
+  width: 60px;
+  height: 60px;
+  flex: 0 0 60px;
+}
+
+#mobileStage .avatar-pick-btn {
+  min-height: 60px;
+  padding: 0 20px;
+  font-size: 24px;
+}
+
+#mobileStage .avatar-pick-note {
+  font-size: 20px;
+}
+
+#mobileStage .agree {
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+  font-size: 24px;
+}
+
+#mobileStage .agree input {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  flex: 0 0 32px;
+  margin: 0;
+}
+
+#mobileStage .switch-line {
+  margin-top: 14px;
+  font-size: 24px;
+  gap: 10px;
+}
+
+#mobileStage .oauth-row {
+  gap: 22px;
+  margin-top: 28px;
+}
+
+#mobileStage .login-card .oauth-btn {
+  width: 100px;
+  height: 100px;
+  min-width: 100px;
+  min-height: 100px;
+  padding: 0;
+  font-size: 0;
+  color: transparent;
+  border-radius: 50%;
+}
+
+#mobileStage .login-card .oauth-btn svg {
+  width: 52px;
+  height: 52px;
+}
+
+#mobileStage .login-card .wechat-btn svg {
+  width: 56px;
+  height: 56px;
+}
+
+#mobileStage .login-card .douyin-btn svg {
+  width: 48px;
+  height: 48px;
+}
+
+#mobileStage .health-note {
+  left: 80px;
+  right: 80px;
+  bottom: 28px;
+  width: auto;
+  transform: none;
+}
+
+#mobileStage .health-note-title {
+  font-size: 26px;
+}
+
+#mobileStage .health-note p,
+#mobileStage .build-version {
+  font-size: 22px;
+}
+
+#mobileStage .build-version {
+  left: 28px;
+  bottom: 28px;
+}
+
+#mobileStage button.age-tip {
+  right: 28px;
+  bottom: 24px;
+  width: 88px;
+}
+
+#mobileStage .stage {
+  width: 100%;
+  height: 100%;
+}
+
+#mobileStage .hall-home-tool,
+#mobileStage .hall-menu-btn,
+#mobileStage .hall-back-btn,
+#mobileStage .lobby-head-profile {
+  min-height: 100px;
+}
+
+#mobileStage .room-list {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  padding: 16px;
+}
+
+#mobileStage .chat-sheet[hidden] {
+  display: none;
+}
+
+#mobileStage .hall-home,
+#mobileStage .lobby-card {
+  width: 100%;
+  height: 100%;
+}
+
+#mobileStage .hall-home-tiles {
+  width: min(44cqw, 90%);
+}
+
+#mobileStage .hall-home .lobby-head-profile {
+  top: 20px;
+  left: 24px;
+  width: 156px;
+  height: 161px;
+  min-height: 161px;
+}
+
+#mobileStage .hall-home .hall-avatar-edit {
+  width: 48px;
+  height: 48px;
+}
+
+#mobileStage .hall-home-tools {
+  top: 24px;
+  right: 28px;
+}
+
+#mobileStage .hall-home-tool {
+  width: 216px;
+  height: 132px;
+  min-height: 132px;
+  font-size: 34px;
+}
+
+#mobileStage .stage {
+  --chat-panel-top: 132px;
+  --chat-dock-size: 100px;
+}
+
+#mobileStage #gameOps {
+  height: 120px;
+  min-height: 120px;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+#mobileStage .ops-status {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#mobileStage .game-ops .ops-actions {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+#mobileStage .game-resources {
+  width: auto;
+}
+
+#mobileStage #gameOps button,
+#mobileStage .game-ops button {
+  min-height: 100px;
+  height: 100px;
+  font-size: 28px;
+}
+
+#mobileStage #gameOps button.day-timer-chip {
+  min-width: 100px;
+}
+
+#mobileStage .game-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#mobileStage .chat-panel {
+  width: min(520px, 100%);
+}
+
+#mobileStage .chat-dock,
+#mobileStage .chat-toggle,
+#mobileStage .chat-peek,
+#mobileStage .chat-input-row input,
+#mobileStage .chat-input-row button,
+#mobileStage .chat-tab {
+  min-height: 100px;
+}
+
+#mobileStage .chat-toggle {
+  min-width: 100px;
+  width: 100px;
+  height: 100px;
+}
+
+#mobileStage .chat-input-row input,
+#mobileStage .chat-input-row button,
+#mobileStage .chat-tab {
+  font-size: 28px;
+}
+
+#mobileStage .player-panel,
+#mobileStage #attackPanel,
+#mobileStage #vassalPanel,
+#mobileStage #taskPanel,
+#mobileStage #noticePanel {
+  width: 520px;
+}
+
+#mobileStage .player-panel button,
+#mobileStage #attackPanel button,
+#mobileStage #vassalPanel button,
+#mobileStage #taskPanel button,
+#mobileStage #noticePanel button {
+  min-height: 100px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-head {
+  height: 120px;
+  min-height: 120px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-head::before {
+  width: min(920px, 72%);
+  height: 120px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) .lobby-title {
+  padding-left: 188px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageTitle {
+  font-size: 44px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageBackWrap {
+  left: 28px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageBack {
+  width: 128px;
+  height: 80px;
+  min-width: 128px;
+  min-height: 80px;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-body {
+  padding: 20px 32px 24px 28px;
+}
+
+#mobileStage #shopPage {
+  padding: 8px 0 0;
+}
+
+#mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-head > .lobby-head-right {
+  padding-right: 28px;
+}
+
+#mobileStage .shop-premium-bar {
+  width: 300px;
+  height: 88px;
+  padding: 0 72px 0 88px;
+}
+
+#mobileStage .shop-premium-bar b {
+  font-size: 36px;
+}
+
+#mobileStage .shop-premium-plus {
+  right: 14px;
+  width: 64px;
+  height: 64px;
+}
+
+#mobileStage .shop-hall-body {
+  gap: 28px;
+}
+
+#mobileStage .shop-hall-tabs {
+  width: 200px;
+  gap: 14px;
+}
+
+#mobileStage .shop-hall-tab {
+  min-height: 100px;
+  padding: 16px 22px;
+  font-size: 32px;
+  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%);
+}
+
+#mobileStage .shop-hall-goods {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 340px));
+  gap: 24px;
+}
+
+#mobileStage .shop-hall-card {
+  gap: 16px;
+  min-height: 280px;
+  padding: 28px 20px 24px;
+  border-radius: 18px;
+}
+
+#mobileStage .shop-hall-icon {
+  width: 140px;
+  height: 116px;
+}
+
+#mobileStage .shop-hall-icon.is-frame {
+  width: 148px;
+  height: 148px;
+}
+
+#mobileStage .shop-hall-mark {
+  width: 120px;
+  height: 120px;
+  border-radius: 18px;
+  font-size: 40px;
+}
+
+#mobileStage .shop-hall-mark-premium {
+  background-size: 96px auto;
+}
+
+#mobileStage .shop-hall-card strong {
+  font-size: 28px;
+}
+
+#mobileStage .shop-hall-card span,
+#mobileStage .shop-hall-card em {
+  font-size: 24px;
+}
+
+#mobileStage .shop-hall-card .hall-menu-btn {
+  min-width: 168px;
+  min-height: 72px;
+  height: 72px;
+  padding: 0 28px;
+  font-size: 26px;
+}
+
+#mobileStage .lobby-card.is-room-catalog > .lobby-head {
+  height: 120px;
+  min-height: 120px;
+}
+
+#mobileStage .lobby-card.is-room-catalog > .lobby-head::before {
+  height: 120px;
+}
+
+#mobileStage .lobby-card.is-room-catalog #hallPageBack {
+  width: 88px;
+  height: 54px;
+  min-width: 88px;
+  min-height: 54px;
+}
+
+#mobileStage .lobby-card.is-room-catalog .lobby-title {
+  padding-left: 120px;
+}
+
+#mobileStage .lobby-card.is-room-catalog #hallPageTitle {
+  font-size: 48px;
+}
+
+#mobileStage .lobby-card.is-room-catalog #roomPicker {
+  padding: 20px 40px 0;
+}
+
+#mobileStage .room-pick-card {
+  gap: 12px 16px;
+  padding: 24px 22px;
+  border-radius: 16px;
+}
+
+#mobileStage .room-pick-name {
+  font-size: 32px;
+}
+
+#mobileStage .room-pick-count {
+  font-size: 28px;
+}
+
+#mobileStage .room-pick-mode {
+  font-size: 34px;
+}
+
+#mobileStage .room-pick-code {
+  font-size: 26px;
+}
+
+#mobileStage .room-pick-enter {
+  height: 72px;
+  padding: 0 28px;
+  font-size: 28px;
+  border-radius: 10px;
+}
+
+#mobileStage .room-pick-empty,
+#mobileStage .room-page-label {
+  font-size: 32px;
+}
+
+#mobileStage .room-catalog-foot {
+  gap: 20px;
+  margin-top: 20px;
+}
+
+#mobileStage .room-catalog-pager,
+#mobileStage .room-catalog-actions {
+  gap: 20px;
+}
+
+#mobileStage .room-catalog-foot .hall-menu-btn {
+  height: 100px;
+  min-height: 100px;
+  padding: 0 36px;
+  font-size: 32px;
+}
+
+#mobileStage #createRoomModal .create-room-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 36px;
+  width: min(1400px, 100%);
+  max-height: 960px;
+  padding: 40px 44px;
+}
+
+#mobileStage #createRoomModal .create-room-main,
+#mobileStage #createRoomModal .create-room-side,
+#mobileStage #createRoomModal .create-room-map-field,
+#mobileStage #createRoomModal .create-room-map-preview {
+  min-width: 0;
+  min-height: 0;
+}
+
+#mobileStage #createRoomModal .create-room-side,
+#mobileStage #createRoomModal .create-room-map-field,
+#mobileStage #createRoomModal .create-room-map-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+#mobileStage #createRoomModal .create-room-card h2,
+#mobileStage #findRoomModal .create-room-card h2,
+#mobileStage #roomSettingsModal .create-room-card h2 {
+  margin-bottom: 24px;
+  font-size: 40px;
+}
+
+#mobileStage #createRoomModal .create-room-field,
+#mobileStage #findRoomModal .create-room-field,
+#mobileStage #roomSettingsModal .create-room-field {
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 12px 20px;
+  margin-bottom: 24px;
+}
+
+#mobileStage #createRoomModal .create-room-field label,
+#mobileStage #findRoomModal .create-room-field label,
+#mobileStage #roomSettingsModal .create-room-field label,
+#mobileStage #createRoomModal .create-room-map-field label {
+  font-size: 28px;
+}
+
+#mobileStage #createRoomModal .create-room-field input,
+#mobileStage #createRoomModal .create-room-field select,
+#mobileStage #findRoomModal .create-room-field input,
+#mobileStage #roomSettingsModal .create-room-field input,
+#mobileStage #roomSettingsModal .create-room-field select {
+  min-height: 88px;
+  padding: 16px 20px;
+  font-size: 28px;
+}
+
+#mobileStage #createRoomModal .create-room-note,
+#mobileStage #findRoomModal .create-room-note,
+#mobileStage #roomSettingsModal .create-room-note,
+#mobileStage #roomSettingsModal #roomSettingsNote {
+  font-size: 24px;
+}
+
+#mobileStage #createRoomModal .create-room-map-preview {
+  flex: 1 1 auto;
+}
+
+#mobileStage #createRoomModal #createRoomMapCanvas {
+  width: 100%;
+  height: 100%;
+  min-height: 520px;
+}
+
+#mobileStage #createRoomModal .create-room-map-empty,
+#mobileStage #createRoomModal .create-room-map-caption {
+  font-size: 24px;
+}
+
+#mobileStage #createRoomModal .modal-actions button,
+#mobileStage #findRoomModal .modal-actions button,
+#mobileStage #roomSettingsModal .modal-actions button {
+  min-height: 100px;
+  font-size: 32px;
+}
+
+#mobileStage #findRoomModal .create-room-card {
+  width: min(900px, 100%);
+  padding: 40px 44px;
+}
+
+#mobileStage #roomSettingsModal .create-room-card {
+  width: min(900px, 100%);
+  padding: 40px 44px;
+}
+
+#mobileStage .friend-rail {
+  top: 132px;
+  right: 28px;
+  bottom: 28px;
+  width: min(720px, calc(100% - 56px));
+  padding: 28px;
+  border-radius: 16px;
+}
+
+#mobileStage .match-friend-panel {
+  top: 132px;
+  right: 28px;
+  bottom: 28px;
+  width: min(720px, calc(100% - 56px));
+  padding: 28px;
+  border-radius: 16px;
+}
+
+#mobileStage .friend-rail-head,
+#mobileStage .match-friend-head {
+  gap: 16px;
+  margin-bottom: 20px;
+  font-size: 32px;
+}
+
+#mobileStage #friendRailClose,
+#mobileStage #matchFriendClose {
+  min-width: 160px;
+  min-height: 100px;
+  height: 100px;
+  padding: 0 28px;
+  font-size: 28px;
+}
+
+#mobileStage .friend-rail-item {
+  gap: 20px;
+  padding: 18px 8px;
+}
+
+#mobileStage .friend-rail-avatar {
+  flex-basis: 88px;
+  width: 88px;
+  height: 88px;
+  border-radius: 14px;
+}
+
+#mobileStage .friend-rail-main strong,
+#mobileStage .friend-rail-empty,
+#mobileStage .match-friend-list {
+  font-size: 28px;
+}
+
+#mobileStage .friend-rail-status {
+  font-size: 24px;
+}
+
+#mobileStage .friend-rail-empty {
+  padding: 24px 8px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head {
+  height: 120px;
+  min-height: 120px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head::before {
+  width: min(920px, 72%);
+  height: 120px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) .lobby-title {
+  padding-left: 120px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageTitle {
+  font-size: 48px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBackWrap {
+  left: 28px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBack {
+  width: 88px;
+  height: 54px;
+  min-width: 88px;
+  min-height: 54px;
+}
+
+#mobileStage .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-body {
+  padding: 16px 32px 24px 28px;
+}
+
+#mobileStage .general-own-tab.nav-ribbon {
+  width: 180px;
+  height: 72px;
+  min-height: 72px;
+  font-size: 28px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .match-lord-lords {
+  grid-template-columns: minmax(0, 1fr) 520px;
+  padding: 12px 8px 8px;
+  column-gap: 28px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .general-board {
+  width: 100%;
+  max-width: none;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .general-board.lord-board {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 18px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .match-lord-detail {
+  width: 520px;
+  max-width: 520px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-vname,
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-vstars {
+  font-size: 28px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-stat,
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-skill,
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-effect,
+#mobileStage .lord-hall:not(.match-lord) .lord-sheet-cd {
+  min-height: 48px;
+  font-size: 24px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .general-pager {
+  min-height: 100px;
+  gap: 24px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .general-pager button {
+  min-width: 180px;
+  min-height: 100px;
+  height: 100px;
+  font-size: 28px;
+}
+
+#mobileStage .lord-hall:not(.match-lord) .general-pager span {
+  font-size: 28px;
+}

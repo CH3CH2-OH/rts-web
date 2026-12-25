@@ -24,3 +24,6 @@ server/data/rooms/
 
 # 本地隔离工作区
 .worktrees/
+
+# 局域网 HTTPS 自签证书只留在本机，不入库
+**/lan-https/

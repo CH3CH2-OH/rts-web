@@ -477,3 +477,18 @@ button.age-tip:hover:not(:disabled) { filter: none; }
   .health-note { width: calc(100% - 28px); bottom: 72px; }
   .login-stage { padding-bottom: 168px; }
 }
+
+#pwaOfflineHint {
+  position: fixed;
+  left: 50%;
+  top: 16px;
+  z-index: 80;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(12, 18, 18, 0.88);
+  color: #f4ead8;
+  font: 14px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  pointer-events: none;
+}
+#pwaOfflineHint[hidden] { display: none; }

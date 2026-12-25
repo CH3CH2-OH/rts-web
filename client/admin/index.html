@@ -85,8 +85,11 @@
 
       <div class="panel">
         <h3>服务器创建房间</h3>
-        <p class="hint">匹配房间和排位房间由服务器在队列凑满开房人数后创建，模式为争霸。开房人数在「匹配管理」和「排位管理」里设置。这里指定各自使用的游戏规则；地图、资源、条件和匹配页里的主公倒计时都从那套规则读取。规则地图的 1 级城不能少于开房人数。</p>
+        <p class="hint">匹配房间和排位房间由服务器在队列凑满开房人数后创建，模式为争霸。开房人数在「匹配管理」和「排位管理」里设置。这里指定各自使用的游戏规则；地图在匹配管理和排位管理里分别指定。官方地图的 1 级城不能少于开房人数。玩家自己创建房间时，默认使用这里的自创房间规则。没有内测资格的玩家看不到这套规则，也不能改。</p>
         <div class="create-room-form">
+          <label class="shop-admin-field">自创房间规则
+            <select id="playerRoomRuleSelect"></select>
+          </label>
           <label class="shop-admin-field">匹配房间规则
             <select id="matchRoomRuleSelect"></select>
           </label>
@@ -136,6 +139,9 @@
           </label>
           <label class="shop-admin-field">游戏规则
             <select id="createRoomRuleSelect"></select>
+          </label>
+          <label class="shop-admin-field">官方地图
+            <select id="createRoomMapSelect"></select>
           </label>
           <label class="shop-admin-field">房间座位
             <input id="createRoomCapacityInput" type="number" min="1" max="12" step="1" value="6" />
@@ -385,15 +391,10 @@
         <p class="rule-entry-crumb" id="ruleEntryCrumb">地图</p>
         <div class="rule-tab-pane" data-rule-tab-pane="economy">
         <div data-rule-entry="map">
-        <div class="field rule-map-field">
-          <label for="ruleMapSelect">游戏地图</label>
-          <select id="ruleMapSelect"></select>
-          <p class="field-tip">地图负责地形、城池位置与每座城的固定等级。下方按已选地图实际出现的等级生成资源卡；玩家建房时直接选用本规则，不再单独选地图。</p>
-        </div>
         <div class="rule-city-levels-wrap">
           <div class="rule-city-levels-head">
             <h3>城池等级与资源</h3>
-            <span class="hint" id="ruleCityLevelsStatus">选择地图后，按地图中实际出现的固定城池等级生成资源卡；每座城的等级在地图创建页设置。</span>
+            <span class="hint" id="ruleCityLevelsStatus">按 1–10 级配置。开房时套到所选地图实际出现的等级；规则里没有的等级用默认值补齐。</span>
           </div>
           <div class="rule-city-levels" id="ruleCityLevels"></div>
           <div class="rule-neutral-city-head">
@@ -1389,6 +1390,13 @@
       </div>
       <div id="rankedSettingsPane">
         <div class="panel">
+          <h3>排位地图</h3>
+          <label class="shop-admin-field">排位地图
+            <select id="rankedMapSelect"></select>
+          </label>
+          <p class="hint">排位房间使用这张官方地图。1 级城不能少于排位开房人数。</p>
+        </div>
+        <div class="panel">
           <div id="rankSettingList" class="rank-scheme-list"></div>
           <div id="rankSettingEditor" hidden>
             <div id="rankSettingHead"></div>
@@ -1397,7 +1405,7 @@
           <label class="shop-admin-field">开房人数
             <input id="rankedQueueSize" type="number" min="1" max="12" step="1" value="12" />
           </label>
-          <p class="hint">人数范围是 1 到 12，而且不能超过排位房间规则里的 1 级城数量。</p>
+          <p class="hint">人数范围是 1 到 12，而且不能超过排位地图的 1 级城数量。</p>
         </div>
         <div class="panel">
           <h3>段位保护</h3>
@@ -1462,9 +1470,13 @@
         <label class="shop-admin-field">开房人数
           <input id="matchQueueSize" type="number" min="1" max="12" step="1" value="12" />
         </label>
-        <p class="hint">人数范围是 1 到 12，而且不能超过匹配房间规则里的 1 级城数量。</p>
+        <p class="hint">人数范围是 1 到 12，而且不能超过匹配地图的 1 级城数量。</p>
+        <label class="shop-admin-field">匹配地图
+          <select id="matchMapSelect"></select>
+        </label>
         <p class="status-line" id="matchQueueStatus"></p>
         <button class="btn primary" id="saveMatchQueueBtn" type="button">保存匹配开房人数</button>
+        <button class="btn primary" id="saveMatchMapBtn" type="button">保存匹配地图</button>
       </div>
     </section>
 
@@ -1478,6 +1490,9 @@
       <div class="panel">
         <label class="shop-admin-field">使用的游戏规则
           <select id="tutorialRuleSelect"></select>
+        </label>
+        <label class="shop-admin-field">教学地图
+          <select id="tutorialMapSelect"></select>
         </label>
         <p class="status-line" id="tutorialRuleStatus"></p>
         <button class="btn primary" id="saveTutorialRuleBtn" type="button">保存</button>

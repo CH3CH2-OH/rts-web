@@ -8,9 +8,9 @@ const map = {
   height: 3,
   cities: [{ id: 'c1', name: '甲', x: 1, y: 1 }],
   grid: [
-    [0, 0, -1],
-    [0, 0, -1],
-    [-1, -1, -1],
+    '0000..',
+    '0000..',
+    '......',
   ],
 };
 
@@ -37,14 +37,20 @@ function withRoom(run) {
   state.phase = 'playing';
   gate.fallbackState = state;
   api.roomMap = () => map;
-  api.tileCodeAt = (row, x) => row[x];
-  api.tileIndexOfCode = (code) => code;
+  api.mapCities = () => map.cities;
+  api.tileCodeAt = (row, x) => String(row || '').slice(x * 2, x * 2 + 2);
+  api.tileIndexOfCode = (code) => {
+    if (!code || code === '..' || code === '.') return -1;
+    const n = parseInt(code, 16);
+    return Number.isInteger(n) && n >= 0 && n < 256 ? n : -1;
+  };
   api.factionRootUid = (uid) => uid;
   api.roundPlayerList = () => [];
   api.sendTo = () => {};
   api.broadcastResources = () => {};
+  api.saveRoundSnapshotNow = () => {};
   api.stockChangeEpochs = () => ({ economy: 0, garrison: 0 });
-  api.cfg = () => ({ battleLossMs: 1000 });
+  api.cfg = () => ({ battleLossMs: 1000, marchMsPerTile: 1000, marchInsideMsPerTile: 100 });
   return roomContext.run(state, () => run(state));
 }
 

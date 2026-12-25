@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>登录 · 局域网 Web 游戏</title>
+  <script src="/js/clientKindBoot.js"></script>
+  <script src="/js/pwaBoot.js"></script>
   <script>
     try {
       const params = new URLSearchParams(location.search);
@@ -15,8 +17,11 @@
       if (loggedIn || forceFunloom) {
         document.documentElement.classList.add('checking-login');
       } else if (nav && nav.type === 'reload') {
-        sessionStorage.setItem('rts.boot.next', location.pathname + location.search + location.hash);
-        location.replace('/');
+        const reloadTo = window.rtsPwaBoot && window.rtsPwaBoot.loginReloadPath();
+        if (reloadTo) {
+          sessionStorage.setItem('rts.boot.next', location.pathname + location.search + location.hash);
+          location.replace(reloadTo);
+        }
       } else if (sessionStorage.getItem('rts.boot.enter') === '1') {
         sessionStorage.removeItem('rts.boot.enter');
         document.documentElement.classList.add('from-boot');
@@ -66,6 +71,11 @@
     }
   </style>
   <link rel="icon" href="/favicon.png" type="image/png" />
+  <link rel="manifest" href="/manifest-pc.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="MiniSLG" />
+  <meta name="theme-color" content="#1c1814" />
   <link rel="stylesheet" href="/css/login.css" />
 </head>
 <body>
