@@ -129,6 +129,9 @@ function renderSeats() {
   const assembly = lobby.origin === 'match' || lobby.origin === 'ranked';
   document.querySelector('.lobby-card')?.classList.toggle('is-assembly', assembly);
   const canInvite = !assembly && me.role === 'player' && (lobby.phase === 'lobby' || lobby.phase === 'countdown');
+  if (typeof location !== 'undefined' && String(location.pathname || '').startsWith('/m/')) {
+    refs.playerList.dataset.seatRows = String(Math.max(1, Math.ceil((lobby.capacity || 1) / 2)));
+  }
   for (let seat = 1; seat <= lobby.capacity; seat++) {
     const p = lobby.players.find((x) => x.role === 'player' && Number(x.seat) === seat);
     if (p) {

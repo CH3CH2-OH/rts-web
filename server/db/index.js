@@ -317,6 +317,7 @@ db.exec(`
   ensureMatchMapColumns(db);
   ensurePlayerRoomRuleColumn(db);
   ensureWorkshopTables(db);
+  ensureWorkshopRuleTables(db);
   if (columns.length && !columns.includes('match_player_count')) {
     db.exec(`ALTER TABLE match_settings ADD COLUMN match_player_count INTEGER NOT NULL DEFAULT 12`);
     console.log('[存储] match_settings 表已补 match_player_count 列');
@@ -633,6 +634,141 @@ export function saveWorkshopFavorite(row) {
 
 export function deleteWorkshopFavorite(id) {
   db.prepare('DELETE FROM workshop_favorites WHERE id = ?').run(String(id));
+}
+
+export function ensureWorkshopRuleTables(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS workshop_rule_drafts (
+      id TEXT PRIMARY KEY,
+      owner_uid INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      listed INTEGER NOT NULL DEFAULT 0,
+      latest_version INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workshop_rule_versions (
+      draft_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      published_at INTEGER NOT NULL,
+      PRIMARY KEY (draft_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS workshop_rule_favorites (
+      id TEXT PRIMARY KEY,
+      owner_uid INTEGER NOT NULL,
+      source_draft_id TEXT NOT NULL,
+      source_version INTEGER NOT NULL,
+      author_uid INTEGER NOT NULL,
+      author_name TEXT NOT NULL,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+}
+
+function ruleDraftFromRow(row) {
+  const rule = parseJsonObject(row.payload, {});
+  return {
+    id: String(row.id),
+    ownerUid: Number(row.owner_uid),
+    name: String(row.name || rule.name || ''),
+    rule,
+    listed: Number(row.listed) === 1,
+    latestVersion: Number(row.latest_version) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+  };
+}
+
+export function loadWorkshopRuleDrafts() {
+  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, updated_at FROM workshop_rule_drafts ORDER BY updated_at DESC, id').all().map(ruleDraftFromRow);
+}
+
+export function saveWorkshopRuleDraft(draft) {
+  const rule = draft && draft.rule && typeof draft.rule === 'object' ? draft.rule : {};
+  db.prepare(`
+    INSERT INTO workshop_rule_drafts (id, owner_uid, name, payload, listed, latest_version, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      owner_uid = excluded.owner_uid,
+      name = excluded.name,
+      payload = excluded.payload,
+      listed = excluded.listed,
+      latest_version = excluded.latest_version,
+      updated_at = excluded.updated_at
+  `).run(
+    String(draft.id),
+    Number(draft.ownerUid),
+    String(draft.name || rule.name || ''),
+    JSON.stringify(rule),
+    draft.listed === true ? 1 : 0,
+    Number(draft.latestVersion) || 0,
+    Number(draft.updatedAt) || Date.now(),
+  );
+}
+
+export function deleteWorkshopRuleDraft(id) {
+  db.prepare('DELETE FROM workshop_rule_drafts WHERE id = ?').run(String(id));
+}
+
+export function loadWorkshopRuleVersions() {
+  return db.prepare('SELECT draft_id, version, payload, published_at FROM workshop_rule_versions ORDER BY draft_id, version').all().map((row) => ({
+    draftId: String(row.draft_id),
+    version: Number(row.version) || 0,
+    rule: parseJsonObject(row.payload, {}),
+    publishedAt: Number(row.published_at) || 0,
+  }));
+}
+
+export function insertWorkshopRuleVersion(row) {
+  db.prepare(`
+    INSERT INTO workshop_rule_versions (draft_id, version, payload, published_at)
+    VALUES (?, ?, ?, ?)
+  `).run(
+    String(row.draftId),
+    Number(row.version) || 0,
+    JSON.stringify(row.rule || {}),
+    Number(row.publishedAt) || Date.now(),
+  );
+}
+
+export function loadWorkshopRuleFavorites() {
+  return db.prepare(`
+    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at
+    FROM workshop_rule_favorites ORDER BY created_at DESC, id
+  `).all().map((row) => ({
+    id: String(row.id),
+    ownerUid: Number(row.owner_uid),
+    sourceDraftId: String(row.source_draft_id),
+    sourceVersion: Number(row.source_version) || 0,
+    authorUid: Number(row.author_uid),
+    authorName: String(row.author_name || ''),
+    name: String(row.name || ''),
+    rule: parseJsonObject(row.payload, {}),
+    createdAt: Number(row.created_at) || 0,
+  }));
+}
+
+export function saveWorkshopRuleFavorite(row) {
+  db.prepare(`
+    INSERT INTO workshop_rule_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    String(row.id),
+    Number(row.ownerUid),
+    String(row.sourceDraftId),
+    Number(row.sourceVersion) || 0,
+    Number(row.authorUid) || 0,
+    String(row.authorName || ''),
+    String(row.name || ''),
+    JSON.stringify(row.rule || {}),
+    Number(row.createdAt) || Date.now(),
+  );
+}
+
+export function deleteWorkshopRuleFavorite(id) {
+  db.prepare('DELETE FROM workshop_rule_favorites WHERE id = ?').run(String(id));
 }
 
 export function setTutorialRuleId(ruleId) {

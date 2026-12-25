@@ -75,3 +75,23 @@ test('电脑工坊是左列表右预览', () => {
   assert.match(css, /\.workshop-card\.active/);
 });
 
+test('电脑工坊新建弹出新建地图和新建规则', () => {
+  const html = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
+  assert.match(html, /id="workshopNewModal"/);
+  assert.match(html, /id="workshopNewMapBtn"[^>]*>新建地图</);
+  assert.match(html, /id="workshopNewRuleBtn"[^>]*>新建规则</);
+  const js = fs.readFileSync(new URL('./modules/workshop.js', import.meta.url), 'utf8');
+  assert.match(js, /workshopNewModal/);
+  assert.match(js, /\/api\/workshop\/rules/);
+  assert.doesNotMatch(js, /ruleHiddenFromPlayers/);
+});
+
+test('工坊公共仓库我的收藏分成地图和规则', () => {
+  const html = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
+  const page = html.slice(html.indexOf('id="workshopPage"'), html.indexOf('id="roomPickerHint"'));
+  assert.match(page, /id="workshopKindMapBtn"/);
+  assert.match(page, /id="workshopKindRuleBtn"/);
+  assert.match(page, /id="workshopRuleEditor"/);
+  assert.match(page, /id="workshopRuleSummary"/);
+});
+

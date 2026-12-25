@@ -1,5 +1,6 @@
 import { net } from '../net.js';
 import { createMapEditor, fitCanvas, loadHiddenAssets } from '../mapEditorCore.js';
+import { createRuleEditor } from '../ruleEditorCore.js';
 import { fitRadius, hexMetrics, hexPath } from '../hex.js';
 import { openPage } from './generals.js';
 import { showGameToast } from './modals.js';
@@ -10,12 +11,45 @@ function el(id) {
 }
 
 let tab = 'warehouse';
+let kind = 'map';
 let editorApi = null;
+let ruleEditor = null;
 let currentDraft = null;
 let currentWarehouse = null;
 let currentFavorite = null;
 let mineRows = [];
 let browseRows = [];
+
+function isRule() {
+  return kind === 'rule';
+}
+
+function paintKind() {
+  el('workshopKindMapBtn')?.classList.toggle('active', kind === 'map');
+  el('workshopKindRuleBtn')?.classList.toggle('active', kind === 'rule');
+}
+
+async function ensureRuleEditor() {
+  if (ruleEditor) return ruleEditor;
+  const root = el('workshopRuleEditor');
+  ruleEditor = createRuleEditor({ root, allowHiddenFromPlayers: false });
+  await ruleEditor.mount();
+  return ruleEditor;
+}
+
+function ruleSummaryText(row) {
+  const rule = (row && (row.rule || row)) || {};
+  const fixed = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
+  const version = row.version || row.latestVersion || row.sourceVersion || 0;
+  return [
+    row.name || rule.name || '未命名规则',
+    row.authorName ? `作者 ${row.authorName}` : '',
+    version ? `第 ${version} 版` : '',
+    fixed.startMoney != null ? `初始金钱 ${fixed.startMoney}` : '',
+    fixed.startFood != null ? `初始粮草 ${fixed.startFood}` : '',
+    fixed.daySeconds != null ? `产出周期 ${fixed.daySeconds} 秒` : '',
+  ].filter(Boolean).join('\n');
+}
 
 function tokenQuery() {
   return `token=${encodeURIComponent(net.token || '')}`;
@@ -85,13 +119,18 @@ function paintNav() {
 
 function showListChrome(editing) {
   const browse = el('workshopBrowse');
+  const ruleEditing = editing && isRule();
+  const mapEditing = editing && !isRule();
   if (browse) {
     browse.hidden = !!editing;
     browse.classList.toggle('is-mine', tab === 'mine');
   }
+  if (el('workshopKindRow')) el('workshopKindRow').hidden = !!editing;
   el('workshopList').hidden = !!editing;
   el('workshopPreview').hidden = true;
-  el('workshopEditor').hidden = !editing;
+  if (el('workshopRuleSummary')) el('workshopRuleSummary').hidden = true;
+  el('workshopEditor').hidden = !mapEditing;
+  if (el('workshopRuleEditor')) el('workshopRuleEditor').hidden = !ruleEditing;
   el('workshopSaveBtn').hidden = !editing || tab !== 'mine';
   el('workshopPublishBtn').hidden = !editing || tab !== 'mine';
   el('workshopUnpublishBtn').hidden = !editing || tab !== 'mine' || !(currentDraft && currentDraft.listed);
@@ -100,6 +139,7 @@ function showListChrome(editing) {
   el('workshopUnfavoriteBtn').hidden = editing || tab !== 'favorites' || !currentFavorite;
   el('workshopCloseEditorBtn').hidden = !editing;
   paintNav();
+  paintKind();
 }
 
 function rowKey(row, kind) {
@@ -147,7 +187,9 @@ function renderList(rows, kind) {
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'hall-page-note';
-    empty.textContent = kind === 'mine' ? '还没有保存的地图。' : kind === 'warehouse' ? '公共仓库还没有地图。' : '还没有收藏地图。';
+    empty.textContent = isRule()
+      ? (kind === 'mine' ? '还没有保存的规则。' : kind === 'warehouse' ? '公共仓库还没有规则。' : '还没有收藏规则。')
+      : (kind === 'mine' ? '还没有保存的地图。' : kind === 'warehouse' ? '公共仓库还没有地图。' : '还没有收藏地图。');
     list.append(empty);
     return;
   }
@@ -156,10 +198,12 @@ function renderList(rows, kind) {
     card.type = 'button';
     card.className = 'workshop-card';
     const map = row.map || row;
-    const name = row.name || map.name || '未命名地图';
+    const name = row.name || map.name || (isRule() ? '未命名规则' : '未命名地图');
     const version = row.version || row.latestVersion || row.sourceVersion || 0;
     const levelOne = row.levelOne != null ? row.levelOne : '';
-    card.innerHTML = `<strong>${name}</strong><span>${map.width || row.width || 0}×${map.height || row.height || 0}${version ? ` · 第 ${version} 版` : ''}${row.authorName ? ` · ${row.authorName}` : ''}${levelOne !== '' ? ` · ${levelOne} 座 1 级城` : ''}</span>`;
+    card.innerHTML = isRule()
+      ? `<strong>${name}</strong><span>${version ? `第 ${version} 版` : '未发布'}${row.authorName ? ` · ${row.authorName}` : ''}</span>`
+      : `<strong>${name}</strong><span>${map.width || row.width || 0}×${map.height || row.height || 0}${version ? ` · 第 ${version} 版` : ''}${row.authorName ? ` · ${row.authorName}` : ''}${levelOne !== '' ? ` · ${levelOne} 座 1 级城` : ''}</span>`;
     if (rowKey(row, kind) && rowKey(row, kind) === currentKey(kind)) card.classList.add('active');
     card.addEventListener('click', () => openRow(row, kind));
     list.append(card);
@@ -174,17 +218,17 @@ async function loadTab() {
   showListChrome(false);
   try {
     if (tab === 'mine') {
-      const data = await workshopFetch(`/api/workshop/mine?${tokenQuery()}`);
-      mineRows = Array.isArray(data.maps) ? data.maps : [];
+      const data = await workshopFetch(isRule() ? `/api/workshop/rules/mine?${tokenQuery()}` : `/api/workshop/mine?${tokenQuery()}`);
+      mineRows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
       browseRows = mineRows;
       renderList(mineRows, 'mine');
     } else if (tab === 'warehouse') {
-      const data = await workshopFetch(`/api/workshop/warehouse?${tokenQuery()}`);
-      browseRows = Array.isArray(data.maps) ? data.maps : [];
+      const data = await workshopFetch(isRule() ? `/api/workshop/rules/warehouse?${tokenQuery()}` : `/api/workshop/warehouse?${tokenQuery()}`);
+      browseRows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
       renderList(browseRows, 'warehouse');
     } else {
-      const data = await workshopFetch(`/api/workshop/favorites?${tokenQuery()}`);
-      browseRows = Array.isArray(data.maps) ? data.maps : [];
+      const data = await workshopFetch(isRule() ? `/api/workshop/rules/favorites?${tokenQuery()}` : `/api/workshop/favorites?${tokenQuery()}`);
+      browseRows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
       renderList(browseRows, 'favorites');
     }
     setStatus('');
@@ -212,31 +256,78 @@ function openEditor(map, name) {
   requestAnimationFrame(() => fitCanvas());
 }
 
-async function openRow(row, kind) {
+async function openRuleEditor(draft) {
+  currentDraft = draft;
+  const editor = await ensureRuleEditor();
+  await editor.load(draft);
+  editor.setMode('edit');
+  showListChrome(true);
+  setStatus('');
+}
+
+async function openRow(row, listKind) {
   try {
-    if (kind === 'mine') {
+    if (isRule()) {
+      if (listKind === 'mine') {
+        const data = await workshopFetch(`/api/workshop/rules/${encodeURIComponent(row.id)}?${tokenQuery()}`);
+        await openRuleEditor(data.rule);
+      } else if (listKind === 'warehouse') {
+        const data = await workshopFetch(`/api/workshop/rules/warehouse/${encodeURIComponent(row.draftId)}?${tokenQuery()}`);
+        currentWarehouse = data.rule;
+        showListChrome(false);
+        el('workshopFavoriteBtn').hidden = false;
+        const summary = el('workshopRuleSummary');
+        if (summary) {
+          summary.hidden = false;
+          summary.textContent = ruleSummaryText(currentWarehouse);
+        }
+        setStatus(`${currentWarehouse.name} · 第 ${currentWarehouse.version} 版 · ${currentWarehouse.authorName || ''}`);
+        renderList(browseRows, listKind);
+      } else {
+        currentFavorite = row;
+        showListChrome(false);
+        el('workshopUnfavoriteBtn').hidden = false;
+        const summary = el('workshopRuleSummary');
+        if (summary) {
+          summary.hidden = false;
+          summary.textContent = ruleSummaryText(row);
+        }
+        setStatus(`${row.name} · 第 ${row.sourceVersion} 版`);
+        renderList(browseRows, listKind);
+      }
+      return;
+    }
+    if (listKind === 'mine') {
       const data = await workshopFetch(`/api/workshop/maps/${encodeURIComponent(row.id)}?${tokenQuery()}`);
       currentDraft = data.map;
       openEditor(currentDraft.map || {}, currentDraft.name);
-    } else if (kind === 'warehouse') {
+    } else if (listKind === 'warehouse') {
       const data = await workshopFetch(`/api/workshop/warehouse/${encodeURIComponent(row.draftId)}?${tokenQuery()}`);
       currentWarehouse = data.map;
       showListChrome(false);
       el('workshopFavoriteBtn').hidden = false;
       drawWorkshopPreview(currentWarehouse.map || currentWarehouse);
       setStatus(`${currentWarehouse.name} · 第 ${currentWarehouse.version} 版 · ${currentWarehouse.authorName || ''}`);
-      renderList(browseRows, kind);
+      renderList(browseRows, listKind);
     } else {
       currentFavorite = row;
       showListChrome(false);
       el('workshopUnfavoriteBtn').hidden = false;
       drawWorkshopPreview(row.map || row);
       setStatus(`${row.name} · 第 ${row.sourceVersion} 版`);
-      renderList(browseRows, kind);
+      renderList(browseRows, listKind);
     }
   } catch (err) {
     setStatus(err.message || '打开失败');
   }
+}
+
+function closeNewModal() {
+  el('workshopNewModal')?.classList.add('hidden');
+}
+
+function openNewModal() {
+  el('workshopNewModal')?.classList.remove('hidden');
 }
 
 async function createDraft() {
@@ -247,6 +338,7 @@ async function createDraft() {
       method: 'POST',
       body: JSON.stringify({ token: net.token, name: String(name).trim().slice(0, 24) || '未命名地图', width: 24, height: 16 }),
     });
+    kind = 'map';
     currentDraft = data.map;
     tab = 'mine';
     openEditor(currentDraft.map || {}, currentDraft.name);
@@ -255,9 +347,44 @@ async function createDraft() {
   }
 }
 
+async function createRuleDraft() {
+  const name = window.prompt('新规则名称', '未命名规则');
+  if (name === null) return;
+  try {
+    const data = await workshopFetch('/api/workshop/rules', {
+      method: 'POST',
+      body: JSON.stringify({ token: net.token, name: String(name).trim().slice(0, 12) || '未命名规则' }),
+    });
+    kind = 'rule';
+    tab = 'mine';
+    await openRuleEditor(data.rule);
+  } catch (err) {
+    setStatus(err.message || '没有创建成功');
+  }
+}
+
 async function saveDraft() {
   if (!currentDraft) return;
   try {
+    if (isRule()) {
+      const editor = await ensureRuleEditor();
+      const payload = editor.read();
+      const data = await workshopFetch(`/api/workshop/rules/${encodeURIComponent(currentDraft.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          token: net.token,
+          name: payload.name,
+          fixed: payload.config,
+          cityLevels: payload.cityLevels,
+          buildings: payload.buildings,
+          match: payload.match,
+        }),
+      });
+      currentDraft = data.rule;
+      setStatus('已保存');
+      workshopToast('已保存');
+      return;
+    }
     const payload = ensureEditor().toJSON();
     const name = String(el('workshopMapName')?.value || payload.name || '').trim().slice(0, 24);
     const data = await workshopFetch(`/api/workshop/maps/${encodeURIComponent(currentDraft.id)}`, {
@@ -276,7 +403,9 @@ async function publishDraft() {
   if (!currentDraft) return;
   try {
     await saveDraft();
-    const data = await workshopFetch(`/api/workshop/maps/${encodeURIComponent(currentDraft.id)}/publish`, {
+    const data = await workshopFetch(isRule()
+      ? `/api/workshop/rules/${encodeURIComponent(currentDraft.id)}/publish`
+      : `/api/workshop/maps/${encodeURIComponent(currentDraft.id)}/publish`, {
       method: 'POST',
       body: JSON.stringify({ token: net.token }),
     });
@@ -292,7 +421,9 @@ async function publishDraft() {
 async function unpublishDraft() {
   if (!currentDraft) return;
   try {
-    await workshopFetch(`/api/workshop/maps/${encodeURIComponent(currentDraft.id)}/unpublish`, {
+    await workshopFetch(isRule()
+      ? `/api/workshop/rules/${encodeURIComponent(currentDraft.id)}/unpublish`
+      : `/api/workshop/maps/${encodeURIComponent(currentDraft.id)}/unpublish`, {
       method: 'POST',
       body: JSON.stringify({ token: net.token }),
     });
@@ -306,9 +437,11 @@ async function unpublishDraft() {
 
 async function deleteDraft() {
   if (!currentDraft) return;
-  if (!window.confirm(`删除地图「${currentDraft.name}」？`)) return;
+  if (!window.confirm(isRule() ? `删除规则「${currentDraft.name}」？` : `删除地图「${currentDraft.name}」？`)) return;
   try {
-    await workshopFetch(`/api/workshop/maps/${encodeURIComponent(currentDraft.id)}`, {
+    await workshopFetch(isRule()
+      ? `/api/workshop/rules/${encodeURIComponent(currentDraft.id)}`
+      : `/api/workshop/maps/${encodeURIComponent(currentDraft.id)}`, {
       method: 'DELETE',
       body: JSON.stringify({ token: net.token }),
     });
@@ -323,7 +456,9 @@ async function deleteDraft() {
 async function favoriteCurrent() {
   if (!currentWarehouse) return;
   try {
-    await workshopFetch('/api/workshop/favorites', {
+    await workshopFetch(isRule()
+      ? `/api/workshop/rules/${encodeURIComponent(currentWarehouse.draftId)}/favorite`
+      : '/api/workshop/favorites', {
       method: 'POST',
       body: JSON.stringify({ token: net.token, draftId: currentWarehouse.draftId }),
     });
@@ -336,7 +471,9 @@ async function favoriteCurrent() {
 async function unfavoriteCurrent() {
   if (!currentFavorite) return;
   try {
-    await workshopFetch(`/api/workshop/favorites/${encodeURIComponent(currentFavorite.id)}`, {
+    await workshopFetch(isRule()
+      ? `/api/workshop/rules/favorites/${encodeURIComponent(currentFavorite.id)}`
+      : `/api/workshop/favorites/${encodeURIComponent(currentFavorite.id)}`, {
       method: 'DELETE',
       body: JSON.stringify({ token: net.token }),
     });
@@ -369,8 +506,12 @@ export function initWorkshop() {
     tab = 'warehouse';
     loadTab();
   });
+  function editorOpen() {
+    return (el('workshopEditor') && !el('workshopEditor').hidden)
+      || (el('workshopRuleEditor') && !el('workshopRuleEditor').hidden);
+  }
   el('workshopMineBtn')?.addEventListener('click', () => {
-    if (tab === 'mine' && el('workshopEditor')?.hidden) {
+    if (tab === 'mine' && !editorOpen()) {
       showWarehouse();
       return;
     }
@@ -379,7 +520,7 @@ export function initWorkshop() {
     loadTab();
   });
   el('workshopFavoritesBtn')?.addEventListener('click', () => {
-    if (tab === 'favorites' && el('workshopEditor')?.hidden) {
+    if (tab === 'favorites' && !editorOpen()) {
       showWarehouse();
       return;
     }
@@ -387,7 +528,26 @@ export function initWorkshop() {
     tab = 'favorites';
     loadTab();
   });
-  el('workshopNewBtn')?.addEventListener('click', () => createDraft());
+  el('workshopNewBtn')?.addEventListener('click', () => openNewModal());
+  el('workshopNewCancelBtn')?.addEventListener('click', () => closeNewModal());
+  el('workshopNewMapBtn')?.addEventListener('click', () => {
+    closeNewModal();
+    kind = 'map';
+    createDraft();
+  });
+  el('workshopNewRuleBtn')?.addEventListener('click', () => {
+    closeNewModal();
+    kind = 'rule';
+    createRuleDraft();
+  });
+  el('workshopKindMapBtn')?.addEventListener('click', () => {
+    kind = 'map';
+    loadTab();
+  });
+  el('workshopKindRuleBtn')?.addEventListener('click', () => {
+    kind = 'rule';
+    loadTab();
+  });
   el('workshopSaveBtn')?.addEventListener('click', () => saveDraft());
   el('workshopPublishBtn')?.addEventListener('click', () => publishDraft());
   el('workshopUnpublishBtn')?.addEventListener('click', () => unpublishDraft());
@@ -399,7 +559,7 @@ export function initWorkshop() {
     const page = el('workshopPage');
     if (!page || page.hidden) return;
     event.stopImmediatePropagation();
-    if (el('workshopEditor') && !el('workshopEditor').hidden) {
+    if ((el('workshopEditor') && !el('workshopEditor').hidden) || (el('workshopRuleEditor') && !el('workshopRuleEditor').hidden)) {
       closeEditorToMine();
       return;
     }

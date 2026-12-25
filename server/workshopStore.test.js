@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureMatchMapColumns, ensureWorkshopTables } from './db/index.js';
+import { ensureMatchMapColumns, ensureWorkshopRuleTables, ensureWorkshopTables } from './db/index.js';
 
 test('工坊三张表能写入稿、版本和收藏', () => {
   const db = new DatabaseSync(':memory:');
@@ -38,4 +38,24 @@ test('旧 match_settings 补上三张官方地图编号，默认空串', () => {
   assert.equal(row.match_map_id, '');
   assert.equal(row.ranked_map_id, '');
   assert.equal(row.tutorial_map_id, '');
+});
+
+test('工坊规则三张表能写入稿、版本和收藏', () => {
+  const db = new DatabaseSync(':memory:');
+  ensureWorkshopRuleTables(db);
+  db.prepare(`
+    INSERT INTO workshop_rule_drafts (id, owner_uid, name, payload, listed, latest_version, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run('rdraft-1', 3, '快攻', '{"name":"快攻"}', 1, 1, 10);
+  db.prepare(`
+    INSERT INTO workshop_rule_versions (draft_id, version, payload, published_at)
+    VALUES (?, ?, ?, ?)
+  `).run('rdraft-1', 1, '{"name":"快攻"}', 11);
+  db.prepare(`
+    INSERT INTO workshop_rule_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run('rfav-1', 4, 'rdraft-1', 1, 3, '甲', '快攻', '{"name":"快攻"}', 13);
+  const fav = db.prepare('SELECT source_version, payload FROM workshop_rule_favorites WHERE id = ?').get('rfav-1');
+  assert.equal(fav.source_version, 1);
+  assert.equal(JSON.parse(fav.payload).name, '快攻');
 });

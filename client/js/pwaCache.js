@@ -23,6 +23,7 @@ export const PRECACHE_URLS = [
   '/js/login.js',
   '/js/main.js',
   '/m/js/mobileStage.js',
+  '/m/js/mobileAssets.js',
   '/manifest-pc.webmanifest',
   '/m/manifest.webmanifest',
   '/favicon.png',

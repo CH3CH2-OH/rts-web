@@ -8,6 +8,7 @@
  */
 
 import { hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../js/hex.js';
+import { createRuleEditor } from '../js/ruleEditorCore.js';
 import { colorWithAlpha, innerContours } from '../js/cityOutline.js';
 import {
   TERRAIN_EMPTY,
@@ -5134,6 +5135,52 @@ function setDirtyFlag(dirty) {
   if (refs.dirtyPill) refs.dirtyPill.hidden = ruleFormMode === 'view' ? true : !dirty;
 }
 
+let workshopRuleViewer = null;
+
+async function renderWorkshopRules() {
+  const list = el('workshopRulesList');
+  if (!list) return;
+  const data = await api('/workshop-rules');
+  const rules = Array.isArray(data.rules) ? data.rules : [];
+  list.innerHTML = '';
+  if (!rules.length) {
+    const empty = document.createElement('div');
+    empty.className = 'order-empty';
+    empty.textContent = '还没有玩家保存的规则。';
+    list.append(empty);
+    return;
+  }
+  for (const rule of rules) {
+    const card = document.createElement('div');
+    card.className = 'rule-card';
+    const name = document.createElement('strong');
+    name.className = 'rule-card-name';
+    name.textContent = rule.name || '未命名规则';
+    const meta = document.createElement('p');
+    meta.className = 'status-line';
+    meta.textContent = `${rule.authorName || '未知作者'}${rule.listed ? ` · 已发布第 ${rule.latestVersion} 版` : ' · 未发布'}`;
+    const view = document.createElement('button');
+    view.className = 'btn warn small';
+    view.type = 'button';
+    view.textContent = '查看';
+    view.addEventListener('click', () => {
+      showWorkshopRuleView(rule.id).catch((err) => toast(err.message, 'error'));
+    });
+    card.append(name, meta, view);
+    list.append(card);
+  }
+}
+
+async function showWorkshopRuleView(id) {
+  const data = await api(`/workshop-rules/${encodeURIComponent(id)}`);
+  const mount = el('workshopRuleViewMount');
+  if (!workshopRuleViewer) workshopRuleViewer = createRuleEditor({ root: mount, allowHiddenFromPlayers: false });
+  await workshopRuleViewer.load(data.rule);
+  workshopRuleViewer.setMode('view');
+  if (el('workshopRuleViewTitle')) el('workshopRuleViewTitle').textContent = `查看玩家规则「${(data.rule && data.rule.name) || ''}」`;
+  switchView('workshopRuleView');
+}
+
 function renderRuleSets(state) {
   if (!refs.ruleSetsList) return;
   refs.ruleSetsList.innerHTML = '';
@@ -8260,13 +8307,13 @@ function switchView(view) {
   if (previousView === 'ruleEdit' && view !== 'ruleEdit') releaseRuleLock();
   const railView = view === 'roomDetail' || view === 'roomAnalytics' || view === 'createRoom'
     ? 'rooms'
-    : view === 'ruleEdit'
+    : view === 'ruleEdit' || view === 'workshopRuleView'
       ? 'rules'
       : view;
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'workshopRuleView', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) renderRooms(snapshot);
@@ -8282,7 +8329,10 @@ function switchView(view) {
     renderCreateRoomSources(snapshot, refs.createRoomRuleSelect?.value || '');
     renderCreateRoomPreview(snapshot);
   }
-  if (view === 'rules' && snapshot) renderRuleSets(snapshot);
+  if (view === 'rules' && snapshot) {
+    renderRuleSets(snapshot);
+    renderWorkshopRules().catch((err) => toast(err.message, 'error'));
+  }
   if (view === 'maps') {
     if (!mapEditorState.map && snapshot && snapshot.maps.length) {
       loadMap(snapshot.maps[0].id).catch((err) => {
@@ -8707,6 +8757,9 @@ if (refs.saveRuleSetBtn) {
 }
 if (refs.cancelRuleSetBtn) {
   refs.cancelRuleSetBtn.addEventListener('click', () => cancelEditRuleSet());
+}
+if (el('workshopRuleBackBtn')) {
+  el('workshopRuleBackBtn').addEventListener('click', () => switchView('rules'));
 }
 if (refs.createRuleSetBtn) {
   refs.createRuleSetBtn.addEventListener('click', () => showRuleEdit(null));

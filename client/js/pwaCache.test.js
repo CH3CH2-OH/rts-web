@@ -27,6 +27,7 @@ test('静态外壳可以缓存', () => {
   assert.ok(PRECACHE_URLS.includes('/hall'));
   assert.ok(PRECACHE_URLS.includes('/m/login'));
   assert.ok(PRECACHE_URLS.includes('/m/hall'));
+  assert.ok(PRECACHE_URLS.includes('/m/js/mobileAssets.js'));
   assert.ok(PRECACHE_URLS.includes('/js/pwaVersion.js'));
   assert.equal(PWA_CACHE_VERSION, 'minislg-pwa-v1');
 });

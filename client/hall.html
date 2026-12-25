@@ -14,6 +14,7 @@
   <meta name="theme-color" content="#1c1814" />
   <link rel="stylesheet" href="/css/style.css" />
   <link rel="stylesheet" href="/css/workshop-map.css" />
+  <link rel="stylesheet" href="/css/rule-editor.css" />
   <script>
     // 地址栏里的 token 属于这个标签页；没有的话再看本机最近一次登录
     try {
@@ -988,11 +989,11 @@
                 </header>
                 <div class="gaze-spots" aria-label="橙色主公">
                   <article class="gaze-spot">
-                    <img src="/assets/lords/liu-bei.jpg" alt="" />
+                    <img src="/assets/lords/liu-bei.png" alt="" />
                     <span><strong>刘备</strong><em>橙色主公</em></span>
                   </article>
                   <article class="gaze-spot">
-                    <img src="/assets/lords/xiang-yu.jpg" alt="" />
+                    <img src="/assets/lords/xiang-yu.png" alt="" />
                     <span><strong>项羽</strong><em>橙色主公</em></span>
                   </article>
                 </div>
@@ -1078,10 +1079,15 @@
                   <button id="workshopCloseEditorBtn" class="hall-menu-btn" type="button" hidden>返回列表</button>
                 </div>
                 <p id="workshopStatus" class="hall-page-note"></p>
+                <div class="workshop-kind-row" id="workshopKindRow">
+                  <button id="workshopKindMapBtn" class="hall-menu-btn active" type="button">地图</button>
+                  <button id="workshopKindRuleBtn" class="hall-menu-btn" type="button">规则</button>
+                </div>
                 <div id="workshopBrowse" class="workshop-browse">
                   <div id="workshopList" class="workshop-list"></div>
                   <div class="workshop-preview-pane">
                     <canvas id="workshopPreview" class="workshop-preview" width="320" height="180" hidden></canvas>
+                    <div id="workshopRuleSummary" class="workshop-rule-summary" hidden></div>
                     <button id="workshopFavoriteBtn" class="hall-menu-btn" type="button" hidden>收藏</button>
                     <button id="workshopUnfavoriteBtn" class="hall-menu-btn" type="button" hidden>取消收藏</button>
                   </div>
@@ -1165,6 +1171,7 @@
                     </aside>
                   </div>
                 </div>
+                <div id="workshopRuleEditor" class="workshop-rule-editor" hidden></div>
               </section>
               <p id="roomPickerHint" class="hall-menu-hint">正在检查登录状态…</p>
               <ul id="roomList" class="room-list" hidden></ul>
@@ -1364,7 +1371,7 @@
           <label for="roomSettingsRule">游戏规则</label>
           <select id="roomSettingsRule"></select>
         </div>
-        <p id="roomSettingsNote" class="create-room-note">人数和模式所有人都可以查看，只有房主可以修改。游戏规则只对开启内测资格的房主显示。</p>
+        <p id="roomSettingsNote" class="create-room-note">人数和模式所有人都可以查看，只有房主可以修改。房主可以改游戏规则。</p>
         <p id="roomSettingsHint" class="profile-hint" aria-live="polite"></p>
         <div class="modal-actions">
           <button id="roomSettingsCancel" class="ghost" type="button">关闭</button>
@@ -1399,6 +1406,17 @@
       </div>
     </div>
 
+    <div id="workshopNewModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="workshopNewTitle">
+      <div class="modal-card">
+        <h2 id="workshopNewTitle">新建</h2>
+        <div class="modal-actions">
+          <button id="workshopNewMapBtn" class="primary" type="button">新建地图</button>
+          <button id="workshopNewRuleBtn" class="primary" type="button">新建规则</button>
+          <button id="workshopNewCancelBtn" class="ghost" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 玩家创建房间：人数 / 游戏地图；内测资格开启时才显示游戏规则。模式固定为争霸，不在弹窗里选 -->
     <div id="createRoomModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
       <div class="modal-card create-room-card">
@@ -1408,10 +1426,10 @@
           <input id="createRoomCapacity" type="number" min="1" max="12" step="1" value="6" inputmode="numeric" />
           <span class="create-room-note">1–12 人，房主点「开始」时以当前在座且已准备的玩家开局</span>
         </div>
-        <div class="create-room-field" id="createRoomRuleField" hidden>
+        <div class="create-room-field" id="createRoomRuleField">
           <label for="createRoomRule">游戏规则</label>
           <select id="createRoomRule"></select>
-          <span id="createRoomRuleNote" class="create-room-note">可选择全部已保存规则</span>
+          <span id="createRoomRuleNote" class="create-room-note">可选默认规则、自己保存的规则和收藏的规则</span>
         </div>
         <div class="create-room-field">
           <label for="createRoomMap">游戏地图</label>

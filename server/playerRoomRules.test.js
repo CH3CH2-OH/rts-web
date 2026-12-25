@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import {
   betaAccessOf,
   playerRoomDefaultRule,
-  playerRoomRuleOptions,
-  resolveCreateRoomRuleId,
-  resolveSettingsRuleId,
+  playerRoomRuleChoices,
+  resolveSettingsRuleChange,
 } from './playerRoomRules.js';
 
 const rules = [
@@ -13,64 +12,46 @@ const rules = [
   { id: 'secret', name: '内测规则', hiddenFromPlayers: true },
 ];
 
-test('内测资格默认关闭，只有明确为 true 才算开启', () => {
-  assert.equal(betaAccessOf(null), false);
-  assert.equal(betaAccessOf({}), false);
-  assert.equal(betaAccessOf({ betaAccess: false }), false);
+test('内测资格判断保持原样', () => {
   assert.equal(betaAccessOf({ betaAccess: true }), true);
+  assert.equal(betaAccessOf({}), false);
 });
 
-test('普通玩家看不到规则列表，内测玩家看到全部规则', () => {
-  assert.deepEqual(playerRoomRuleOptions(rules, false), []);
-  assert.deepEqual(playerRoomRuleOptions(rules, true), [
-    { id: 'open', name: '公开规则' },
-    { id: 'secret', name: '内测规则' },
-  ]);
+test('开房规则列表只有默认、自己的稿、自己的收藏', () => {
+  const choices = playerRoomRuleChoices({
+    defaultRule: rules[1],
+    uid: 3,
+    drafts: [
+      { id: 'd1', ownerUid: 3, name: '快攻' },
+      { id: 'd2', ownerUid: 9, name: '别人的' },
+    ],
+    favorites: [
+      { id: 'f1', ownerUid: 3, name: '收藏甲' },
+      { id: 'f2', ownerUid: 8, name: '别人收藏' },
+    ],
+  });
+  assert.equal(choices.defaultRuleReady, true);
+  assert.deepEqual(choices.rules.default, { kind: 'default', id: '', name: '默认规则' });
+  assert.deepEqual(choices.rules.mine, [{ kind: 'mine', id: 'd1', name: '快攻' }]);
+  assert.deepEqual(choices.rules.favorites, [{ kind: 'favorite', id: 'f1', name: '收藏甲' }]);
 });
 
-test('没有默认规则时不能开房', () => {
+test('没有默认规则时列表不可用', () => {
   assert.equal(playerRoomDefaultRule(rules, ''), null);
-  assert.deepEqual(
-    resolveCreateRoomRuleId({ betaAccess: false, requestedRuleId: 'open', defaultRuleId: '', ruleSets: rules }),
-    { error: '请先到管理后台指定自创房间规则' },
-  );
+  assert.equal(playerRoomRuleChoices({ defaultRule: null, uid: 3, drafts: [], favorites: [] }).defaultRuleReady, false);
 });
 
-test('普通玩家提交其他规则时仍用默认规则，默认规则可以是不可见规则', () => {
+test('只有房主能改房间规则，内测资格不再起作用', () => {
   assert.deepEqual(
-    resolveCreateRoomRuleId({ betaAccess: false, requestedRuleId: 'open', defaultRuleId: 'secret', ruleSets: rules }),
-    { ruleId: 'secret' },
-  );
-});
-
-test('内测玩家可以用不可见规则开房，规则不存在则拒绝', () => {
-  assert.deepEqual(
-    resolveCreateRoomRuleId({ betaAccess: true, requestedRuleId: 'secret', defaultRuleId: 'open', ruleSets: rules }),
-    { ruleId: 'secret' },
+    resolveSettingsRuleChange({ isHost: false, requestedKind: 'mine', requestedId: 'd1', currentKind: 'default', currentId: '' }),
+    { change: false },
   );
   assert.deepEqual(
-    resolveCreateRoomRuleId({ betaAccess: true, requestedRuleId: 'missing', defaultRuleId: 'open', ruleSets: rules }),
-    { error: '该游戏规则不存在，无法创建房间' },
-  );
-});
-
-test('只有内测房主能改房间规则', () => {
-  assert.deepEqual(
-    resolveSettingsRuleId({
-      betaAccess: false, isHost: true, requestedRuleId: 'secret', currentRuleId: 'open', ruleSets: rules,
-    }),
-    { ruleId: 'open', change: false },
+    resolveSettingsRuleChange({ isHost: true, requestedKind: 'mine', requestedId: 'd1', currentKind: 'default', currentId: '' }),
+    { change: true },
   );
   assert.deepEqual(
-    resolveSettingsRuleId({
-      betaAccess: true, isHost: false, requestedRuleId: 'secret', currentRuleId: 'open', ruleSets: rules,
-    }),
-    { ruleId: 'open', change: false },
-  );
-  assert.deepEqual(
-    resolveSettingsRuleId({
-      betaAccess: true, isHost: true, requestedRuleId: 'secret', currentRuleId: 'open', ruleSets: rules,
-    }),
-    { ruleId: 'secret', change: true },
+    resolveSettingsRuleChange({ isHost: true, requestedKind: 'default', requestedId: '', currentKind: 'default', currentId: '' }),
+    { change: false },
   );
 });

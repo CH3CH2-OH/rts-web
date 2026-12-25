@@ -8,12 +8,12 @@ import { replayMapSnapshot } from '../replayMap.js';
 import { dispatchMessage } from '../registry.js';
 import { tutorialLayout, tutorialRuleError } from '../tutorialRules.js';
 import { resolvePlayerRoomMap } from '../workshopMaps.js';
+import { resolvePlayerRoomRule } from '../workshopRules.js';
 import {
   betaAccessOf,
   playerRoomDefaultRule,
-  playerRoomRuleOptions,
-  resolveCreateRoomRuleId,
-  resolveSettingsRuleId,
+  playerRoomRuleChoices,
+  resolveSettingsRuleChange,
 } from '../playerRoomRules.js';
 import { settlesRank } from '../matchmakingTable.js';
 import http from 'node:http';
@@ -557,6 +557,8 @@ function addRoom(name, options = {}) {
     // 这间房引用的规则来源（便于后台「房间数据」展示）；旧房间默认按模板记录
     ruleId: options.ruleId || 'template',
     ruleLabel: options.ruleLabel || '当前规则模板',
+    ruleKind: options.ruleKind || '',
+    ruleSourceId: options.ruleSourceId || '',
     // 后台「更新规则」后排程的新规则：房间空闲时才能提交，下一局开局（进入倒计时）时套用
     pendingRule: options.pendingRule || null,
     // 房间模式：无尽模式持续游戏 / 争霸模式按最高等级城池判定胜负
@@ -702,24 +704,19 @@ function tutorialSnapshot(ruleId, mapId) {
   };
 }
 
-function roomCreationConfig(ruleId, map) {
+function roomCreationConfigFromRule(rule, map) {
   const base = snapshotRoomConfig();
-  const ruleSet = ruleId && ruleId !== 'template'
-    ? ruleSets.find((item) => item.id === String(ruleId))
-    : null;
-  if (ruleId && ruleId !== 'template' && !ruleSet) return null;
-  if (!ruleSet || !map) return null;
-  const fixed = normalizeConfig(ruleSet.fixed, base.fixed);
-  const cityLevels = normalizeCityLevelDefaults(ruleSet.cityLevels, normalizeCityLevels(map.levels), fixed.startTroops);
+  if (!rule || !map) return null;
+  const fixed = normalizeConfig(rule.fixed, base.fixed);
+  const cityLevels = normalizeCityLevelDefaults(rule.cityLevels, normalizeCityLevels(map.levels), fixed.startTroops);
   const runtime = {
     ...base.runtime,
-    // 计谋参数与建筑配置都来自当前选中的游戏规则，创建房间时固定
     scheme: api.lockSchemeCooldowns(normalizeSchemeConfig(fixed.scheme, base.runtime.scheme, fixed.daySeconds), fixed.scheme),
-    buildings: api.normalizeRuleBuildings(ruleSet.buildings),
+    buildings: api.normalizeRuleBuildings(rule.buildings),
   };
   return {
-    ruleId: ruleSet.id,
-    ruleLabel: `规则「${ruleSet.name}」`,
+    ruleId: rule.id,
+    ruleLabel: rule.ruleLabel || `规则「${rule.name}」`,
     mapId: map.id,
     mapLabel: `地图「${map.name}」`,
     cityLevels,
@@ -729,6 +726,44 @@ function roomCreationConfig(ruleId, map) {
       runtime,
     },
   };
+}
+
+function roomCreationConfig(ruleId, map) {
+  const ruleSet = ruleId && ruleId !== 'template'
+    ? ruleSets.find((item) => item.id === String(ruleId))
+    : null;
+  if (ruleId && ruleId !== 'template' && !ruleSet) return null;
+  if (!ruleSet || !map) return null;
+  return roomCreationConfigFromRule(ruleSet, map);
+}
+
+function workshopRuleSources() {
+  return {
+    drafts: typeof api.workshopRuleDrafts === 'function' ? api.workshopRuleDrafts() : [],
+    favorites: typeof api.workshopRuleFavorites === 'function' ? api.workshopRuleFavorites() : [],
+  };
+}
+
+function resolvePlayerRulePick(uid, kind, id) {
+  const sources = workshopRuleSources();
+  return resolvePlayerRoomRule({
+    uid,
+    kind: String(kind || 'default'),
+    id: String(id || ''),
+    defaultRule: playerRoomDefaultRule(ruleSets, getMatchSettings().playerRoomRuleId),
+    drafts: sources.drafts,
+    favorites: sources.favorites,
+  });
+}
+
+function builtFromPickedRule(picked, map) {
+  if (!picked || picked.error || !picked.rule) return null;
+  return roomCreationConfigFromRule({
+    ...picked.rule,
+    id: picked.ruleId,
+    name: (picked.rule && picked.rule.name) || '',
+    ruleLabel: picked.ruleLabel,
+  }, map);
 }
 
 function mapLevelOneCount(map) {
@@ -1578,6 +1613,8 @@ function lobbyPayload(p) {
       modeName: roomModeName(),
       ruleId: currentRoom()?.ruleId || '',
       ruleLabel: currentRoom()?.ruleLabel || '',
+      ruleKind: currentRoom()?.ruleKind || 'default',
+      ruleSourceId: currentRoom()?.ruleSourceId || '',
       mapName: (currentRoom()?.fixedMap && currentRoom().fixedMap.name) || '',
     },
   };
@@ -4369,6 +4406,10 @@ Object.assign(api, {
   saveRuleSetsConfig,
   removeRuleSet,
   roomCreationConfig,
+  roomCreationConfigFromRule,
+  playerRoomDefaultRuleSet() {
+    return playerRoomDefaultRule(ruleSets, getMatchSettings().playerRoomRuleId);
+  },
   tutorialSnapshot,
   mapLevelOneCount,
   roomCreationPlayerLimit,
@@ -4728,18 +4769,19 @@ function onRoomSettings(p, msg) {
   if (!room || !room.playerCreated) return send(p.ws, { t: 'toast', text: '这个房间不能修改设置' });
   if (Number(room.hostUid) !== Number(p.uid)) return send(p.ws, { t: 'toast', text: '只有房主可以修改房间设置' });
   if (state.phase !== 'lobby') return send(p.ws, { t: 'toast', text: '对局开始后不能修改房间设置' });
-  const hostUser = typeof api.findUserByUid === 'function' ? api.findUserByUid(p.uid) : null;
-  const pickedRule = resolveSettingsRuleId({
-    betaAccess: betaAccessOf(hostUser && hostUser.user),
+  const change = resolveSettingsRuleChange({
     isHost: Number(room.hostUid) === Number(p.uid),
-    requestedRuleId: String((msg && msg.ruleId) || room.ruleId || '').trim(),
-    currentRuleId: room.ruleId || '',
-    ruleSets,
+    requestedKind: String((msg && msg.ruleKind) || room.ruleKind || 'default'),
+    requestedId: String((msg && msg.ruleId) || room.ruleSourceId || ''),
+    currentKind: room.ruleKind || 'default',
+    currentId: room.ruleSourceId || '',
   });
-  if (pickedRule.error) return send(p.ws, { t: 'toast', text: pickedRule.error });
   let built = null;
-  if (pickedRule.change) {
-    built = roomCreationConfig(pickedRule.ruleId, room.fixedMap);
+  let pickedRule = null;
+  if (change.change) {
+    pickedRule = resolvePlayerRulePick(p.uid, msg && msg.ruleKind, msg && msg.ruleId);
+    if (pickedRule.error) return send(p.ws, { t: 'toast', text: pickedRule.error });
+    built = builtFromPickedRule(pickedRule, room.fixedMap);
     if (!built) return send(p.ws, { t: 'toast', text: '这套规则不能用' });
   }
   const limitSource = built || { config: { fixedMap: room.fixedMap } };
@@ -4758,6 +4800,8 @@ function onRoomSettings(p, msg) {
     room.runtime = built.config.runtime;
     room.ruleId = built.ruleId;
     room.ruleLabel = built.ruleLabel;
+    room.ruleKind = pickedRule.kind;
+    room.ruleSourceId = pickedRule.kind === 'default' ? '' : pickedRule.ruleId;
   }
   room.fixed.capacity = capacity;
   room.mode = normalizeRoomMode(msg && msg.mode);
@@ -4898,15 +4942,21 @@ function handleRoomRoutes(req, res, url) {
     const betaAccess = betaAccessOf(acc);
     const defaultRuleId = String(getMatchSettings().playerRoomRuleId || '');
     const defaultRule = playerRoomDefaultRule(ruleSets, defaultRuleId);
-    const rules = playerRoomRuleOptions(ruleSets, betaAccess);
+    const ruleSources = workshopRuleSources();
+    const choices = playerRoomRuleChoices({
+      defaultRule,
+      uid: acc.uid,
+      drafts: ruleSources.drafts,
+      favorites: ruleSources.favorites,
+    });
     const drafts = typeof api.workshopDrafts === 'function' ? api.workshopDrafts() : [];
     const favorites = typeof api.workshopFavorites === 'function' ? api.workshopFavorites() : [];
     sendJson(res, 200, {
       ok: true,
       betaAccess,
-      defaultRuleReady: !!defaultRule,
-      defaultRuleId: betaAccess ? defaultRuleId : '',
-      rules,
+      defaultRuleReady: choices.defaultRuleReady,
+      defaultRuleId: '',
+      rules: choices.rules,
       maps: {
         official: maps.map((map) => previewMap(map)).filter((map) => map && map.levelOne >= 1),
         mine: drafts.filter((row) => Number(row.ownerUid) === Number(acc.uid)).map((row) => previewMap({ ...row.map, id: row.id, name: row.name })).filter(Boolean),
@@ -4941,17 +4991,11 @@ function handleRoomRoutes(req, res, url) {
           sendJson(res, 409, { ok: false, error: '你还在其他房间中，请先返回大厅再创建房间' });
           return;
         }
-        const pickedRule = resolveCreateRoomRuleId({
-          betaAccess: betaAccessOf(acc),
-          requestedRuleId: String(body.ruleId || '').trim(),
-          defaultRuleId: getMatchSettings().playerRoomRuleId,
-          ruleSets,
-        });
+        const pickedRule = resolvePlayerRulePick(acc.uid, body.ruleKind, body.ruleId);
         if (pickedRule.error) {
           sendJson(res, 400, { ok: false, error: pickedRule.error });
           return;
         }
-        const ruleId = pickedRule.ruleId;
         const picked = resolvePlayerRoomMap({
           uid: acc.uid,
           kind: String(body.mapKind || ''),
@@ -4964,7 +5008,7 @@ function handleRoomRoutes(req, res, url) {
           sendJson(res, 400, { ok: false, error: picked.error });
           return;
         }
-        const built = ruleId ? roomCreationConfig(ruleId, picked.map) : null;
+        const built = builtFromPickedRule(pickedRule, picked.map);
         if (!built) {
           sendJson(res, 400, { ok: false, error: '该游戏规则不存在，无法创建房间' });
           return;
@@ -4992,6 +5036,8 @@ function handleRoomRoutes(req, res, url) {
           runtime: built.config.runtime,
           ruleId: built.ruleId,
           ruleLabel: built.ruleLabel,
+          ruleKind: pickedRule.kind,
+          ruleSourceId: pickedRule.kind === 'default' ? '' : pickedRule.ruleId,
           mode,
           listed: true,
           playerCreated: true,

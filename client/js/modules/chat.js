@@ -458,9 +458,15 @@ function fitInChatSheet() {
   const dockRect = dock.getBoundingClientRect();
   if (!dockRect.height) return;
   const split = parseFloat(getComputedStyle(panel).getPropertyValue('--goal-chat-gap')) || 0;
-  const limit = window.innerHeight / 2 + split / 2;
   const gap = parseFloat(getComputedStyle(panel).rowGap || getComputedStyle(panel).gap) || 0;
-  const max = Math.max(0, Math.floor(dockRect.top - gap - limit));
+  const stage = document.getElementById('mobileStage');
+  const stageRect = stage?.getBoundingClientRect();
+  const scale = stage && stage.offsetWidth && stageRect ? stageRect.width / stage.offsetWidth : 1;
+  const stageTop = stageRect ? stageRect.top : 0;
+  const viewH = stage ? stage.offsetHeight : window.innerHeight;
+  const dockTop = (dockRect.top - stageTop) / scale;
+  const limit = viewH / 2 + split / 2;
+  const max = Math.max(0, Math.floor(dockTop - gap - limit));
   panel.style.setProperty('--in-chat-sheet-max', `${max}px`);
 }
 

@@ -19,14 +19,14 @@ test('玩家基础属性可以开关内测资格', () => {
   assert.match(js, /\/beta/);
 });
 
-test('创建房间和房间设置的游戏规则可以按资格隐藏', () => {
+test('创建房间和房间设置显示默认规则、我的规则和收藏规则', () => {
   const html = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
   assert.match(html, /id="createRoomRuleField"/);
   assert.match(html, /id="roomSettingsRuleField"/);
+  assert.doesNotMatch(html, /游戏规则只对开启内测资格的房主显示/);
   const js = fs.readFileSync(new URL('./modules/roomPicker.js', import.meta.url), 'utf8');
-  assert.match(js, /defaultRuleReady/);
-  assert.match(js, /createRoomBetaAccess/);
-  assert.match(js, /lobby\.betaAccess/);
-  const css = fs.readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.create-room-field\[hidden\]/);
+  assert.match(js, /ruleKind/);
+  assert.match(js, /默认规则/);
+  assert.match(js, /rules\.mine|data\.rules/);
+  assert.doesNotMatch(js, /ruleField.hidden = !createRoomBetaAccess/);
 });

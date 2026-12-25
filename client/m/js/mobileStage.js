@@ -102,6 +102,12 @@ export function preventPageZoom(doc) {
   doc.addEventListener('touchmove', (event) => {
     if (event && event.touches && event.touches.length > 1) stop(event);
   }, { passive: false });
+  doc.addEventListener('contextmenu', (event) => {
+    const target = event && event.target;
+    if (target && typeof target.closest === 'function' && target.closest('.lobby-head-profile')) {
+      stop(event);
+    }
+  });
 }
 
 export async function lockLandscape(win) {
@@ -161,6 +167,8 @@ export function installMobileStage() {
       safe.style.top = `${box.top}px`;
       safe.style.width = `${box.width}px`;
       safe.style.height = `${box.height}px`;
+      stage.style.setProperty('--safe-left', `${box.left}px`);
+      stage.style.setProperty('--safe-top', `${box.top}px`);
     }
     window.dispatchEvent(new Event('resize'));
     applying = false;

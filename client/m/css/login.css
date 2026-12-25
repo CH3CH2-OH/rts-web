@@ -37,7 +37,7 @@ input, textarea {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: #1c1814 url("/assets/ui/login/login-bg-dusk.jpg") center / cover no-repeat;
+  background: #1c1814 url("/m/assets/ui/login/login-bg-dusk.jpg") center / cover no-repeat;
 }
 
 .login-bg::after {
@@ -322,7 +322,7 @@ button:hover:not(:disabled) { filter: brightness(1.08); }
 .oauth-btn svg { width: 20px; height: 20px; }
 
 .funloom-btn {
-  background: #fff url("/assets/ui/login/funloom-icon.png") center / 72% no-repeat;
+  background: #fff url("/m/assets/ui/login/funloom-icon.png") center / 72% no-repeat;
 }
 
 .wechat-btn { background: #07c160; border-color: #07c160; }

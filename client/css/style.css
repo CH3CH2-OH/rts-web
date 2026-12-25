@@ -18977,6 +18977,26 @@ body.is-zoom-fit .ops-status {
   flex-wrap: wrap;
   gap: 8px;
 }
+.workshop-kind-row {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.workshop-kind-row[hidden] { display: none; }
+.workshop-rule-summary {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.workshop-rule-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.workshop-rule-editor .rule-entry-nav {
+  position: sticky;
+  top: 0;
+}
+.workshop-rule-editor[hidden] { display: none; }
 .workshop-browse {
   display: grid;
   grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);

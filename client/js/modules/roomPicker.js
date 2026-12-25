@@ -459,7 +459,7 @@ export function setCurrentRoomName(name, code) {
 /* ------------------------------------------------------------------ */
 
 let createRoomBusy = false;
-let createRoomRules = [];
+let createRoomRules = { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
 let createRoomMaps = { official: [], mine: [], favorites: [] };
 let createRoomOwned = null;
 let createRoomBetaAccess = false;
@@ -499,10 +499,44 @@ function selectedCreateRoomMap() {
   return map ? { kind, id, map } : null;
 }
 
+function parseRuleChoice(value) {
+  const text = String(value || '');
+  const split = text.indexOf(':');
+  if (split < 0) return { kind: 'default', id: '' };
+  return { kind: text.slice(0, split) || 'default', id: text.slice(split + 1) };
+}
+
 function selectedCreateRoomRule() {
   const ruleSel = el('createRoomRule');
-  const id = ruleSel ? ruleSel.value : '';
-  return createRoomRules.find((rule) => rule.id === id) || null;
+  return parseRuleChoice(ruleSel ? ruleSel.value : 'default:');
+}
+
+function fillRuleSelect(select, rules, selectedValue) {
+  if (!select) return;
+  const groups = rules && typeof rules === 'object' ? rules : {};
+  select.innerHTML = '';
+  const addGroup = (label, rows) => {
+    const list = Array.isArray(rows) ? rows : (rows ? [rows] : []);
+    if (!list.length) return;
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const rule of list) {
+      const opt = document.createElement('option');
+      opt.value = `${rule.kind || 'default'}:${rule.id || ''}`;
+      opt.textContent = rule.name || '默认规则';
+      group.appendChild(opt);
+    }
+    select.appendChild(group);
+  };
+  addGroup('默认规则', groups.default || { kind: 'default', id: '', name: '默认规则' });
+  addGroup('我的规则', groups.mine);
+  addGroup('我的收藏', groups.favorites);
+  if (selectedValue && [...select.options].some((option) => option.value === selectedValue)) {
+    select.value = selectedValue;
+  } else {
+    select.value = 'default:';
+  }
+  select.disabled = !select.options.length;
 }
 
 function clearCreateRoomMap() {
@@ -612,9 +646,9 @@ function updateCreateRoomState() {
   const picked = selectedCreateRoomMap();
   const mapLimit = createRoomMapLimit(picked && picked.map);
   const note = el('createRoomRuleNote');
-  if (note) note.textContent = '可选择全部已保存规则';
+  if (note) note.textContent = '可选默认规则、自己保存的规则和收藏的规则';
   const ruleField = el('createRoomRuleField');
-  if (ruleField) ruleField.hidden = !createRoomBetaAccess;
+  if (ruleField) ruleField.hidden = false;
   const mapNote = el('createRoomMapNote');
   if (mapNote) {
     mapNote.textContent = mapLimit
@@ -631,9 +665,9 @@ function updateCreateRoomState() {
     setCreateHint('请先到管理后台指定自创房间规则', 'down');
     return;
   }
-  if (createRoomBetaAccess && !createRoomRules.length) {
+  if (!selectedCreateRoomRule()) {
     if (confirm) confirm.disabled = true;
-    setCreateHint('管理后台还没有保存可用的游戏规则', 'down');
+    setCreateHint('请选择游戏规则', 'down');
     return;
   }
   if (!picked) {
@@ -654,21 +688,7 @@ function renderCreateRoomRules() {
   const ruleSel = el('createRoomRule');
   const capInput = el('createRoomCapacity');
   if (!ruleSel) return;
-  const previousId = ruleSel.value;
-  ruleSel.innerHTML = '';
-  for (const rule of createRoomRules) {
-    const opt = document.createElement('option');
-    opt.value = rule.id;
-    opt.textContent = rule.name;
-    ruleSel.appendChild(opt);
-  }
-  ruleSel.disabled = !createRoomRules.length;
-  if (createRoomRules.length) {
-    const preferred = createRoomRules.some((rule) => rule.id === previousId)
-      ? previousId
-      : (createRoomRules.some((rule) => rule.id === createRoomDefaultRuleId) ? createRoomDefaultRuleId : createRoomRules[0].id);
-    ruleSel.value = preferred;
-  }
+  fillRuleSelect(ruleSel, createRoomRules, ruleSel.value);
   renderCreateRoomMaps();
   const picked = selectedCreateRoomMap();
   const limit = createRoomMapLimit(picked && picked.map);
@@ -728,9 +748,11 @@ function fillCreateRoomOptions(data) {
   createRoomBetaAccess = data && data.betaAccess === true;
   createRoomDefaultReady = data && data.defaultRuleReady === true;
   createRoomDefaultRuleId = data && data.defaultRuleId ? String(data.defaultRuleId) : '';
-  createRoomRules = Array.isArray(data && data.rules) ? data.rules : [];
+  createRoomRules = data && data.rules && typeof data.rules === 'object' && !Array.isArray(data.rules)
+    ? data.rules
+    : { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
   const ruleField = el('createRoomRuleField');
-  if (ruleField) ruleField.hidden = !createRoomBetaAccess;
+  if (ruleField) ruleField.hidden = false;
   createRoomMaps = data && data.maps && typeof data.maps === 'object'
     ? {
       official: Array.isArray(data.maps.official) ? data.maps.official : [],
@@ -749,7 +771,7 @@ async function openCreateRoom() {
   const confirm = el('createRoomConfirm');
   const ruleSel = el('createRoomRule');
   if (!modal || !confirm) return;
-  createRoomRules = [];
+  createRoomRules = { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
   createRoomOwned = null;
   if (ruleSel) {
     ruleSel.innerHTML = '';
@@ -759,7 +781,7 @@ async function openCreateRoom() {
   const ruleNote = el('createRoomRuleNote');
   if (ruleNote) ruleNote.textContent = '正在加载可选规则…';
   const ruleField = el('createRoomRuleField');
-  if (ruleField) ruleField.hidden = true;
+  if (ruleField) ruleField.hidden = false;
   modal.classList.remove('hidden');
   confirm.disabled = true;
   setCreateHint('正在加载可选地图…');
@@ -783,7 +805,7 @@ async function confirmCreateRoom() {
     return;
   }
   const rule = selectedCreateRoomRule();
-  if (createRoomBetaAccess && !rule) {
+  if (!rule) {
     setCreateHint('请选择游戏规则', 'down');
     return;
   }
@@ -811,7 +833,8 @@ async function confirmCreateRoom() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         token: net.token,
-        ruleId: createRoomBetaAccess && rule ? rule.id : '',
+        ruleKind: rule.kind || 'default',
+        ruleId: rule.id || '',
         capacity,
         mode,
         mapKind: picked.kind,
@@ -1185,7 +1208,7 @@ async function openRoomSettings() {
   if (!modal) return;
   const settings = lobby.roomSettings || {};
   const host = !!(me.isHost && lobby.playerCreated && lobby.phase === 'lobby');
-  const showRule = !!(host && lobby.betaAccess);
+  const showRule = !!host;
   const capacity = el('roomSettingsCapacity');
   const mode = el('roomSettingsMode');
   const rule = el('roomSettingsRule');
@@ -1203,30 +1226,20 @@ async function openRoomSettings() {
   }
   if (rule) {
     rule.disabled = !host;
-    rule.replaceChildren();
-    const current = document.createElement('option');
-    current.value = settings.ruleId || '';
-    current.textContent = settings.ruleLabel || '当前规则';
-    rule.append(current);
+    const selected = `${settings.ruleKind || 'default'}:${settings.ruleSourceId || ''}`;
+    fillRuleSelect(rule, { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] }, selected);
     if (showRule && net.token) {
       try {
         const res = await fetch(`/api/player-room-options?token=${encodeURIComponent(net.token)}`, { cache: 'no-store' });
         const data = await res.json();
-        const rules = Array.isArray(data.rules) ? data.rules : [];
-        if (rules.length) rule.replaceChildren();
-        for (const item of rules) {
-          const option = document.createElement('option');
-          option.value = item.id;
-          option.textContent = item.name || item.id;
-          rule.append(option);
-        }
-        if (settings.ruleId && ![...rule.options].some((option) => option.value === settings.ruleId)) {
+        fillRuleSelect(rule, data.rules, selected);
+        if (selected && ![...rule.options].some((option) => option.value === selected)) {
           const kept = document.createElement('option');
-          kept.value = settings.ruleId;
+          kept.value = selected;
           kept.textContent = settings.ruleLabel || '当前规则';
           rule.prepend(kept);
+          rule.value = selected;
         }
-        if (settings.ruleId) rule.value = settings.ruleId;
       } catch (err) {
         console.warn('[rooms] 读取房间规则失败', err);
       }
@@ -1248,7 +1261,8 @@ function saveRoomSettings() {
     t: 'room-settings',
     capacity: Number(el('roomSettingsCapacity')?.value) || lobby.capacity,
     mode: el('roomSettingsMode')?.value || '',
-    ruleId: (host && lobby.betaAccess ? el('roomSettingsRule')?.value : '') || settings.ruleId || '',
+    ruleKind: host ? parseRuleChoice(el('roomSettingsRule')?.value).kind : (settings.ruleKind || 'default'),
+    ruleId: host ? parseRuleChoice(el('roomSettingsRule')?.value).id : (settings.ruleSourceId || ''),
   });
   closeRoomSettings();
 }

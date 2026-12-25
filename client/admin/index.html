@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>游戏管理后台 · 局域网 Web 游戏</title>
 <link rel="stylesheet" href="/admin/admin.css" />
+<link rel="stylesheet" href="/css/rule-editor.css" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a1211'/%3E%3Cpath d='M8 22V10l8 6 8-6v12' stroke='%233fe0c8' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
 </head>
 <body class="admin-locked">
@@ -85,7 +86,7 @@
 
       <div class="panel">
         <h3>服务器创建房间</h3>
-        <p class="hint">匹配房间和排位房间由服务器在队列凑满开房人数后创建，模式为争霸。开房人数在「匹配管理」和「排位管理」里设置。这里指定各自使用的游戏规则；地图在匹配管理和排位管理里分别指定。官方地图的 1 级城不能少于开房人数。玩家自己创建房间时，默认使用这里的自创房间规则。没有内测资格的玩家看不到这套规则，也不能改。</p>
+        <p class="hint">匹配房间和排位房间由服务器在队列凑满开房人数后创建，模式为争霸。开房人数在「匹配管理」和「排位管理」里设置。这里指定各自使用的游戏规则；地图在匹配管理和排位管理里分别指定。官方地图的 1 级城不能少于开房人数。玩家自己创建房间时，默认使用这里的自创房间规则。玩家也可以改用自己保存的规则或收藏的规则。</p>
         <div class="create-room-form">
           <label class="shop-admin-field">自创房间规则
             <select id="playerRoomRuleSelect"></select>
@@ -290,6 +291,24 @@
         <div class="rule-card-grid" id="ruleSetsList"></div>
         <p class="status-line">玩家建房时可从这些规则配置中选择；删除规则不会影响已经创建的房间。</p>
       </div>
+
+      <div class="panel">
+        <h3>玩家规则</h3>
+        <div class="rule-card-grid" id="workshopRulesList"></div>
+        <p class="status-line">这里只能查看玩家在创意工坊保存的规则，不能修改。</p>
+      </div>
+    </section>
+
+    <section class="view" id="view-workshopRuleView" hidden>
+      <div class="panel-head">
+        <div class="room-detail-title">
+          <button class="btn ghost small" id="workshopRuleBackBtn" type="button">← 返回规则列表</button>
+          <div>
+            <h2 id="workshopRuleViewTitle">查看玩家规则</h2>
+          </div>
+        </div>
+      </div>
+      <div id="workshopRuleViewMount"></div>
     </section>
 
     <!-- 规则新建 / 编辑（二级页，风格同创建房间） -->

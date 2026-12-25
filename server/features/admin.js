@@ -844,6 +844,33 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, { ok: true, username: adminUser });
     }
 
+    if (method === 'GET' && p === '/workshop-rules') {
+      const drafts = typeof api.workshopRuleDrafts === 'function' ? api.workshopRuleDrafts() : [];
+      return sendJson(res, 200, {
+        ok: true,
+        rules: drafts.map((row) => {
+          const hit = typeof api.findUserByUid === 'function' ? api.findUserByUid(row.ownerUid) : null;
+          return {
+            id: row.id,
+            ownerUid: row.ownerUid,
+            authorName: hit && hit.user && hit.user.name ? String(hit.user.name) : '',
+            name: row.name,
+            listed: row.listed === true,
+            latestVersion: Number(row.latestVersion) || 0,
+            updatedAt: Number(row.updatedAt) || 0,
+          };
+        }),
+      });
+    }
+
+    const workshopRuleOne = p.match(/^\/workshop-rules\/([^/]+)$/);
+    if (method === 'GET' && workshopRuleOne) {
+      const drafts = typeof api.workshopRuleDrafts === 'function' ? api.workshopRuleDrafts() : [];
+      const draft = drafts.find((row) => String(row.id) === decodeURIComponent(workshopRuleOne[1]));
+      if (!draft) return sendJson(res, 404, { error: '规则不存在' });
+      return sendJson(res, 200, { ok: true, rule: draft });
+    }
+
     if (p === '/version' && (method === 'GET' || method === 'PUT')) {
       if (method === 'GET') return sendJson(res, 200, { version: api.clientVersion() });
       const saved = await api.saveVersionBody(req);

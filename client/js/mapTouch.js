@@ -1,4 +1,4 @@
-export const MAP_DRAG_HOLD_MS = 480;
+export const MAP_DRAG_HOLD_MS = 100;
 export const MAP_TOUCH_SLOP = 10;
 
 export function createMapTouchState() {
@@ -107,11 +107,10 @@ export function mapTouchPointerMove(state, pointer) {
 export function mapTouchPointerUp(state, pointer) {
   const next = cloneState(state);
   delete next.pointers[pointer.id];
-  const tap = next.mode === 'press'
+  const tap = (next.mode === 'press' || next.mode === 'ready')
     && !next.dragged
     && !next.pinched
     && !next.swiped
-    && pointer.t - next.startT < MAP_DRAG_HOLD_MS
     && Math.hypot(pointer.x - next.startX, pointer.y - next.startY) <= MAP_TOUCH_SLOP;
   if (!pointerList(next).length) {
     next.mode = 'idle';

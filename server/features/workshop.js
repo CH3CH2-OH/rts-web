@@ -1,13 +1,22 @@
-import { api, readJsonBody, sendJson } from '../runtime.js';
+import { api, readJsonBody, ruleSets, sendJson } from '../runtime.js';
 import {
   deleteWorkshopDraft,
   deleteWorkshopFavorite,
+  deleteWorkshopRuleDraft,
+  deleteWorkshopRuleFavorite,
+  getMatchSettings,
+  insertWorkshopRuleVersion,
   insertWorkshopVersion,
   loadWorkshopDrafts,
   loadWorkshopFavorites,
+  loadWorkshopRuleDrafts,
+  loadWorkshopRuleFavorites,
+  loadWorkshopRuleVersions,
   loadWorkshopVersions,
   saveWorkshopDraft,
   saveWorkshopFavorite,
+  saveWorkshopRuleDraft,
+  saveWorkshopRuleFavorite,
 } from '../db/index.js';
 import {
   WORKSHOP_DRAFT_MAX,
@@ -17,6 +26,15 @@ import {
   workshopPublishError,
   workshopSaveError,
 } from '../workshopMaps.js';
+import {
+  WORKSHOP_RULE_MAX,
+  normalizeRuleName,
+  ruleFavoriteCopy,
+  ruleWarehouseList,
+  workshopRuleNameError,
+  workshopRulePublishError,
+  workshopRuleSaveError,
+} from '../workshopRules.js';
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../../client/js/decor.js';
 import { normalizeCellAttrGrid } from '../../client/js/cellAttrs.js';
 
@@ -46,6 +64,47 @@ function readToken(req, url, body) {
 
 function ownDraft(id, uid) {
   return loadWorkshopDrafts().find((row) => String(row.id) === String(id) && Number(row.ownerUid) === Number(uid)) || null;
+}
+
+function ownRuleDraft(id, uid) {
+  return loadWorkshopRuleDrafts().find((row) => String(row.id) === String(id) && Number(row.ownerUid) === Number(uid)) || null;
+}
+
+function defaultRuleSet() {
+  if (typeof api.playerRoomDefaultRuleSet === 'function') return api.playerRoomDefaultRuleSet();
+  const id = String((getMatchSettings() && getMatchSettings().playerRoomRuleId) || '');
+  if (!id) return null;
+  return ruleSets.find((item) => item && String(item.id) === id) || null;
+}
+
+function ownerRuleDrafts(uid) {
+  return loadWorkshopRuleDrafts().filter((row) => Number(row.ownerUid) === Number(uid));
+}
+
+function normalizeWorkshopRule(body, fallback, name) {
+  const base = fallback && typeof fallback === 'object' ? fallback : {};
+  let fixed = body && body.fixed !== undefined ? body.fixed : (body && body.config !== undefined ? body.config : base.fixed);
+  if (typeof api.normalizeConfig === 'function' && fixed) {
+    fixed = api.normalizeConfig(fixed, base.fixed || fixed);
+  }
+  const cityLevels = Array.isArray(body && body.cityLevels) ? body.cityLevels : (Array.isArray(base.cityLevels) ? base.cityLevels : []);
+  let buildings = body && body.buildings !== undefined ? body.buildings : (base.buildings || []);
+  if (typeof api.normalizeRuleBuildings === 'function') buildings = api.normalizeRuleBuildings(buildings);
+  const match = body && body.match !== undefined ? body.match : (base.match || null);
+  return {
+    name,
+    fixed: fixed || null,
+    cityLevels,
+    buildings,
+    match,
+  };
+}
+
+function ruleWarehouseRows() {
+  return ruleWarehouseList(loadWorkshopRuleDrafts(), loadWorkshopRuleVersions()).map((row) => ({
+    ...row,
+    authorName: authorNameOf(row.ownerUid),
+  }));
 }
 
 function clampSide(value, fallback) {
@@ -109,6 +168,12 @@ Object.assign(api, {
   },
   workshopFavorites() {
     return loadWorkshopFavorites();
+  },
+  workshopRuleDrafts() {
+    return loadWorkshopRuleDrafts();
+  },
+  workshopRuleFavorites() {
+    return loadWorkshopRuleFavorites();
   },
   normalizeWorkshopMap,
 });
@@ -293,6 +358,177 @@ export function handleHttp(req, res, url) {
     const acc = accountOf(url.searchParams.get('token') || '');
     if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
     else sendJson(res, 200, { ok: true, hidden: typeof api.hiddenMapAssets === 'function' ? api.hiddenMapAssets() : { terrain: [], decor: [] } });
+    return true;
+  }
+
+  if (url.pathname.startsWith('/api/workshop/rules')) {
+    return handleRuleHttp(req, res, url);
+  }
+
+  sendJson(res, 404, { ok: false, error: '没有这个工坊接口' });
+  return true;
+}
+
+function handleRuleHttp(req, res, url) {
+  if (req.method === 'GET' && url.pathname === '/api/workshop/rules/mine') {
+    const acc = accountOf(url.searchParams.get('token') || '');
+    if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+    else sendJson(res, 200, { ok: true, rules: ownerRuleDrafts(acc.uid) });
+    return true;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/workshop/rules/warehouse') {
+    const acc = accountOf(url.searchParams.get('token') || '');
+    if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+    else sendJson(res, 200, { ok: true, rules: ruleWarehouseRows() });
+    return true;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/workshop/rules/favorites') {
+    const acc = accountOf(url.searchParams.get('token') || '');
+    if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+    else sendJson(res, 200, { ok: true, rules: loadWorkshopRuleFavorites().filter((row) => Number(row.ownerUid) === Number(acc.uid)) });
+    return true;
+  }
+
+  const warehouseOne = url.pathname.match(/^\/api\/workshop\/rules\/warehouse\/([^/]+)$/);
+  if (req.method === 'GET' && warehouseOne) {
+    const acc = accountOf(url.searchParams.get('token') || '');
+    if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+    else {
+      const listed = ruleWarehouseRows().find((row) => String(row.draftId) === decodeURIComponent(warehouseOne[1]));
+      if (!listed) sendJson(res, 404, { ok: false, error: '这套规则不在公共仓库里' });
+      else sendJson(res, 200, { ok: true, rule: listed });
+    }
+    return true;
+  }
+
+  const favMatch = url.pathname.match(/^\/api\/workshop\/rules\/favorites\/([^/]+)$/);
+  if (favMatch) {
+    const favId = decodeURIComponent(favMatch[1]);
+    readJsonBody(req, 16 * 1024).then((body) => {
+      const acc = accountOf(readToken(req, url, body));
+      const fav = loadWorkshopRuleFavorites().find((row) => String(row.id) === favId);
+      if (!acc) return sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+      if (!fav || Number(fav.ownerUid) !== Number(acc.uid)) return sendJson(res, 404, { ok: false, error: '收藏不存在' });
+      if (req.method !== 'DELETE') return sendJson(res, 405, { ok: false, error: '不支持这个操作' });
+      deleteWorkshopRuleFavorite(fav.id);
+      sendJson(res, 200, { ok: true });
+    }).catch(() => sendJson(res, 400, { ok: false, error: '没有取消成功' }));
+    return true;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/workshop/rules') {
+    readJsonBody(req, 128 * 1024).then((body) => {
+      const acc = accountOf(readToken(req, url, body));
+      if (!acc) return sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+      const template = defaultRuleSet();
+      if (!template) return sendJson(res, 400, { ok: false, error: '请先到管理后台指定自创房间规则' });
+      const mine = ownerRuleDrafts(acc.uid);
+      if (mine.length >= WORKSHOP_RULE_MAX) return sendJson(res, 400, { ok: false, error: '最多保存 20 套规则' });
+      const name = normalizeRuleName(body && body.name) || '未命名规则';
+      const nameError = workshopRuleNameError(name, mine, '');
+      if (nameError) return sendJson(res, 400, { ok: false, error: nameError });
+      const id = `rdraft-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+      const rule = normalizeWorkshopRule({
+        fixed: template.fixed,
+        cityLevels: template.cityLevels,
+        buildings: template.buildings,
+        match: template.match,
+      }, template, name);
+      const draft = {
+        id,
+        ownerUid: acc.uid,
+        name,
+        rule,
+        listed: false,
+        latestVersion: 0,
+        updatedAt: Date.now(),
+      };
+      saveWorkshopRuleDraft(draft);
+      sendJson(res, 200, { ok: true, rule: draft });
+    }).catch(() => sendJson(res, 400, { ok: false, error: '没有创建成功' }));
+    return true;
+  }
+
+  const ruleMatch = url.pathname.match(/^\/api\/workshop\/rules\/([^/]+)(?:\/(publish|unpublish|favorite))?$/);
+  if (ruleMatch) {
+    const draftId = decodeURIComponent(ruleMatch[1]);
+    const action = ruleMatch[2] || '';
+    if (req.method === 'GET' && !action) {
+      const acc = accountOf(url.searchParams.get('token') || '');
+      if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+      else {
+        const draft = ownRuleDraft(draftId, acc.uid);
+        if (!draft) sendJson(res, 404, { ok: false, error: '规则不存在' });
+        else sendJson(res, 200, { ok: true, rule: draft });
+      }
+      return true;
+    }
+    readJsonBody(req, 128 * 1024).then((body) => {
+      const acc = accountOf(readToken(req, url, body));
+      if (!acc) return sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
+      if (req.method === 'POST' && action === 'favorite') {
+        const listed = ruleWarehouseRows().find((row) => String(row.draftId) === String(draftId));
+        if (!listed) return sendJson(res, 404, { ok: false, error: '这套规则不在公共仓库里' });
+        const exists = loadWorkshopRuleFavorites().find((row) => (
+          Number(row.ownerUid) === Number(acc.uid)
+          && String(row.sourceDraftId) === String(listed.draftId)
+          && Number(row.sourceVersion) === Number(listed.version)
+        ));
+        if (exists) return sendJson(res, 200, { ok: true, favorite: exists });
+        const draft = loadWorkshopRuleDrafts().find((row) => String(row.id) === String(listed.draftId));
+        const favorite = ruleFavoriteCopy({
+          uid: acc.uid,
+          draft: draft || { id: listed.draftId, ownerUid: listed.ownerUid, name: listed.name },
+          version: { draftId: listed.draftId, version: listed.version, rule: listed.rule },
+          authorName: listed.authorName || authorNameOf(listed.ownerUid),
+          now: Date.now(),
+        });
+        saveWorkshopRuleFavorite(favorite);
+        return sendJson(res, 200, { ok: true, favorite });
+      }
+      const draft = ownRuleDraft(draftId, acc.uid);
+      if (!draft) return sendJson(res, 404, { ok: false, error: '只能修改自己的规则' });
+      if (req.method === 'PUT' && !action) {
+        const name = normalizeRuleName(body && body.name);
+        const nameError = workshopRuleNameError(name, ownerRuleDrafts(acc.uid), draft.id);
+        if (nameError) return sendJson(res, 400, { ok: false, error: nameError });
+        const next = normalizeWorkshopRule(body || {}, draft.rule, name);
+        const error = workshopRuleSaveError(next);
+        if (error) return sendJson(res, 400, { ok: false, error });
+        draft.rule = next;
+        draft.name = next.name;
+        draft.updatedAt = Date.now();
+        saveWorkshopRuleDraft(draft);
+        return sendJson(res, 200, { ok: true, rule: draft });
+      }
+      if (req.method === 'POST' && action === 'publish') {
+        const error = workshopRulePublishError(draft.rule);
+        if (error) return sendJson(res, 400, { ok: false, error });
+        const version = nextPublishVersion(draft.latestVersion);
+        insertWorkshopRuleVersion({
+          draftId: draft.id,
+          version,
+          rule: structuredClone(draft.rule),
+          publishedAt: Date.now(),
+        });
+        draft.latestVersion = version;
+        draft.listed = true;
+        saveWorkshopRuleDraft(draft);
+        return sendJson(res, 200, { ok: true, version });
+      }
+      if (req.method === 'POST' && action === 'unpublish') {
+        draft.listed = false;
+        saveWorkshopRuleDraft(draft);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (req.method === 'DELETE' && !action) {
+        deleteWorkshopRuleDraft(draft.id);
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 405, { ok: false, error: '不支持这个操作' });
+    }).catch(() => sendJson(res, 400, { ok: false, error: '没有保存成功' }));
     return true;
   }
 

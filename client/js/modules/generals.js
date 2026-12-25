@@ -156,6 +156,21 @@ const GENERAL_PAGE_SIZE = 12;
 let generalPageIndex = 0;
 let generalPageData = null;
 
+function isMobileHall() {
+  return typeof location !== 'undefined' && String(location.pathname || '').startsWith('/m/');
+}
+
+function hallLordPageSize() {
+  return isMobileHall() ? Number.POSITIVE_INFINITY : GENERAL_PAGE_SIZE;
+}
+
+export function lordBoardSwipeStep(startX, startY, endX, endY, threshold = 48) {
+  const dx = endX - startX;
+  const dy = endY - startY;
+  if (Math.abs(dx) < threshold || Math.abs(dx) <= Math.abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
 function renderGenerals(data) {
   generalPageData = data;
   const board = el('generalBoard');
@@ -229,6 +244,22 @@ function renderGenerals(data) {
 const BAG_COLUMNS = 8;
 const BAG_GAP = 6;
 const BAG_SLOT = 72;
+
+function bagSlotSize() {
+  return isMobileHall() ? 120 : BAG_SLOT;
+}
+
+function bagGapSize() {
+  return isMobileHall() ? 12 : BAG_GAP;
+}
+
+function mobileStageScale() {
+  if (!isMobileHall()) return 1;
+  const stage = document.getElementById('mobileStage');
+  if (!stage) return 1;
+  const width = stage.getBoundingClientRect().width;
+  return width > 0 ? width / 1920 : 1;
+}
 let bagTokens = [];
 let bagSelectedId = '';
 let bagFitKey = '';
@@ -240,25 +271,36 @@ function measureBagFit(itemCount) {
   const board = page?.querySelector('.bag-board');
   const head = document.querySelector('#lobby .lobby-head');
   const card = document.querySelector('#lobby .lobby-card');
+  const slotMin = bagSlotSize();
+  const gap = bagGapSize();
   const itemRows = Math.max(1, Math.ceil(itemCount / BAG_COLUMNS));
-  const fallback = { rows: Math.max(6, itemRows), slot: BAG_SLOT, scroll: itemRows > 6 };
+  const fallback = { rows: Math.max(6, itemRows), slot: slotMin, scroll: itemRows > 6 };
   if (!page || page.hidden || !board || !head || !card) return fallback;
+  const scale = mobileStageScale();
   const boardRect = board.getBoundingClientRect();
   const headRect = head.getBoundingClientRect();
   const cardRect = card.getBoundingClientRect();
   const pageRect = page.getBoundingClientRect();
-  if (pageRect.height < 120) return fallback;
+  if (pageRect.height / scale < 120) return fallback;
   const style = getComputedStyle(board);
   const chrome = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
     + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-  const topGap = boardRect.top - headRect.bottom;
+  const chromeX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+  const topGap = (boardRect.top - headRect.bottom) / scale;
   if (topGap < 4) return fallback;
-  const boardOuter = cardRect.bottom - topGap - boardRect.top;
+  const boardOuter = (cardRect.bottom - boardRect.top) / scale - topGap;
   const gridHeight = boardOuter - chrome;
-  if (gridHeight < BAG_SLOT) return fallback;
-  const rows = Math.max(1, Math.floor((gridHeight + BAG_GAP) / (BAG_SLOT + BAG_GAP)));
-  if (itemRows > rows) return { rows: itemRows, slot: BAG_SLOT, scroll: true };
-  const slot = (gridHeight - (rows - 1) * BAG_GAP) / rows;
+  const gridWidth = boardRect.width / scale - chromeX;
+  if (gridHeight < slotMin) return fallback;
+  let slotFloor = slotMin;
+  if (isMobileHall() && gridWidth > 0) {
+    slotFloor = Math.max(slotMin, (gridWidth - (BAG_COLUMNS - 1) * gap) / BAG_COLUMNS);
+  }
+  const rows = Math.max(1, Math.floor((gridHeight + gap) / (slotFloor + gap)));
+  if (itemRows > rows) return { rows: itemRows, slot: slotFloor, scroll: true };
+  const slotFromHeight = (gridHeight - (rows - 1) * gap) / rows;
+  const slot = isMobileHall() ? slotFloor : slotFromHeight;
   return { rows, slot, scroll: false };
 }
 
@@ -361,6 +403,7 @@ function renderBag(data) {
   const fit = measureBagFit(bagTokens.length);
   bagFitKey = `${fit.rows}:${fit.slot.toFixed(2)}`;
   list.style.setProperty('--bag-slot', `${fit.slot}px`);
+  list.style.setProperty('--bag-rows', String(fit.rows));
   list.closest('.bag-board')?.classList.toggle('is-scroll', fit.scroll);
   const slots = fit.rows * BAG_COLUMNS;
   watchBagFit();
@@ -1269,6 +1312,11 @@ function paintLordPager(pages) {
     return;
   }
   pager.hidden = false;
+  if (isMobileHall()) {
+    pager.hidden = true;
+    pager.replaceChildren();
+    return;
+  }
   const prev = document.createElement('button');
   prev.className = 'ghost small';
   prev.type = 'button';
@@ -1290,6 +1338,58 @@ function paintLordPager(pages) {
     renderLordBoard(generalPageData);
   });
   pager.append(prev, label, next);
+}
+
+let lordBoardSwipeBound = false;
+let lordSwipeStart = null;
+let lordSwipeConsumed = false;
+let lordBoardSlide = 0;
+
+function playLordBoardSlide(board) {
+  if (!board || !isMobileHall() || !lordBoardSlide) return;
+  board.classList.remove('is-page-next', 'is-page-prev');
+  void board.offsetWidth;
+  board.classList.add(lordBoardSlide > 0 ? 'is-page-next' : 'is-page-prev');
+  lordBoardSlide = 0;
+}
+
+function turnHallLordPage(step) {
+  if (!step || !generalPageData || !lordBoardPaged) return;
+  const lords = lordsForOwnFilter(Array.isArray(generalPageData.lords) ? generalPageData.lords : []);
+  const pages = Math.max(1, Math.ceil(lords.length / hallLordPageSize()));
+  const next = generalPageIndex + step;
+  if (next < 0 || next >= pages) return;
+  lordBoardSlide = step;
+  generalPageIndex = next;
+  renderLordBoard(generalPageData);
+}
+
+function bindLordBoardSwipe() {
+  const board = el('generalBoard');
+  if (!board || lordBoardSwipeBound || !isMobileHall()) return;
+  lordBoardSwipeBound = true;
+  board.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    lordSwipeStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    lordSwipeConsumed = false;
+  });
+  board.addEventListener('pointerup', (event) => {
+    if (!lordSwipeStart || event.pointerId !== lordSwipeStart.id) return;
+    const step = lordBoardSwipeStep(lordSwipeStart.x, lordSwipeStart.y, event.clientX, event.clientY);
+    lordSwipeStart = null;
+    if (!step) return;
+    lordSwipeConsumed = true;
+    turnHallLordPage(step);
+  });
+  board.addEventListener('pointercancel', () => {
+    lordSwipeStart = null;
+  });
+  board.addEventListener('click', (event) => {
+    if (!lordSwipeConsumed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    lordSwipeConsumed = false;
+  }, true);
 }
 
 function renderLordBoard(data) {
@@ -1316,12 +1416,15 @@ function renderLordBoard(data) {
     paintLordDetail(data);
     return;
   }
-  const pages = lordBoardPaged ? Math.max(1, Math.ceil(lords.length / GENERAL_PAGE_SIZE)) : 1;
+  const pageSize = hallLordPageSize();
+  const mobileScroll = isMobileHall() && lordBoardPaged;
+  const pages = lordBoardPaged && !mobileScroll ? Math.max(1, Math.ceil(lords.length / pageSize)) : 1;
   if (generalPageIndex >= pages) generalPageIndex = pages - 1;
   if (generalPageIndex < 0) generalPageIndex = 0;
-  const start = lordBoardPaged ? generalPageIndex * GENERAL_PAGE_SIZE : 0;
-  const slice = lordBoardPaged ? lords.slice(start, start + GENERAL_PAGE_SIZE) : lords;
+  const start = lordBoardPaged && !mobileScroll ? generalPageIndex * pageSize : 0;
+  const slice = lordBoardPaged && !mobileScroll ? lords.slice(start, start + pageSize) : lords;
   for (const lord of slice) board.append(lordCard(lord, data.activeId));
+  playLordBoardSlide(board);
   paintLordPager(pages);
   paintLordDetail(data);
 }

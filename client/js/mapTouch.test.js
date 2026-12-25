@@ -8,23 +8,35 @@ import {
   mapTouchPointerUp,
 } from './mapTouch.js';
 
+test('拖地图长按是 0.1 秒', () => {
+  assert.equal(MAP_DRAG_HOLD_MS, 100);
+});
+
 test('短按抬手算点选', () => {
   let state = createMapTouchState();
   state = mapTouchPointerDown(state, { id: 1, x: 10, y: 10, t: 0 });
-  const up = mapTouchPointerUp(state, { id: 1, x: 12, y: 11, t: 120 });
+  const up = mapTouchPointerUp(state, { id: 1, x: 12, y: 11, t: 80 });
   assert.equal(up.tap, true);
 });
 
-test('没到半秒就滑动，不拖地图也不算点选', () => {
+test('按住超过 0.1 秒但没有滑动，抬手仍算点选', () => {
   let state = createMapTouchState();
   state = mapTouchPointerDown(state, { id: 1, x: 10, y: 10, t: 0 });
-  const moved = mapTouchPointerMove(state, { id: 1, x: 40, y: 10, t: 200 });
+  const hold = mapTouchPointerMove(state, { id: 1, x: 10, y: 10, t: 160 });
+  const up = mapTouchPointerUp(hold.state, { id: 1, x: 11, y: 10, t: 180 });
+  assert.equal(up.tap, true);
+});
+
+test('没到 0.1 秒就滑动，不拖地图也不算点选', () => {
+  let state = createMapTouchState();
+  state = mapTouchPointerDown(state, { id: 1, x: 10, y: 10, t: 0 });
+  const moved = mapTouchPointerMove(state, { id: 1, x: 40, y: 10, t: 50 });
   assert.equal(moved.panDx, 0);
-  const up = mapTouchPointerUp(moved.state, { id: 1, x: 40, y: 10, t: 220 });
+  const up = mapTouchPointerUp(moved.state, { id: 1, x: 40, y: 10, t: 70 });
   assert.equal(up.tap, false);
 });
 
-test('长按满半秒后才能拖', () => {
+test('长按满 0.1 秒后才能拖', () => {
   let state = createMapTouchState();
   state = mapTouchPointerDown(state, { id: 1, x: 10, y: 10, t: 0 });
   const hold = mapTouchPointerMove(state, { id: 1, x: 10, y: 10, t: MAP_DRAG_HOLD_MS });

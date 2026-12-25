@@ -21,3 +21,21 @@ test('公共仓库带上作者昵称', () => {
   const source = fs.readFileSync(new URL('./features/workshop.js', import.meta.url), 'utf8');
   assert.match(source, /hit\.user\.name/);
 });
+
+test('工坊规则接口路径齐全', () => {
+  const source = fs.readFileSync(new URL('./features/workshop.js', import.meta.url), 'utf8');
+  assert.match(source, /\/api\/workshop\/rules\/mine/);
+  assert.match(source, /\/api\/workshop\/rules\/warehouse/);
+  assert.match(source, /\/api\/workshop\/rules\/favorites/);
+  assert.match(source, /\/api\/workshop\/rules/);
+  assert.match(source, /workshopRuleDrafts/);
+  assert.match(source, /最多保存 20 套规则/);
+  assert.match(source, /请先到管理后台指定自创房间规则/);
+});
+
+test('后台可以只读列出玩家规则', () => {
+  const source = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.match(source, /\/workshop-rules/);
+  assert.match(source, /workshopRuleDrafts/);
+  assert.doesNotMatch(source, /workshop-rules[\s\S]{0,200}method === 'PUT'/);
+});
