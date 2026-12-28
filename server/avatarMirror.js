@@ -1,6 +1,7 @@
 /**
- * 把 Funloom 头像从 neo 拉到本机再给页面用。
+ * 把 Funloom 头像拉到本机再给页面用。
  * 浏览器直接打开 neo.kurangames.cn 会因证书主机名不符而拒绝显示。
+ * 现行头像地址在 kurangames.cn，旧地址仍可能是 neo.kurangames.cn。
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 
-const DEFAULT_HOSTS = new Set(['neo.kurangames.cn']);
+const DEFAULT_HOSTS = new Set(['neo.kurangames.cn', 'kurangames.cn']);
 const PATH_PREFIX = '/interactive-fiction-game-avatar/';
 const MAX_BYTES = 512 * 1024;
 const TIMEOUT_MS = 8000;

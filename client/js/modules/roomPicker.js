@@ -14,6 +14,7 @@ import { fitRadius, hexMetrics, hexPath } from '../hex.js';
 import { offerMatchReconnect } from './matchmaking.js';
 import { avatarElement } from './avatar.js';
 import { lobby, me, reconnectExit, rejoinLoad, tileCodeAt, tileIndexOfCode } from './state.js';
+import { holdMatchLoad } from './matchLoad.js';
 import { incomingInviteBlock } from './inviteGuard.js';
 import { dropInvitesWhere, holdInvite, releaseInvite } from './inviteStack.js';
 import { bindRoomLordChrome, closeRoomGeneralBoard, closeRoomLordScreen, initGenerals, openRoomLordScreen, roomLordIsOpen, roomLordOriginOf, setHallHomeStage, setHallPageTitle, showHallHome, takeRoomLordBack } from './generals.js';
@@ -89,7 +90,7 @@ function setLobbyBodyVisible(visible) {
 }
 
 function hideHallPages() {
-  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage', 'matchPage']) {
+  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage']) {
     const node = el(id);
     if (node) node.hidden = true;
   }
@@ -102,7 +103,8 @@ function hidePicker() {
   const leavingHall = !!(box && !box.hidden);
   if (box) box.hidden = true;
   document.querySelector('.lobby-card')?.classList.remove('is-match-party');
-  setLobbyBodyVisible(true);
+  setLobbyBodyVisible(!rejoinLoad.pending);
+  if (rejoinLoad.pending) el('lobby')?.classList.add('hidden');
   closeProfile();
   if (leavingHall) dismissHallPopups();
   if (timer) clearInterval(timer);
@@ -1416,7 +1418,7 @@ export function initRoomPicker() {
       const list = el('roomList');
       if (list) list.hidden = true;
       setRoomNavVisible(false);
-      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage', 'rankedPage', 'matchPage']) {
+      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage']) {
         const node = el(id);
         if (node) node.hidden = true;
       }
@@ -1617,7 +1619,10 @@ export function start() {
       if (hint) hint.textContent = '请进入房间继续，或退出本局';
       showReconnectPrompt(info, {
         onEnter: () => {
-          if (info.phase === 'playing' || info.phase === 'result') rejoinLoad.pending = true;
+          if (info.phase === 'playing' || info.phase === 'result') {
+            rejoinLoad.pending = true;
+            holdMatchLoad();
+          }
           enterRoom(info);
         },
         onExit: (room) => exitReconnectRound(room),

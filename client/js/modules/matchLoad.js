@@ -116,22 +116,49 @@ function mount(row, player) {
   row.append(view.card);
 }
 
-function dismiss(ok) {
+function dismiss(ok, hide = true) {
   const current = active;
   const root = board();
-  if (root) root.hidden = true;
+  if (hide && root) root.hidden = true;
   if (!current || current.settled) return;
   current.settled = true;
   active = null;
-  current.resolve(ok);
+  if (typeof current.resolve === 'function') current.resolve(ok);
 }
 
 export function isMatchLoading() {
   return !!(active && !active.settled);
 }
 
-export function startMatchLoad(players, mapName, options = {}) {
+/** 断线重连确认后立刻盖上预加载，等进入游戏推送再真正加载。 */
+export function holdMatchLoad() {
+  const root = board();
+  if (!root) return;
+  if (active && !active.settled && active.hold) {
+    root.hidden = false;
+    return;
+  }
+  dismiss(false, false);
+  active = {
+    hold: true,
+    settled: false,
+    resolve: null,
+  };
+  const status = document.getElementById('matchLoadStatus');
+  if (status) status.textContent = '正在回到对局';
+  const top = document.getElementById('matchLoadTop');
+  const bottom = document.getElementById('matchLoadBottom');
+  if (top) top.replaceChildren();
+  if (bottom) bottom.replaceChildren();
+  root.hidden = false;
+}
+
+export function dismissMatchLoad() {
   dismiss(false);
+}
+
+export function startMatchLoad(players, mapName, options = {}) {
+  dismiss(false, false);
   const root = board();
   if (!root) return Promise.resolve(true);
   let resolveLoad = () => {};

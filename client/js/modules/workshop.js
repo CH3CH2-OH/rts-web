@@ -2,7 +2,7 @@ import { net } from '../net.js';
 import { createMapEditor, fitCanvas, loadHiddenAssets } from '../mapEditorCore.js';
 import { createRuleEditor } from '../ruleEditorCore.js';
 import { fitRadius, hexMetrics, hexPath } from '../hex.js';
-import { openPage } from './generals.js';
+import { openPage, setHallPageTitle, showHallHome } from './generals.js';
 import { showGameToast } from './modals.js';
 import { tileCodeAt, tileIndexOfCode } from './state.js';
 
@@ -19,6 +19,10 @@ let currentWarehouse = null;
 let currentFavorite = null;
 let mineRows = [];
 let browseRows = [];
+let favoriteByKey = new Map();
+const WORKSHOP_PAGE_SIZE = 8;
+let listPage = 0;
+let browseKind = 'warehouse';
 
 function isRule() {
   return kind === 'rule';
@@ -27,6 +31,8 @@ function isRule() {
 function paintKind() {
   el('workshopKindMapBtn')?.classList.toggle('active', kind === 'map');
   el('workshopKindRuleBtn')?.classList.toggle('active', kind === 'rule');
+  const page = el('workshopPage');
+  if (page && !page.hidden) setHallPageTitle(isRule() ? '创意工坊·规则' : '创意工坊·地图');
 }
 
 async function ensureRuleEditor() {
@@ -65,8 +71,8 @@ async function workshopFetch(path, options = {}) {
 }
 
 function setStatus(text) {
-  const node = el('workshopStatus');
-  if (node) node.textContent = text || '';
+  if (!text) return;
+  workshopToast(text, /失败|没有/.test(text) ? 'error' : '');
 }
 
 function drawWorkshopPreview(map) {
@@ -88,7 +94,7 @@ function drawWorkshopPreview(map) {
   ctx.clearRect(0, 0, cssW, cssH);
   ctx.fillStyle = '#08110f';
   ctx.fillRect(0, 0, cssW, cssH);
-  const radius = fitRadius(map.width, map.height, cssW - 6, cssH - 6, 2, 18);
+  const radius = fitRadius(map.width, map.height, cssW - 6, cssH - 6, 2, Math.max(cssW, cssH));
   const hex = hexMetrics(map.width, map.height, radius);
   const ox = Math.round((cssW - hex.totalW) / 2);
   const oy = Math.round((cssH - hex.totalH) / 2);
@@ -102,11 +108,12 @@ function drawWorkshopPreview(map) {
       const code = tileCodeAt(row, x);
       const city = cityAt.get(`${x},${y}`);
       const owned = tileIndexOfCode(code) >= 0;
-      if (!city && !owned) continue;
       const cx = ox + hex.centerX(x, y);
       const cy = oy + hex.centerY(y);
       hexPath(ctx, cx, cy, radius, 1.03);
-      ctx.fillStyle = city && /^#[0-9a-f]{6}$/i.test(String(city.color || '')) ? city.color : '#1d4f48';
+      ctx.fillStyle = city && /^#[0-9a-f]{6}$/i.test(String(city.color || ''))
+        ? city.color
+        : owned ? '#1d4f48' : '#132824';
       ctx.fill();
     }
   }
@@ -125,7 +132,7 @@ function showListChrome(editing) {
     browse.hidden = !!editing;
     browse.classList.toggle('is-mine', tab === 'mine');
   }
-  if (el('workshopKindRow')) el('workshopKindRow').hidden = !!editing;
+  if (el('workshopKindBar')) el('workshopKindBar').hidden = !!editing;
   el('workshopList').hidden = !!editing;
   el('workshopPreview').hidden = true;
   if (el('workshopRuleSummary')) el('workshopRuleSummary').hidden = true;
@@ -135,8 +142,6 @@ function showListChrome(editing) {
   el('workshopPublishBtn').hidden = !editing || tab !== 'mine';
   el('workshopUnpublishBtn').hidden = !editing || tab !== 'mine' || !(currentDraft && currentDraft.listed);
   el('workshopDeleteBtn').hidden = !editing || tab !== 'mine';
-  el('workshopFavoriteBtn').hidden = editing || tab !== 'warehouse' || !currentWarehouse;
-  el('workshopUnfavoriteBtn').hidden = editing || tab !== 'favorites' || !currentFavorite;
   el('workshopCloseEditorBtn').hidden = !editing;
   paintNav();
   paintKind();
@@ -180,10 +185,121 @@ function ensureEditor() {
   return editorApi;
 }
 
+function escapeHtml(text) {
+  return String(text || '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
+function nicknameOf(row) {
+  return String((row && row.authorName) || '').trim();
+}
+
+function favoriteIndexKey(draftId, version) {
+  return `${String(draftId || '')}:${Number(version) || 0}`;
+}
+
+async function loadFavoriteIndex() {
+  const data = await workshopFetch(isRule()
+    ? `/api/workshop/rules/favorites?${tokenQuery()}`
+    : `/api/workshop/favorites?${tokenQuery()}`);
+  const rows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
+  favoriteByKey = new Map(rows.map((row) => [favoriteIndexKey(row.sourceDraftId, row.sourceVersion), row]));
+}
+
+function warehouseFavoriteOf(row) {
+  return favoriteByKey.get(favoriteIndexKey(row && row.draftId, row && row.version)) || null;
+}
+
+function workshopHeartSrc(on) {
+  const root = String(location.pathname || '').startsWith('/m/')
+    ? '/m/assets/ui/workshop'
+    : '/assets/ui/workshop';
+  return `${root}/${on ? 'fav-heart-on.png' : 'fav-heart.png'}`;
+}
+
+function workshopCardField(label, value, wide) {
+  return `<span class="workshop-card-field${wide ? ' is-wide' : ''}"><span class="workshop-card-k">${escapeHtml(label)}</span><span class="workshop-card-v">${escapeHtml(value)}</span></span>`;
+}
+
+function workshopCardHtml(row) {
+  const map = row.map || row;
+  const name = row.name || map.name || (isRule() ? '未命名规则' : '未命名地图');
+  const version = row.version || row.latestVersion || row.sourceVersion || 0;
+  const versionLabel = String(row.versionLabel || '').trim();
+  const nickname = nicknameOf(row) || '未知';
+  const fields = [];
+  if (!isRule()) {
+    fields.push(workshopCardField('地图大小', `${map.width || row.width || 0}×${map.height || row.height || 0}`));
+  }
+  fields.push(workshopCardField('作者', nickname));
+  fields.push(workshopCardField('版本', versionLabel || (version ? `第 ${version} 版` : '未发布')));
+  if (isRule()) {
+    const rule = (row && (row.rule || row)) || {};
+    const fixed = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
+    fields.push(workshopCardField('初始金钱', fixed.startMoney != null ? String(fixed.startMoney) : '无'));
+    fields.push(workshopCardField('初始粮草', fixed.startFood != null ? String(fixed.startFood) : '无'));
+    fields.push(workshopCardField('产出周期', fixed.daySeconds != null ? `${fixed.daySeconds} 秒` : '无'));
+  } else {
+    const cities = Array.isArray(map.cities) ? map.cities : [];
+    const levelOne = row.levelOne != null
+      ? Number(row.levelOne)
+      : cities.filter((city) => Math.max(1, Math.min(10, Number(city && city.level) || 1)) === 1).length;
+    const detail = cities.length || row.levelOne != null ? `${levelOne} 座 1 级城` : '';
+    fields.push(workshopCardField('详细', detail || '无'));
+  }
+  fields.push(workshopCardField('收藏率', String(Math.max(0, Math.round(Number(row.favoriteCount) || 0)))));
+  const description = String(row.description || '').trim() || '作者太懒，没有添加描述';
+  return `<div class="workshop-card-head"><strong class="workshop-card-title">${escapeHtml(name)}</strong></div><div class="workshop-card-grid">${fields.join('')}</div><p class="workshop-card-desc"><span class="workshop-card-k">描述</span><span class="workshop-card-v">${escapeHtml(description)}</span></p>`;
+}
+
+function fillEmptyWorkshopCells(list) {
+  if (!list) return;
+  list.querySelectorAll('.workshop-card.is-empty').forEach((node) => node.remove());
+  const cards = [...list.querySelectorAll('.workshop-card:not(.is-empty)')];
+  const note = list.querySelector('.hall-page-note');
+  const used = cards.length + (note ? 2 : 0);
+  for (let i = used; i < WORKSHOP_PAGE_SIZE; i += 1) {
+    const empty = document.createElement('div');
+    empty.className = 'workshop-card is-empty';
+    empty.setAttribute('aria-hidden', 'true');
+    list.append(empty);
+  }
+}
+
+function workshopPageCount(total) {
+  return Math.max(1, Math.ceil(Math.max(0, total) / WORKSHOP_PAGE_SIZE));
+}
+
+function paintWorkshopPager(total) {
+  const pager = el('workshopPager');
+  const pages = workshopPageCount(total);
+  if (listPage >= pages) listPage = pages - 1;
+  if (listPage < 0) listPage = 0;
+  if (!pager) return;
+  pager.hidden = false;
+  const label = el('workshopPageLabel');
+  if (label) label.textContent = `${listPage + 1} / ${pages}`;
+  const prev = el('workshopPrevPageBtn');
+  const next = el('workshopNextPageBtn');
+  if (prev) prev.disabled = listPage <= 0;
+  if (next) next.disabled = listPage >= pages - 1;
+}
+
 function renderList(rows, kind) {
   const list = el('workshopList');
   if (!list) return;
+  browseKind = kind;
+  const pages = workshopPageCount(rows.length);
+  if (listPage >= pages) listPage = pages - 1;
+  if (listPage < 0) listPage = 0;
+  const pageRows = rows.slice(listPage * WORKSHOP_PAGE_SIZE, listPage * WORKSHOP_PAGE_SIZE + WORKSHOP_PAGE_SIZE);
   list.innerHTML = '';
+  paintWorkshopPager(rows.length);
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'hall-page-note';
@@ -191,23 +307,49 @@ function renderList(rows, kind) {
       ? (kind === 'mine' ? '还没有保存的规则。' : kind === 'warehouse' ? '公共仓库还没有规则。' : '还没有收藏规则。')
       : (kind === 'mine' ? '还没有保存的地图。' : kind === 'warehouse' ? '公共仓库还没有地图。' : '还没有收藏地图。');
     list.append(empty);
+    fillEmptyWorkshopCells(list);
+    requestAnimationFrame(() => fillEmptyWorkshopCells(list));
     return;
   }
-  for (const row of rows) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'workshop-card';
-    const map = row.map || row;
-    const name = row.name || map.name || (isRule() ? '未命名规则' : '未命名地图');
-    const version = row.version || row.latestVersion || row.sourceVersion || 0;
-    const levelOne = row.levelOne != null ? row.levelOne : '';
-    card.innerHTML = isRule()
-      ? `<strong>${name}</strong><span>${version ? `第 ${version} 版` : '未发布'}${row.authorName ? ` · ${row.authorName}` : ''}</span>`
-      : `<strong>${name}</strong><span>${map.width || row.width || 0}×${map.height || row.height || 0}${version ? ` · 第 ${version} 版` : ''}${row.authorName ? ` · ${row.authorName}` : ''}${levelOne !== '' ? ` · ${levelOne} 座 1 级城` : ''}</span>`;
+  for (const row of pageRows) {
+    const card = document.createElement('div');
+    card.className = isRule() ? 'workshop-card is-rule' : 'workshop-card is-map';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    const main = document.createElement('div');
+    main.className = 'workshop-card-main';
+    main.innerHTML = workshopCardHtml(row);
+    card.append(main);
+    if (kind === 'warehouse' || kind === 'favorites') {
+      const saved = kind === 'favorites' ? row : warehouseFavoriteOf(row);
+      const on = !!saved;
+      const fav = document.createElement('button');
+      fav.type = 'button';
+      fav.className = 'workshop-card-fav';
+      if (on) fav.classList.add('is-on');
+      fav.setAttribute('aria-label', on ? '取消收藏' : '收藏');
+      fav.title = on ? '取消收藏' : '收藏';
+      fav.dataset.heart = workshopHeartSrc(on);
+      fav.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (on) unfavoriteRow(saved);
+        else favoriteRow(row);
+      });
+      const head = main.querySelector('.workshop-card-head');
+      if (head) head.append(fav);
+      else card.append(fav);
+    }
     if (rowKey(row, kind) && rowKey(row, kind) === currentKey(kind)) card.classList.add('active');
     card.addEventListener('click', () => openRow(row, kind));
+    card.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      openRow(row, kind);
+    });
     list.append(card);
   }
+  fillEmptyWorkshopCells(list);
+  requestAnimationFrame(() => fillEmptyWorkshopCells(list));
 }
 
 async function loadTab() {
@@ -215,6 +357,7 @@ async function loadTab() {
   currentWarehouse = null;
   currentFavorite = null;
   browseRows = [];
+  listPage = 0;
   showListChrome(false);
   try {
     if (tab === 'mine') {
@@ -224,14 +367,15 @@ async function loadTab() {
       renderList(mineRows, 'mine');
     } else if (tab === 'warehouse') {
       const data = await workshopFetch(isRule() ? `/api/workshop/rules/warehouse?${tokenQuery()}` : `/api/workshop/warehouse?${tokenQuery()}`);
+      await loadFavoriteIndex();
       browseRows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
       renderList(browseRows, 'warehouse');
     } else {
       const data = await workshopFetch(isRule() ? `/api/workshop/rules/favorites?${tokenQuery()}` : `/api/workshop/favorites?${tokenQuery()}`);
       browseRows = Array.isArray(isRule() ? data.rules : data.maps) ? (isRule() ? data.rules : data.maps) : [];
+      favoriteByKey = new Map(browseRows.map((row) => [favoriteIndexKey(row.sourceDraftId, row.sourceVersion), row]));
       renderList(browseRows, 'favorites');
     }
-    setStatus('');
     if ((tab === 'warehouse' || tab === 'favorites') && browseRows.length) {
       await openRow(browseRows[0], tab);
       renderList(browseRows, tab);
@@ -251,7 +395,6 @@ function openEditor(map, name) {
   });
   const nameInput = el('workshopMapName');
   if (nameInput) nameInput.value = name || map.name || '';
-  setStatus('');
   showListChrome(true);
   requestAnimationFrame(() => fitCanvas());
 }
@@ -262,7 +405,6 @@ async function openRuleEditor(draft) {
   await editor.load(draft);
   editor.setMode('edit');
   showListChrome(true);
-  setStatus('');
 }
 
 async function openRow(row, listKind) {
@@ -275,24 +417,20 @@ async function openRow(row, listKind) {
         const data = await workshopFetch(`/api/workshop/rules/warehouse/${encodeURIComponent(row.draftId)}?${tokenQuery()}`);
         currentWarehouse = data.rule;
         showListChrome(false);
-        el('workshopFavoriteBtn').hidden = false;
         const summary = el('workshopRuleSummary');
         if (summary) {
           summary.hidden = false;
           summary.textContent = ruleSummaryText(currentWarehouse);
         }
-        setStatus(`${currentWarehouse.name} · 第 ${currentWarehouse.version} 版 · ${currentWarehouse.authorName || ''}`);
         renderList(browseRows, listKind);
       } else {
         currentFavorite = row;
         showListChrome(false);
-        el('workshopUnfavoriteBtn').hidden = false;
         const summary = el('workshopRuleSummary');
         if (summary) {
           summary.hidden = false;
           summary.textContent = ruleSummaryText(row);
         }
-        setStatus(`${row.name} · 第 ${row.sourceVersion} 版`);
         renderList(browseRows, listKind);
       }
       return;
@@ -305,16 +443,12 @@ async function openRow(row, listKind) {
       const data = await workshopFetch(`/api/workshop/warehouse/${encodeURIComponent(row.draftId)}?${tokenQuery()}`);
       currentWarehouse = data.map;
       showListChrome(false);
-      el('workshopFavoriteBtn').hidden = false;
-      drawWorkshopPreview(currentWarehouse.map || currentWarehouse);
-      setStatus(`${currentWarehouse.name} · 第 ${currentWarehouse.version} 版 · ${currentWarehouse.authorName || ''}`);
+      requestAnimationFrame(() => drawWorkshopPreview(currentWarehouse.map || currentWarehouse));
       renderList(browseRows, listKind);
     } else {
       currentFavorite = row;
       showListChrome(false);
-      el('workshopUnfavoriteBtn').hidden = false;
-      drawWorkshopPreview(row.map || row);
-      setStatus(`${row.name} · 第 ${row.sourceVersion} 版`);
+      requestAnimationFrame(() => drawWorkshopPreview(row.map || row));
       renderList(browseRows, listKind);
     }
   } catch (err) {
@@ -381,7 +515,6 @@ async function saveDraft() {
         }),
       });
       currentDraft = data.rule;
-      setStatus('已保存');
       workshopToast('已保存');
       return;
     }
@@ -392,27 +525,48 @@ async function saveDraft() {
       body: JSON.stringify({ token: net.token, ...payload, name, background: '', backgroundMode: '' }),
     });
     currentDraft = data.map;
-    setStatus('已保存');
     workshopToast('已保存');
   } catch (err) {
     setStatus(err.message || '没有保存成功');
   }
 }
 
+function closePublishModal() {
+  el('workshopPublishModal')?.classList.add('hidden');
+}
+
+function openPublishModal() {
+  if (!currentDraft) return;
+  const next = (Number(currentDraft.latestVersion) || 0) + 1;
+  if (el('workshopPublishVersion')) el('workshopPublishVersion').value = String(next);
+  if (el('workshopPublishDesc')) el('workshopPublishDesc').value = String(currentDraft.description || '');
+  el('workshopPublishModal')?.classList.remove('hidden');
+  el('workshopPublishVersion')?.focus();
+}
+
 async function publishDraft() {
   if (!currentDraft) return;
+  const versionLabel = String(el('workshopPublishVersion')?.value || '').trim();
+  const description = String(el('workshopPublishDesc')?.value || '').trim();
+  if (!versionLabel) {
+    setStatus('请填写版本');
+    return;
+  }
   try {
     await saveDraft();
     const data = await workshopFetch(isRule()
       ? `/api/workshop/rules/${encodeURIComponent(currentDraft.id)}/publish`
       : `/api/workshop/maps/${encodeURIComponent(currentDraft.id)}/publish`, {
       method: 'POST',
-      body: JSON.stringify({ token: net.token }),
+      body: JSON.stringify({ token: net.token, versionLabel, description }),
     });
     currentDraft.latestVersion = data.version;
+    currentDraft.versionLabel = data.versionLabel || versionLabel;
+    currentDraft.description = data.description || description;
     currentDraft.listed = true;
+    closePublishModal();
     showListChrome(true);
-    setStatus(`已发布第 ${data.version} 版`);
+    setStatus(`已发布 ${currentDraft.versionLabel}`);
   } catch (err) {
     setStatus(err.message || '没有发布成功');
   }
@@ -453,31 +607,35 @@ async function deleteDraft() {
   }
 }
 
-async function favoriteCurrent() {
-  if (!currentWarehouse) return;
+async function favoriteRow(row) {
+  if (!row || !row.draftId) return;
   try {
     await workshopFetch(isRule()
-      ? `/api/workshop/rules/${encodeURIComponent(currentWarehouse.draftId)}/favorite`
+      ? `/api/workshop/rules/${encodeURIComponent(row.draftId)}/favorite`
       : '/api/workshop/favorites', {
       method: 'POST',
-      body: JSON.stringify({ token: net.token, draftId: currentWarehouse.draftId }),
+      body: JSON.stringify({ token: net.token, draftId: row.draftId }),
     });
     setStatus('已收藏');
+    await loadFavoriteIndex();
+    const hit = browseRows.find((item) => String(item.draftId) === String(row.draftId));
+    if (hit) hit.favoriteCount = Math.max(0, Math.round(Number(hit.favoriteCount) || 0)) + 1;
+    if (tab === 'warehouse') renderList(browseRows, 'warehouse');
   } catch (err) {
     setStatus(err.message || '没有收藏成功');
   }
 }
 
-async function unfavoriteCurrent() {
-  if (!currentFavorite) return;
+async function unfavoriteRow(row) {
+  if (!row || !row.id) return;
   try {
     await workshopFetch(isRule()
-      ? `/api/workshop/rules/favorites/${encodeURIComponent(currentFavorite.id)}`
-      : `/api/workshop/favorites/${encodeURIComponent(currentFavorite.id)}`, {
+      ? `/api/workshop/rules/favorites/${encodeURIComponent(row.id)}`
+      : `/api/workshop/favorites/${encodeURIComponent(row.id)}`, {
       method: 'DELETE',
       body: JSON.stringify({ token: net.token }),
     });
-    currentFavorite = null;
+    if (currentFavorite && String(currentFavorite.id) === String(row.id)) currentFavorite = null;
     await loadTab();
   } catch (err) {
     setStatus(err.message || '没有取消成功');
@@ -548,13 +706,31 @@ export function initWorkshop() {
     kind = 'rule';
     loadTab();
   });
+  el('workshopPrevPageBtn')?.addEventListener('click', () => {
+    if (listPage <= 0) return;
+    listPage -= 1;
+    renderList(browseRows, browseKind);
+  });
+  el('workshopNextPageBtn')?.addEventListener('click', () => {
+    if (listPage >= workshopPageCount(browseRows.length) - 1) return;
+    listPage += 1;
+    renderList(browseRows, browseKind);
+  });
   el('workshopSaveBtn')?.addEventListener('click', () => saveDraft());
-  el('workshopPublishBtn')?.addEventListener('click', () => publishDraft());
+  el('workshopPublishBtn')?.addEventListener('click', () => openPublishModal());
+  el('workshopPublishCancelBtn')?.addEventListener('click', () => closePublishModal());
+  el('workshopPublishConfirmBtn')?.addEventListener('click', () => publishDraft());
   el('workshopUnpublishBtn')?.addEventListener('click', () => unpublishDraft());
   el('workshopDeleteBtn')?.addEventListener('click', () => deleteDraft());
-  el('workshopFavoriteBtn')?.addEventListener('click', () => favoriteCurrent());
-  el('workshopUnfavoriteBtn')?.addEventListener('click', () => unfavoriteCurrent());
   el('workshopCloseEditorBtn')?.addEventListener('click', () => closeEditorToMine());
+  window.addEventListener('resize', () => {
+    const page = el('workshopPage');
+    if (!page || page.hidden) return;
+    fillEmptyWorkshopCells(el('workshopList'));
+    if (isRule()) return;
+    if (currentWarehouse) drawWorkshopPreview(currentWarehouse.map || currentWarehouse);
+    else if (currentFavorite) drawWorkshopPreview(currentFavorite.map || currentFavorite);
+  });
   el('hallPageBack')?.addEventListener('click', (event) => {
     const page = el('workshopPage');
     if (!page || page.hidden) return;
@@ -567,6 +743,6 @@ export function initWorkshop() {
       showWarehouse();
       return;
     }
-    openPage('settingsPage');
+    showHallHome();
   }, true);
 }

@@ -11,7 +11,7 @@ const PAGE_TITLES = {
   stargazePage: '观星',
   generalPage: '主公',
   bagPage: '背包',
-  settingsPage: '设置',
+  profilePage: '个人信息',
   workshopPage: '创意工坊',
   rankedPage: '排位',
   matchPage: '匹配组队',
@@ -40,7 +40,7 @@ export function setHallHomeStage(on) {
 }
 
 const PAGES = Object.keys(PAGE_TITLES);
-const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'workshopPage']);
+const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'profilePage', 'workshopPage']);
 
 function setHallProfileHidden(hidden) {
   const profile = el('lobbyHeadProfile');
@@ -93,7 +93,19 @@ export function showHallHome() {
   syncChatZone();
 }
 
+export function setProfileTab(tab) {
+  const showSettings = tab === 'settings';
+  const info = el('profileInfoPane');
+  const settings = el('settingsPage');
+  if (info) info.hidden = showSettings;
+  if (settings) settings.hidden = !showSettings;
+  el('profileTabInfo')?.classList.toggle('is-on', !showSettings);
+  el('hallSettingsBtn')?.classList.toggle('is-on', showSettings);
+}
+
 export function openPage(id) {
+  const profileTab = id === 'settingsPage' ? 'settings' : 'info';
+  if (id === 'settingsPage') id = 'profilePage';
   dismissHallPopups();
   setHallHomeStage(false);
   const menu = el('hallMenu');
@@ -118,6 +130,7 @@ export function openPage(id) {
     if (show) opened = page;
   }
   if (id !== 'generalPage') paintLordScene(null);
+  if (id === 'profilePage') setProfileTab(profileTab);
   playHallEnter(opened);
   playHallEnter(el('hallPageBar'));
   syncChatZone();
@@ -2417,6 +2430,7 @@ export function initGenerals() {
   el('hallGeneralBtn')?.addEventListener('click', openGenerals);
   el('hallStargazeBtn')?.addEventListener('click', openStargaze);
   el('hallBagBtn')?.addEventListener('click', openBag);
+  el('profileTabInfo')?.addEventListener('click', () => setProfileTab('info'));
   const bagClosed = () => {
     const hint = el('bagActionHint');
     if (hint) hint.textContent = '还没开放';

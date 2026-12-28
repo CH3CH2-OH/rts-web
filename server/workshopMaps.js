@@ -29,6 +29,32 @@ export function nextPublishVersion(currentVersion) {
   return Math.max(0, Math.round(Number(currentVersion) || 0)) + 1;
 }
 
+export const WORKSHOP_DESC_MAX = 80;
+export const WORKSHOP_VERSION_LABEL_MAX = 16;
+
+export function normalizeWorkshopDescription(text) {
+  return String(text || '').trim().slice(0, WORKSHOP_DESC_MAX);
+}
+
+export function normalizeWorkshopVersionLabel(text) {
+  return String(text || '').trim().slice(0, WORKSHOP_VERSION_LABEL_MAX);
+}
+
+export function workshopPublishMetaError(meta) {
+  const versionLabel = String((meta && meta.versionLabel) || '').trim();
+  if (!versionLabel) return '请填写版本';
+  if (versionLabel.length > WORKSHOP_VERSION_LABEL_MAX) return '版本最长 16 字';
+  const description = String((meta && meta.description) || '').trim();
+  if (description.length > WORKSHOP_DESC_MAX) return '描述最长 80 字';
+  return '';
+}
+
+export function favoriteCountOf(favorites, draftId) {
+  const key = String(draftId || '');
+  if (!key) return 0;
+  return (Array.isArray(favorites) ? favorites : []).filter((row) => String(row && row.sourceDraftId) === key).length;
+}
+
 export function warehouseList(drafts, versions) {
   const latest = new Map();
   for (const row of Array.isArray(versions) ? versions : []) {
@@ -47,6 +73,8 @@ export function warehouseList(drafts, versions) {
         ownerUid: draft.ownerUid,
         name: map.name || draft.name,
         version: Number(version.version),
+        versionLabel: String(version.versionLabel || ''),
+        description: String(version.description || ''),
         width: Number(map.width) || 0,
         height: Number(map.height) || 0,
         levelOne: levelOneCount(map),
@@ -66,6 +94,8 @@ export function favoriteCopy({ uid, draft, version, authorName, now }) {
     authorUid: Number(draft.ownerUid),
     authorName: String(authorName || ''),
     name: String(map.name || draft.name || ''),
+    description: String(version.description || ''),
+    versionLabel: String(version.versionLabel || ''),
     map,
     createdAt: Number(now) || Date.now(),
   };

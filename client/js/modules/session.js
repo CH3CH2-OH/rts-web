@@ -11,7 +11,7 @@ import { refreshGameNotices } from './notices.js';
 import { revealGameRoom, renderMatchLordPlayers, holdMatchPartyPage, showRoomPicker } from './roomPicker.js';
 import { abandonMatchPartyView, resumeMatchParty } from './matchmaking.js';
 import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRechargeOrder } from './shopPanel.js';
-import { avatarElement, avatarOf } from './avatar.js';
+import { applyAvatar, avatarElement } from './avatar.js';
 import { enforceNicknameLock, enforcePasswordLock } from './profilePanel.js';
 import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { loginBasePath } from '../clientKind.js';
@@ -56,7 +56,7 @@ import { paintResourceValues } from '../resourceKinds.js';
 import { meleeStartRemainMinutes } from '../meleeStart.js';
 import { schedulePaint } from './panelBus.js';
 import { beginOpeningInputLock, invalidateStaticMap, playOpeningTour, pulseCity, refreshCityInfoTag } from './view.js';
-import { isMatchLoading, startMatchLoad } from './matchLoad.js';
+import { dismissMatchLoad, isMatchLoading, startMatchLoad } from './matchLoad.js';
 import { renderBuildPanel } from './buildPanel.js';
 import { renderTroopPanel } from './troopPanel.js';
 import { cityStockTroopSplit, cityTroopTone, fieldTroopAvailable } from './march.js';
@@ -1046,7 +1046,7 @@ function applyTroopPatch(msg) {
 }
 
 function renderHeadProfile() {
-  if (refs.lobbyHeadAvatar) refs.lobbyHeadAvatar.src = avatarOf(me);
+  if (refs.lobbyHeadAvatar) applyAvatar(refs.lobbyHeadAvatar, me);
   if (refs.lobbyHeadName) refs.lobbyHeadName.textContent = me.name || me.id || '—';
 }
 
@@ -1307,6 +1307,8 @@ export function initSession() {
   net.on('game-start', (msg) => {
     if (reconnectExit.active) {
       rejoinIntoRound = false;
+      rejoinLoad.pending = false;
+      dismissMatchLoad();
       net.send({ t: 'leave-round' });
       return;
     }
@@ -1566,6 +1568,8 @@ export function initSession() {
   net.on('round-end', (msg) => {
     closeHegemonySolo();
     hideSettleCountdown();
+    rejoinLoad.pending = false;
+    dismissMatchLoad();
     showRoundResult(msg || {});
   });
 

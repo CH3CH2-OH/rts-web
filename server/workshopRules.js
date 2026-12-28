@@ -45,6 +45,8 @@ export function ruleWarehouseList(drafts, versions) {
         ownerUid: draft.ownerUid,
         name: rule.name || draft.name,
         version: Number(version.version),
+        versionLabel: String(version.versionLabel || ''),
+        description: String(version.description || ''),
         rule,
       };
     })
@@ -61,6 +63,8 @@ export function ruleFavoriteCopy({ uid, draft, version, authorName, now }) {
     authorUid: Number(draft.ownerUid),
     authorName: String(authorName || ''),
     name: String(rule.name || draft.name || ''),
+    description: String(version.description || ''),
+    versionLabel: String(version.versionLabel || ''),
     rule,
     createdAt: Number(now) || Date.now(),
   };

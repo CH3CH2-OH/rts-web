@@ -4,7 +4,7 @@
  */
 
 import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
-import { avatarOf } from './avatar.js';
+import { applyAvatar } from './avatar.js';
 import { net } from '../net.js';
 import { onPanelOpen, openFactionTab, schedulePaint } from './panelBus.js';
 import { motionReduced, runSlit } from './panelMotion.js';
@@ -824,7 +824,7 @@ function renderLordCard() {
 }
 
 export function renderMinePanel() {
-  if (refs.opsAvatar) refs.opsAvatar.src = avatarOf(me);
+  if (refs.opsAvatar) applyAvatar(refs.opsAvatar, me);
   if (refs.opsName) refs.opsName.textContent = me.name || me.id || '—';
   if (!refs.mineTraitList) return;
   renderLordCard();

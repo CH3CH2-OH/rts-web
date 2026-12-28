@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { adaptedHexRadius, MOBILE_HEX_ONSCREEN_RADIUS } from './mobileMapView.js';
+
+test('电脑地图格子仍按窗口适配半径', () => {
+  assert.equal(adaptedHexRadius(15, { mobile: false, stageScale: 0.36 }), 15);
+  assert.equal(adaptedHexRadius(38, { mobile: false, stageScale: 1 }), 38);
+});
+
+test('手机大地图格子按屏幕放大，不再跟着整图缩小', () => {
+  const stageScale = 390 / 1080;
+  const radius = adaptedHexRadius(15, { mobile: true, stageScale });
+  assert.equal(radius, Math.ceil(MOBILE_HEX_ONSCREEN_RADIUS / stageScale));
+  assert.ok(radius > 15);
+  assert.ok(radius * stageScale >= MOBILE_HEX_ONSCREEN_RADIUS);
+});
+
+test('手机小地图格子已经够大时保持原半径', () => {
+  assert.equal(adaptedHexRadius(80, { mobile: true, stageScale: 0.5 }), 80);
+});

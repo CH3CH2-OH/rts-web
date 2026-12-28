@@ -1,6 +1,6 @@
 /** 房间和匹配组队共用的座位卡片。 */
 
-import { avatarOf } from './avatar.js';
+import { applyAvatar } from './avatar.js';
 import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
 
 const flipped = new Map();
@@ -81,7 +81,7 @@ function back(seat) {
   node.className = 'seat-face seat-back';
   const avatar = document.createElement('img');
   avatar.className = 'p-avatar';
-  avatar.src = avatarOf(seat);
+  applyAvatar(avatar, seat);
   avatar.alt = `${seat.name || seat.id} 的头像`;
   avatar.draggable = false;
   const meta = labelNodes(seat);
@@ -110,7 +110,7 @@ function seatCard(scope, seat) {
     card.className = `seat${mine}`;
     const avatar = document.createElement('img');
     avatar.className = 'p-avatar';
-    avatar.src = avatarOf(seat);
+    applyAvatar(avatar, seat);
     avatar.alt = `${seat.name || seat.id} 的头像`;
     avatar.draggable = false;
     const meta = labelNodes(seat);
@@ -267,7 +267,7 @@ export function createPartySeat(seat) {
   card.className = `room-seat party-seat${seat.mine ? ' me' : ''}${seat.isHost ? ' is-host' : ''}`;
   const avatar = document.createElement('img');
   avatar.className = 'room-seat-avatar';
-  avatar.src = avatarOf(seat);
+  applyAvatar(avatar, seat);
   avatar.alt = `${seat.name || seat.id} 的头像`;
   avatar.draggable = false;
   const ready = document.createElement('span');

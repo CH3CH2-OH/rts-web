@@ -4,6 +4,7 @@
  */
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
+import { adaptedHexRadius, mobileMapStageScale } from '../mobileMapView.js';
 import { advanceHop, bridgeHopState, bridgeTouches, hopFromSchedule, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
@@ -391,6 +392,15 @@ function mapLayout(w, h, gameMap) {
   const viewW = Math.max(1, w);
   const wild = hasWildTerrain(gameMap);
   const base = wild ? mapCellBounds(gameMap) : visualMapBounds(gameMap);
+  const spanW = base.maxX - base.minX + 1;
+  const spanH = base.maxY - base.minY + 1;
+  const pad = Math.max(18, Math.round(Math.min(viewW, h) * 0.04));
+  const fitted = fitRadius(spanW, spanH, Math.max(1, viewW - pad * 2), Math.max(1, h - pad * 2), 3, 96);
+  const stage = typeof document !== 'undefined' ? document.getElementById('mobileStage') : null;
+  const radius = adaptedHexRadius(fitted, {
+    mobile: Boolean(stage),
+    stageScale: mobileMapStageScale(stage),
+  });
   if (
     layoutCache
     && layoutCache.w === w
@@ -402,11 +412,8 @@ function mapLayout(w, h, gameMap) {
     && layoutCache.baseMaxX === base.maxX
     && layoutCache.baseMaxY === base.maxY
     && layoutCache.wild === !!wild
+    && layoutCache.radius === radius
   ) return layoutCache.layout;
-  const spanW = base.maxX - base.minX + 1;
-  const spanH = base.maxY - base.minY + 1;
-  const pad = Math.max(18, Math.round(Math.min(viewW, h) * 0.04));
-  const radius = fitRadius(spanW, spanH, Math.max(1, viewW - pad * 2), Math.max(1, h - pad * 2), 3, 96);
   const hex = hexMetrics(mapW, mapH, radius);
   const box = contentPixelBox(hex, radius, base);
   const ox = Math.round((viewW - box.contentW) / 2 - box.leftPx);
@@ -435,6 +442,7 @@ function mapLayout(w, h, gameMap) {
     baseMaxX: base.maxX,
     baseMaxY: base.maxY,
     wild: !!wild,
+    radius,
     layout,
   };
   return layout;
@@ -464,7 +472,7 @@ function clampCamera(panX, panY, scale, w, h, layout) {
   const boxH = layout.boxH ?? layout.hex.totalH;
   const contentW = boxW * scale;
   const contentH = boxH * scale;
-  if (layout.lockPan && scale <= 1.001) {
+  if (layout.lockPan && scale <= 1.001 && contentW <= frame.width && contentH <= frame.height) {
     return {
       panX: frame.left + (frame.width - contentW) / 2 - boxX * scale,
       panY: frame.top + (frame.height - contentH) / 2 - boxY * scale,
@@ -493,7 +501,6 @@ function clampCamera(panX, panY, scale, w, h, layout) {
 
 /** 当前位置地图是否已经超出看得见的范围、可以拖拽 */
 function canPan(w, h, layout, scale = camera.scale) {
-  if (layout.lockPan && scale <= 1.001) return false;
   const frame = viewFrame(w, h, layout);
   const boxW = layout.boxW ?? layout.hex.totalW;
   const boxH = layout.boxH ?? layout.hex.totalH;
@@ -1202,9 +1209,14 @@ function cityLevelIconPath(ctx, cx, cy, r, level) {
   ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
 }
 
+/** 手机舞台整体缩小后，地图头像和城名按横屏放大，电脑仍用原来的像素。 */
+function mobileMapUiScale() {
+  return typeof document !== 'undefined' && document.getElementById('mobileStage') ? 2 : 1;
+}
+
 /** 头像在屏幕上的边长。地图缩放时保持这一像素大小。 */
 function avatarLayoutSize() {
-  return 42 / (camera.scale || 1);
+  return (42 * mobileMapUiScale()) / (camera.scale || 1);
 }
 
 /** 城池标识尺寸：选了装饰的等级按装饰高度让出名牌；否则 1 级缩小，高等级保留城堡大小 */
@@ -3140,7 +3152,7 @@ function coreFaceOf(player) {
 
 /** 名牌字号跟屏幕走，放大地图时不再被最小字号撑大。 */
 function coreCaptionFontSize() {
-  return 11 / (camera.scale || 1);
+  return (11 * mobileMapUiScale()) / (camera.scale || 1);
 }
 
 function coreCaptionBoxHeight() {
@@ -3237,7 +3249,7 @@ function drawCityCoreAvatar(city, layout, cx, cy, marker) {
 function drawCityNameLabel(name, cx, topY) {
   const text = String(name || '城池');
   const scale = camera.scale || 1;
-  const fontSize = 12 / scale;
+  const fontSize = (12 * mobileMapUiScale()) / scale;
   const padY = 3 / scale;
   g.save();
   g.font = `600 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
@@ -3781,13 +3793,13 @@ function coreCityAt(hit) {
 function fitCityInfoBadge() {
   const badge = document.getElementById('cityInfoBadge');
   if (!badge) return;
-  const size = 56;
+  const size = 56 * mobileMapUiScale();
   const text = badge.textContent || '';
   badge.style.width = `${size}px`;
   badge.style.height = `${size}px`;
   badge.style.flexBasis = `${size}px`;
   badge.style.alignSelf = 'center';
-  badge.style.fontSize = text.length > 1 ? '16px' : '22px';
+  badge.style.fontSize = `${(text.length > 1 ? 16 : 22) * mobileMapUiScale()}px`;
 }
 
 function syncCityInfoTools() {

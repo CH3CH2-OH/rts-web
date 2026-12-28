@@ -1,15 +1,16 @@
 /**
- * 大厅账号信息面板：
- * 点击标题栏头像打开，支持上传新头像、修改昵称、退出登录。
+ * 大厅个人信息界面：
+ * 点击大厅头像打开，支持上传新头像、修改昵称、退出登录。
  */
 
 import { net } from '../net.js';
 import { nicknameError } from '../nickname.js';
-import { avatarOf } from './avatar.js';
+import { applyAvatar } from './avatar.js';
 import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { lobby, me, refs } from './state.js';
 import { acceptHoverTip } from '../longPressTip.js';
 import { loginBasePath } from '../clientKind.js';
+import { openPage, showHallHome } from './generals.js';
 
 let pendingAvatar = '';
 let busy = false;
@@ -29,10 +30,18 @@ function setHint(text, isError = false) {
 
 function syncFields(preserveName = false) {
   const avatar = el('profileAvatarPreview');
+  const tabAvatar = el('profileTabAvatar');
   const display = el('profileDisplayName');
   const username = el('profileUsername');
   const nameInput = el('profileNameInput');
-  if (avatar) avatar.src = pendingAvatar || avatarOf(me);
+  if (avatar) {
+    if (pendingAvatar) avatar.src = pendingAvatar;
+    else applyAvatar(avatar, me);
+  }
+  if (tabAvatar) {
+    if (pendingAvatar) tabAvatar.src = pendingAvatar;
+    else applyAvatar(tabAvatar, me);
+  }
   if (display) display.textContent = me.name || me.id || '—';
   if (username) username.textContent = me.username ? `账号：${me.username}` : '';
   const funloom = el('profileFunloom');
@@ -57,7 +66,7 @@ async function refreshFromAccount() {
     syncFields(true);
     const nameInput = el('profileNameInput');
     if (nameInput && !nameInput.value) nameInput.value = me.name || '';
-    if (refs.lobbyHeadAvatar) refs.lobbyHeadAvatar.src = avatarOf(me);
+    if (refs.lobbyHeadAvatar) applyAvatar(refs.lobbyHeadAvatar, me);
     if (refs.lobbyHeadName) refs.lobbyHeadName.textContent = me.name || me.id || '—';
     enforceNicknameLock();
     enforcePasswordLock(data.passwordSet);
@@ -66,19 +75,23 @@ async function refreshFromAccount() {
   }
 }
 
+function profilePageOpen() {
+  const page = el('profilePage');
+  return !!(page && !page.hidden);
+}
+
 function openProfile() {
   if (!me.id && !net.token) return;
   pendingAvatar = '';
   setHint('');
   syncFields();
-  const modal = el('profileModal');
-  if (modal) modal.classList.remove('hidden');
+  openPage('profilePage');
   refreshFromAccount();
 }
 
 export function closeProfile() {
-  const modal = el('profileModal');
-  if (modal) modal.classList.add('hidden');
+  if (!profilePageOpen()) return;
+  showHallHome();
 }
 
 let nicknameLocked = false;
@@ -182,7 +195,7 @@ async function saveForcedNickname() {
     if (typeof data.avatar === 'string' && data.avatar) me.avatar = data.avatar;
     const row = lobby.players.find((p) => p && p.id === me.id);
     if (row) row.name = me.name;
-    if (refs.lobbyHeadAvatar) refs.lobbyHeadAvatar.src = avatarOf(me);
+    if (refs.lobbyHeadAvatar) applyAvatar(refs.lobbyHeadAvatar, me);
     if (refs.lobbyHeadName) refs.lobbyHeadName.textContent = me.name || me.id || '—';
     if (input) input.value = '';
     enforceNicknameLock();
@@ -281,10 +294,10 @@ async function saveProfile() {
       row.name = me.name;
       row.avatar = me.avatar;
     }
-    if (refs.lobbyHeadAvatar) refs.lobbyHeadAvatar.src = avatarOf(me);
+    if (refs.lobbyHeadAvatar) applyAvatar(refs.lobbyHeadAvatar, me);
     if (refs.lobbyHeadName) refs.lobbyHeadName.textContent = me.name || me.id || '—';
     pendingAvatar = '';
-    closeProfile();
+    showHallHome();
     enforceNicknameLock();
   } catch (err) {
     setHint(err.message || '保存失败，请重试', true);
@@ -306,7 +319,7 @@ function setRank(rank) {
 
 function placeRankHelp() {
   const pop = el('profileRankHelpPop');
-  const card = document.querySelector('.profile-modal-card');
+  const card = document.querySelector('.profile-page-card');
   const block = el('profileRankBlock');
   if (!pop || !card || !block) return;
   const cardRect = card.getBoundingClientRect();
@@ -397,16 +410,6 @@ export function initProfilePanel() {
     });
   }
 
-  const closeBtn = el('profileCloseBtn');
-  if (closeBtn) closeBtn.addEventListener('click', closeProfile);
-
-  const modal = el('profileModal');
-  if (modal) {
-    modal.addEventListener('click', (event) => {
-      if (event.target === modal) closeProfile();
-    });
-  }
-
   const avatarInput = el('profileAvatarInput');
   if (avatarInput) {
     avatarInput.addEventListener('change', async () => {
@@ -488,7 +491,7 @@ export function initProfilePanel() {
       }
       return;
     }
-    if (event.key === 'Escape' && modal && !modal.classList.contains('hidden')) closeProfile();
+    if (event.key === 'Escape' && profilePageOpen()) closeProfile();
   }, true);
 
   const blockLockedPointer = (event) => {

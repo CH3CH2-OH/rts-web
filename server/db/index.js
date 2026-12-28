@@ -530,6 +530,16 @@ export function ensureWorkshopTables(database) {
       created_at INTEGER NOT NULL
     );
   `);
+  addWorkshopMetaColumns(database, 'workshop_drafts');
+  addWorkshopMetaColumns(database, 'workshop_versions');
+  addWorkshopMetaColumns(database, 'workshop_favorites');
+}
+
+function addWorkshopMetaColumns(database, table) {
+  const cols = database.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
+  if (!cols.length) return;
+  if (!cols.includes('description')) database.exec(`ALTER TABLE ${table} ADD COLUMN description TEXT NOT NULL DEFAULT ''`);
+  if (!cols.includes('version_label')) database.exec(`ALTER TABLE ${table} ADD COLUMN version_label TEXT NOT NULL DEFAULT ''`);
 }
 
 export function ensureMatchMapColumns(database) {
@@ -558,25 +568,29 @@ function draftFromRow(row) {
     map,
     listed: Number(row.listed) === 1,
     latestVersion: Number(row.latest_version) || 0,
+    description: String(row.description || ''),
+    versionLabel: String(row.version_label || ''),
     updatedAt: Number(row.updated_at) || 0,
   };
 }
 
 export function loadWorkshopDrafts() {
-  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, updated_at FROM workshop_drafts ORDER BY updated_at DESC, id').all().map(draftFromRow);
+  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, description, version_label, updated_at FROM workshop_drafts ORDER BY updated_at DESC, id').all().map(draftFromRow);
 }
 
 export function saveWorkshopDraft(draft) {
   const map = draft && draft.map && typeof draft.map === 'object' ? draft.map : {};
   db.prepare(`
-    INSERT INTO workshop_drafts (id, owner_uid, name, payload, listed, latest_version, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO workshop_drafts (id, owner_uid, name, payload, listed, latest_version, description, version_label, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       owner_uid = excluded.owner_uid,
       name = excluded.name,
       payload = excluded.payload,
       listed = excluded.listed,
       latest_version = excluded.latest_version,
+      description = excluded.description,
+      version_label = excluded.version_label,
       updated_at = excluded.updated_at
   `).run(
     String(draft.id),
@@ -585,6 +599,8 @@ export function saveWorkshopDraft(draft) {
     JSON.stringify(map),
     draft.listed === true ? 1 : 0,
     Number(draft.latestVersion) || 0,
+    String(draft.description || ''),
+    String(draft.versionLabel || ''),
     Number(draft.updatedAt) || Date.now(),
   );
 }
@@ -594,9 +610,11 @@ export function deleteWorkshopDraft(id) {
 }
 
 export function loadWorkshopVersions() {
-  return db.prepare('SELECT draft_id, version, payload, published_at FROM workshop_versions ORDER BY draft_id, version').all().map((row) => ({
+  return db.prepare('SELECT draft_id, version, payload, description, version_label, published_at FROM workshop_versions ORDER BY draft_id, version').all().map((row) => ({
     draftId: String(row.draft_id),
     version: Number(row.version) || 0,
+    versionLabel: String(row.version_label || ''),
+    description: String(row.description || ''),
     map: parseJsonObject(row.payload, {}),
     publishedAt: Number(row.published_at) || 0,
   }));
@@ -604,19 +622,21 @@ export function loadWorkshopVersions() {
 
 export function insertWorkshopVersion(row) {
   db.prepare(`
-    INSERT INTO workshop_versions (draft_id, version, payload, published_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO workshop_versions (draft_id, version, payload, description, version_label, published_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `).run(
     String(row.draftId),
     Number(row.version) || 0,
     JSON.stringify(row.map || {}),
+    String(row.description || ''),
+    String(row.versionLabel || ''),
     Number(row.publishedAt) || Date.now(),
   );
 }
 
 export function loadWorkshopFavorites() {
   return db.prepare(`
-    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at
+    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, description, version_label, payload, created_at
     FROM workshop_favorites ORDER BY created_at DESC, id
   `).all().map((row) => ({
     id: String(row.id),
@@ -626,6 +646,8 @@ export function loadWorkshopFavorites() {
     authorUid: Number(row.author_uid),
     authorName: String(row.author_name || ''),
     name: String(row.name || ''),
+    description: String(row.description || ''),
+    versionLabel: String(row.version_label || ''),
     map: parseJsonObject(row.payload, {}),
     createdAt: Number(row.created_at) || 0,
   }));
@@ -633,8 +655,8 @@ export function loadWorkshopFavorites() {
 
 export function saveWorkshopFavorite(row) {
   db.prepare(`
-    INSERT INTO workshop_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO workshop_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, description, version_label, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(row.id),
     Number(row.ownerUid),
@@ -643,6 +665,8 @@ export function saveWorkshopFavorite(row) {
     Number(row.authorUid) || 0,
     String(row.authorName || ''),
     String(row.name || ''),
+    String(row.description || ''),
+    String(row.versionLabel || ''),
     JSON.stringify(row.map || {}),
     Number(row.createdAt) || Date.now(),
   );
@@ -682,6 +706,9 @@ export function ensureWorkshopRuleTables(database) {
       created_at INTEGER NOT NULL
     );
   `);
+  addWorkshopMetaColumns(database, 'workshop_rule_drafts');
+  addWorkshopMetaColumns(database, 'workshop_rule_versions');
+  addWorkshopMetaColumns(database, 'workshop_rule_favorites');
 }
 
 function ruleDraftFromRow(row) {
@@ -693,25 +720,29 @@ function ruleDraftFromRow(row) {
     rule,
     listed: Number(row.listed) === 1,
     latestVersion: Number(row.latest_version) || 0,
+    description: String(row.description || ''),
+    versionLabel: String(row.version_label || ''),
     updatedAt: Number(row.updated_at) || 0,
   };
 }
 
 export function loadWorkshopRuleDrafts() {
-  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, updated_at FROM workshop_rule_drafts ORDER BY updated_at DESC, id').all().map(ruleDraftFromRow);
+  return db.prepare('SELECT id, owner_uid, name, payload, listed, latest_version, description, version_label, updated_at FROM workshop_rule_drafts ORDER BY updated_at DESC, id').all().map(ruleDraftFromRow);
 }
 
 export function saveWorkshopRuleDraft(draft) {
   const rule = draft && draft.rule && typeof draft.rule === 'object' ? draft.rule : {};
   db.prepare(`
-    INSERT INTO workshop_rule_drafts (id, owner_uid, name, payload, listed, latest_version, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO workshop_rule_drafts (id, owner_uid, name, payload, listed, latest_version, description, version_label, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       owner_uid = excluded.owner_uid,
       name = excluded.name,
       payload = excluded.payload,
       listed = excluded.listed,
       latest_version = excluded.latest_version,
+      description = excluded.description,
+      version_label = excluded.version_label,
       updated_at = excluded.updated_at
   `).run(
     String(draft.id),
@@ -720,6 +751,8 @@ export function saveWorkshopRuleDraft(draft) {
     JSON.stringify(rule),
     draft.listed === true ? 1 : 0,
     Number(draft.latestVersion) || 0,
+    String(draft.description || ''),
+    String(draft.versionLabel || ''),
     Number(draft.updatedAt) || Date.now(),
   );
 }
@@ -729,9 +762,11 @@ export function deleteWorkshopRuleDraft(id) {
 }
 
 export function loadWorkshopRuleVersions() {
-  return db.prepare('SELECT draft_id, version, payload, published_at FROM workshop_rule_versions ORDER BY draft_id, version').all().map((row) => ({
+  return db.prepare('SELECT draft_id, version, payload, description, version_label, published_at FROM workshop_rule_versions ORDER BY draft_id, version').all().map((row) => ({
     draftId: String(row.draft_id),
     version: Number(row.version) || 0,
+    versionLabel: String(row.version_label || ''),
+    description: String(row.description || ''),
     rule: parseJsonObject(row.payload, {}),
     publishedAt: Number(row.published_at) || 0,
   }));
@@ -739,19 +774,21 @@ export function loadWorkshopRuleVersions() {
 
 export function insertWorkshopRuleVersion(row) {
   db.prepare(`
-    INSERT INTO workshop_rule_versions (draft_id, version, payload, published_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO workshop_rule_versions (draft_id, version, payload, description, version_label, published_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `).run(
     String(row.draftId),
     Number(row.version) || 0,
     JSON.stringify(row.rule || {}),
+    String(row.description || ''),
+    String(row.versionLabel || ''),
     Number(row.publishedAt) || Date.now(),
   );
 }
 
 export function loadWorkshopRuleFavorites() {
   return db.prepare(`
-    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at
+    SELECT id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, description, version_label, payload, created_at
     FROM workshop_rule_favorites ORDER BY created_at DESC, id
   `).all().map((row) => ({
     id: String(row.id),
@@ -761,6 +798,8 @@ export function loadWorkshopRuleFavorites() {
     authorUid: Number(row.author_uid),
     authorName: String(row.author_name || ''),
     name: String(row.name || ''),
+    description: String(row.description || ''),
+    versionLabel: String(row.version_label || ''),
     rule: parseJsonObject(row.payload, {}),
     createdAt: Number(row.created_at) || 0,
   }));
@@ -768,8 +807,8 @@ export function loadWorkshopRuleFavorites() {
 
 export function saveWorkshopRuleFavorite(row) {
   db.prepare(`
-    INSERT INTO workshop_rule_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, payload, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO workshop_rule_favorites (id, owner_uid, source_draft_id, source_version, author_uid, author_name, name, description, version_label, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     String(row.id),
     Number(row.ownerUid),
@@ -778,6 +817,8 @@ export function saveWorkshopRuleFavorite(row) {
     Number(row.authorUid) || 0,
     String(row.authorName || ''),
     String(row.name || ''),
+    String(row.description || ''),
+    String(row.versionLabel || ''),
     JSON.stringify(row.rule || {}),
     Number(row.createdAt) || Date.now(),
   );

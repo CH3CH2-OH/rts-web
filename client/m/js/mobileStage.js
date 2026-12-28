@@ -91,6 +91,17 @@ export function safeAreaBox({ layout, insets, scale }) {
   };
 }
 
+/** 对局里地图左右铺满舞台。顶边仍让出安全区，操作栏再按左右安全区往里收。 */
+export function inGameSafeBox({ layout, insets, scale, fillWidth, fillHeight }) {
+  const box = safeAreaBox({ layout, insets, scale });
+  return {
+    left: 0,
+    top: box.top,
+    width: fillWidth || box.width,
+    height: box.height || fillHeight,
+  };
+}
+
 export function preventPageZoom(doc) {
   if (!doc || typeof doc.addEventListener !== 'function') return;
   const stop = (event) => {
@@ -125,6 +136,7 @@ export function installMobileStage() {
   const hint = document.getElementById('rotateHint');
   const stage = document.getElementById('mobileStage');
   const safe = document.getElementById('mobileSafe');
+  const lobby = document.getElementById('lobby');
   let applying = false;
   let locked = false;
   const tryLock = async () => {
@@ -162,12 +174,16 @@ export function installMobileStage() {
     stage.style.marginTop = `${-fillHeight / 2}px`;
     stage.style.transform = `scale(${scale})`;
     if (safe) {
-      const box = safeAreaBox({ layout, insets, scale });
+      const inGame = Boolean(lobby && lobby.classList.contains('hidden'));
+      const box = inGame
+        ? inGameSafeBox({ layout, insets, scale, fillWidth, fillHeight })
+        : safeAreaBox({ layout, insets, scale });
       safe.style.left = `${box.left}px`;
       safe.style.top = `${box.top}px`;
       safe.style.width = `${box.width}px`;
       safe.style.height = `${box.height}px`;
-      stage.style.setProperty('--safe-left', `${box.left}px`);
+      stage.style.setProperty('--safe-left', `${(insets.left || 0) / scale}px`);
+      stage.style.setProperty('--safe-right', `${(insets.right || 0) / scale}px`);
       stage.style.setProperty('--safe-top', `${box.top}px`);
     }
     window.dispatchEvent(new Event('resize'));
@@ -180,4 +196,7 @@ export function installMobileStage() {
   window.addEventListener('orientationchange', sync);
   window.visualViewport?.addEventListener('resize', sync);
   window.addEventListener('pointerdown', () => { tryLock(); }, { once: true });
+  if (lobby && typeof MutationObserver === 'function') {
+    new MutationObserver(sync).observe(lobby, { attributes: true, attributeFilter: ['class'] });
+  }
 }

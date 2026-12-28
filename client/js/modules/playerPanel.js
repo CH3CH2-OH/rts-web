@@ -41,7 +41,7 @@ import { notifyPanelOpen, onPanelOpen } from './panelBus.js';
 import { acceptHoverTip } from '../longPressTip.js';
 import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 import { cancelSlit, isSlitOpen, syncSlit } from './panelMotion.js';
-import { avatarOf } from './avatar.js';
+import { applyAvatar } from './avatar.js';
 import { showGameToast } from './modals.js';
 import { heldCaptives, officeCandidates, onNpcState } from './minePanel.js';
 import { highlightFortress, markSceneDirty, onCityInfoPaint, outdoorPlotsLeft, pulseCity, revealCityInfoTag, setGiftCityFlash } from './view.js';
@@ -3681,7 +3681,7 @@ export function renderPlayerPanel() {
   cityDetailOpen = preview.length > 0;
   syncCityViews();
 
-  if (refs.opsAvatar) refs.opsAvatar.src = avatarOf(me);
+  if (refs.opsAvatar) applyAvatar(refs.opsAvatar, me);
   if (refs.opsName) refs.opsName.textContent = me.name || me.id || '—';
 
   const cities = renderCityCards();

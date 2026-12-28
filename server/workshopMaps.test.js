@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   favoriteCopy,
+  favoriteCountOf,
   levelOneCount,
   nextPublishVersion,
   resolvePlayerRoomMap,
   warehouseList,
   workshopPublishError,
+  workshopPublishMetaError,
   workshopSaveError,
 } from './workshopMaps.js';
 
@@ -64,10 +66,39 @@ test('仓库只列出仍在展示的最新版本', () => {
   assert.equal(rows[0].levelOne, 1);
 });
 
+test('收藏数量按草稿累计，取消后减少', () => {
+  const favorites = [
+    { sourceDraftId: 'draft-1', sourceVersion: 1, ownerUid: 2 },
+    { sourceDraftId: 'draft-1', sourceVersion: 2, ownerUid: 3 },
+    { sourceDraftId: 'draft-2', sourceVersion: 1, ownerUid: 2 },
+  ];
+  assert.equal(favoriteCountOf(favorites, 'draft-1'), 2);
+  assert.equal(favoriteCountOf(favorites, 'draft-2'), 1);
+  assert.equal(favoriteCountOf(favorites, 'draft-3'), 0);
+  assert.equal(favoriteCountOf([], 'draft-1'), 0);
+});
+
+test('仓库带上发布时的描述和作者写的版本', () => {
+  const rows = warehouseList(
+    [{ id: 'draft-1', ownerUid: 1, listed: true, latestVersion: 2, name: '江东' }],
+    [{ draftId: 'draft-1', version: 2, versionLabel: '1.2', description: '江南水战', map: readyMap({ name: '新江东' }) }],
+  );
+  assert.equal(rows[0].description, '江南水战');
+  assert.equal(rows[0].versionLabel, '1.2');
+});
+
+test('发布必须写版本，描述可以空', () => {
+  assert.equal(workshopPublishMetaError({ versionLabel: '', description: '' }), '请填写版本');
+  assert.equal(workshopPublishMetaError({ versionLabel: '1.0', description: '' }), '');
+  assert.equal(workshopPublishMetaError({ versionLabel: '一二三四五六七八九十一二三四五六七', description: '' }), '版本最长 16 字');
+});
+
 test('收藏复制当时整图，之后改稿不影响副本', () => {
   const draft = { id: 'draft-1', ownerUid: 9, name: '江东' };
-  const version = { draftId: 'draft-1', version: 2, map: readyMap({ name: '新江东' }) };
+  const version = { draftId: 'draft-1', version: 2, versionLabel: '1.2', description: '江南水战', map: readyMap({ name: '新江东' }) };
   const fav = favoriteCopy({ uid: 3, draft, version, authorName: '作者', now: 100 });
+  assert.equal(fav.description, '江南水战');
+  assert.equal(fav.versionLabel, '1.2');
   version.map.name = '改过了';
   version.map.cities[0].name = '乙';
   assert.equal(fav.map.name, '新江东');

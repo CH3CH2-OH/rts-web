@@ -20,6 +20,10 @@ test('只接受 Funloom 头像地址', () => {
     acceptedAvatarUrl('http://neo.kurangames.cn/interactive-fiction-game-avatar/a.png'),
     'http://neo.kurangames.cn/interactive-fiction-game-avatar/a.png',
   );
+  assert.equal(
+    acceptedAvatarUrl('https://kurangames.cn/interactive-fiction-game-avatar/1/face.jpg'),
+    'https://kurangames.cn/interactive-fiction-game-avatar/1/face.jpg',
+  );
   assert.equal(sniffImage(PNG).type, 'image/png');
 });
 

@@ -57,17 +57,28 @@ test('仓库只列出已上架稿的最新版本', () => {
   assert.equal(rows[0].rule.name, '快攻');
 });
 
+test('规则仓库带上发布描述和作者版本', () => {
+  const rows = ruleWarehouseList(
+    [{ id: 'd1', ownerUid: 3, name: '快攻', listed: true, latestVersion: 1 }],
+    [{ draftId: 'd1', version: 1, versionLabel: '2.0', description: '前期压制', rule: { ...ruleBody, name: '快攻' } }],
+  );
+  assert.equal(rows[0].description, '前期压制');
+  assert.equal(rows[0].versionLabel, '2.0');
+});
+
 test('收藏是当时那一版的副本', () => {
   const copy = ruleFavoriteCopy({
     uid: 8,
     draft: { id: 'd1', ownerUid: 3, name: '快攻' },
-    version: { draftId: 'd1', version: 2, rule: ruleBody },
+    version: { draftId: 'd1', version: 2, versionLabel: '2.0', description: '前期压制', rule: ruleBody },
     authorName: '甲',
     now: 10,
   });
   assert.equal(copy.id, 'rfav-8-d1-v2');
   assert.equal(copy.sourceVersion, 2);
   assert.equal(copy.rule.name, '快攻');
+  assert.equal(copy.description, '前期压制');
+  assert.equal(copy.versionLabel, '2.0');
   copy.rule.name = '改了';
   assert.equal(ruleBody.name, '快攻');
 });

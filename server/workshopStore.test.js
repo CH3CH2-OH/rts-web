@@ -27,6 +27,15 @@ test('工坊三张表能写入稿、版本和收藏', () => {
   const fav = db.prepare('SELECT source_version, payload FROM workshop_favorites WHERE id = ?').get('fav-1');
   assert.equal(fav.source_version, 1);
   assert.equal(JSON.parse(fav.payload).name, '江东');
+  const draftCols = db.prepare('PRAGMA table_info(workshop_drafts)').all().map((row) => row.name);
+  const versionCols = db.prepare('PRAGMA table_info(workshop_versions)').all().map((row) => row.name);
+  const favCols = db.prepare('PRAGMA table_info(workshop_favorites)').all().map((row) => row.name);
+  assert.ok(draftCols.includes('description'));
+  assert.ok(draftCols.includes('version_label'));
+  assert.ok(versionCols.includes('description'));
+  assert.ok(versionCols.includes('version_label'));
+  assert.ok(favCols.includes('description'));
+  assert.ok(favCols.includes('version_label'));
 });
 
 test('旧 match_settings 补上三张官方地图编号，默认空串', () => {
@@ -76,4 +85,13 @@ test('工坊规则三张表能写入稿、版本和收藏', () => {
   const fav = db.prepare('SELECT source_version, payload FROM workshop_rule_favorites WHERE id = ?').get('rfav-1');
   assert.equal(fav.source_version, 1);
   assert.equal(JSON.parse(fav.payload).name, '快攻');
+  const draftCols = db.prepare('PRAGMA table_info(workshop_rule_drafts)').all().map((row) => row.name);
+  const versionCols = db.prepare('PRAGMA table_info(workshop_rule_versions)').all().map((row) => row.name);
+  const favCols = db.prepare('PRAGMA table_info(workshop_rule_favorites)').all().map((row) => row.name);
+  assert.ok(draftCols.includes('description'));
+  assert.ok(draftCols.includes('version_label'));
+  assert.ok(versionCols.includes('description'));
+  assert.ok(versionCols.includes('version_label'));
+  assert.ok(favCols.includes('description'));
+  assert.ok(favCols.includes('version_label'));
 });

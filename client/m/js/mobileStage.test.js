@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isPortrait, landscapeSafeInsets, layoutStageSize, lockLandscape, preventPageZoom, readSafeAreaInsets, safeAreaBox, stageFillSize, stageFitScale, usableStageSize } from './mobileStage.js';
+import { inGameSafeBox, isPortrait, landscapeSafeInsets, layoutStageSize, lockLandscape, preventPageZoom, readSafeAreaInsets, safeAreaBox, stageFillSize, stageFitScale, usableStageSize } from './mobileStage.js';
 
 test('可用尺寸扣掉安全区', () => {
   assert.deepEqual(
@@ -140,6 +140,29 @@ test('整页捏合和双指滑动会被拦住', () => {
   });
   assert.equal(singlePrevented, false);
   assert.equal(listeners.touchmove.options.passive, false);
+});
+
+test('对局里地图左右铺满舞台，大厅仍让出安全区', () => {
+  const insets = landscapeSafeInsets({ top: 0, right: 47, bottom: 21, left: 47 });
+  const fill = stageFillSize(844, 390);
+  const hall = safeAreaBox({
+    layout: { width: 844, height: 390 },
+    insets,
+    scale: fill.scale,
+  });
+  const game = inGameSafeBox({
+    layout: { width: 844, height: 390 },
+    insets,
+    scale: fill.scale,
+    fillWidth: fill.width,
+    fillHeight: fill.height,
+  });
+  assert.ok(hall.left > 0);
+  assert.ok(hall.width < fill.width);
+  assert.equal(game.left, 0);
+  assert.equal(game.top, hall.top);
+  assert.equal(game.width, fill.width);
+  assert.equal(game.height, hall.height);
 });
 
 test('能锁横屏就返回成功，锁不住返回失败', async () => {

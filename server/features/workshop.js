@@ -21,9 +21,13 @@ import {
 import {
   WORKSHOP_DRAFT_MAX,
   favoriteCopy,
+  favoriteCountOf,
   nextPublishVersion,
+  normalizeWorkshopDescription,
+  normalizeWorkshopVersionLabel,
   warehouseList,
   workshopPublishError,
+  workshopPublishMetaError,
   workshopSaveError,
 } from '../workshopMaps.js';
 import {
@@ -55,6 +59,16 @@ function authorNameOf(uid) {
     if (hit && hit.user && hit.user.name) return String(hit.user.name);
   }
   return '';
+}
+
+function withAuthorName(row) {
+  const uid = row && (row.authorUid || row.ownerUid);
+  return { ...row, authorName: authorNameOf(uid) || String((row && row.authorName) || '') };
+}
+
+function withFavoriteCount(row, favorites) {
+  const draftId = row && (row.draftId || row.sourceDraftId || row.id);
+  return { ...row, favoriteCount: favoriteCountOf(favorites, draftId) };
 }
 
 function readToken(req, url, body) {
@@ -101,10 +115,11 @@ function normalizeWorkshopRule(body, fallback, name) {
 }
 
 function ruleWarehouseRows() {
-  return ruleWarehouseList(loadWorkshopRuleDrafts(), loadWorkshopRuleVersions()).map((row) => ({
+  const favorites = loadWorkshopRuleFavorites();
+  return ruleWarehouseList(loadWorkshopRuleDrafts(), loadWorkshopRuleVersions()).map((row) => withFavoriteCount({
     ...row,
     authorName: authorNameOf(row.ownerUid),
-  }));
+  }, favorites));
 }
 
 function clampSide(value, fallback) {
@@ -155,10 +170,11 @@ function normalizeWorkshopMap(body, fallback) {
 }
 
 function warehouseRows() {
-  return warehouseList(loadWorkshopDrafts(), loadWorkshopVersions()).map((row) => ({
+  const favorites = loadWorkshopFavorites();
+  return warehouseList(loadWorkshopDrafts(), loadWorkshopVersions()).map((row) => withFavoriteCount({
     ...row,
     authorName: authorNameOf(row.ownerUid),
-  }));
+  }, favorites));
 }
 
 /* BEGIN API */
@@ -185,7 +201,7 @@ export function handleHttp(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/workshop/mine') {
     const acc = accountOf(url.searchParams.get('token') || '');
     if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
-    else sendJson(res, 200, { ok: true, maps: loadWorkshopDrafts().filter((row) => Number(row.ownerUid) === Number(acc.uid)) });
+    else sendJson(res, 200, { ok: true, maps: loadWorkshopDrafts().filter((row) => Number(row.ownerUid) === Number(acc.uid)).map(withAuthorName).map((row) => withFavoriteCount(row, loadWorkshopFavorites())) });
     return true;
   }
 
@@ -260,17 +276,25 @@ export function handleHttp(req, res, url) {
       if (req.method === 'POST' && action === 'publish') {
         const error = workshopPublishError(draft.map);
         if (error) return sendJson(res, 400, { ok: false, error });
+        const metaError = workshopPublishMetaError(body || {});
+        if (metaError) return sendJson(res, 400, { ok: false, error: metaError });
         const version = nextPublishVersion(draft.latestVersion);
+        const description = normalizeWorkshopDescription(body && body.description);
+        const versionLabel = normalizeWorkshopVersionLabel(body && body.versionLabel);
         insertWorkshopVersion({
           draftId: draft.id,
           version,
+          versionLabel,
+          description,
           map: structuredClone(draft.map),
           publishedAt: Date.now(),
         });
         draft.latestVersion = version;
+        draft.versionLabel = versionLabel;
+        draft.description = description;
         draft.listed = true;
         saveWorkshopDraft(draft);
-        return sendJson(res, 200, { ok: true, version });
+        return sendJson(res, 200, { ok: true, version, versionLabel, description });
       }
       if (req.method === 'POST' && action === 'unpublish') {
         draft.listed = false;
@@ -302,7 +326,7 @@ export function handleHttp(req, res, url) {
       const favorite = favoriteCopy({
         uid: acc.uid,
         draft,
-        version: { draftId: listed.draftId, version: listed.version, map: listed.map },
+        version: { draftId: listed.draftId, version: listed.version, versionLabel: listed.versionLabel, description: listed.description, map: listed.map },
         authorName: listed.authorName || authorNameOf(draft && draft.ownerUid),
         now: Date.now(),
       });
@@ -315,7 +339,7 @@ export function handleHttp(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/workshop/favorites') {
     const acc = accountOf(url.searchParams.get('token') || '');
     if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
-    else sendJson(res, 200, { ok: true, maps: loadWorkshopFavorites().filter((row) => Number(row.ownerUid) === Number(acc.uid)) });
+    else sendJson(res, 200, { ok: true, maps: loadWorkshopFavorites().filter((row) => Number(row.ownerUid) === Number(acc.uid)).map(withAuthorName).map((row) => withFavoriteCount(row, loadWorkshopFavorites())) });
     return true;
   }
 
@@ -373,7 +397,7 @@ function handleRuleHttp(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/workshop/rules/mine') {
     const acc = accountOf(url.searchParams.get('token') || '');
     if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
-    else sendJson(res, 200, { ok: true, rules: ownerRuleDrafts(acc.uid) });
+    else sendJson(res, 200, { ok: true, rules: ownerRuleDrafts(acc.uid).map(withAuthorName).map((row) => withFavoriteCount(row, loadWorkshopRuleFavorites())) });
     return true;
   }
 
@@ -387,7 +411,7 @@ function handleRuleHttp(req, res, url) {
   if (req.method === 'GET' && url.pathname === '/api/workshop/rules/favorites') {
     const acc = accountOf(url.searchParams.get('token') || '');
     if (!acc) sendJson(res, 401, { ok: false, error: LOGIN_ERROR });
-    else sendJson(res, 200, { ok: true, rules: loadWorkshopRuleFavorites().filter((row) => Number(row.ownerUid) === Number(acc.uid)) });
+    else sendJson(res, 200, { ok: true, rules: loadWorkshopRuleFavorites().filter((row) => Number(row.ownerUid) === Number(acc.uid)).map(withAuthorName).map((row) => withFavoriteCount(row, loadWorkshopRuleFavorites())) });
     return true;
   }
 
@@ -481,7 +505,7 @@ function handleRuleHttp(req, res, url) {
         const favorite = ruleFavoriteCopy({
           uid: acc.uid,
           draft: draft || { id: listed.draftId, ownerUid: listed.ownerUid, name: listed.name },
-          version: { draftId: listed.draftId, version: listed.version, rule: listed.rule },
+          version: { draftId: listed.draftId, version: listed.version, versionLabel: listed.versionLabel, description: listed.description, rule: listed.rule },
           authorName: listed.authorName || authorNameOf(listed.ownerUid),
           now: Date.now(),
         });
@@ -506,17 +530,25 @@ function handleRuleHttp(req, res, url) {
       if (req.method === 'POST' && action === 'publish') {
         const error = workshopRulePublishError(draft.rule);
         if (error) return sendJson(res, 400, { ok: false, error });
+        const metaError = workshopPublishMetaError(body || {});
+        if (metaError) return sendJson(res, 400, { ok: false, error: metaError });
         const version = nextPublishVersion(draft.latestVersion);
+        const description = normalizeWorkshopDescription(body && body.description);
+        const versionLabel = normalizeWorkshopVersionLabel(body && body.versionLabel);
         insertWorkshopRuleVersion({
           draftId: draft.id,
           version,
+          versionLabel,
+          description,
           rule: structuredClone(draft.rule),
           publishedAt: Date.now(),
         });
         draft.latestVersion = version;
+        draft.versionLabel = versionLabel;
+        draft.description = description;
         draft.listed = true;
         saveWorkshopRuleDraft(draft);
-        return sendJson(res, 200, { ok: true, version });
+        return sendJson(res, 200, { ok: true, version, versionLabel, description });
       }
       if (req.method === 'POST' && action === 'unpublish') {
         draft.listed = false;

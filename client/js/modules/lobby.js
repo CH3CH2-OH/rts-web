@@ -15,7 +15,8 @@ import { hideRoundResultPanel } from './modals.js';
 import { commitViewedRoomLord, confirmRoomSeatLord, syncRoomSeatLords } from './generals.js';
 import { createRoomEmptySeat, createRoomSeatCard } from './seatCard.js';
 import { openRoomFriendInvite } from './roomPicker.js';
-import { inGameView, lobby, me, refs, roundClock } from './state.js';
+import { inGameView, lobby, me, refs, rejoinLoad, roundClock } from './state.js';
+import { isMatchLoading } from './matchLoad.js';
 
 export function roleLabel() {
   if (me.role === 'player') return `玩家 ${me.seat}`;
@@ -35,7 +36,7 @@ export function cardOf(id) {
 export function renderLobby() {
   const inGame = inGameView();
   if (!inGame) hideRoundResultPanel();
-  refs.lobby.classList.toggle('hidden', inGame);
+  refs.lobby.classList.toggle('hidden', inGame || rejoinLoad.pending || isMatchLoading());
   refs.gameBar?.classList.toggle('hidden', !inGame);
   refs.gameOps.classList.toggle('hidden', !inGame);
   syncChatZone();

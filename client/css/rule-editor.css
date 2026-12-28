@@ -1,6 +1,7 @@
 :root { --border-dim: rgba(63, 224, 200, 0.1); }
 
-.workshop-rule-editor, #workshopRuleViewMount { --border-dim: rgba(63, 224, 200, 0.1); }
+.workshop-rule-editor { --border-dim: rgba(196, 160, 90, 0.28); }
+#workshopRuleViewMount { --border-dim: rgba(63, 224, 200, 0.1); }
 
 .field { position: relative; display: grid; grid-template-columns: 88px 1fr auto; align-items: center; gap: 8px; }
 
@@ -1134,3 +1135,41 @@
 .btn.tiny { padding: 2px 7px; font-size: 11px; }
 
 .rules-save-name[hidden], label[for="ruleHiddenFromPlayers"][hidden], #ruleViewPanel[hidden], #rulesForm[hidden], .rule-entry-nav[hidden], .rule-entry-group[hidden], .rule-tab-pane[hidden], .rule-cluster[hidden], .rule-sub-section[hidden] { display: none !important; }
+
+#workshopPage .rule-entry-cat:hover,
+#workshopPage .rule-entry-btn:hover,
+#workshopPage .rule-tab:hover { color: #f3ead4; border-color: rgba(226, 195, 122, 0.7); }
+#workshopPage .rule-entry-cat.is-active,
+#workshopPage .rule-tab.is-active {
+  color: #1c1408;
+  background: #f0d48a;
+  border-color: transparent;
+}
+#workshopPage .rule-entry-btn.is-active {
+  color: #e2c37a;
+  background: rgba(226, 195, 122, 0.12);
+  border-color: rgba(226, 195, 122, 0.7);
+}
+#workshopPage .rule-entry-cat:focus-visible,
+#workshopPage .rule-entry-btn:focus-visible { outline-color: #e2c37a; }
+#workshopPage .rank-scheme-cell.is-active { border-color: rgba(226, 195, 122, 0.7); }
+#workshopPage .rank-reward-tab.active {
+  color: #e2c37a;
+  background: rgba(226, 195, 122, 0.12);
+}
+#workshopPage #rulesForm .battle-loss-tier,
+#workshopPage #rulesForm .battle-damage-level { border-color: rgba(196, 160, 90, 0.42); }
+#workshopPage #rulesForm input:focus,
+#workshopPage #rulesForm select:focus,
+#workshopPage .rule-edit-sticky input:focus { border-color: rgba(226, 195, 122, 0.88); }
+#workshopPage .level-card.level-one { border-color: rgba(196, 160, 90, 0.5); }
+#workshopPage .level-badge.assignable {
+  color: #e2c37a;
+  border-color: rgba(226, 195, 122, 0.7);
+  background: rgba(226, 195, 122, 0.12);
+}
+#workshopPage .neutral-plan-cell.is-editing { border-color: rgba(226, 195, 122, 0.7); }
+#workshopPage .level-pick-card.is-on { border-color: rgba(226, 195, 122, 0.7); }
+#workshopPage .building-card { border-left-color: rgba(226, 195, 122, 0.7); }
+#workshopPage .field-tip,
+#workshopPage #rulesForm .field-tip { color: rgba(203, 184, 146, 0.85); }

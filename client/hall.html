@@ -818,14 +818,14 @@
               </div>
             </div>
             <div id="hallHomeStage" class="hall-home" hidden>
-              <div id="lobbyHeadProfile" class="lobby-head-profile" role="button" tabindex="0" title="账号信息" aria-label="头像">
+              <div id="lobbyHeadProfile" class="lobby-head-profile" role="button" tabindex="0" title="个人信息" aria-label="头像">
                 <img id="lobbyHeadAvatar" class="lobby-head-avatar" alt="我的头像" />
                 <span id="lobbyHeadName" class="lobby-head-name">—</span>
                 <span class="hall-avatar-edit" aria-hidden="true"></span>
               </div>
               <div class="hall-home-tools">
                 <button id="hallBagBtn" class="hall-home-tool hall-home-tool-a" type="button"><span>背包</span></button>
-                <button id="hallSettingsBtn" class="hall-home-tool hall-home-tool-b" type="button"><span>设置</span></button>
+                <button id="workshopOpenBtn" class="hall-home-tool hall-home-tool-b" type="button"><span>创意工坊</span></button>
               </div>
               <div class="hall-home-tiles" aria-label="大厅入口">
                 <button id="hallShopBtn" class="hall-diamond hall-diamond-shop" type="button"><span>商城</span></button>
@@ -1053,22 +1053,92 @@
                   </aside>
                 </div>
               </section>
-              <section id="settingsPage" class="hall-page" hidden>
-                <button id="workshopOpenBtn" class="hall-menu-btn" type="button">创意工坊</button>
-                <label class="settings-row" for="replayRecordToggle">
-                  <span>记录回放</span>
-                  <input id="replayRecordToggle" type="checkbox" />
-                </label>
-                <p id="replaySettingError" class="profile-hint error" aria-live="polite"></p>
-                <section id="replayLibrary" class="replay-library" hidden>
-                  <h3 class="replay-library-title">我的回放</h3>
-                  <ul id="replayLocalList" class="replay-list"></ul>
-                </section>
-                <form id="replayCodeForm" class="replay-code-form">
-                  <input id="replayCodeInput" maxlength="8" placeholder="回放码" autocomplete="off" />
-                  <button type="submit">打开回放</button>
-                </form>
-                <p id="replayCodeError" class="profile-hint error" aria-live="polite"></p>
+              <section id="profilePage" class="hall-page" hidden>
+                <nav class="profile-page-nav" aria-label="个人信息菜单">
+                  <button id="profileTabInfo" class="profile-page-tab is-on" type="button">
+                    <img id="profileTabAvatar" alt="" />
+                    <span>资料</span>
+                  </button>
+                  <button id="hallSettingsBtn" class="profile-page-tab" type="button">
+                    <span class="profile-page-tab-icon" aria-hidden="true"></span>
+                    <span>设置</span>
+                  </button>
+                </nav>
+                <div class="profile-page-main">
+                  <div id="profileInfoPane" class="profile-page-pane profile-page-card">
+                    <div class="profile-page-card-body">
+                    <div class="profile-identity">
+                      <img id="profileAvatarPreview" class="profile-avatar" alt="当前头像" />
+                      <div class="profile-identity-text">
+                        <strong id="profileDisplayName">—</strong>
+                        <span id="profileUsername">—</span>
+                        <span id="profileFunloom">未绑定 Funloom</span>
+                        <span id="profileFunloomNote" class="profile-note" hidden>修改只保存在游戏里，不会改平台资料。没改过的头像和昵称仍显示平台上的。</span>
+                      </div>
+                    </div>
+                    <div class="profile-field" id="profileAvatarField">
+                      <label class="profile-label" for="profileAvatarInput">头像</label>
+                      <div class="profile-avatar-row">
+                        <label class="avatar-pick-btn" for="profileAvatarInput">选择图片</label>
+                        <input id="profileAvatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                        <span class="profile-note">会自动裁成方形，支持 PNG / JPG / WebP</span>
+                      </div>
+                    </div>
+                    <div class="profile-field" id="profileNameField">
+                      <label class="profile-label" for="profileNameInput">昵称</label>
+                      <input id="profileNameInput" maxlength="6" placeholder="2–6 个字符" autocomplete="off" />
+                      <span class="profile-note">2–6 个字符，只能使用中文、英文、数字和下划线</span>
+                    </div>
+                    <div class="profile-field" id="profileRankBlock">
+                      <div class="profile-rank-head">
+                        <span class="profile-label">段位</span>
+                        <select id="profileTitles" class="profile-title-select"></select>
+                        <span class="profile-rank-help-wrap">
+                        <button id="profileRankHelp" class="profile-rank-help" type="button" aria-describedby="profileRankHelpPop">?</button>
+                        <div id="profileRankHelpPop" class="profile-rank-help-pop" role="tooltip">
+                          <p>亭长 · 男爵解锁</p>
+                          <p>什长 · 男爵解锁</p>
+                          <p>镇长 · 子爵解锁</p>
+                          <p>里长 · 子爵解锁</p>
+                          <p>县令 · 伯爵解锁</p>
+                          <p>校尉 · 伯爵解锁</p>
+                          <p>知州 · 侯爵解锁</p>
+                          <p>侯爵 · ○○将军 · 侯爵解锁</p>
+                          <p>知府 · 公爵解锁</p>
+                          <p>公爵 · ○○将军 · 公爵解锁</p>
+                          <p>王爵 · ○○王 · 王爵解锁</p>
+                          <p>天下共主 · 帝皇解锁</p>
+                        </div>
+                        </span>
+                      </div>
+                      <p id="profileRankLine" class="profile-rank-line">庶民 · 0星</p>
+                      <p id="profileRankProgress" class="profile-note">0/20</p>
+                      <input id="profileTitleText" maxlength="4" placeholder="填 1–4 个汉字" hidden autocomplete="off" />
+                    </div>
+                    <p id="profileHint" class="profile-hint" aria-live="polite"></p>
+                    </div>
+                    <div class="modal-actions profile-actions">
+                      <button id="profileSaveBtn" class="primary" type="button">保存修改</button>
+                    </div>
+                  </div>
+                  <div id="settingsPage" class="profile-page-pane profile-settings-pane" hidden>
+                    <label class="settings-row" for="replayRecordToggle">
+                      <span>记录回放</span>
+                      <input id="replayRecordToggle" type="checkbox" />
+                    </label>
+                    <p id="replaySettingError" class="profile-hint error" aria-live="polite"></p>
+                    <section id="replayLibrary" class="replay-library" hidden>
+                      <h3 class="replay-library-title">我的回放</h3>
+                      <ul id="replayLocalList" class="replay-list"></ul>
+                    </section>
+                    <form id="replayCodeForm" class="replay-code-form">
+                      <input id="replayCodeInput" maxlength="8" placeholder="回放码" autocomplete="off" />
+                      <button type="submit">打开回放</button>
+                    </form>
+                    <p id="replayCodeError" class="profile-hint error" aria-live="polite"></p>
+                    <button id="profileLogoutBtn" class="ghost profile-logout-btn" type="button">退出登录</button>
+                  </div>
+                </div>
               </section>
               <section id="workshopPage" class="hall-page" hidden>
                 <div class="workshop-toolbar">
@@ -1078,18 +1148,23 @@
                   <button id="workshopDeleteBtn" class="hall-menu-btn" type="button" hidden>删除</button>
                   <button id="workshopCloseEditorBtn" class="hall-menu-btn" type="button" hidden>返回列表</button>
                 </div>
-                <p id="workshopStatus" class="hall-page-note"></p>
-                <div class="workshop-kind-row" id="workshopKindRow">
+                <div class="workshop-shell">
+                <div id="workshopKindBar" class="workshop-kind-bar">
                   <button id="workshopKindMapBtn" class="hall-menu-btn active" type="button">地图</button>
                   <button id="workshopKindRuleBtn" class="hall-menu-btn" type="button">规则</button>
                 </div>
                 <div id="workshopBrowse" class="workshop-browse">
-                  <div id="workshopList" class="workshop-list"></div>
+                  <div class="workshop-list-pane">
+                    <div id="workshopList" class="workshop-list"></div>
+                    <div id="workshopPager" class="workshop-pager">
+                      <button id="workshopPrevPageBtn" class="hall-menu-btn" type="button">上一页</button>
+                      <span id="workshopPageLabel" class="workshop-page-label">1 / 1</span>
+                      <button id="workshopNextPageBtn" class="hall-menu-btn" type="button">下一页</button>
+                    </div>
+                  </div>
                   <div class="workshop-preview-pane">
                     <canvas id="workshopPreview" class="workshop-preview" width="320" height="180" hidden></canvas>
                     <div id="workshopRuleSummary" class="workshop-rule-summary" hidden></div>
-                    <button id="workshopFavoriteBtn" class="hall-menu-btn" type="button" hidden>收藏</button>
-                    <button id="workshopUnfavoriteBtn" class="hall-menu-btn" type="button" hidden>取消收藏</button>
                   </div>
                 </div>
                 <div id="workshopEditor" class="workshop-editor" hidden>
@@ -1172,6 +1247,7 @@
                   </div>
                 </div>
                 <div id="workshopRuleEditor" class="workshop-rule-editor" hidden></div>
+                </div>
               </section>
               <p id="roomPickerHint" class="hall-menu-hint">正在检查登录状态…</p>
               <ul id="roomList" class="room-list" hidden></ul>
@@ -1267,69 +1343,6 @@
       </div>
     </div>
 
-    <!-- 账号信息：点击大厅头像打开，上传头像 / 修改昵称 / 退出登录 -->
-    <div id="profileModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
-      <div class="modal-card profile-modal-card">
-        <div class="profile-modal-head">
-          <h2 id="profileModalTitle">账号信息</h2>
-          <button id="profileCloseBtn" class="profile-close" type="button" title="关闭">×</button>
-        </div>
-        <div class="profile-identity">
-          <img id="profileAvatarPreview" class="profile-avatar" alt="当前头像" />
-          <div class="profile-identity-text">
-            <strong id="profileDisplayName">—</strong>
-            <span id="profileUsername">—</span>
-            <span id="profileFunloom">未绑定 Funloom</span>
-            <span id="profileFunloomNote" class="profile-note" hidden>修改只保存在游戏里，不会改平台资料。没改过的头像和昵称仍显示平台上的。</span>
-          </div>
-        </div>
-        <div class="profile-field">
-          <label class="profile-label" for="profileAvatarInput">头像</label>
-          <div class="profile-avatar-row">
-            <label class="avatar-pick-btn" for="profileAvatarInput">选择图片</label>
-            <input id="profileAvatarInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-            <span class="profile-note">会自动裁成方形，支持 PNG / JPG / WebP</span>
-          </div>
-        </div>
-        <div class="profile-field">
-          <label class="profile-label" for="profileNameInput">昵称</label>
-          <input id="profileNameInput" maxlength="6" placeholder="2–6 个字符" autocomplete="off" />
-          <span class="profile-note">2–6 个字符，只能使用中文、英文、数字和下划线</span>
-        </div>
-        <div class="profile-field" id="profileRankBlock">
-          <div class="profile-rank-head">
-            <span class="profile-label">段位</span>
-            <select id="profileTitles" class="profile-title-select"></select>
-            <span class="profile-rank-help-wrap">
-            <button id="profileRankHelp" class="profile-rank-help" type="button" aria-describedby="profileRankHelpPop">?</button>
-            <div id="profileRankHelpPop" class="profile-rank-help-pop" role="tooltip">
-              <p>亭长 · 男爵解锁</p>
-              <p>什长 · 男爵解锁</p>
-              <p>镇长 · 子爵解锁</p>
-              <p>里长 · 子爵解锁</p>
-              <p>县令 · 伯爵解锁</p>
-              <p>校尉 · 伯爵解锁</p>
-              <p>知州 · 侯爵解锁</p>
-              <p>侯爵 · ○○将军 · 侯爵解锁</p>
-              <p>知府 · 公爵解锁</p>
-              <p>公爵 · ○○将军 · 公爵解锁</p>
-              <p>王爵 · ○○王 · 王爵解锁</p>
-              <p>天下共主 · 帝皇解锁</p>
-            </div>
-            </span>
-          </div>
-          <p id="profileRankLine" class="profile-rank-line">庶民 · 0星</p>
-          <p id="profileRankProgress" class="profile-note">0/20</p>
-          <input id="profileTitleText" maxlength="4" placeholder="填 1–4 个汉字" hidden autocomplete="off" />
-        </div>
-        <p id="profileHint" class="profile-hint" aria-live="polite"></p>
-        <div class="modal-actions profile-actions">
-          <button id="profileLogoutBtn" class="ghost" type="button">退出登录</button>
-          <button id="profileSaveBtn" class="primary" type="button">保存修改</button>
-        </div>
-      </div>
-    </div>
-
     <div id="tutorialOffer" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="tutorialOfferTitle">
       <div class="modal-card">
         <h2 id="tutorialOfferTitle">是否跳过新手引导</h2>
@@ -1413,6 +1426,24 @@
           <button id="workshopNewMapBtn" class="primary" type="button">新建地图</button>
           <button id="workshopNewRuleBtn" class="primary" type="button">新建规则</button>
           <button id="workshopNewCancelBtn" class="ghost" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="workshopPublishModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="workshopPublishTitle">
+      <div class="modal-card workshop-publish-card">
+        <h2 id="workshopPublishTitle">发布</h2>
+        <div class="workshop-publish-field">
+          <label for="workshopPublishVersion">版本</label>
+          <input id="workshopPublishVersion" maxlength="16" placeholder="例如 1.0" />
+        </div>
+        <div class="workshop-publish-field">
+          <label for="workshopPublishDesc">描述</label>
+          <textarea id="workshopPublishDesc" maxlength="80" rows="3" placeholder="可以不写"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button id="workshopPublishCancelBtn" class="ghost" type="button">取消</button>
+          <button id="workshopPublishConfirmBtn" class="primary" type="button">发布</button>
         </div>
       </div>
     </div>
