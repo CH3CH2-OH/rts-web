@@ -461,6 +461,8 @@ export function setCurrentRoomName(name, code) {
 let createRoomBusy = false;
 let createRoomRules = { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
 let createRoomMaps = { official: [], mine: [], favorites: [] };
+let createRoomDefaultMapId = '';
+let createRoomDefaultPlayerCount = 6;
 let createRoomOwned = null;
 let createRoomBetaAccess = false;
 let createRoomDefaultReady = false;
@@ -722,7 +724,8 @@ function renderCreateRoomMaps() {
   addGroup('我的地图', 'draft', createRoomMaps.mine || []);
   addGroup('我的收藏', 'favorite', createRoomMaps.favorites || []);
   const values = [...mapSel.querySelectorAll('option')].map((opt) => opt.value);
-  mapSel.value = values.includes(previous) ? previous : (values[0] || '');
+  const preferred = previous || (createRoomDefaultMapId ? `official:${createRoomDefaultMapId}` : '');
+  mapSel.value = values.includes(preferred) ? preferred : (values[0] || '');
   mapSel.disabled = !values.length;
 }
 
@@ -748,6 +751,8 @@ function fillCreateRoomOptions(data) {
   createRoomBetaAccess = data && data.betaAccess === true;
   createRoomDefaultReady = data && data.defaultRuleReady === true;
   createRoomDefaultRuleId = data && data.defaultRuleId ? String(data.defaultRuleId) : '';
+  createRoomDefaultMapId = data && data.defaultMapId ? String(data.defaultMapId) : '';
+  createRoomDefaultPlayerCount = Math.min(12, Math.max(1, Math.round(Number(data && data.defaultPlayerCount) || 6)));
   createRoomRules = data && data.rules && typeof data.rules === 'object' && !Array.isArray(data.rules)
     ? data.rules
     : { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
@@ -762,7 +767,7 @@ function fillCreateRoomOptions(data) {
     : { official: [], mine: [], favorites: [] };
   createRoomOwned = (data && data.ownedRoom) || null;
 
-  if (capInput) capInput.value = '6';
+  if (capInput) capInput.value = String(createRoomDefaultPlayerCount);
   renderCreateRoomRules();
 }
 

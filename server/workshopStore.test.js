@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureMatchMapColumns, ensureWorkshopRuleTables, ensureWorkshopTables } from './db/index.js';
+import { ensureMatchMapColumns, ensurePlayerRoomCountColumn, ensurePlayerRoomMapColumn, ensureWorkshopRuleTables, ensureWorkshopTables } from './db/index.js';
 
 test('工坊三张表能写入稿、版本和收藏', () => {
   const db = new DatabaseSync(':memory:');
@@ -38,6 +38,24 @@ test('旧 match_settings 补上三张官方地图编号，默认空串', () => {
   assert.equal(row.match_map_id, '');
   assert.equal(row.ranked_map_id, '');
   assert.equal(row.tutorial_map_id, '');
+});
+
+test('旧 match_settings 补上自创房间默认地图，默认空串', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE match_settings (id INTEGER PRIMARY KEY CHECK (id = 1), match_rule_id TEXT NOT NULL DEFAULT '')`);
+  db.prepare('INSERT INTO match_settings (id, match_rule_id) VALUES (1, ?)').run('rule-1');
+  ensurePlayerRoomMapColumn(db);
+  const row = db.prepare('SELECT player_room_map_id FROM match_settings WHERE id = 1').get();
+  assert.equal(row.player_room_map_id, '');
+});
+
+test('旧 match_settings 补上自创房间默认人数，默认 6', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE match_settings (id INTEGER PRIMARY KEY CHECK (id = 1), match_rule_id TEXT NOT NULL DEFAULT '')`);
+  db.prepare('INSERT INTO match_settings (id, match_rule_id) VALUES (1, ?)').run('rule-1');
+  ensurePlayerRoomCountColumn(db);
+  const row = db.prepare('SELECT player_room_player_count FROM match_settings WHERE id = 1').get();
+  assert.equal(row.player_room_player_count, 6);
 });
 
 test('工坊规则三张表能写入稿、版本和收藏', () => {

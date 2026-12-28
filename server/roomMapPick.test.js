@@ -33,3 +33,15 @@ test('自建房选项不再把地图绑在规则上', () => {
   assert.match(source, /resolvePlayerRoomMap/);
   assert.match(source, /favorites/);
 });
+
+test('自建房选项带上后台指定的默认地图', () => {
+  const source = fs.readFileSync(new URL('./features/rooms.js', import.meta.url), 'utf8');
+  assert.match(source, /defaultMapId/);
+  assert.match(source, /playerRoomMapId/);
+});
+
+test('自建房选项带上后台指定的默认人数', () => {
+  const source = fs.readFileSync(new URL('./features/rooms.js', import.meta.url), 'utf8');
+  assert.match(source, /defaultPlayerCount/);
+  assert.match(source, /playerRoomPlayerCount/);
+});

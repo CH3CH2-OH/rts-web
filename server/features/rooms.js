@@ -4940,8 +4940,11 @@ function handleRoomRoutes(req, res, url) {
       };
     };
     const betaAccess = betaAccessOf(acc);
-    const defaultRuleId = String(getMatchSettings().playerRoomRuleId || '');
+    const matchSettings = getMatchSettings();
+    const defaultRuleId = String(matchSettings.playerRoomRuleId || '');
     const defaultRule = playerRoomDefaultRule(ruleSets, defaultRuleId);
+    const defaultMapId = String(matchSettings.playerRoomMapId || '');
+    const defaultPlayerCount = Math.min(12, Math.max(1, Math.round(Number(matchSettings.playerRoomPlayerCount) || 6)));
     const ruleSources = workshopRuleSources();
     const choices = playerRoomRuleChoices({
       defaultRule,
@@ -4956,6 +4959,8 @@ function handleRoomRoutes(req, res, url) {
       betaAccess,
       defaultRuleReady: choices.defaultRuleReady,
       defaultRuleId: '',
+      defaultMapId: maps.some((map) => map.id === defaultMapId) ? defaultMapId : '',
+      defaultPlayerCount,
       rules: choices.rules,
       maps: {
         official: maps.map((map) => previewMap(map)).filter((map) => map && map.levelOne >= 1),

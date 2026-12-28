@@ -2658,6 +2658,7 @@ input[type="number"] { font-family: var(--mono); }
 .room-id-row .room-refresh-inline { margin-left: auto; }
 
 .create-room-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: end; }
+.server-room-rule-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .create-room-form .shop-admin-field { min-width: 0; }
 .create-room-form .shop-admin-field > span,
 .create-room-form .shop-admin-field { white-space: nowrap; }

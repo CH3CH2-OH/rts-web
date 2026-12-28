@@ -16,6 +16,21 @@ test('保存服务器房间规则时写入自创房间规则', () => {
   assert.match(source, /请选择自创房间使用的游戏规则/);
 });
 
+test('保存服务器房间规则时写入默认地图，自创房间地图可空', () => {
+  const source = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.match(source, /playerRoomMapId/);
+  assert.match(source, /请选择自创房间使用的官方地图/);
+  assert.match(source, /matchMapId/);
+  assert.match(source, /rankedMapId/);
+});
+
+test('保存服务器房间规则时写入三个模式的默认人数', () => {
+  const source = fs.readFileSync(new URL('./features/admin.js', import.meta.url), 'utf8');
+  assert.match(source, /playerRoomPlayerCount/);
+  assert.match(source, /matchPlayerCount/);
+  assert.match(source, /rankedPlayerCount/);
+});
+
 test('创建房间选项和开房改走默认规则与工坊规则', () => {
   const source = fs.readFileSync(new URL('./features/rooms.js', import.meta.url), 'utf8');
   assert.match(source, /from '\.\.\/playerRoomRules\.js'/);

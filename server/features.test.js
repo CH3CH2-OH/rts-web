@@ -331,7 +331,8 @@ test('创建规则按基础、城池、建筑、战斗、计谋、势力、人�
   const ruleEdit = html.slice(html.indexOf('id="view-ruleEdit"'), html.indexOf('id="view-maps"'));
   assert.match(rooms, /id="matchRoomRuleSelect"/);
   assert.match(rooms, /id="rankedRoomRuleSelect"/);
-  assert.match(rooms, /服务器创建房间/);
+  assert.match(rooms, /默认开房设置/);
+  assert.match(rooms, /id="roomAdminTabs"/);
   assert.match(rooms, /id="roomIdleMinutesInput"/);
   assert.match(rooms, /对局空闲解散/);
   assert.match(admin, /\/room-idle-minutes/);
@@ -386,9 +387,10 @@ test('创建规则按基础、城池、建筑、战斗、计谋、势力、人�
   assert.match(roomFeature, /settings\.rankedRuleId/);
   assert.match(roomFeature, /built\.config\.fixed\.capacity = need/);
   assert.match(html, /id="view-rankedQueue"/);
-  assert.match(html, /id="view-matchQueue"/);
+  assert.doesNotMatch(html, /id="view-matchQueue"/);
   assert.match(html, /排位管理/);
-  assert.match(html, /匹配管理/);
+  assert.doesNotMatch(html, /匹配管理/);
+  assert.match(html, /id="roomAdminTabs"/);
   assert.match(admin, /\/queue-size/);
   assert.match(server, /\/queue-size/);
   assert.match(matchmaking, /settings\.matchRuleId/);

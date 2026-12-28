@@ -1036,15 +1036,44 @@ async function handleAdminApi(req, res, url) {
       };
       const matchMapId = String((body && body.matchMapId) || current.matchMapId || '');
       const rankedMapId = String((body && body.rankedMapId) || current.rankedMapId || '');
-      const matchError = check(body && body.matchRuleId, matchMapId, '匹配房间', current.matchPlayerCount);
+      const matchPlayerCount = body && body.matchPlayerCount != null
+        ? Math.min(12, Math.max(1, Math.round(Number(body.matchPlayerCount) || current.matchPlayerCount)))
+        : current.matchPlayerCount;
+      const rankedPlayerCount = body && body.rankedPlayerCount != null
+        ? Math.min(12, Math.max(1, Math.round(Number(body.rankedPlayerCount) || current.rankedPlayerCount)))
+        : current.rankedPlayerCount;
+      const playerRoomPlayerCount = body && body.playerRoomPlayerCount != null
+        ? Math.min(12, Math.max(1, Math.round(Number(body.playerRoomPlayerCount) || current.playerRoomPlayerCount || 6)))
+        : (current.playerRoomPlayerCount || 6);
+      const matchError = check(body && body.matchRuleId, matchMapId, '匹配房间', matchPlayerCount);
       if (matchError) return sendJson(res, 400, { error: matchError });
-      const rankedError = check(body && body.rankedRuleId, rankedMapId, '排位房间', current.rankedPlayerCount);
+      const rankedError = check(body && body.rankedRuleId, rankedMapId, '排位房间', rankedPlayerCount);
       if (rankedError) return sendJson(res, 400, { error: rankedError });
-      const playerRoomRuleId = String((body && body.playerRoomRuleId) || '');
+      const playerRoomRuleId = String((body && body.playerRoomRuleId) || current.playerRoomRuleId || '');
       if (!playerRoomRuleId) return sendJson(res, 400, { error: '请选择自创房间使用的游戏规则' });
       if (!ruleSets.find((item) => item.id === playerRoomRuleId)) {
         return sendJson(res, 400, { error: '自创房间的游戏规则不存在' });
       }
+      const playerRoomMapId = body && Object.prototype.hasOwnProperty.call(body, 'playerRoomMapId')
+        ? String(body.playerRoomMapId || '')
+        : String(current.playerRoomMapId || '');
+      if (playerRoomMapId && !api.maps.find((item) => item.id === playerRoomMapId)) {
+        return sendJson(res, 400, { error: '请选择自创房间使用的官方地图' });
+      }
+      if (playerRoomMapId) {
+        const playerSummary = typeof api.matchRuleSummary === 'function' ? api.matchRuleSummary(playerRoomRuleId, playerRoomMapId) : null;
+        if (playerSummary && playerSummary.levelOneCities < playerRoomPlayerCount) {
+          return sendJson(res, 400, { error: `自创房间的地图只有 ${playerSummary.levelOneCities} 座 1 级城，默认人数不能超过 ${playerSummary.levelOneCities}` });
+        }
+      }
+      const rankRules = current.rankRules && Array.isArray(current.rankRules.schemes)
+        ? {
+          ...current.rankRules,
+          schemes: current.rankRules.schemes.map((scheme) => (
+            scheme.id === current.rankRules.activeId ? { ...scheme, playerCount: rankedPlayerCount } : scheme
+          )),
+        }
+        : current.rankRules;
       saveMatchSettings({
         ...current,
         matchRuleId: String(body.matchRuleId),
@@ -1052,8 +1081,13 @@ async function handleAdminApi(req, res, url) {
         matchMapId,
         rankedMapId,
         playerRoomRuleId,
+        playerRoomMapId,
+        playerRoomPlayerCount,
+        matchPlayerCount,
+        rankedPlayerCount,
+        rankRules,
       });
-      console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId} 地图 ${matchMapId}，排位房间使用规则 ${body.rankedRuleId} 地图 ${rankedMapId}，自创房间使用规则 ${playerRoomRuleId}`);
+      console.log(`[后台] 匹配房间使用规则 ${body.matchRuleId} 地图 ${matchMapId} 人数 ${matchPlayerCount}，排位房间使用规则 ${body.rankedRuleId} 地图 ${rankedMapId} 人数 ${rankedPlayerCount}，自创房间使用规则 ${playerRoomRuleId} 地图 ${playerRoomMapId || '未指定'} 人数 ${playerRoomPlayerCount}`);
       return sendJson(res, 200, adminState());
     }
 

@@ -16,6 +16,8 @@ test('创建房间弹窗有游戏地图选择', () => {
   const js = fs.readFileSync(new URL('./modules/roomPicker.js', import.meta.url), 'utf8');
   assert.match(js, /mapKind/);
   assert.match(js, /createRoomMap/);
+  assert.match(js, /defaultMapId/);
+  assert.match(js, /defaultPlayerCount/);
 });
 
 test('公共仓库和收藏可以预览地图', () => {

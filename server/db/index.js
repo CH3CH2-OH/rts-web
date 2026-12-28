@@ -316,6 +316,8 @@ db.exec(`
   ensureTutorialRuleColumn(db);
   ensureMatchMapColumns(db);
   ensurePlayerRoomRuleColumn(db);
+  ensurePlayerRoomMapColumn(db);
+  ensurePlayerRoomCountColumn(db);
   ensureWorkshopTables(db);
   ensureWorkshopRuleTables(db);
   if (columns.length && !columns.includes('match_player_count')) {
@@ -453,6 +455,20 @@ export function ensurePlayerRoomRuleColumn(database) {
   if (!columns.length || columns.includes('player_room_rule_id')) return;
   database.exec(`ALTER TABLE match_settings ADD COLUMN player_room_rule_id TEXT NOT NULL DEFAULT ''`);
   console.log('[存储] match_settings 表已补 player_room_rule_id 列');
+}
+
+export function ensurePlayerRoomMapColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(match_settings)').all().map((column) => column.name);
+  if (!columns.length || columns.includes('player_room_map_id')) return;
+  database.exec(`ALTER TABLE match_settings ADD COLUMN player_room_map_id TEXT NOT NULL DEFAULT ''`);
+  console.log('[存储] match_settings 表已补 player_room_map_id 列');
+}
+
+export function ensurePlayerRoomCountColumn(database) {
+  const columns = database.prepare('PRAGMA table_info(match_settings)').all().map((column) => column.name);
+  if (!columns.length || columns.includes('player_room_player_count')) return;
+  database.exec(`ALTER TABLE match_settings ADD COLUMN player_room_player_count INTEGER NOT NULL DEFAULT 6`);
+  console.log('[存储] match_settings 表已补 player_room_player_count 列');
 }
 
 export function getTutorialDone(uid) {
@@ -2156,11 +2172,17 @@ export function queuePlayerCount(value) {
   return Math.min(12, Math.max(1, count));
 }
 
+export function playerRoomCount(value) {
+  const count = Math.round(Number(value));
+  if (!Number.isFinite(count)) return 6;
+  return Math.min(12, Math.max(1, count));
+}
+
 export function getMatchSettings() {
   const row = db.prepare(`
     SELECT match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
-           match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id,
-           rewards, match_lord_seconds, ranked_lord_seconds,
+           match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id, player_room_map_id,
+           player_room_player_count, rewards, match_lord_seconds, ranked_lord_seconds,
            match_player_count, ranked_player_count, rank_ladder
     FROM match_settings WHERE id = 1
   `).get();
@@ -2188,6 +2210,8 @@ export function getMatchSettings() {
     rankedMapId: row ? String(row.ranked_map_id || '') : '',
     tutorialMapId: row ? String(row.tutorial_map_id || '') : '',
     playerRoomRuleId: row ? String(row.player_room_rule_id || '') : '',
+    playerRoomMapId: row ? String(row.player_room_map_id || '') : '',
+    playerRoomPlayerCount: playerRoomCount(row && row.player_room_player_count),
     matchLordSeconds: lordSelectSeconds(row && row.match_lord_seconds),
     rankedLordSeconds: lordSelectSeconds(row && row.ranked_lord_seconds),
     matchPlayerCount: queuePlayerCount(row && row.match_player_count),
@@ -2216,11 +2240,11 @@ export function saveMatchSettings(settings) {
   db.prepare(`
     INSERT INTO match_settings (
       id, match_draft_id, ranked_draft_id, match_rule_id, ranked_rule_id, tutorial_rule_id,
-      match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id,
-      rewards, match_lord_seconds, ranked_lord_seconds,
+      match_map_id, ranked_map_id, tutorial_map_id, player_room_rule_id, player_room_map_id,
+      player_room_player_count, rewards, match_lord_seconds, ranked_lord_seconds,
       match_player_count, ranked_player_count, rank_ladder
     )
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       match_draft_id = excluded.match_draft_id,
       ranked_draft_id = excluded.ranked_draft_id,
@@ -2231,6 +2255,8 @@ export function saveMatchSettings(settings) {
       ranked_map_id = excluded.ranked_map_id,
       tutorial_map_id = excluded.tutorial_map_id,
       player_room_rule_id = excluded.player_room_rule_id,
+      player_room_map_id = excluded.player_room_map_id,
+      player_room_player_count = excluded.player_room_player_count,
       rewards = excluded.rewards,
       match_lord_seconds = excluded.match_lord_seconds,
       ranked_lord_seconds = excluded.ranked_lord_seconds,
@@ -2247,6 +2273,8 @@ export function saveMatchSettings(settings) {
     String(current.rankedMapId != null ? current.rankedMapId : previous.rankedMapId),
     String(current.tutorialMapId != null ? current.tutorialMapId : previous.tutorialMapId),
     String(current.playerRoomRuleId != null ? current.playerRoomRuleId : previous.playerRoomRuleId),
+    String(current.playerRoomMapId != null ? current.playerRoomMapId : previous.playerRoomMapId),
+    playerRoomCount(current.playerRoomPlayerCount != null ? current.playerRoomPlayerCount : previous.playerRoomPlayerCount),
     JSON.stringify(current.rewards != null ? current.rewards : (previous.rewards || {})),
     lordSelectSeconds(current.matchLordSeconds != null ? current.matchLordSeconds : previous.matchLordSeconds),
     lordSelectSeconds(current.rankedLordSeconds != null ? current.rankedLordSeconds : previous.rankedLordSeconds),

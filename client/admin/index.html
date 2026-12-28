@@ -58,7 +58,6 @@
     <button class="rail-btn" data-view="draws">抽卡管理</button>
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
-    <button class="rail-btn" data-view="matchQueue">匹配管理</button>
     <button class="rail-btn" data-view="tutorial">新手引导</button>
     <button class="rail-btn" data-view="version">版本号管理</button>
     <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
@@ -85,21 +84,56 @@
       <p class="status-line" id="roomsStatus"></p>
 
       <div class="panel">
-        <h3>服务器创建房间</h3>
-        <p class="hint">匹配房间和排位房间由服务器在队列凑满开房人数后创建，模式为争霸。开房人数在「匹配管理」和「排位管理」里设置。这里指定各自使用的游戏规则；地图在匹配管理和排位管理里分别指定。官方地图的 1 级城不能少于开房人数。玩家自己创建房间时，默认使用这里的自创房间规则。玩家也可以改用自己保存的规则或收藏的规则。</p>
-        <div class="create-room-form">
-          <label class="shop-admin-field">自创房间规则
-            <select id="playerRoomRuleSelect"></select>
-          </label>
-          <label class="shop-admin-field">匹配房间规则
-            <select id="matchRoomRuleSelect"></select>
-          </label>
-          <label class="shop-admin-field">排位房间规则
-            <select id="rankedRoomRuleSelect"></select>
-          </label>
+        <h3>默认开房设置</h3>
+        <div class="admin-tabs" id="roomAdminTabs">
+          <button class="admin-tab active" type="button" data-room-tab="player">自建</button>
+          <button class="admin-tab" type="button" data-room-tab="match">匹配</button>
+          <button class="admin-tab" type="button" data-room-tab="ranked">排位</button>
+        </div>
+        <div id="roomTabPlayer">
+          <p class="hint">玩家自己创建房间时，默认使用这里的规则、地图和人数。默认地图可以留空，留空后由玩家自己选地图。玩家也可以改用自己保存的规则或收藏的规则。</p>
+          <div class="create-room-form server-room-rule-form">
+            <label class="shop-admin-field">自创房间规则
+              <select id="playerRoomRuleSelect"></select>
+            </label>
+            <label class="shop-admin-field">自创房间默认地图
+              <select id="playerRoomMapSelect"></select>
+            </label>
+            <label class="shop-admin-field">自创房间默认人数
+              <input id="playerRoomCountInput" type="number" min="1" max="12" step="1" value="6" />
+            </label>
+          </div>
+        </div>
+        <div id="roomTabMatch" hidden>
+          <p class="hint">单人或多人进入匹配队列后，凑满这里的人数，服务器按这里的规则和地图创建匹配房间。官方地图的 1 级城不能少于开房人数。</p>
+          <div class="create-room-form server-room-rule-form">
+            <label class="shop-admin-field">匹配房间规则
+              <select id="matchRoomRuleSelect"></select>
+            </label>
+            <label class="shop-admin-field">匹配房间默认地图
+              <select id="matchRoomMapSelect"></select>
+            </label>
+            <label class="shop-admin-field">匹配房间默认人数
+              <input id="matchRoomCountInput" type="number" min="1" max="12" step="1" value="12" />
+            </label>
+          </div>
+        </div>
+        <div id="roomTabRanked" hidden>
+          <p class="hint">排位队列凑满这里的人数后，服务器按这里的规则和地图创建排位房间。官方地图的 1 级城不能少于开房人数。段位方案和奖励仍在「排位管理」里设置。</p>
+          <div class="create-room-form server-room-rule-form">
+            <label class="shop-admin-field">排位房间规则
+              <select id="rankedRoomRuleSelect"></select>
+            </label>
+            <label class="shop-admin-field">排位房间默认地图
+              <select id="rankedRoomMapSelect"></select>
+            </label>
+            <label class="shop-admin-field">排位房间默认人数
+              <input id="rankedRoomCountInput" type="number" min="1" max="12" step="1" value="12" />
+            </label>
+          </div>
         </div>
         <p class="status-line" id="serverRoomRuleStatus"></p>
-        <button class="btn primary" id="saveServerRoomRulesBtn" type="button">保存服务器房间规则</button>
+        <button class="btn primary" id="saveServerRoomRulesBtn" type="button">保存默认开房设置</button>
       </div>
 
       <div class="panel">
@@ -1409,13 +1443,6 @@
       </div>
       <div id="rankedSettingsPane">
         <div class="panel">
-          <h3>排位地图</h3>
-          <label class="shop-admin-field">排位地图
-            <select id="rankedMapSelect"></select>
-          </label>
-          <p class="hint">排位房间使用这张官方地图。1 级城不能少于排位开房人数。</p>
-        </div>
-        <div class="panel">
           <div id="rankSettingList" class="rank-scheme-list"></div>
           <div id="rankSettingEditor" hidden>
             <div id="rankSettingHead"></div>
@@ -1424,7 +1451,7 @@
           <label class="shop-admin-field">开房人数
             <input id="rankedQueueSize" type="number" min="1" max="12" step="1" value="12" />
           </label>
-          <p class="hint">人数范围是 1 到 12，而且不能超过排位地图的 1 级城数量。</p>
+          <p class="hint">人数范围是 1 到 12，而且不能超过房间管理里排位默认地图的 1 级城数量。</p>
         </div>
         <div class="panel">
           <h3>段位保护</h3>
@@ -1475,27 +1502,6 @@
           </div>
         </div>
         <p class="status-line" id="rankRewardsStatus"></p>
-      </div>
-    </section>
-
-    <section class="view" id="view-matchQueue" hidden>
-      <div class="panel-head">
-        <div>
-          <h2>匹配管理</h2>
-          <p class="hint">单人或多人都可以进入匹配队列。队列里的玩家凑满这里设置的人数后，服务器才创建匹配房间，并进入选择主公。</p>
-        </div>
-      </div>
-      <div class="panel">
-        <label class="shop-admin-field">开房人数
-          <input id="matchQueueSize" type="number" min="1" max="12" step="1" value="12" />
-        </label>
-        <p class="hint">人数范围是 1 到 12，而且不能超过匹配地图的 1 级城数量。</p>
-        <label class="shop-admin-field">匹配地图
-          <select id="matchMapSelect"></select>
-        </label>
-        <p class="status-line" id="matchQueueStatus"></p>
-        <button class="btn primary" id="saveMatchQueueBtn" type="button">保存匹配开房人数</button>
-        <button class="btn primary" id="saveMatchMapBtn" type="button">保存匹配地图</button>
       </div>
     </section>
 

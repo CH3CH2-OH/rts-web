@@ -2415,11 +2415,6 @@ function readRankSettingPayload() {
 }
 
 function renderQueueSizes(state) {
-  const settings = (state && state.matchSettings) || {};
-  const matchInput = el('matchQueueSize');
-  if (matchInput && document.activeElement !== matchInput) {
-    matchInput.value = String(settings.matchPlayerCount || 12);
-  }
   if (rankSettingMode || rankSettingsDirty) return;
   loadRankSettingSchemes(state);
   renderRankSettingScreen();
@@ -2427,8 +2422,8 @@ function renderQueueSizes(state) {
 
 async function saveQueueSize(mode) {
   const ranked = mode === 'ranked';
-  const input = el(ranked ? 'rankedQueueSize' : 'matchQueueSize');
-  const status = el(ranked ? 'rankedQueueStatus' : 'matchQueueStatus');
+  const input = el(ranked ? 'rankedQueueSize' : 'matchRoomCountInput');
+  const status = el(ranked ? 'rankedQueueStatus' : 'serverRoomRuleStatus');
   const count = Math.round(Number(input && input.value));
   try {
     const body = ranked
@@ -2470,9 +2465,32 @@ function renderServerRoomRules(state) {
   fillServerRoomRuleSelect(el('matchRoomRuleSelect'), rules, settings.matchRuleId || '');
   fillServerRoomRuleSelect(el('rankedRoomRuleSelect'), rules, settings.rankedRuleId || '');
   fillServerRoomRuleSelect(el('tutorialRuleSelect'), rules, settings.tutorialRuleId || '', tutorialRuleDirty);
-  fillAdminMapSelect(el('matchMapSelect'), state, el('matchMapSelect')?.value || settings.matchMapId || '');
-  fillAdminMapSelect(el('rankedMapSelect'), state, el('rankedMapSelect')?.value || settings.rankedMapId || '');
+  const roomMapValue = (select, saved) => (serverRoomRulesDirty && select ? select.value : saved);
+  fillAdminMapSelect(el('playerRoomMapSelect'), state, roomMapValue(el('playerRoomMapSelect'), settings.playerRoomMapId || ''), '不指定默认地图');
+  fillAdminMapSelect(el('matchRoomMapSelect'), state, roomMapValue(el('matchRoomMapSelect'), settings.matchMapId || ''));
+  fillAdminMapSelect(el('rankedRoomMapSelect'), state, roomMapValue(el('rankedRoomMapSelect'), settings.rankedMapId || ''));
   fillAdminMapSelect(el('tutorialMapSelect'), state, el('tutorialMapSelect')?.value || settings.tutorialMapId || '');
+  const fillCount = (id, value) => {
+    const input = el(id);
+    if (!input || serverRoomRulesDirty || document.activeElement === input) return;
+    input.value = String(value);
+  };
+  fillCount('playerRoomCountInput', settings.playerRoomPlayerCount || 6);
+  fillCount('matchRoomCountInput', settings.matchPlayerCount || 12);
+  fillCount('rankedRoomCountInput', settings.rankedPlayerCount || 12);
+}
+
+let roomAdminTab = 'player';
+
+function setRoomAdminTab(tab) {
+  const next = tab === 'match' || tab === 'ranked' ? tab : 'player';
+  roomAdminTab = next;
+  for (const btn of document.querySelectorAll('#roomAdminTabs .admin-tab')) {
+    btn.classList.toggle('active', btn.dataset.roomTab === next);
+  }
+  if (el('roomTabPlayer')) el('roomTabPlayer').hidden = next !== 'player';
+  if (el('roomTabMatch')) el('roomTabMatch').hidden = next !== 'match';
+  if (el('roomTabRanked')) el('roomTabRanked').hidden = next !== 'ranked';
 }
 
 function renderRoomIdle(state) {
@@ -2709,14 +2727,14 @@ function renderCreateRoomSources(state, selectedRule = '') {
   return { ruleId: refs.createRoomRuleSelect.value };
 }
 
-function fillAdminMapSelect(select, state, wanted) {
+function fillAdminMapSelect(select, state, wanted, emptyText = '请选择官方地图') {
   if (!select) return;
   const maps = stateMapEntries(state);
-  const previous = wanted || select.value || '';
+  const previous = wanted == null ? (select.value || '') : String(wanted || '');
   select.innerHTML = '';
   const placeholder = document.createElement('option');
   placeholder.value = '';
-  placeholder.textContent = '请选择官方地图';
+  placeholder.textContent = emptyText;
   select.append(placeholder);
   for (const map of maps) {
     const option = document.createElement('option');
@@ -8313,10 +8331,13 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'workshopRuleView', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'matchQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'workshopRuleView', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
-  if (view === 'rooms' && snapshot) renderRooms(snapshot);
+  if (view === 'rooms' && snapshot) {
+    setRoomAdminTab(roomAdminTab);
+    renderRooms(snapshot);
+  }
   if (view === 'tutorial' && snapshot) renderServerRoomRules(snapshot);
   if (view === 'roomDetail' && snapshot) renderRoom(snapshot);
   if (view === 'roomAnalytics' && snapshot) {
@@ -8502,9 +8523,13 @@ if (el('refreshRoomsBtn')) {
     toast('已刷新房间管理');
   });
 }
-for (const id of ['playerRoomRuleSelect', 'matchRoomRuleSelect', 'rankedRoomRuleSelect']) {
+for (const id of ['playerRoomRuleSelect', 'matchRoomRuleSelect', 'rankedRoomRuleSelect', 'playerRoomMapSelect', 'matchRoomMapSelect', 'rankedRoomMapSelect', 'playerRoomCountInput', 'matchRoomCountInput', 'rankedRoomCountInput']) {
   if (!el(id)) continue;
   el(id).addEventListener('change', () => { serverRoomRulesDirty = true; });
+  el(id).addEventListener('input', () => { serverRoomRulesDirty = true; });
+}
+for (const btn of document.querySelectorAll('#roomAdminTabs .admin-tab')) {
+  btn.addEventListener('click', () => setRoomAdminTab(btn.dataset.roomTab));
 }
 if (el('tutorialRuleSelect')) {
   el('tutorialRuleSelect').addEventListener('change', () => { tutorialRuleDirty = true; });
@@ -8556,9 +8581,6 @@ if (el('rankSettingEditor')) {
     flushRankSettingForm();
     rankSettingsDirty = true;
   });
-}
-if (el('saveMatchQueueBtn')) {
-  el('saveMatchQueueBtn').addEventListener('click', () => saveQueueSize('match'));
 }
 if (el('roomIdleMinutesInput')) {
   el('roomIdleMinutesInput').addEventListener('input', () => { roomIdleDirty = true; });
@@ -8631,22 +8653,28 @@ if (el('saveServerRoomRulesBtn')) {
   el('saveServerRoomRulesBtn').addEventListener('click', async () => {
     const status = el('serverRoomRuleStatus');
     try {
-      await api('/match-room-rules', {
+      const data = await api('/match-room-rules', {
         method: 'PUT',
         body: JSON.stringify({
           playerRoomRuleId: el('playerRoomRuleSelect') ? el('playerRoomRuleSelect').value : '',
+          playerRoomMapId: el('playerRoomMapSelect') ? el('playerRoomMapSelect').value : '',
+          playerRoomPlayerCount: Number(el('playerRoomCountInput') && el('playerRoomCountInput').value) || 6,
           matchRuleId: el('matchRoomRuleSelect') ? el('matchRoomRuleSelect').value : '',
           rankedRuleId: el('rankedRoomRuleSelect') ? el('rankedRoomRuleSelect').value : '',
-          matchMapId: snapshot && snapshot.matchSettings ? snapshot.matchSettings.matchMapId : '',
-          rankedMapId: snapshot && snapshot.matchSettings ? snapshot.matchSettings.rankedMapId : '',
+          matchMapId: el('matchRoomMapSelect') ? el('matchRoomMapSelect').value : '',
+          rankedMapId: el('rankedRoomMapSelect') ? el('rankedRoomMapSelect').value : '',
+          matchPlayerCount: Number(el('matchRoomCountInput') && el('matchRoomCountInput').value) || 12,
+          rankedPlayerCount: Number(el('rankedRoomCountInput') && el('rankedRoomCountInput').value) || 12,
         }),
       });
+      snapshot = data;
       serverRoomRulesDirty = false;
+      renderServerRoomRules(data);
       if (status) {
         status.className = 'status-line ok';
-        status.textContent = '已保存。之后自创房间默认使用这套自创房间规则，匹配房间和排位房间使用各自的游戏规则。';
+        status.textContent = '已保存。自建、匹配、排位之后使用这里的默认规则、地图和人数。';
       }
-      toast('已保存服务器房间规则');
+      toast('已保存默认开房设置');
     } catch (err) {
       if (status) {
         status.className = 'status-line';
@@ -8695,55 +8723,8 @@ if (el('createRoomMapSelect')) {
     renderCreateRoomPreview(snapshot);
   });
 }
-if (el('saveMatchMapBtn')) {
-  el('saveMatchMapBtn').addEventListener('click', async () => {
-    const status = el('matchQueueStatus');
-    try {
-      const settings = (snapshot && snapshot.matchSettings) || {};
-      const data = await api('/match-room-rules', {
-        method: 'PUT',
-        body: JSON.stringify({
-          matchRuleId: settings.matchRuleId || '',
-          rankedRuleId: settings.rankedRuleId || '',
-          matchMapId: el('matchMapSelect') ? el('matchMapSelect').value : '',
-          rankedMapId: settings.rankedMapId || '',
-        }),
-      });
-      snapshot = data;
-      renderServerRoomRules(data);
-      if (status) {
-        status.className = 'status-line ok';
-        status.textContent = '已保存匹配地图。';
-      }
-      toast('已保存匹配地图');
-    } catch (err) {
-      if (status) {
-        status.className = 'status-line';
-        status.textContent = err.message || '保存失败';
-      }
-      toast(err.message || '保存失败', 'error');
-    }
-  });
-}
 if (el('saveRankedQueueBtn')) {
-  el('saveRankedQueueBtn').addEventListener('click', async () => {
-    const settings = (snapshot && snapshot.matchSettings) || {};
-    try {
-      await api('/match-room-rules', {
-        method: 'PUT',
-        body: JSON.stringify({
-          matchRuleId: settings.matchRuleId || '',
-          rankedRuleId: settings.rankedRuleId || '',
-          matchMapId: settings.matchMapId || '',
-          rankedMapId: el('rankedMapSelect') ? el('rankedMapSelect').value : '',
-        }),
-      });
-    } catch (err) {
-      toast(err.message || '保存排位地图失败', 'error');
-      return;
-    }
-    saveQueueSize('ranked');
-  });
+  el('saveRankedQueueBtn').addEventListener('click', () => saveQueueSize('ranked'));
 }
 if (refs.ruleMapSelect) {
   refs.ruleMapSelect.addEventListener('change', () => {
