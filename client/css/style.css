@@ -10139,6 +10139,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageTitle,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageTitle,
+.lobby-card:has(#guidePage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#profilePage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#workshopPage:not([hidden])) #hallPageTitle {
   display: inline-flex;
@@ -10159,6 +10160,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])),
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)),
 .lobby-card:has(#bagPage:not([hidden])),
+.lobby-card:has(#guidePage:not([hidden])),
 .lobby-card:has(#profilePage:not([hidden])),
 .lobby-card:has(#workshopPage:not([hidden])) {
   padding-top: 0;
@@ -10168,6 +10170,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-body,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-body,
 .lobby-card:has(#bagPage:not([hidden])) > .lobby-body,
+.lobby-card:has(#guidePage:not([hidden])) > .lobby-body,
 .lobby-card:has(#profilePage:not([hidden])) > .lobby-body,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-body {
   padding-left: 26px;
@@ -10176,6 +10179,7 @@ html.is-npc-draw #inChatPanel {
   .lobby-card:has(#shopPage:not([hidden])) > .lobby-body,
   .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-body,
   .lobby-card:has(#bagPage:not([hidden])) > .lobby-body,
+  .lobby-card:has(#guidePage:not([hidden])) > .lobby-body,
   .lobby-card:has(#profilePage:not([hidden])) > .lobby-body,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-body {
     padding-left: 16px;
@@ -10184,6 +10188,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-head,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head,
 .lobby-card:has(#bagPage:not([hidden])) > .lobby-head,
+.lobby-card:has(#guidePage:not([hidden])) > .lobby-head,
 .lobby-card:has(#profilePage:not([hidden])) > .lobby-head,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head {
   position: relative;
@@ -10196,6 +10201,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-head::before,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head::before,
 .lobby-card:has(#bagPage:not([hidden])) > .lobby-head::before,
+.lobby-card:has(#guidePage:not([hidden])) > .lobby-head::before,
 .lobby-card:has(#profilePage:not([hidden])) > .lobby-head::before,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head::before {
   content: "";
@@ -10211,6 +10217,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-head > *,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head > *,
 .lobby-card:has(#bagPage:not([hidden])) > .lobby-head > *,
+.lobby-card:has(#guidePage:not([hidden])) > .lobby-head > *,
 .lobby-card:has(#profilePage:not([hidden])) > .lobby-head > *,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head > * {
   position: relative;
@@ -10219,6 +10226,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) > .lobby-head > .lobby-head-right,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) > .lobby-head > .lobby-head-right,
 .lobby-card:has(#bagPage:not([hidden])) > .lobby-head > .lobby-head-right,
+.lobby-card:has(#guidePage:not([hidden])) > .lobby-head > .lobby-head-right,
 .lobby-card:has(#profilePage:not([hidden])) > .lobby-head > .lobby-head-right,
 .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head > .lobby-head-right {
   position: static;
@@ -10226,6 +10234,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageBackWrap,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBackWrap,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageBackWrap,
+.lobby-card:has(#guidePage:not([hidden])) #hallPageBackWrap,
 .lobby-card:has(#profilePage:not([hidden])) #hallPageBackWrap,
 .lobby-card:has(#workshopPage:not([hidden])) #hallPageBackWrap {
   position: absolute;
@@ -10237,6 +10246,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) .lobby-title,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) .lobby-title,
 .lobby-card:has(#bagPage:not([hidden])) .lobby-title,
+.lobby-card:has(#guidePage:not([hidden])) .lobby-title,
 .lobby-card:has(#profilePage:not([hidden])) .lobby-title,
 .lobby-card:has(#workshopPage:not([hidden])) .lobby-title {
   padding-left: 62px;
@@ -10244,6 +10254,7 @@ html.is-npc-draw #inChatPanel {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageTitle,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageTitle,
+.lobby-card:has(#guidePage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#profilePage:not([hidden])) #hallPageTitle,
 .lobby-card:has(#workshopPage:not([hidden])) #hallPageTitle {
   min-height: 0;
@@ -14940,6 +14951,10 @@ button.tiny {
 .latency-chip > b {
   min-width: 36px;
 }
+.latency-chip[hidden],
+.fps-chip[hidden] {
+  display: none;
+}
 .latency-chip[data-tone="ok"] b { color: #7dcea0; }
 .latency-chip[data-tone="mid"] b { color: #f5d785; }
 .latency-chip[data-tone="bad"] b { color: #ff6b5e; }
@@ -16600,7 +16615,9 @@ button.tiny {
   flex: 0 0 auto;
 }
 .lobby-card:has(#shopPage:not([hidden])),
-#shopPage {
+#shopPage,
+.lobby-card:has(#guidePage:not([hidden])),
+#guidePage {
   background:
     radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
     linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
@@ -16728,21 +16745,28 @@ button.tiny {
   cursor: pointer;
 }
 .general-own-tab.nav-ribbon {
-  width: 108px;
-  padding: 0 18px 0 14px;
+  width: 136px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 22px 0 16px;
   border: 0;
   border-radius: 0;
   clip-path: none;
-  background: url("/assets/ui/hall/own-tab.png") center / 100% 100% no-repeat;
+  background: url("/assets/ui/hall/lord-own-tab.png") center / 100% 100% no-repeat;
   filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.35));
-  color: #f4f1ea;
+  color: #f4e9cf;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
 }
 .general-own-tab.nav-ribbon.is-on {
-  background: url("/assets/ui/hall/own-tab-on.png") center / 100% 100% no-repeat;
-  color: #fff;
+  background: url("/assets/ui/hall/lord-own-tab.png") center / 100% 100% no-repeat;
+  color: #fff4d6;
+  filter: drop-shadow(0 0 6px rgba(226, 195, 122, 0.55)) brightness(1.22);
 }
 .general-own-tab.nav-ribbon:hover {
   filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.35)) brightness(1.08);
+}
+.general-own-tab.nav-ribbon.is-on:hover {
+  filter: drop-shadow(0 0 6px rgba(226, 195, 122, 0.55)) brightness(1.22);
 }
 .general-hero.lord-pick.is-unowned {
   filter: grayscale(1);
@@ -17414,6 +17438,7 @@ button.tiny {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageBack,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBack,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageBack,
+.lobby-card:has(#guidePage:not([hidden])) #hallPageBack,
 .lobby-card:has(#profilePage:not([hidden])) #hallPageBack,
 .lobby-card:has(#workshopPage:not([hidden])) #hallPageBack {
   width: 36px;
@@ -17437,6 +17462,7 @@ button.tiny {
 .lobby-card:has(#shopPage:not([hidden])) #hallPageBack:hover,
 .lobby-card:has(#generalPage:not([hidden]):not(.match-lord)) #hallPageBack:hover,
 .lobby-card:has(#bagPage:not([hidden])) #hallPageBack:hover,
+.lobby-card:has(#guidePage:not([hidden])) #hallPageBack:hover,
 .lobby-card:has(#profilePage:not([hidden])) #hallPageBack:hover,
 .lobby-card:has(#workshopPage:not([hidden])) #hallPageBack:hover {
   background: transparent url("/assets/ui/nav/nav-back.png") center / contain no-repeat;
@@ -18233,6 +18259,22 @@ button.tiny {
   justify-content: center;
   gap: 12px;
 }
+.room-catalog-pager[hidden] { display: none; }
+.lobby-card.is-room-catalog .room-catalog-pager .hall-menu-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+  background: rgba(20, 14, 8, 0.82);
+  border-color: rgba(224, 186, 104, 0.55);
+  color: #f6ead2;
+}
+.lobby-card.is-room-catalog .room-catalog-pager .hall-menu-btn:disabled {
+  opacity: 1;
+  background: rgba(20, 14, 8, 0.62);
+  border-color: rgba(224, 186, 104, 0.35);
+  color: rgba(246, 234, 210, 0.55);
+}
 .room-page-label {
   min-width: 64px;
   color: #f6ead2;
@@ -18661,28 +18703,28 @@ button.tiny {
   margin-bottom: 12px;
 }
 .create-room-field[hidden] { display: none; }
-.create-room-field label { color: var(--dim, #8fb0ad); font-size: 13px; }
+.create-room-field label { color: #cbb892; font-size: 13px; }
 .create-room-field input,
 .create-room-field select {
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
-  color: var(--text);
-  background: rgba(5, 12, 13, 0.9);
-  border: 1px solid var(--border);
+  color: #f3ead4;
+  background: rgba(12, 10, 8, 0.9);
+  border: 1px solid rgba(196, 160, 90, 0.5);
   border-radius: 4px;
   font: inherit;
   font-size: 13px;
 }
 .create-room-field input:focus,
-.create-room-field select:focus { outline: none; border-color: var(--accent, #3fe0c8); }
-.create-room-note { grid-column: 2; font-size: 11px; color: var(--dim, #8fb0ad); line-height: 1.5; }
+.create-room-field select:focus { outline: none; border-color: rgba(226, 195, 122, 0.88); }
+.create-room-note { grid-column: 2; font-size: 11px; color: #cbb892; line-height: 1.5; }
 .create-room-map-field { margin-bottom: 12px; }
-.create-room-map-field label { display: block; margin-bottom: 6px; color: var(--dim, #8fb0ad); font-size: 13px; }
+.create-room-map-field label { display: block; margin-bottom: 6px; color: #cbb892; font-size: 13px; }
 .create-room-map-preview {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(196, 160, 90, 0.42);
   border-radius: 4px;
   background: #08110f;
 }
@@ -18693,7 +18735,7 @@ button.tiny {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--dim, #8fb0ad);
+  color: #cbb892;
   font-size: 12px;
 }
 .create-room-map-empty.hidden { display: none; }
@@ -18703,7 +18745,7 @@ button.tiny {
   right: 8px;
   bottom: 6px;
   overflow: hidden;
-  color: #b8d4d0;
+  color: #f3ead4;
   font-size: 11px;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -18711,7 +18753,248 @@ button.tiny {
   text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
   pointer-events: none;
 }
-.create-room-card .profile-hint { min-height: 18px; margin: 2px 0 12px; }
+.create-room-card .profile-hint { min-height: 18px; margin: 2px 0 12px; color: #cbb892; }
+
+#createRoomPage {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 28px 16px;
+}
+#createRoomPage[hidden] { display: none; }
+#createRoomPage .create-room-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.9fr);
+  gap: 24px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#createRoomPage .create-room-main,
+#createRoomPage .create-room-side,
+#createRoomPage .create-room-map-field,
+#createRoomPage .create-room-map-preview {
+  min-width: 0;
+  min-height: 0;
+}
+#createRoomPage .create-room-side,
+#createRoomPage .create-room-map-field,
+#createRoomPage .create-room-map-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+#createRoomPage .create-room-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 4px 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#createRoomPage .create-room-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 12px;
+}
+#createRoomPage .create-room-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#createRoomPage .create-room-help {
+  position: relative;
+}
+#createRoomPage .create-room-help .pp-help-btn {
+  width: 18px;
+  height: 18px;
+  border-color: rgba(226, 195, 122, 0.78);
+  color: #e2c37a;
+  font-size: 12px;
+}
+#createRoomPage .create-room-help .pp-help-btn:hover,
+#createRoomPage .create-room-help .pp-help-btn:focus {
+  background: rgba(226, 195, 122, 0.14);
+}
+#createRoomPage .create-room-help-tip {
+  left: 0;
+  right: auto;
+  width: min(420px, 78vw);
+  padding: 10px 12px;
+  border-color: rgba(196, 160, 90, 0.5);
+  background: rgba(12, 10, 8, 0.96);
+}
+#createRoomPage .create-room-help-tip .create-room-note {
+  display: block;
+  margin: 0 0 6px;
+}
+#createRoomPage .create-room-help-tip .create-room-note:last-child {
+  margin-bottom: 0;
+}
+#createRoomPage .create-room-kicker {
+  color: #e2c37a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+}
+#createRoomPage .create-room-panel-head label,
+#createRoomPage .create-room-panel-head h3 {
+  margin: 0;
+  color: #f3ead4;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+#createRoomPage .create-room-map-field { margin-bottom: 0; flex: 1 1 auto; }
+#createRoomPage .create-room-map-preview {
+  position: relative;
+  flex: 1 1 auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#createRoomPage #createRoomMapCanvas {
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+}
+#createRoomPage .create-room-map-caption {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 0 0;
+  background: none;
+  color: #f6ead2;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+#createRoomPage .create-room-field {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: stretch;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+#createRoomPage .create-room-field label {
+  color: #e2c37a;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+#createRoomPage .create-room-field input,
+#createRoomPage .create-room-field select {
+  min-height: 42px;
+  padding: 8px 12px;
+  color: #f6ead2;
+  background: rgba(8, 7, 5, 0.88);
+  border: 1px solid rgba(196, 160, 90, 0.5);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 186, 0.06);
+  font-size: 14px;
+}
+#createRoomPage .create-room-field input:focus,
+#createRoomPage .create-room-field select:focus {
+  outline: none;
+  border-color: rgba(226, 195, 122, 0.88);
+  box-shadow: 0 0 0 2px rgba(226, 195, 122, 0.18);
+}
+#createRoomPage .create-room-note {
+  grid-column: 1;
+  color: #cbb892;
+  font-size: 12px;
+  line-height: 1.5;
+}
+#createRoomPage .create-room-stepper {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 42px;
+  gap: 8px;
+}
+#createRoomPage .create-room-stepper button {
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(196, 160, 90, 0.5);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(62, 46, 22, 0.95), rgba(22, 16, 10, 0.95));
+  color: #f0d48a;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+#createRoomPage .create-room-stepper button:hover {
+  border-color: rgba(226, 195, 122, 0.88);
+  color: #fff4d6;
+}
+#createRoomPage .create-room-stepper input {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+#createRoomPage .create-room-stepper input::-webkit-outer-spin-button,
+#createRoomPage .create-room-stepper input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+#createRoomPage .create-room-stepper input[type="number"] {
+  appearance: textfield;
+}
+#createRoomPage .profile-hint {
+  min-height: 0;
+  margin: 2px 0 12px;
+  color: #cbb892;
+  font-size: 12px;
+}
+#createRoomPage .profile-hint:empty {
+  display: none;
+}
+#createRoomPage .create-room-actions {
+  display: flex;
+  margin-top: auto;
+}
+#createRoomPage .create-room-actions .primary {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  color: #2a1c0c;
+  background: linear-gradient(180deg, #f6e0a0 0%, #e2c37a 42%, #c9963d 100%);
+  border: 1px solid #e2c37a;
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+#createRoomPage .create-room-actions .primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+#createRoomPage .create-room-actions .primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lobby-card:has(#createRoomPage:not([hidden])) #hallPageTitle {
+  min-height: 0;
+  padding: 0;
+  background: linear-gradient(180deg, #fff6d4 0%, #f0d48a 32%, #d7a84b 58%, #f6e3ae 82%, #b8863a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  clip-path: none;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 1px rgba(48, 28, 6, 0.55));
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
 
 .game-toast {
   position: fixed;
@@ -19584,3 +19867,131 @@ body.is-zoom-fit .ops-status {
   pointer-events: none;
 }
 #pwaOfflineHint[hidden] { display: none; }
+
+#guidePage {
+  color: #f3ead4;
+}
+.guide-body {
+  display: flex;
+  align-items: stretch;
+  gap: 18px;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+.guide-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 240px;
+  flex: 0 0 240px;
+  min-height: 0;
+}
+.guide-search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(196, 160, 90, 0.42);
+  background: rgba(8, 14, 28, 0.72);
+  color: #f3ead4;
+  font-size: 16px;
+}
+.guide-catalog {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.guide-cat + .guide-cat {
+  margin-top: 12px;
+}
+.guide-cat-title {
+  margin: 0 0 6px;
+  color: #e2c37a;
+  font-size: 16px;
+  font-weight: 700;
+}
+.guide-entry {
+  display: block;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: #f3ead4;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+.guide-entry.is-on {
+  background: rgba(226, 195, 122, 0.18);
+  color: #ffe7a8;
+}
+.guide-empty {
+  margin: 8px 0 0;
+  color: #cbb892;
+}
+.guide-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.guide-demo {
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  height: min(62vh, 620px);
+  object-fit: cover;
+  background: rgba(8, 14, 28, 0.55);
+  border: 1px solid rgba(196, 160, 90, 0.42);
+}
+video.guide-demo {
+  object-fit: contain;
+  background: #000;
+}
+.guide-demo[hidden] {
+  display: none;
+}
+.guide-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  color: #f3ead4;
+  font-size: 18px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.guide-term {
+  color: #e2c37a;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.guide-term-tip {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(280px, 70%);
+  padding: 10px 12px;
+  border: 1px solid rgba(196, 160, 90, 0.55);
+  background: rgba(12, 18, 32, 0.94);
+  color: #f3ead4;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
+}
+.guide-term-tip[hidden] {
+  display: none;
+}
+.guide-term-tip strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #e2c37a;
+}
+.guide-term-tip p {
+  margin: 0;
+  color: #cbb892;
+  font-size: 14px;
+  line-height: 1.5;
+}

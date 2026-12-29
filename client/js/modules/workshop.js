@@ -24,6 +24,10 @@ const WORKSHOP_PAGE_SIZE = 8;
 let listPage = 0;
 let browseKind = 'warehouse';
 
+function workshopPageSize() {
+  return document.getElementById('mobileStage') ? 4 : WORKSHOP_PAGE_SIZE;
+}
+
 function isRule() {
   return kind === 'rule';
 }
@@ -263,7 +267,7 @@ function fillEmptyWorkshopCells(list) {
   const cards = [...list.querySelectorAll('.workshop-card:not(.is-empty)')];
   const note = list.querySelector('.hall-page-note');
   const used = cards.length + (note ? 2 : 0);
-  for (let i = used; i < WORKSHOP_PAGE_SIZE; i += 1) {
+  for (let i = used; i < workshopPageSize(); i += 1) {
     const empty = document.createElement('div');
     empty.className = 'workshop-card is-empty';
     empty.setAttribute('aria-hidden', 'true');
@@ -272,7 +276,7 @@ function fillEmptyWorkshopCells(list) {
 }
 
 function workshopPageCount(total) {
-  return Math.max(1, Math.ceil(Math.max(0, total) / WORKSHOP_PAGE_SIZE));
+  return Math.max(1, Math.ceil(Math.max(0, total) / workshopPageSize()));
 }
 
 function paintWorkshopPager(total) {
@@ -297,7 +301,7 @@ function renderList(rows, kind) {
   const pages = workshopPageCount(rows.length);
   if (listPage >= pages) listPage = pages - 1;
   if (listPage < 0) listPage = 0;
-  const pageRows = rows.slice(listPage * WORKSHOP_PAGE_SIZE, listPage * WORKSHOP_PAGE_SIZE + WORKSHOP_PAGE_SIZE);
+  const pageRows = rows.slice(listPage * workshopPageSize(), listPage * workshopPageSize() + workshopPageSize());
   list.innerHTML = '';
   paintWorkshopPager(rows.length);
   if (!rows.length) {
@@ -656,10 +660,6 @@ function showWarehouse() {
 
 export function initWorkshop() {
   el('workshopOpenBtn')?.addEventListener('click', () => {
-    if (location.pathname.startsWith('/m/')) {
-      showGameToast('请到电脑打开创意工坊');
-      return;
-    }
     openPage('workshopPage');
     tab = 'warehouse';
     loadTab();

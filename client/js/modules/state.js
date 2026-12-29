@@ -25,11 +25,10 @@ export const refs = {
   startGameBtn: document.getElementById('startGameBtn'),
   readyBtn: document.getElementById('readyBtn'),
   createRoomBtn: document.getElementById('createRoomBtn'),
-  createRoomModal: document.getElementById('createRoomModal'),
+  createRoomPage: document.getElementById('createRoomPage'),
   createRoomCapacity: document.getElementById('createRoomCapacity'),
   createRoomRule: document.getElementById('createRoomRule'),
   createRoomHint: document.getElementById('createRoomHint'),
-  createRoomCancel: document.getElementById('createRoomCancel'),
   createRoomConfirm: document.getElementById('createRoomConfirm'),
 
   gameBar: document.getElementById('gameBar'),

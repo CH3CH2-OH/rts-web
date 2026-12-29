@@ -6,7 +6,7 @@
  */
 
 import { net } from '../net.js';
-import { clearSystemChannel, dismissHallPopups, listFriends, renderPmTargets, restoreLordBubbles, toggleFriendRail } from './chat.js';
+import { clearSystemChannel, dismissHallPopups, listFriends, renderPmTargets, restoreLordBubbles, syncChatZone, toggleFriendRail } from './chat.js';
 import { clearRoundTasks } from './playerPanel.js';
 import { showGameToast, showReconnectPrompt } from './modals.js';
 import { closeProfile } from './profilePanel.js';
@@ -15,9 +15,11 @@ import { offerMatchReconnect } from './matchmaking.js';
 import { avatarElement } from './avatar.js';
 import { lobby, me, reconnectExit, rejoinLoad, tileCodeAt, tileIndexOfCode } from './state.js';
 import { holdMatchLoad } from './matchLoad.js';
+import { finishHallBootLoad, startHallBootLoad } from './hallBootLoad.js';
 import { incomingInviteBlock } from './inviteGuard.js';
 import { dropInvitesWhere, holdInvite, releaseInvite } from './inviteStack.js';
 import { bindRoomLordChrome, closeRoomGeneralBoard, closeRoomLordScreen, initGenerals, openRoomLordScreen, roomLordIsOpen, roomLordOriginOf, setHallHomeStage, setHallPageTitle, showHallHome, takeRoomLordBack } from './generals.js';
+import { initGuidePage } from './guidePage.js';
 
 let keepPartyPage = false;
 let timer = null;
@@ -90,10 +92,15 @@ function setLobbyBodyVisible(visible) {
 }
 
 function hideHallPages() {
-  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage']) {
+  for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'guidePage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage', 'createRoomPage']) {
     const node = el(id);
     if (node) node.hidden = true;
   }
+}
+
+function createRoomPageOpen() {
+  const page = el('createRoomPage');
+  return !!(page && !page.hidden);
 }
 
 function hidePicker() {
@@ -117,6 +124,8 @@ function setRoomNavVisible(visible) {
   if (roomNav) roomNav.hidden = !visible;
   const foot = el('roomCatalogFoot');
   if (foot) foot.hidden = !visible;
+  const pager = el('roomCatalogPager');
+  if (pager && !visible) pager.hidden = true;
   document.querySelector('.lobby-card')?.classList.toggle('is-room-catalog', !!visible);
 }
 
@@ -139,6 +148,7 @@ function showCampaignModes() {
 
 function showRoomCatalog() {
   closeRoomInvite();
+  closeCreateRoom();
   setHallHomeStage(false);
   const menu = el('hallMenu');
   if (menu) menu.hidden = true;
@@ -162,7 +172,10 @@ function showChecking() {
   setLobbyBodyVisible(false);
   notice = '';
   const hint = el('roomPickerHint');
-  if (hint) hint.textContent = '正在检查登录状态…';
+  if (hint) {
+    hint.textContent = '正在检查登录状态…';
+    hint.hidden = !!el('hallBootLoad');
+  }
   const list = el('roomList');
   if (list) {
     list.hidden = true;
@@ -417,6 +430,9 @@ function paintRoomCatalog() {
   if (next) next.disabled = roomPage >= pages - 1;
   const label = el('roomPageLabel');
   if (label) label.textContent = `${roomPage + 1} / ${pages}`;
+  const pager = el('roomCatalogPager');
+  const listVisible = !list.hidden;
+  if (pager) pager.hidden = !listVisible || !(roomCatalog.length > ROOM_PAGE_SIZE);
 }
 
 async function loadRooms() {
@@ -485,6 +501,13 @@ const CREATE_ROOM_TERRAIN_COLORS = {
 function createRoomCapacity() {
   const capInput = el('createRoomCapacity');
   return Math.max(1, Math.min(12, Math.round(Number(capInput && capInput.value) || 6)));
+}
+
+function nudgeCreateRoomCapacity(delta) {
+  const input = el('createRoomCapacity');
+  if (!input) return;
+  input.value = String(Math.max(1, Math.min(12, createRoomCapacity() + delta)));
+  renderCreateRoomRules();
 }
 
 function createRoomMapLimit(map) {
@@ -578,8 +601,6 @@ function drawCreateRoomMap() {
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
-  ctx.fillStyle = '#08110f';
-  ctx.fillRect(0, 0, cssW, cssH);
 
   const radius = fitRadius(map.width, map.height, cssW - 6, cssH - 6, 2, 18);
   const hex = hexMetrics(map.width, map.height, radius);
@@ -685,7 +706,7 @@ function updateCreateRoomState() {
     return;
   }
   if (confirm) confirm.disabled = false;
-  setCreateHint('人数只影响本房间；地图在创建时选定，进房后不能再换');
+  setCreateHint('');
 }
 
 function renderCreateRoomRules() {
@@ -732,10 +753,12 @@ function renderCreateRoomMaps() {
 }
 
 function closeCreateRoom() {
-  el('createRoomModal')?.classList.add('hidden');
+  const page = el('createRoomPage');
+  if (page) page.hidden = true;
   const hint = el('createRoomHint');
   if (hint) hint.textContent = '';
   createRoomBusy = false;
+  syncChatZone();
 }
 
 function setCreateHint(text, tone = '') {
@@ -774,10 +797,10 @@ function fillCreateRoomOptions(data) {
 }
 
 async function openCreateRoom() {
-  const modal = el('createRoomModal');
+  const page = el('createRoomPage');
   const confirm = el('createRoomConfirm');
   const ruleSel = el('createRoomRule');
-  if (!modal || !confirm) return;
+  if (!page || !confirm) return;
   createRoomRules = { default: { kind: 'default', id: '', name: '默认规则' }, mine: [], favorites: [] };
   createRoomOwned = null;
   if (ruleSel) {
@@ -789,7 +812,11 @@ async function openCreateRoom() {
   if (ruleNote) ruleNote.textContent = '正在加载可选规则…';
   const ruleField = el('createRoomRuleField');
   if (ruleField) ruleField.hidden = false;
-  modal.classList.remove('hidden');
+  hideRoomCatalog();
+  document.querySelector('.lobby-card')?.classList.add('is-room-catalog');
+  page.hidden = false;
+  setHallPageTitle('创建房间');
+  syncChatZone();
   confirm.disabled = true;
   setCreateHint('正在加载可选地图…');
   try {
@@ -1276,6 +1303,7 @@ function saveRoomSettings() {
 
 export function initRoomPicker() {
   initGenerals();
+  initGuidePage();
   el('hallFindBtn')?.addEventListener('click', openFindRoom);
   el('quickJoinBtn')?.addEventListener('click', quickJoinRoom);
   el('hallFriendBtn')?.addEventListener('click', () => toggleFriendRail());
@@ -1303,10 +1331,16 @@ export function initRoomPicker() {
     roomPage += 1;
     paintRoomCatalog();
   });
-  el('hallPageBack')?.addEventListener('click', () => {
+  el('hallPageBack')?.addEventListener('click', (event) => {
+    if (createRoomPageOpen()) {
+      event.stopImmediatePropagation();
+      closeCreateRoom();
+      showRoomCatalog();
+      return;
+    }
     if (takeRoomLordBack()) return;
     hideRoomCatalog();
-  });
+  }, true);
   el('pickGeneralBtn')?.addEventListener('click', () => {
     if (lobby.origin === 'match' || lobby.origin === 'ranked') return;
     if (me.ready) {
@@ -1318,16 +1352,13 @@ export function initRoomPicker() {
   el('lordConfirmBtn')?.addEventListener('click', () => {
     if (pickingGeneral) hideMatchLordScreen();
   });
-  const cancel = el('createRoomCancel');
-  if (cancel) cancel.addEventListener('click', closeCreateRoom);
   const confirm = el('createRoomConfirm');
   if (confirm) confirm.addEventListener('click', confirmCreateRoom);
-  el('createRoomModal')?.addEventListener('click', (ev) => {
-    if (ev.target && ev.target.id === 'createRoomModal') closeCreateRoom();
-  });
   el('createRoomCapacity')?.addEventListener('input', () => {
     renderCreateRoomRules();
   });
+  el('createRoomCapMinus')?.addEventListener('click', () => nudgeCreateRoomCapacity(-1));
+  el('createRoomCapPlus')?.addEventListener('click', () => nudgeCreateRoomCapacity(1));
   el('createRoomCapacity')?.addEventListener('change', () => {
     const input = el('createRoomCapacity');
     const capacity = createRoomCapacity();
@@ -1418,7 +1449,7 @@ export function initRoomPicker() {
       const list = el('roomList');
       if (list) list.hidden = true;
       setRoomNavVisible(false);
-      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage']) {
+      for (const id of ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'guidePage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'matchPage', 'createRoomPage']) {
         const node = el(id);
         if (node) node.hidden = true;
       }
@@ -1588,11 +1619,13 @@ export function offerTutorialIfPending(pending) {
 
 export function start() {
   if (new URLSearchParams(location.search).get('tutorialOffer') === '1') {
+    finishHallBootLoad();
     offerTutorial();
     return;
   }
   const tutorialRoom = tutorialFromQuery();
   if (tutorialRoom) {
+    finishHallBootLoad();
     const picker = el('roomPicker');
     if (picker) picker.hidden = true;
     enterRoom(tutorialRoom);
@@ -1600,12 +1633,15 @@ export function start() {
   }
   // 登录成功后先判定是不是断线重连。未开局直接回到原来的房间；对局中才弹窗确认。
   showChecking();
+  startHallBootLoad();
   fetchReconnectInfo()
     .then(async (info) => {
       if (!info) {
         await new Promise((resolve) => setTimeout(resolve, 400));
         info = await fetchReconnectInfo();
       }
+      await startHallBootLoad();
+      finishHallBootLoad();
       if (!info) {
         showPicker();
         await offerMatchReconnect();
@@ -1621,12 +1657,16 @@ export function start() {
         onEnter: () => {
           if (info.phase === 'playing' || info.phase === 'result') {
             rejoinLoad.pending = true;
-            holdMatchLoad();
+            holdMatchLoad(info.players, info.mapName);
           }
           enterRoom(info);
         },
         onExit: (room) => exitReconnectRound(room),
       });
     })
-    .catch(() => showPicker());
+    .catch(async () => {
+      await startHallBootLoad();
+      finishHallBootLoad();
+      showPicker();
+    });
 }

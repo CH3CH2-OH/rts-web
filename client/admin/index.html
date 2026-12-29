@@ -59,6 +59,7 @@
     <button class="rail-btn" data-view="achievements">目标管理</button>
     <button class="rail-btn" data-view="rankedQueue">排位管理</button>
     <button class="rail-btn" data-view="tutorial">新手引导</button>
+    <button class="rail-btn" data-view="guideConfig">引导配置</button>
     <button class="rail-btn" data-view="version">版本号管理</button>
     <button class="rail-btn" data-view="orders">元宝管理<span class="order-badge" id="railOrders" hidden></span></button>
     <div class="rail-label">账号</div>
@@ -1301,7 +1302,7 @@
       <div class="panel-head">
         <div>
           <h2>机器人</h2>
-          <p class="hint">名单决定每名机器人的名字和大脑。方案树走行为树，权重决策走下面这一份权重。左边选择方案，中间拖拽组合节点，右边填写选中节点。房间规则里的「回退方案」只在名单缺项或没写大脑时使用。已经入座的机器人仍用入座时抄走的那一份。</p>
+          <p class="hint">名单、共用、动作对照、方案树、权重决策分开配置。名单决定每名机器人的名字和大脑。房间规则里的「回退方案」只在名单缺项或没写大脑时使用。已经入座的机器人仍用入座时抄走的那一份。</p>
         </div>
         <div class="head-actions">
           <button class="btn ghost small" id="botResetBtn" type="button">恢复默认</button>
@@ -1521,6 +1522,34 @@
         </label>
         <p class="status-line" id="tutorialRuleStatus"></p>
         <button class="btn primary" id="saveTutorialRuleBtn" type="button">保存</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-guideConfig" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>引导配置</h2>
+          <div class="admin-tabs" id="guideConfigTabs">
+            <button class="admin-tab active" type="button" data-guide-tab="entries">条目</button>
+            <button class="admin-tab" type="button" data-guide-tab="terms">下划线黄字</button>
+          </div>
+          <p class="hint">这里配置大厅「指引」页。条目包含分类、标题、演示图、演示视频和正文。条目可以不使用演示图片和演示视频。演示图片用 WEBP，演示视频用 MP4。正文里出现的下划线黄字会标成黄色并加下划线，悬浮或点击后显示解释。保存后玩家重新打开指引页即可看到。</p>
+        </div>
+        <div class="head-actions">
+          <input id="guideAdminSearch" class="guide-admin-search-input" type="search" maxlength="40" placeholder="搜索分类、条目、下划线黄字" autocomplete="off" />
+          <button class="btn ghost small" id="guideAddCategoryBtn" type="button">添加分类</button>
+          <button class="btn ghost small" id="guideAddTermBtn" type="button">添加黄字</button>
+          <button class="btn primary small" id="guideSaveBtn" type="button">保存</button>
+        </div>
+      </div>
+      <div class="guide-admin-search-results" id="guideAdminSearchResults" hidden></div>
+      <p class="status-line" id="guideConfigStatus"></p>
+      <div class="panel" id="guideEntriesPane">
+        <div class="admin-tabs guide-admin-cat-tabs" id="guideAdminCatTabs"></div>
+        <div class="guide-admin-list" id="guideAdminCatalog"></div>
+      </div>
+      <div class="panel" id="guideTermsPane" hidden>
+        <div class="guide-admin-list" id="guideAdminTerms"></div>
       </div>
     </section>
 

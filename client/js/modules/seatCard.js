@@ -1,6 +1,6 @@
 /** 房间和匹配组队共用的座位卡片。 */
 
-import { applyAvatar } from './avatar.js';
+import { applyAvatar, avatarOf } from './avatar.js';
 import { avatarFrameCatalog, avatarFrameOpening, isAvatarFrame } from '../avatarFrames.js';
 
 const flipped = new Map();

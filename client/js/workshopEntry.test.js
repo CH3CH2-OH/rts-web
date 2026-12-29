@@ -19,7 +19,7 @@ test('大厅首页右侧有创意工坊按钮，大厅有工坊页', () => {
   assert.match(js, /showHallHome\(\)/);
 });
 
-test('创建房间弹窗有游戏地图选择', () => {
+test('创建房间界面有游戏地图选择', () => {
   const html = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
   assert.match(html, /id="createRoomMap"/);
   assert.match(html, /游戏地图/);
@@ -71,14 +71,32 @@ test('工坊脚本默认拉公共仓库并预览第一张', () => {
   assert.match(generals, /id !== 'workshopPage'|id === 'workshopPage'/);
 });
 
-test('手机工坊入口仍提示到电脑打开', () => {
+test('手机工坊和电脑同一套，点入口直接打开', () => {
   const js = fs.readFileSync(new URL('./modules/workshop.js', import.meta.url), 'utf8');
   const mobile = fs.readFileSync(new URL('../m/hall.html', import.meta.url), 'utf8');
-  assert.match(js, /请到电脑打开创意工坊/);
-  assert.match(mobile, /我的地图/);
-  assert.match(mobile, /公共仓库/);
-  assert.match(mobile, /我的收藏/);
-  assert.doesNotMatch(mobile, /id="workshopNav"/);
+  const pc = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /请到电脑打开创意工坊/);
+  assert.doesNotMatch(js, /pathname\.startsWith\('\/m\/'\)/);
+  assert.match(js, /openPage\('workshopPage'\)/);
+  for (const html of [pc, mobile]) {
+    const nav = html.slice(html.indexOf('id="workshopNav"'), html.indexOf('id="hallPageBackWrap"'));
+    const page = html.slice(html.indexOf('id="workshopPage"'), html.indexOf('id="roomPickerHint"'));
+    assert.match(html, /id="workshopNav"/);
+    assert.match(nav, /id="workshopMineBtn"[^>]*>我的</);
+    assert.match(nav, /id="workshopNewBtn"[^>]*>新建</);
+    assert.match(nav, /id="workshopFavoritesBtn"[^>]*>收藏</);
+    assert.match(page, /id="workshopKindBar"/);
+    assert.match(page, /id="workshopBrowse"/);
+    assert.match(page, /id="workshopList"/);
+    assert.match(page, /id="workshopPreview"/);
+    assert.match(page, /id="workshopRuleEditor"/);
+    assert.match(page, /id="workshopPager"/);
+    assert.match(html, /id="workshopNewModal"/);
+    assert.match(html, /id="workshopPublishModal"/);
+    assert.doesNotMatch(page, /workshop-tab/);
+    assert.doesNotMatch(page, /我的地图/);
+  }
+  assert.match(mobile, /href="\/m\/css\/rule-editor\.css"/);
 });
 
 test('电脑工坊是左列表右预览', () => {

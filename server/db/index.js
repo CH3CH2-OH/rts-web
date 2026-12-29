@@ -1156,6 +1156,15 @@ export function saveAchievements(list) {
   saveRulePayload('achievements', Array.isArray(list) ? list : []);
 }
 
+export function loadGuideConfig() {
+  const data = loadRulePayload('guide_config');
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+}
+
+export function saveGuideConfig(config) {
+  saveRulePayload('guide_config', config && typeof config === 'object' ? config : {});
+}
+
 export function loadAchievementClaims() {
   const data = loadRulePayload('achievement_claims');
   return data && typeof data === 'object' && !Array.isArray(data) ? data : {};

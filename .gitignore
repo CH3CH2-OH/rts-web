@@ -22,6 +22,9 @@ server/data/replays/
 # 每个房间的计谋引用清单由服务写出，不入库
 server/data/rooms/
 
+# 机器人决策日志只留在本机，不入库
+server/data/bot-logs/
+
 # 本地隔离工作区
 .worktrees/
 

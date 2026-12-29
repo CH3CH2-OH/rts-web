@@ -49,10 +49,13 @@ test('创意工坊列表、预览、导航和弹窗不用青色', () => {
   assert.match(pageVars, /--accent:\s*#e2c37a/);
   assert.match(pageVars, /--text:\s*#f3ead4/);
   const ruleEditor = fs.readFileSync(new URL('../css/rule-editor.css', import.meta.url), 'utf8');
-  const workshopRule = ruleEditor.slice(ruleEditor.indexOf('#workshopPage .rule-entry-cat.is-active'));
-  assert.match(ruleEditor, /\.workshop-rule-editor \{ --border-dim:\s*rgba\(196,\s*160,\s*90/);
-  assert.match(workshopRule, /#e2c37a|#f0d48a/);
-  assert.doesNotMatch(workshopRule, /#3fe0c8|63,\s*224,\s*200/);
+  const mobileRuleEditor = fs.readFileSync(new URL('../m/css/rule-editor.css', import.meta.url), 'utf8');
+  for (const sheet of [ruleEditor, mobileRuleEditor]) {
+    const workshopRule = sheet.slice(sheet.indexOf('#workshopPage .rule-entry-cat.is-active'));
+    assert.match(sheet, /\.workshop-rule-editor \{ --border-dim:\s*rgba\(196,\s*160,\s*90/);
+    assert.match(workshopRule, /#e2c37a|#f0d48a/);
+    assert.doesNotMatch(workshopRule, /#3fe0c8|63,\s*224,\s*200/);
+  }
   for (const file of ['../css/workshop-map.css', '../m/css/workshop-map.css']) {
     const mapCss = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.doesNotMatch(mapCss, /#3fe0c8|63,\s*224,\s*200/);

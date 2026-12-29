@@ -1657,8 +1657,17 @@ export const DECOR_LIST = Object.freeze([
 const byCode = new Map(DECOR_LIST.map((item) => [item.code, item]));
 const images = new Map();
 const imageTokens = new Map();
-let loading = null;
+const pending = new Map();
 let imageVersion = 0;
+let assetStamp = 0;
+
+/** 对局里农庄、市集、默认城标会用到，即使地图装饰层没涂这些图。 */
+export const MATCH_DECOR_CODES = Object.freeze(['12', '3t', '4p', '0c']);
+
+function decorSrc(file) {
+  const src = `/assets/map/decor/${file}`;
+  return assetStamp ? `${src}?v=${assetStamp}` : src;
+}
 
 export function decorImageVersion() {
   return imageVersion;
@@ -1675,7 +1684,7 @@ function putDecorImage(code, file) {
       resolve(true);
     };
     img.onerror = () => resolve(false);
-    img.src = `/assets/map/decor/${file}?v=${Date.now()}`;
+    img.src = decorSrc(file);
   });
 }
 
@@ -1778,25 +1787,69 @@ export function normalizeDecorGrid(raw, width, height) {
   return grid;
 }
 
-export function loadDecorImages() {
-  if (typeof Image === 'undefined') return Promise.resolve();
-  if (!loading) {
-    loading = Promise.all(DECOR_LIST.map((item) => putDecorImage(item.code, item.file))).then((results) => {
-      imageVersion += 1;
-      return results;
-    });
+function addDecorCode(codes, code) {
+  const value = String(code || '');
+  if (byCode.has(value)) codes.add(value);
+}
+
+/** 这张地图装饰层、等级标志，再加上调用方点名的装饰。 */
+export function decorCodesNeededByMap(map, extraCodes = []) {
+  const codes = new Set();
+  const rows = Array.isArray(map && map.decor) ? map.decor : [];
+  const height = Math.max(0, Math.floor(Number(map && map.height) || rows.length));
+  const width = Math.max(0, Math.floor(Number(map && map.width) || 0));
+  for (let y = 0; y < height; y += 1) {
+    const row = String(rows[y] || '');
+    const cols = width || Math.floor(row.length / 2);
+    for (let x = 0; x < cols; x += 1) addDecorCode(codes, decorCodeAt(row, x));
   }
-  return loading;
+  const markers = map && map.levelMarkers;
+  for (const level of createdLevelNumbers(markers)) {
+    addDecorCode(codes, levelMarkerCodeOf(markers, level));
+  }
+  for (const code of extraCodes || []) addDecorCode(codes, code);
+  return [...codes];
+}
+
+function ensureDecorImage(code) {
+  if (images.has(code)) return Promise.resolve(true);
+  if (pending.has(code)) return pending.get(code);
+  const item = byCode.get(code);
+  if (!item) return Promise.resolve(false);
+  const job = putDecorImage(item.code, item.file).then((ok) => {
+    pending.delete(code);
+    if (ok) imageVersion += 1;
+    return ok;
+  });
+  pending.set(code, job);
+  return job;
+}
+
+export function loadDecorImages(codes) {
+  if (typeof Image === 'undefined') return Promise.resolve();
+  const list = Array.isArray(codes)
+    ? [...new Set(codes.filter((code) => byCode.has(String(code || ''))))]
+    : DECOR_LIST.map((item) => item.code);
+  return Promise.all(list.map((code) => ensureDecorImage(code)));
+}
+
+/** 对局只加载当前地图用到的装饰，以及农庄、市集、城标和玩家主城图标。 */
+export function loadMatchDecorImages(map, players = []) {
+  const extra = [...MATCH_DECOR_CODES];
+  for (const player of players || []) {
+    if (player && player.cityIcon) extra.push(player.cityIcon);
+  }
+  return loadDecorImages(decorCodesNeededByMap(map, extra));
 }
 
 /** 素材文件被替换后重新读取这一张，后完成的旧请求不会盖掉新图。 */
 export function reloadDecorImage(code) {
   const item = byCode.get(code);
   if (!item || typeof Image === 'undefined') return Promise.resolve(false);
-  return putDecorImage(item.code, item.file).then((ok) => {
-    if (ok) imageVersion += 1;
-    return ok;
-  });
+  assetStamp = Date.now();
+  pending.delete(code);
+  images.delete(code);
+  return ensureDecorImage(item.code);
 }
 
 export function decorImage(code) {

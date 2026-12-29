@@ -57,6 +57,14 @@ import {
 } from '../js/decor.js';
 import { troopMarkerCatalog } from '../js/troopMarkers.js';
 import { avatarFrameCatalog } from '../js/avatarFrames.js';
+import { markGuideTerms } from '../js/guideTerms.js';
+import {
+  guideAdminCatLabel,
+  guideAdminEntryLabel,
+  nextGuideCatIndexAfterRemove,
+  reorderGuideAdminList,
+  searchGuideAdmin,
+} from '../js/guideAdminUi.js';
 import {
   applyEditorMap,
   applyHiddenAssets,
@@ -7344,19 +7352,94 @@ const BOT_OPS = [
   ['eq', '等于'], ['neq', '不等于'], ['gt', '大于'], ['gte', '大于等于'],
   ['lt', '小于'], ['lte', '小于等于'], ['exists', '有值'],
 ];
-const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null, weights: null, roster: [], actionTable: [] };
+const BOT_ADMIN_TABS = [
+  ['roster', '名单'],
+  ['daily', '共用'],
+  ['actions', '动作对照'],
+  ['scheme', '方案树'],
+  ['weights', '权重决策'],
+];
+const BOT_HELP = {
+  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用上限、动作说明、方案树和权重。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
+  save: '把名单、共用、方案树和权重写入后台。之后入座的机器人才会抄新配置。',
+  reset: '恢复成只有默认方案，名单清空，权重回到默认。已经入座的机器人不受影响。',
+  tabRoster: '决定开局补哪些机器人。第 1 个空位用第 1 条，最多 12 名。',
+  tabDaily: '方案树和权重决策共用的每天最多指令。',
+  tabActions: '只说明现在会发哪些动作，不能在这里改机器人行为。',
+  tabScheme: '给走方案树的机器人编辑行为树。名单里选了方案树的，才会用这里的方案。',
+  tabWeights: '给走权重决策的机器人改权重和门槛。方案树节点不在这里改。',
+  roster: '开局按空位顺序补人。名单缺项或没写大脑时，这一名按方案树入座，并抄房间规则里的回退方案。',
+  rosterName: '入座后显示的名字。空着就用机器人1、机器人2。最多 12 个字。',
+  rosterBrain: '方案树按节点条件选动作。权重决策在能做的目标里取权重最高的一条。未写大脑时按方案树，并用房间回退方案。',
+  rosterScheme: '这名方案树机器人入座时抄哪一份方案。大脑是权重决策时不用选。',
+  rosterAdd: '在名单末尾加一名。最多 12 名。',
+  rosterRemove: '去掉名单最后一名。',
+  daily: '两种大脑都用这一份每天上限。',
+  maxActions: '出征、建造、招兵加在一起，同一天不超过这个数。范围 1 到 8，默认 3。',
+  weights: '权重决策机器人共用这一份。能做的目标里，取权重最高的一条。保命成立时先保命。',
+  surviveWeight: '粮不够时这一支的分数。越高越先保命，默认 100。',
+  surviveFoodDays: '现存的粮养不了这么多天时，保命才成立。默认 1。',
+  stockpileWeight: '有空建筑位并且钱够盖时，这一支的分数就是这个权重。默认 40。',
+  recruitWeight: '招兵能做时，和屯田、扩张一起比这个权重。默认 55。',
+  recruitFoodDaysAfter: '招完兵后粮养不到这么多天，这一支就不招。默认 2。',
+  expandWeight: '扩张条件够时，和屯田、招兵一起比这个权重。默认 70。',
+  expandMinTroops: '可出征兵力低于这个数，扩张失败。默认 30。',
+  expandGarrisonMin: '出征后城里至少留这么多兵。默认 10。',
+  expandFoodDaysAfter: '留下守军后粮养不到这么多天，扩张失败。默认 2。',
+  actions: '列出第一期已经会发的动作，以及还没接上的动作。已支持的才会在对局里发出。',
+  action: {
+    survive: '粮不够养指定天数时，取消持续招兵，召回在外的己方部队。已支持。',
+    stockpile: '有空建筑位、钱粮够时建造。粮紧盖田地，钱紧盖坊市。已支持。',
+    recruit: '招完后粮仍够养、钱也够时，在主城招兵。已支持。',
+    expand: '打接壤的扩张目标。先试探出兵，再按战报加兵或换城。已支持。',
+    victory: '推进最高等级城，或打领先者旁边能打的城。已支持。',
+    seize: '城破后占领并留下守军，由共用层处理。已支持。',
+    alliance: '邀请、回应结盟、申请内阁这些指令还没接上。',
+    scheme: '放火、刺探、偷取、煽动、封锁这些计谋还没接上。',
+    transport: '运资源和建立运输还没接上。',
+    office: '任命官职还没接上。',
+  },
+  schemeList: '点一份方案开始编辑。名单和房间按编号选用，不按显示名称。',
+  schemeName: '只改显示名称。编号不变，已经选用这份方案的房间不受影响。',
+  schemeId: '房间规则和名单用这个编号选用方案。改名称不会换编号。',
+  schemeCreate: '按默认方案复制出一份新方案。最多 24 份。先写新方案名称再点新建。',
+  schemeDelete: '删掉当前这份方案。至少留一份。已经选它的房间，之后入座会改用默认方案。',
+  schemeOutline: '点一个节点到右侧编辑。拖到别的节点上可调整位置。动作节点不能再挂子节点。',
+  schemeNode: '编辑当前选中的节点。名称、类型、条件和指令都在这里改。',
+  nodeTitle: '只影响树上显示的名字，不改变这个节点怎么走。',
+  nodeType: '并行：下面几支各自尝试发指令。打分：条件成立的子节点里取分数最高的一条。顺序：从上到下，有一条条件不成立就整段停下。选择：从上到下，第一条能发出指令的就用。动作：发出一条指令。',
+  nodeScore: '打分节点比较子节点时用这个分数，越大越优先。',
+  nodeThreshold: '分数低于门槛时，这条不参加比较。空着表示不设门槛。',
+  nodeWhen: '这些条件都成立，这个节点才会被考虑。没有条件就视为成立。',
+  nodeCommand: '这个动作要发出的指令。选「不发指令」则这一步什么都不做。',
+  nodeWhile: '指令发出后，这些条件仍成立就先保持，不重新挑选。',
+  attackTarget: '这次攻打哪一座查询出来的城。出征兵力和出发城按当前局势计算。',
+  attackUnit: '旧方案手填出兵时用的兵种。现在多数方案按查询自动算出征。',
+  attackCount: '旧方案手填从主城出多少兵。现在多数方案按查询自动计算。',
+  recruitUnit: '在主城招这种兵。弓兵和骑兵需要先盖对应兵营。',
+  recruitQty: '这次招多少个。实际能不能招，还要看钱和粮。',
+  vassalKind: '邀请对方做我的内阁，或申请做对方的内阁。对象是最后一座最高等级城的城主。',
+  nodeAdd: '在当前节点下加一个动作子节点。动作节点不能再加子节点。',
+  nodeDelete: '删掉当前节点。根节点不能删。',
+  condAdd: '加一条判断。左边选看什么，中间选怎么比，右边填要比的值。',
+  condRemove: '去掉这一条判断。',
+  condFact: '这条判断看哪一项局势，例如粮天数、该不该扩张。',
+  condOp: '怎么比较。有值表示这一项存在即可，不用填右边的值。',
+  condValue: '要拿来比较的值。选了「有值」时不用填。',
+};
+const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null, weights: null, roster: [], actionTable: [], brainTab: 'roster' };
 
 const BOT_WEIGHT_FIELDS = [
-  { section: 'daily', key: 'maxActions', label: '每天最多指令', min: 1, max: 8, fallback: 3 },
-  { section: 'survive', key: 'weight', label: '保命权重', min: 0, max: 100, fallback: 100 },
-  { section: 'survive', key: 'foodDays', label: '粮不足天数', min: 0, max: 30, fallback: 1 },
-  { section: 'stockpile', key: 'weight', label: '屯田权重', min: 0, max: 100, fallback: 40 },
-  { section: 'recruit', key: 'weight', label: '招兵权重', min: 0, max: 100, fallback: 55 },
-  { section: 'recruit', key: 'foodDaysAfter', label: '招完仍要养的天数', min: 0, max: 30, fallback: 2 },
-  { section: 'expand', key: 'weight', label: '扩张权重', min: 0, max: 100, fallback: 70 },
-  { section: 'expand', key: 'minTroops', label: '最低出征兵力', min: 0, max: 99999, fallback: 30 },
-  { section: 'expand', key: 'garrisonMin', label: '守军下限', min: 0, max: 99999, fallback: 10 },
-  { section: 'expand', key: 'foodDaysAfter', label: '出征后仍要养的天数', min: 0, max: 30, fallback: 2 },
+  { section: 'daily', key: 'maxActions', label: '每天最多指令', min: 1, max: 8, fallback: 3, help: 'maxActions' },
+  { section: 'survive', key: 'weight', label: '保命权重', min: 0, max: 100, fallback: 100, help: 'surviveWeight' },
+  { section: 'survive', key: 'foodDays', label: '粮不足天数', min: 0, max: 30, fallback: 1, help: 'surviveFoodDays' },
+  { section: 'stockpile', key: 'weight', label: '屯田权重', min: 0, max: 100, fallback: 40, help: 'stockpileWeight' },
+  { section: 'recruit', key: 'weight', label: '招兵权重', min: 0, max: 100, fallback: 55, help: 'recruitWeight' },
+  { section: 'recruit', key: 'foodDaysAfter', label: '招完仍要养的天数', min: 0, max: 30, fallback: 2, help: 'recruitFoodDaysAfter' },
+  { section: 'expand', key: 'weight', label: '扩张权重', min: 0, max: 100, fallback: 70, help: 'expandWeight' },
+  { section: 'expand', key: 'minTroops', label: '最低出征兵力', min: 0, max: 99999, fallback: 30, help: 'expandMinTroops' },
+  { section: 'expand', key: 'garrisonMin', label: '守军下限', min: 0, max: 99999, fallback: 10, help: 'expandGarrisonMin' },
+  { section: 'expand', key: 'foodDaysAfter', label: '出征后仍要养的天数', min: 0, max: 30, fallback: 2, help: 'expandFoodDaysAfter' },
 ];
 
 function botDefaultWeights() {
@@ -7443,21 +7526,107 @@ function botApplyLoaded(data, schemeId) {
   renderBotAdmin();
 }
 
+function botHelpMark(text) {
+  return helpMark(text, true);
+}
+
+function botTitleWithHelp(tag, text, help) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (help) node.append(botHelpMark(help));
+  return node;
+}
+
+function botButtonWithHelp(button, help) {
+  const wrap = document.createElement('span');
+  wrap.className = 'bot-help-wrap';
+  wrap.append(button, botHelpMark(help));
+  return wrap;
+}
+
+function decorateBotPageHelp() {
+  const view = el('view-bots');
+  if (!view || view.dataset.helpReady === '1') return;
+  view.dataset.helpReady = '1';
+  const title = view.querySelector('.panel-head h2');
+  if (title && !title.querySelector('.help-mark')) title.append(botHelpMark(BOT_HELP.page));
+  const reset = el('botResetBtn');
+  const save = el('botSaveBtn');
+  if (reset && reset.parentElement && !reset.parentElement.classList.contains('bot-help-wrap')) {
+    const wrap = document.createElement('span');
+    wrap.className = 'bot-help-wrap';
+    reset.replaceWith(wrap);
+    wrap.append(reset, botHelpMark(BOT_HELP.reset));
+  }
+  if (save && save.parentElement && !save.parentElement.classList.contains('bot-help-wrap')) {
+    const wrap = document.createElement('span');
+    wrap.className = 'bot-help-wrap';
+    save.replaceWith(wrap);
+    wrap.append(save, botHelpMark(BOT_HELP.save));
+  }
+}
+
+function setBotBrainTab(tab) {
+  botAdmin.brainTab = BOT_ADMIN_TABS.some(([value]) => value === tab) ? tab : 'roster';
+  renderBotAdmin();
+}
+
+function renderBotBrainTabs() {
+  const tabs = document.createElement('div');
+  tabs.className = 'admin-tabs';
+  tabs.id = 'botBrainTabs';
+  const tabHelp = {
+    roster: BOT_HELP.tabRoster,
+    daily: BOT_HELP.tabDaily,
+    actions: BOT_HELP.tabActions,
+    scheme: BOT_HELP.tabScheme,
+    weights: BOT_HELP.tabWeights,
+  };
+  for (const [value, label] of BOT_ADMIN_TABS) {
+    const wrap = document.createElement('span');
+    wrap.className = 'bot-tab-wrap';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `admin-tab${botAdmin.brainTab === value ? ' active' : ''}`;
+    button.dataset.botTab = value;
+    button.textContent = label;
+    button.addEventListener('click', () => setBotBrainTab(value));
+    wrap.append(button, botHelpMark(tabHelp[value]));
+    tabs.append(wrap);
+  }
+  return tabs;
+}
+
 function renderBotAdmin() {
   const root = el('botTree');
   if (!root) return;
   root.replaceChildren();
-  const tree = document.createElement('div');
-  tree.className = 'bot-admin-tree';
-  tree.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
-  root.append(renderBotRosterPanel(), renderBotWeightsPanel(), renderBotActionTable(), tree);
+  const rosterPane = renderBotRosterPanel();
+  rosterPane.hidden = botAdmin.brainTab !== 'roster';
+  const dailyPane = renderBotDailyPanel();
+  dailyPane.hidden = botAdmin.brainTab !== 'daily';
+  const actionPane = renderBotActionTable();
+  actionPane.hidden = botAdmin.brainTab !== 'actions';
+  const schemePane = document.createElement('div');
+  schemePane.className = 'bot-admin-tree';
+  schemePane.hidden = botAdmin.brainTab !== 'scheme';
+  schemePane.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
+  const weightsPane = renderBotWeightsPanel();
+  weightsPane.hidden = botAdmin.brainTab !== 'weights';
+  root.append(
+    renderBotBrainTabs(),
+    rosterPane,
+    dailyPane,
+    actionPane,
+    schemePane,
+    weightsPane,
+  );
 }
 
 function renderBotRosterPanel() {
   const panel = document.createElement('section');
   panel.className = 'bot-column bot-roster-panel';
-  const title = document.createElement('h3');
-  title.textContent = '名单';
+  const title = botTitleWithHelp('h3', '名单', BOT_HELP.roster);
   const hint = document.createElement('p');
   hint.className = 'hint';
   hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。大脑为权重决策时不选方案。';
@@ -7466,7 +7635,11 @@ function renderBotRosterPanel() {
   table.className = 'bot-roster-table';
   const head = document.createElement('div');
   head.className = 'bot-roster-row bot-roster-head';
-  head.append('名字', '大脑', '方案');
+  head.append(
+    botTitleWithHelp('span', '名字', BOT_HELP.rosterName),
+    botTitleWithHelp('span', '大脑', BOT_HELP.rosterBrain),
+    botTitleWithHelp('span', '方案', BOT_HELP.rosterScheme),
+  );
   table.append(head);
   botAdmin.roster.forEach((row, index) => {
     const line = document.createElement('div');
@@ -7533,7 +7706,7 @@ function renderBotRosterPanel() {
     renderBotAdmin();
     botMarkDirty();
   });
-  actions.append(add, remove);
+  actions.append(botButtonWithHelp(add, BOT_HELP.rosterAdd), botButtonWithHelp(remove, BOT_HELP.rosterRemove));
   panel.append(actions);
   return panel;
 }
@@ -7541,8 +7714,7 @@ function renderBotRosterPanel() {
 function renderBotActionTable() {
   const panel = document.createElement('section');
   panel.className = 'bot-column bot-action-panel';
-  const title = document.createElement('h3');
-  title.textContent = '动作对照';
+  const title = botTitleWithHelp('h3', '动作对照', BOT_HELP.actions);
   const hint = document.createElement('p');
   hint.className = 'hint';
   hint.textContent = '第一期已经会发的动作，和指令表里还没接上的动作。';
@@ -7553,7 +7725,8 @@ function renderBotActionTable() {
     const line = document.createElement('div');
     line.className = 'bot-action-row';
     const name = document.createElement('strong');
-    name.textContent = row.title || row.id;
+    name.append(row.title || row.id);
+    if (BOT_HELP.action[row.id]) name.append(botHelpMark(BOT_HELP.action[row.id]));
     const state = document.createElement('span');
     state.textContent = row.supported ? '已支持' : '未支持';
     const commands = document.createElement('span');
@@ -7565,30 +7738,50 @@ function renderBotActionTable() {
   return panel;
 }
 
-function renderBotWeightsPanel() {
+function renderBotWeightField(field) {
+  const weights = botEnsureWeights();
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = String(field.min);
+  input.max = String(field.max);
+  input.step = '1';
+  input.value = String(botWeightValue(field.section, field.key, field.fallback));
+  input.addEventListener('input', () => {
+    weights[field.section][field.key] = Math.round(Number(input.value));
+    botMarkDirty();
+  });
+  return botLabeled(field.label, input, BOT_HELP[field.help]);
+}
+
+function renderBotDailyPanel() {
   const panel = document.createElement('section');
-  panel.className = 'bot-column bot-weights-panel';
-  const title = document.createElement('h3');
-  title.textContent = '权重';
+  panel.className = 'bot-column bot-daily-panel';
+  const title = botTitleWithHelp('h3', '共用', BOT_HELP.daily);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '权重决策机器人共用这一份。方案树机器人也用这里的每天最多指令。';
+  hint.textContent = '方案树和权重决策都用这个每天最多指令。';
   panel.append(title, hint);
   const fields = document.createElement('div');
   fields.className = 'bot-fields bot-weight-fields';
-  const weights = botEnsureWeights();
+  const daily = BOT_WEIGHT_FIELDS.find((field) => field.section === 'daily' && field.key === 'maxActions');
+  if (daily) fields.append(renderBotWeightField(daily));
+  panel.append(fields);
+  return panel;
+}
+
+function renderBotWeightsPanel() {
+  const panel = document.createElement('section');
+  panel.className = 'bot-column bot-weights-panel';
+  const title = botTitleWithHelp('h3', '权重决策', BOT_HELP.weights);
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '权重决策机器人共用这一份。方案树的节点不在这里改。';
+  panel.append(title, hint);
+  const fields = document.createElement('div');
+  fields.className = 'bot-fields bot-weight-fields';
   for (const field of BOT_WEIGHT_FIELDS) {
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.min = String(field.min);
-    input.max = String(field.max);
-    input.step = '1';
-    input.value = String(botWeightValue(field.section, field.key, field.fallback));
-    input.addEventListener('input', () => {
-      weights[field.section][field.key] = Math.round(Number(input.value));
-      botMarkDirty();
-    });
-    fields.append(botLabeled(field.label, input));
+    if (field.section === 'daily' && field.key === 'maxActions') continue;
+    fields.append(renderBotWeightField(field));
   }
   panel.append(fields);
   return panel;
@@ -7597,8 +7790,7 @@ function renderBotWeightsPanel() {
 function renderBotSchemeColumn() {
   const column = document.createElement('section');
   column.className = 'bot-column';
-  const title = document.createElement('h3');
-  title.textContent = '方案';
+  const title = botTitleWithHelp('h3', '方案', BOT_HELP.schemeList);
   column.append(title);
   for (const scheme of botAdmin.schemes) {
     const button = document.createElement('button');
@@ -7614,8 +7806,6 @@ function renderBotSchemeColumn() {
   }
   const scheme = botCurrentScheme();
   if (scheme) {
-    const name = document.createElement('label');
-    name.textContent = '方案名称';
     const input = document.createElement('input');
     input.value = scheme.name || '';
     input.maxLength = 24;
@@ -7625,11 +7815,10 @@ function renderBotSchemeColumn() {
       if (row) row.textContent = input.value || scheme.id;
       botMarkDirty();
     });
-    name.append(input);
-    column.append(name);
+    column.append(botLabeled('方案名称', input, BOT_HELP.schemeName));
     const idLine = document.createElement('p');
     idLine.className = 'hint';
-    idLine.textContent = `编号 ${scheme.id}。房间按这个编号选用，改名称不会换编号。`;
+    idLine.append(`编号 ${scheme.id}。房间按这个编号选用，改名称不会换编号。`, botHelpMark(BOT_HELP.schemeId));
     column.append(idLine);
   }
   const create = document.createElement('div');
@@ -7664,7 +7853,7 @@ function renderBotSchemeColumn() {
     renderBotAdmin();
     botMarkDirty();
   });
-  create.append(createInput, createBtn);
+  create.append(createInput, botButtonWithHelp(createBtn, BOT_HELP.schemeCreate));
   column.append(create);
   const remove = document.createElement('button');
   remove.type = 'button';
@@ -7681,15 +7870,14 @@ function renderBotSchemeColumn() {
     renderBotAdmin();
     botMarkDirty();
   });
-  column.append(remove);
+  column.append(botButtonWithHelp(remove, BOT_HELP.schemeDelete));
   return column;
 }
 
 function renderBotOutline() {
   const column = document.createElement('section');
   column.className = 'bot-column';
-  const title = document.createElement('h3');
-  title.textContent = '行为树';
+  const title = botTitleWithHelp('h3', '行为树', BOT_HELP.schemeOutline);
   column.append(title);
   const scheme = botCurrentScheme();
   if (!scheme || !scheme.root) {
@@ -7815,8 +8003,7 @@ function moveBotNode(from, to, place) {
 function renderBotInspector() {
   const column = document.createElement('section');
   column.className = 'bot-column';
-  const heading = document.createElement('h3');
-  heading.textContent = '节点';
+  const heading = botTitleWithHelp('h3', '节点', BOT_HELP.schemeNode);
   column.append(heading);
   const node = botNodeAt(botAdmin.path);
   if (!node) {
@@ -7830,9 +8017,12 @@ function renderBotInspector() {
     const selected = document.querySelector('.bot-node-row.selected .bot-row-title');
     if (selected) selected.textContent = node.title || BOT_TYPE_LABEL[node.type];
     botMarkDirty();
-  }));
+  }, BOT_HELP.nodeTitle));
   const typeLabel = document.createElement('label');
-  typeLabel.textContent = '类型';
+  const typeCaption = document.createElement('span');
+  typeCaption.className = 'bot-label-row';
+  typeCaption.append('类型', botHelpMark(BOT_HELP.nodeType));
+  typeLabel.append(typeCaption);
   const type = document.createElement('select');
   for (const [value, label] of Object.entries(BOT_TYPE_LABEL)) {
     const option = document.createElement('option');
@@ -7885,7 +8075,7 @@ function renderBotInspector() {
       renderBotAdmin();
       botMarkDirty();
     });
-    actions.append(add);
+    actions.append(botButtonWithHelp(add, BOT_HELP.nodeAdd));
   }
   if (botAdmin.path.length) {
     const remove = document.createElement('button');
@@ -7899,20 +8089,17 @@ function renderBotInspector() {
       renderBotAdmin();
       botMarkDirty();
     });
-    actions.append(remove);
+    actions.append(botButtonWithHelp(remove, BOT_HELP.nodeDelete));
   }
   column.append(actions);
   return column;
 }
 
-function botTextField(labelText, value, onInput) {
-  const label = document.createElement('label');
-  label.textContent = labelText;
+function botTextField(labelText, value, onInput, help) {
   const input = document.createElement('input');
   input.value = value;
   input.addEventListener('input', () => onInput(input.value));
-  label.append(input);
-  return label;
+  return botLabeled(labelText, input, help);
 }
 
 function botScoreFields(node) {
@@ -7924,7 +8111,7 @@ function botScoreFields(node) {
     const prev = node.score && typeof node.score === 'object' ? { ...node.score, base } : { base };
     node.score = prev.threshold == null && !(prev.add && prev.add.length) && !(prev.sub && prev.sub.length) ? base : prev;
     botMarkDirty();
-  }));
+  }, BOT_HELP.nodeScore));
   wrap.append(botTextField('门槛', spec.threshold ?? '', (value) => {
     const base = typeof node.score === 'object' ? (Number(node.score.base) || 0) : (Number(node.score) || 0);
     const prev = node.score && typeof node.score === 'object' ? { ...node.score } : {};
@@ -7935,7 +8122,7 @@ function botScoreFields(node) {
       node.score = { ...prev, base, threshold: Math.round(Number(value) || 0) };
     }
     botMarkDirty();
-  }));
+  }, BOT_HELP.nodeThreshold));
   return wrap;
 }
 
@@ -7959,8 +8146,7 @@ function botWriteConditions(node, key, list) {
 
 function botConditionEditor(title, node, key) {
   const wrap = document.createElement('div');
-  const heading = document.createElement('strong');
-  heading.textContent = title;
+  const heading = botTitleWithHelp('strong', title, key === 'while' ? BOT_HELP.nodeWhile : BOT_HELP.nodeWhen);
   wrap.append(heading);
   const list = botConditionList(node, key).map((item) => ({ ...item }));
   list.forEach((item, index) => wrap.append(botConditionRow(node, key, list, item, index)));
@@ -7975,7 +8161,7 @@ function botConditionEditor(title, node, key) {
     renderBotAdmin();
     botMarkDirty();
   });
-  wrap.append(add);
+  wrap.append(botButtonWithHelp(add, BOT_HELP.condAdd));
   return wrap;
 }
 
@@ -8034,13 +8220,16 @@ function botConditionRow(node, key, list, item, index) {
     renderBotAdmin();
     botMarkDirty();
   });
-  row.append(fact, op, value, remove);
+  row.append(fact, botHelpMark(BOT_HELP.condFact), op, botHelpMark(BOT_HELP.condOp), value, botHelpMark(BOT_HELP.condValue), botButtonWithHelp(remove, BOT_HELP.condRemove));
   return row;
 }
 
 function botCommandField(node) {
   const label = document.createElement('label');
-  label.textContent = '指令';
+  const caption = document.createElement('span');
+  caption.className = 'bot-label-row';
+  caption.append('指令', botHelpMark(BOT_HELP.nodeCommand));
+  label.append(caption);
   const select = document.createElement('select');
   const none = document.createElement('option');
   none.value = '';
@@ -8183,14 +8372,14 @@ function botAttackFields(node, wrap) {
     unitSelect.addEventListener('change', write);
     count.addEventListener('input', write);
   }
-  wrap.append(botLabeled('打哪座城', targetSelect));
+  wrap.append(botLabeled('打哪座城', targetSelect, BOT_HELP.attackTarget));
   if (querySources) {
     const note = document.createElement('p');
     note.className = 'hint';
     note.textContent = '出征兵力和出发城按当前查询计算，可从多座城一起出。';
     wrap.append(note);
   } else {
-    wrap.append(botLabeled('兵种', unitSelect), botLabeled('从主城出兵', count));
+    wrap.append(botLabeled('兵种', unitSelect, BOT_HELP.attackUnit), botLabeled('从主城出兵', count, BOT_HELP.attackCount));
   }
   return wrap;
 }
@@ -8206,7 +8395,7 @@ function botVassalFields(node, wrap) {
     botMarkDirty();
   };
   kind.addEventListener('change', write);
-  wrap.append(botLabeled('怎么做', kind), who);
+  wrap.append(botLabeled('怎么做', kind, BOT_HELP.vassalKind), who);
   return wrap;
 }
 
@@ -8230,14 +8419,17 @@ function botRecruitFields(node, wrap) {
   };
   unit.addEventListener('change', write);
   count.addEventListener('input', write);
-  wrap.append(where, botLabeled('兵种', unit), botLabeled('数量', count));
+  wrap.append(where, botLabeled('兵种', unit, BOT_HELP.recruitUnit), botLabeled('数量', count, BOT_HELP.recruitQty));
   return wrap;
 }
 
-function botLabeled(text, field) {
+function botLabeled(text, field, help) {
   const label = document.createElement('label');
-  label.textContent = text;
-  label.append(field);
+  const caption = document.createElement('span');
+  caption.className = 'bot-label-row';
+  caption.append(text);
+  if (help) caption.append(botHelpMark(help));
+  label.append(caption, field);
   return label;
 }
 
@@ -8331,7 +8523,7 @@ function switchView(view) {
   for (const btn of document.querySelectorAll('.rail-btn')) {
     btn.classList.toggle('active', btn.dataset.view === railView);
   }
-  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'workshopRuleView', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'tutorial', 'version', 'players', 'admins', 'oauth']) {
+  for (const v of ['rooms', 'roomDetail', 'roomAnalytics', 'createRoom', 'rules', 'ruleEdit', 'workshopRuleView', 'maps', 'orders', 'shop', 'hallMall', 'npcs', 'bots', 'draws', 'achievements', 'rankedQueue', 'tutorial', 'guideConfig', 'version', 'players', 'admins', 'oauth']) {
     el(`view-${v}`).hidden = v !== view;
   }
   if (view === 'rooms' && snapshot) {
@@ -8392,6 +8584,7 @@ function switchView(view) {
   if (view === 'draws') loadDrawAdmin();
   if (view === 'bots') loadBotAdmin().catch((err) => toast(err.message, 'error'));
   if (view === 'achievements') loadAchievementAdmin();
+  if (view === 'guideConfig') loadGuideConfigAdmin();
   if (view === 'rankedQueue') {
     if (snapshot) {
       renderQueueSizes(snapshot);
@@ -8539,6 +8732,7 @@ if (el('saveClientVersionBtn')) {
 }
 if (el('botSaveBtn')) el('botSaveBtn').addEventListener('click', () => saveBotAdmin());
 if (el('botResetBtn')) el('botResetBtn').addEventListener('click', () => resetBotAdmin());
+decorateBotPageHelp();
 if (el('addRankSettingBtn')) {
   el('addRankSettingBtn').addEventListener('click', () => addRankSetting());
 }
@@ -11630,6 +11824,551 @@ document.getElementById('achievementSaveBtn')?.addEventListener('click', async (
     renderAchievementAdmin();
     if (status) status.textContent = `已保存 ${achievementRows.length} 条目标`;
     toast('已保存目标');
+  } catch (err) {
+    if (status) status.textContent = err.message || '保存失败';
+    toast(err.message, 'error');
+  }
+});
+
+let guideCatalog = [];
+let guideTerms = {};
+let guideAdminTab = 'entries';
+let guideAdminCatId = '';
+let guideAdminOpenEntries = new Set();
+let guideAdminQuery = '';
+
+function guideField(label, control) {
+  const wrap = document.createElement('label');
+  wrap.append(label, control);
+  return wrap;
+}
+
+function paintGuideAdminPreview(root, body) {
+  if (!root) return;
+  root.replaceChildren();
+  const parts = markGuideTerms(body, guideTerms);
+  const hits = [];
+  for (const part of parts) {
+    if (!part.term) {
+      root.append(document.createTextNode(part.text));
+      continue;
+    }
+    const mark = document.createElement('span');
+    mark.className = 'guide-admin-term-mark';
+    mark.textContent = part.text;
+    mark.title = guideTerms[part.term] || '';
+    root.append(mark);
+    if (!hits.includes(part.term)) hits.push(part.term);
+  }
+  return hits;
+}
+
+function currentGuideAdminCategory() {
+  if (!guideCatalog.length) {
+    guideAdminCatId = '';
+    return null;
+  }
+  const found = guideCatalog.find((category) => category.id === guideAdminCatId);
+  if (found) return found;
+  guideAdminCatId = guideCatalog[0].id;
+  return guideCatalog[0];
+}
+
+function guideAdminEntryKey(categoryId, entryId) {
+  return `${categoryId}:${entryId}`;
+}
+
+function resetGuideAdminUiState() {
+  guideAdminOpenEntries = new Set();
+  guideAdminQuery = '';
+  const search = document.getElementById('guideAdminSearch');
+  if (search) search.value = '';
+}
+
+let guideAdminDrag = null;
+let guideAdminSuppressClick = false;
+
+function bindGuideAdminDrag(el, { list, index, kind }) {
+  el.draggable = true;
+  el.addEventListener('dragstart', (event) => {
+    guideAdminDrag = { kind, index };
+    guideAdminSuppressClick = true;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', `${kind}:${index}`);
+    el.classList.add('is-dragging');
+  });
+  el.addEventListener('dragend', () => {
+    guideAdminDrag = null;
+    el.classList.remove('is-dragging');
+    setTimeout(() => { guideAdminSuppressClick = false; }, 0);
+  });
+  el.addEventListener('dragover', (event) => {
+    if (!guideAdminDrag || guideAdminDrag.kind !== kind) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  });
+  el.addEventListener('drop', (event) => {
+    if (!guideAdminDrag || guideAdminDrag.kind !== kind) return;
+    event.preventDefault();
+    const from = guideAdminDrag.index;
+    guideAdminDrag = null;
+    if (!reorderGuideAdminList(list, from, index)) return;
+    renderGuideAdmin();
+  });
+}
+
+function setGuideAdminTab(tab) {
+  guideAdminTab = tab === 'terms' ? 'terms' : 'entries';
+  for (const btn of document.querySelectorAll('#guideConfigTabs .admin-tab')) {
+    btn.classList.toggle('active', btn.dataset.guideTab === guideAdminTab);
+  }
+  const entries = document.getElementById('guideEntriesPane');
+  const terms = document.getElementById('guideTermsPane');
+  const addCategory = document.getElementById('guideAddCategoryBtn');
+  const addTerm = document.getElementById('guideAddTermBtn');
+  if (entries) entries.hidden = guideAdminTab !== 'entries';
+  if (terms) terms.hidden = guideAdminTab !== 'terms';
+  if (addCategory) addCategory.hidden = guideAdminTab !== 'entries';
+  if (addTerm) addTerm.hidden = guideAdminTab !== 'terms';
+}
+
+function paintGuideAdminSearch() {
+  const root = document.getElementById('guideAdminSearchResults');
+  if (!root) return;
+  const query = String(guideAdminQuery || '').trim();
+  root.replaceChildren();
+  if (!query) {
+    root.hidden = true;
+    return;
+  }
+  root.hidden = false;
+  const hits = searchGuideAdmin(guideCatalog, guideTerms, query);
+  const groups = [
+    ['分类', hits.categories, (row) => {
+      guideAdminCatId = row.id;
+      setGuideAdminTab('entries');
+      renderGuideAdmin();
+    }, (row) => guideAdminCatLabel(row.title)],
+    ['条目', hits.entries, (row) => {
+      guideAdminCatId = row.categoryId;
+      guideAdminOpenEntries.add(guideAdminEntryKey(row.categoryId, row.id));
+      setGuideAdminTab('entries');
+      renderGuideAdmin();
+    }, (row) => `${guideAdminCatLabel(row.categoryTitle)} · ${guideAdminEntryLabel(row.title)}`],
+    ['下划线黄字', hits.terms, (row) => {
+      setGuideAdminTab('terms');
+      renderGuideAdmin();
+      const target = document.querySelector(`[data-guide-term="${CSS.escape(row.name)}"]`);
+      if (target) target.scrollIntoView({ block: 'nearest' });
+    }, (row) => row.name],
+  ];
+  let any = false;
+  for (const [title, rows, onPick, labelOf] of groups) {
+    if (!rows.length) continue;
+    any = true;
+    const group = document.createElement('section');
+    group.className = 'guide-admin-search-group';
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    group.append(heading);
+    for (const row of rows) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'guide-admin-search-hit';
+      btn.textContent = labelOf(row);
+      btn.addEventListener('click', () => onPick(row));
+      group.append(btn);
+    }
+    root.append(group);
+  }
+  if (!any) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = '没有找到';
+    root.append(empty);
+  }
+}
+
+function renderGuideAdmin() {
+  const catalogRoot = document.getElementById('guideAdminCatalog');
+  const termsRoot = document.getElementById('guideAdminTerms');
+  const catTabs = document.getElementById('guideAdminCatTabs');
+  const category = currentGuideAdminCategory();
+  if (catTabs) {
+    catTabs.replaceChildren();
+    guideCatalog.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `admin-tab${item.id === guideAdminCatId ? ' active' : ''}`;
+      btn.dataset.guideCat = item.id;
+      btn.textContent = guideAdminCatLabel(item.title);
+      const catDragIndex = guideCatalog.indexOf(item);
+      bindGuideAdminDrag(btn, { list: guideCatalog, index: catDragIndex, kind: 'category' });
+      btn.addEventListener('click', () => {
+        if (guideAdminSuppressClick) {
+          guideAdminSuppressClick = false;
+          return;
+        }
+        guideAdminCatId = item.id;
+        renderGuideAdmin();
+      });
+      catTabs.append(btn);
+    });
+  }
+  if (catalogRoot) {
+    catalogRoot.replaceChildren();
+    if (category) {
+      const catIndex = guideCatalog.findIndex((item) => item.id === category.id);
+      const box = document.createElement('section');
+      box.className = 'guide-admin-cat';
+      const title = document.createElement('input');
+      title.value = category.title || '';
+      title.maxLength = 20;
+      title.addEventListener('input', () => {
+        category.title = title.value;
+        const tab = catTabs && catTabs.querySelector(`[data-guide-cat="${category.id}"]`);
+        if (tab) tab.textContent = guideAdminCatLabel(category.title);
+      });
+      const addEntry = document.createElement('button');
+      addEntry.type = 'button';
+      addEntry.className = 'btn ghost small';
+      addEntry.textContent = '添加条目';
+      addEntry.addEventListener('click', () => {
+        category.entries = Array.isArray(category.entries) ? category.entries : [];
+        const id = `entry-${Date.now()}`;
+        category.entries.push({ id, title: '', image: '', video: '', body: '' });
+        guideAdminOpenEntries.add(guideAdminEntryKey(category.id, id));
+        renderGuideAdmin();
+      });
+      const removeCat = document.createElement('button');
+      removeCat.type = 'button';
+      removeCat.className = 'btn ghost small';
+      removeCat.textContent = '删除分类';
+      removeCat.addEventListener('click', () => {
+        const nextIndex = nextGuideCatIndexAfterRemove(guideCatalog.length, catIndex);
+        guideCatalog.splice(catIndex, 1);
+        guideAdminCatId = nextIndex >= 0 && guideCatalog[nextIndex] ? guideCatalog[nextIndex].id : '';
+        renderGuideAdmin();
+      });
+      const head = document.createElement('div');
+      head.className = 'guide-admin-row';
+      const actions = document.createElement('div');
+      actions.className = 'guide-admin-actions';
+      actions.append(addEntry, removeCat);
+      head.append(guideField('分类名称', title), actions);
+      box.append(head);
+      (category.entries || []).forEach((entry, entryIndex) => {
+        const entryKey = guideAdminEntryKey(category.id, entry.id);
+        const open = guideAdminOpenEntries.has(entryKey);
+        const card = document.createElement('div');
+        card.className = `guide-admin-entry${open ? '' : ' is-collapsed'}`;
+        card.dataset.guideEntry = entry.id;
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'guide-admin-entry-toggle';
+        const toggleTitle = document.createElement('span');
+        toggleTitle.className = 'guide-admin-entry-title';
+        toggleTitle.textContent = guideAdminEntryLabel(entry.title);
+        toggle.append(toggleTitle);
+        bindGuideAdminDrag(toggle, { list: category.entries, index: entryIndex, kind: 'entry' });
+        toggle.addEventListener('click', () => {
+          if (guideAdminSuppressClick) {
+            guideAdminSuppressClick = false;
+            return;
+          }
+          if (guideAdminOpenEntries.has(entryKey)) guideAdminOpenEntries.delete(entryKey);
+          else guideAdminOpenEntries.add(entryKey);
+          renderGuideAdmin();
+        });
+        const removeEntry = document.createElement('button');
+        removeEntry.type = 'button';
+        removeEntry.className = 'btn ghost small';
+        removeEntry.textContent = '删除条目';
+        removeEntry.addEventListener('click', () => {
+          category.entries.splice(entryIndex, 1);
+          guideAdminOpenEntries.delete(entryKey);
+          renderGuideAdmin();
+        });
+        const collapsedActions = document.createElement('div');
+        collapsedActions.className = 'guide-admin-actions';
+        collapsedActions.append(removeEntry);
+        const top = document.createElement('div');
+        top.className = 'guide-admin-row guide-admin-entry-head';
+        bindGuideAdminDrag(top, { list: category.entries, index: entryIndex, kind: 'entry' });
+        top.append(toggle, collapsedActions);
+        const bodyWrap = document.createElement('div');
+        bodyWrap.className = 'guide-admin-entry-body';
+        const entryTitle = document.createElement('input');
+        entryTitle.value = entry.title || '';
+        entryTitle.maxLength = 40;
+        entryTitle.addEventListener('input', () => {
+          entry.title = entryTitle.value;
+          toggleTitle.textContent = guideAdminEntryLabel(entry.title);
+        });
+        const preview = document.createElement('img');
+        preview.className = 'guide-admin-preview';
+        preview.alt = '';
+        preview.hidden = !entry.image;
+        if (entry.image) preview.src = entry.image;
+        const file = document.createElement('input');
+        file.type = 'file';
+        file.accept = 'image/webp,.webp';
+        const removeImage = document.createElement('button');
+        removeImage.type = 'button';
+        removeImage.className = 'btn ghost small';
+        removeImage.textContent = '删除演示图片';
+        removeImage.disabled = !entry.image;
+        const videoPreview = document.createElement('video');
+        videoPreview.className = 'guide-admin-preview';
+        videoPreview.muted = true;
+        videoPreview.playsInline = true;
+        videoPreview.preload = 'metadata';
+        videoPreview.controls = false;
+        videoPreview.hidden = !entry.video;
+        if (entry.image) videoPreview.poster = entry.image;
+        if (entry.video) {
+          videoPreview.src = entry.video;
+          videoPreview.addEventListener('loadeddata', () => {
+            videoPreview.pause();
+            try { videoPreview.currentTime = 0.01; } catch { /* 首帧未就绪时保持暂停 */ }
+          }, { once: true });
+        }
+        const paintGuideAdminImage = () => {
+          preview.hidden = !entry.image;
+          if (entry.image) preview.src = entry.image;
+          else preview.removeAttribute('src');
+          if (entry.image && entry.video) videoPreview.poster = entry.image;
+          else videoPreview.removeAttribute('poster');
+          removeImage.disabled = !entry.image;
+        };
+        file.addEventListener('change', async () => {
+          const picked = file.files && file.files[0];
+          if (!picked) return;
+          const status = document.getElementById('guideConfigStatus');
+          try {
+            if (picked.type && picked.type !== 'image/webp') throw new Error('演示图片请上传 WEBP');
+            if (!/\.webp$/i.test(picked.name || '')) throw new Error('演示图片请上传 WEBP');
+            let dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('图片读取失败'));
+              reader.readAsDataURL(picked);
+            });
+            dataUrl = dataUrl.replace(/^data:[^;]+/, 'data:image/webp');
+            const data = await api('/guide/image', {
+              method: 'POST',
+              body: JSON.stringify({ dataUrl }),
+            });
+            entry.image = data.url || '';
+            paintGuideAdminImage();
+            if (status) status.textContent = '图片已上传，记得保存配置';
+          } catch (err) {
+            if (status) status.textContent = err.message || '图片上传失败';
+            toast(err.message, 'error');
+          }
+        });
+        removeImage.addEventListener('click', () => {
+          entry.image = '';
+          file.value = '';
+          paintGuideAdminImage();
+          const status = document.getElementById('guideConfigStatus');
+          if (status) status.textContent = '演示图片已删除，记得保存配置';
+        });
+        const videoFile = document.createElement('input');
+        videoFile.type = 'file';
+        videoFile.accept = 'video/mp4,.mp4';
+        const removeVideo = document.createElement('button');
+        removeVideo.type = 'button';
+        removeVideo.className = 'btn ghost small';
+        removeVideo.textContent = '删除演示视频';
+        removeVideo.disabled = !entry.video;
+        const paintGuideAdminVideo = () => {
+          videoPreview.hidden = !entry.video;
+          if (entry.video) {
+            videoPreview.src = entry.video;
+            videoPreview.addEventListener('loadeddata', () => {
+              videoPreview.pause();
+              try { videoPreview.currentTime = 0.01; } catch { /* 首帧未就绪时保持暂停 */ }
+            }, { once: true });
+            if (entry.image) videoPreview.poster = entry.image;
+          } else {
+            videoPreview.pause();
+            videoPreview.removeAttribute('src');
+            videoPreview.removeAttribute('poster');
+            videoPreview.load();
+          }
+          removeVideo.disabled = !entry.video;
+        };
+        videoFile.addEventListener('change', async () => {
+          const picked = videoFile.files && videoFile.files[0];
+          if (!picked) return;
+          const status = document.getElementById('guideConfigStatus');
+          try {
+            if (picked.type && picked.type !== 'video/mp4') throw new Error('演示视频请上传 MP4');
+            if (!/\.mp4$/i.test(picked.name || '')) throw new Error('演示视频请上传 MP4');
+            let dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('视频读取失败'));
+              reader.readAsDataURL(picked);
+            });
+            dataUrl = dataUrl.replace(/^data:[^;]+/, 'data:video/mp4');
+            const data = await api('/guide/video', {
+              method: 'POST',
+              body: JSON.stringify({ dataUrl }),
+            });
+            entry.video = data.url || '';
+            paintGuideAdminVideo();
+            if (status) status.textContent = '视频已上传，记得保存配置';
+          } catch (err) {
+            if (status) status.textContent = err.message || '视频上传失败';
+            toast(err.message, 'error');
+          }
+        });
+        removeVideo.addEventListener('click', () => {
+          entry.video = '';
+          videoFile.value = '';
+          paintGuideAdminVideo();
+          const status = document.getElementById('guideConfigStatus');
+          if (status) status.textContent = '演示视频已删除，记得保存配置';
+        });
+        const body = document.createElement('textarea');
+        body.value = entry.body || '';
+        body.maxLength = 2000;
+        const previewText = document.createElement('div');
+        previewText.className = 'guide-admin-body-preview';
+        const previewHint = document.createElement('p');
+        previewHint.className = 'guide-admin-term-hint';
+        const refreshPreview = () => {
+          const hits = paintGuideAdminPreview(previewText, entry.body) || [];
+          previewHint.textContent = hits.length
+            ? `本条下划线黄字：${hits.join('、')}`
+            : '本条正文里还没有下划线黄字。到「下划线黄字」页添加后，正文出现这些词就会标黄。';
+        };
+        body.addEventListener('input', () => {
+          entry.body = body.value;
+          refreshPreview();
+        });
+        refreshPreview();
+        const row = document.createElement('div');
+        row.className = 'guide-admin-row';
+        row.append(
+          guideField('条目标题', entryTitle),
+          preview,
+          guideField('演示图片', file),
+          removeImage,
+          videoPreview,
+          guideField('演示视频', videoFile),
+          removeVideo,
+        );
+        bodyWrap.append(row, guideField('条目内容', body), previewHint, previewText);
+        card.append(top, bodyWrap);
+        box.append(card);
+      });
+      catalogRoot.append(box);
+    }
+  }
+  if (termsRoot) {
+    termsRoot.replaceChildren();
+    Object.keys(guideTerms).forEach((name) => {
+      const row = document.createElement('div');
+      row.className = 'guide-admin-term';
+      row.dataset.guideTerm = name;
+      const term = document.createElement('input');
+      term.className = 'guide-admin-term-name';
+      term.value = name;
+      term.maxLength = 20;
+      const desc = document.createElement('input');
+      desc.value = guideTerms[name] || '';
+      desc.maxLength = 200;
+      desc.addEventListener('input', () => { guideTerms[term.value] = desc.value; });
+      term.addEventListener('change', () => {
+        const next = term.value.trim();
+        const text = desc.value;
+        delete guideTerms[name];
+        if (next) guideTerms[next] = text;
+        renderGuideAdmin();
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost small';
+      remove.textContent = '删除黄字';
+      remove.addEventListener('click', () => {
+        delete guideTerms[name];
+        renderGuideAdmin();
+      });
+      const line = document.createElement('div');
+      line.className = 'guide-admin-row';
+      line.append(guideField('黄字', term), guideField('解释', desc), remove);
+      row.append(line);
+      termsRoot.append(row);
+    });
+  }
+  setGuideAdminTab(guideAdminTab);
+  paintGuideAdminSearch();
+}
+
+async function loadGuideConfigAdmin() {
+  const status = document.getElementById('guideConfigStatus');
+  try {
+    const data = await api('/guide');
+    guideCatalog = Array.isArray(data.catalog) ? data.catalog.map((category) => ({
+      ...category,
+      entries: Array.isArray(category.entries) ? category.entries.map((entry) => ({ ...entry })) : [],
+    })) : [];
+    guideTerms = data.terms && typeof data.terms === 'object' ? { ...data.terms } : {};
+    resetGuideAdminUiState();
+    guideAdminCatId = guideCatalog[0] ? guideCatalog[0].id : '';
+    renderGuideAdmin();
+    if (status) status.textContent = `已读取 ${guideCatalog.length} 个分类`;
+  } catch (err) {
+    if (status) status.textContent = err.message || '读取失败';
+  }
+}
+
+for (const btn of document.querySelectorAll('#guideConfigTabs .admin-tab')) {
+  btn.addEventListener('click', () => setGuideAdminTab(btn.dataset.guideTab));
+}
+document.getElementById('guideAdminSearch')?.addEventListener('input', (event) => {
+  guideAdminQuery = event.target.value || '';
+  paintGuideAdminSearch();
+});
+document.getElementById('guideAddCategoryBtn')?.addEventListener('click', () => {
+  const id = `cat-${Date.now()}`;
+  guideCatalog.push({ id, title: '未命名分类', entries: [] });
+  guideAdminCatId = id;
+  setGuideAdminTab('entries');
+  renderGuideAdmin();
+});
+document.getElementById('guideAddTermBtn')?.addEventListener('click', () => {
+  let name = '新黄字';
+  let n = 2;
+  while (guideTerms[name]) {
+    name = `新黄字${n}`;
+    n += 1;
+  }
+  guideTerms[name] = '请填写解释';
+  renderGuideAdmin();
+});
+document.getElementById('guideSaveBtn')?.addEventListener('click', async () => {
+  const status = document.getElementById('guideConfigStatus');
+  try {
+    for (const category of guideCatalog) {
+      if (!String(category.title || '').trim()) category.title = '未命名分类';
+    }
+    const data = await api('/guide', {
+      method: 'PUT',
+      body: JSON.stringify({ catalog: guideCatalog, terms: guideTerms }),
+    });
+    guideCatalog = Array.isArray(data.catalog) ? data.catalog : [];
+    guideTerms = data.terms && typeof data.terms === 'object' ? { ...data.terms } : {};
+    resetGuideAdminUiState();
+    if (!guideCatalog.some((category) => category.id === guideAdminCatId)) {
+      guideAdminCatId = guideCatalog[0] ? guideCatalog[0].id : '';
+    }
+    renderGuideAdmin();
+    if (status) status.textContent = '已保存引导配置';
+    toast('已保存引导配置');
   } catch (err) {
     if (status) status.textContent = err.message || '保存失败';
     toast(err.message, 'error');

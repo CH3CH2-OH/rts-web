@@ -13,3 +13,8 @@ export function mapClickHoldsInfoPanels(flags) {
     || flags.giftPick
   );
 }
+
+/** 手机点地图收起军事面板；电脑点地图仍用来选攻打目标。 */
+export function mapClickClosesAttackPanel(mobile) {
+  return mobile === true;
+}

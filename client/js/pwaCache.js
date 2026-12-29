@@ -15,6 +15,7 @@ export const PRECACHE_URLS = [
   '/m/css/login.css',
   '/m/css/hall.css',
   '/m/css/workshop-map.css',
+  '/m/css/rule-editor.css',
   '/m/css/mobile.css',
   '/js/clientKindBoot.js',
   '/js/pwaBoot.js',

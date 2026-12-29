@@ -22,6 +22,38 @@ function el(id) {
   return document.getElementById(id);
 }
 
+function mobileMatchUi() {
+  return !!document.getElementById('mobileStage');
+}
+
+function inChatOpen() {
+  const chat = document.getElementById('inChatPanel');
+  return !!(chat && !chat.hidden && chat.classList.contains('is-open'));
+}
+
+function closeMobileChat() {
+  if (!mobileMatchUi() || !inChatOpen()) return;
+  document.dispatchEvent(new CustomEvent('rts-close-in-chat'));
+}
+
+function syncGoalCount() {
+  const node = el('goalPanelCount');
+  if (!node) return;
+  const playable = rows.filter((row) => row && row.condition !== 'victory');
+  const done = playable.filter((row) => row.done).length;
+  node.textContent = playable.length ? `${done}/${playable.length}` : '';
+}
+
+function syncMobileGoalChat() {
+  if (!mobileMatchUi()) return;
+  const panel = el('goalPanel');
+  const chat = document.getElementById('inChatPanel');
+  if (!panel || !chat) return;
+  const chatOpen = inChatOpen();
+  panel.classList.toggle('is-chat-hidden', chatOpen);
+  chat.classList.toggle('is-goal-hidden', !panel.hidden && !collapsed && !chatOpen);
+}
+
 function motionOn() {
   return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -298,12 +330,18 @@ function syncGoalPanel() {
   const show = inGameView() && ((playable && pending) || victory);
   node.hidden = !show;
   node.classList.toggle('is-collapsed', collapsed);
+  syncGoalCount();
   document.dispatchEvent(new CustomEvent('rts-goal-layout'));
   const toggle = el('goalPanelToggle');
   if (toggle) {
-    toggle.textContent = collapsed ? '展开' : '收起';
     toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    if (mobileMatchUi()) {
+      toggle.setAttribute('aria-label', collapsed ? '展开对局任务' : '收起对局任务');
+    } else {
+      toggle.textContent = collapsed ? '展开' : '收起';
+    }
   }
+  syncMobileGoalChat();
 }
 
 function holdReward(row, rollback) {
@@ -460,7 +498,10 @@ async function refreshGoals() {
 export function initAchievements() {
   document.addEventListener('rts-sync-goals', (event) => {
     if (!inGameView()) return;
-    if (event.detail && event.detail.expand) collapsed = false;
+    if (event.detail && event.detail.expand) {
+      collapsed = false;
+      closeMobileChat();
+    }
     syncGoalPanel();
   });
   el('goalPanelList')?.addEventListener('click', (event) => {
@@ -483,6 +524,12 @@ export function initAchievements() {
   });
   el('goalPanelToggle')?.addEventListener('click', () => {
     collapsed = !collapsed;
+    if (!collapsed) closeMobileChat();
+    syncGoalPanel();
+  });
+  document.addEventListener('rts-in-chat-open', (event) => {
+    if (!mobileMatchUi()) return;
+    if (event.detail) collapsed = true;
     syncGoalPanel();
   });
   document.addEventListener('rts-collapse-goal', () => {

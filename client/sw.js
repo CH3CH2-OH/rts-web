@@ -3,7 +3,7 @@ const PRECACHE_URLS = [
   '/login', '/hall', '/m/login', '/m/hall',
   '/login.html', '/hall.html', '/m/login.html', '/m/hall.html',
   '/css/login.css', '/css/style.css', '/css/workshop-map.css',
-  '/m/css/login.css', '/m/css/hall.css', '/m/css/workshop-map.css', '/m/css/mobile.css',
+  '/m/css/login.css', '/m/css/hall.css', '/m/css/workshop-map.css', '/m/css/rule-editor.css', '/m/css/mobile.css',
   '/js/clientKindBoot.js', '/js/pwaBoot.js', '/js/pwa.js', '/js/pwaVersion.js', '/js/login.js', '/js/main.js',
   '/m/js/mobileStage.js',
   '/manifest-pc.webmanifest', '/m/manifest.webmanifest',

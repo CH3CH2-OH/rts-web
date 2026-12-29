@@ -17,7 +17,7 @@ import { toLayoutX, toLayoutY } from '../stageScale.js';
 import { loginBasePath } from '../clientKind.js';
 import { claimReplay } from './replay.js';
 import { loadTerrainImages } from '../terrain.js';
-import { loadDecorImages } from '../decor.js';
+import { loadMatchDecorImages } from '../decor.js';
 import {
   enterGame,
   exitGame,
@@ -758,7 +758,7 @@ function confirmLeaveMatch() {
   mask.addEventListener('click', (event) => {
     if (event.target === mask) mask.remove();
   });
-  document.body.append(mask);
+  (document.getElementById('mobileSafe') || document.body).append(mask);
 }
 
 function leaveMatch() {
@@ -1301,7 +1301,7 @@ export function initSession() {
     if (msg && msg.map) {
       setGameMap(msg.map);
       loadTerrainImages();
-      loadDecorImages();
+      loadMatchDecorImages(msg.map, roundRoster.players);
     }
   });
   net.on('game-start', (msg) => {
@@ -1352,7 +1352,7 @@ export function initSession() {
     setGameMap(msg.map || null);
     const reveal = () => {
       loadTerrainImages();
-      loadDecorImages();
+      loadMatchDecorImages(getGameMap(), roundRoster.players);
       enterGame();
       refreshTaskAlerts();
       refreshGameNotices();
@@ -1402,8 +1402,9 @@ export function initSession() {
     }
     const mapName = msg.map && msg.map.name ? msg.map.name : '';
     startMatchLoad(roundRoster.players, mapName, {
-      waitForOthers: msg.loading !== false,
+      waitForOthers: continueLoad ? false : msg.loading !== false,
       readyOthers: continueLoad && msg.loading === false,
+      rejoin: continueLoad,
     }).then((ok) => {
       if (ok) reveal();
     });

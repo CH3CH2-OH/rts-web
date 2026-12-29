@@ -11,6 +11,7 @@ const PAGE_TITLES = {
   stargazePage: '观星',
   generalPage: '主公',
   bagPage: '背包',
+  guidePage: '指引',
   profilePage: '个人信息',
   workshopPage: '创意工坊',
   rankedPage: '排位',
@@ -40,7 +41,7 @@ export function setHallHomeStage(on) {
 }
 
 const PAGES = Object.keys(PAGE_TITLES);
-const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'profilePage', 'workshopPage']);
+const HIDE_PROFILE_PAGES = new Set(['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'guidePage', 'profilePage', 'workshopPage']);
 
 function setHallProfileHidden(hidden) {
   const profile = el('lobbyHeadProfile');
@@ -67,6 +68,9 @@ export function showHallHome() {
     const page = el(id);
     if (page) page.hidden = true;
   }
+  const createRoomPage = el('createRoomPage');
+  if (createRoomPage) createRoomPage.hidden = true;
+  setProfileTab('info');
   paintLordScene(null);
   const rankedTaskBtn = el('rankedTaskBtn');
   if (rankedTaskBtn) rankedTaskBtn.hidden = true;

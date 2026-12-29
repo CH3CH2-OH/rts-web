@@ -33,7 +33,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { collectLanHosts, ensureLanHttpsCert, findOpenSsl, HTTPS_PORT } from './lanHttps.js';
+import { collectLanHosts, ensureLanHttpsCert, findOpenSsl, HTTPS_PORT, installLanCaCert } from './lanHttps.js';
 // HTTPS 端口固定 3443，和 HTTP 3000 分开。
 import { createdLevelNumbers, ensureLevelMarkers, normalizeDecorGrid } from '../client/js/decor.js';
 import {
@@ -148,6 +148,7 @@ import * as bots from './features/bots.js';
 import * as achievements from './features/achievements.js';
 import * as friends from './features/friends.js';
 import * as tutorial from './features/tutorial.js';
+import * as guide from './features/guide.js';
 import * as workshop from './features/workshop.js';
 import * as cityIcons from './features/cityIcons.js';
 import * as troopIcons from './features/troopIcons.js';
@@ -163,7 +164,7 @@ import {
 export const wsHandlers = mergeWsHandlers([
   accounts.wsHandlers, replay.wsHandlers, funloom.wsHandlers, chat.wsHandlers, shop.wsHandlers, trade.wsHandlers, schemes.wsHandlers, fortresses.wsHandlers, estates.wsHandlers,
   buildings.wsHandlers, transport.wsHandlers, people.wsHandlers, resources.wsHandlers, cities.wsHandlers,
-  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, bots.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, workshop.wsHandlers, admin.wsHandlers,
+  marches.wsHandlers, factions.wsHandlers, relief.wsHandlers, roomsFeature.wsHandlers, leaderboard.wsHandlers, rank.wsHandlers, matchmaking.wsHandlers, generals.wsHandlers, lords.wsHandlers, drawRates.wsHandlers, bots.wsHandlers, achievements.wsHandlers, friends.wsHandlers, tutorial.wsHandlers, guide.wsHandlers, workshop.wsHandlers, admin.wsHandlers,
 ]);
 
 export const httpClaims = mergeHttpClaims([
@@ -184,6 +185,7 @@ export const httpClaims = mergeHttpClaims([
   avatarFrames.httpClaims,
   shop.httpClaims,
   tutorial.httpClaims,
+  guide.httpClaims,
   workshop.httpClaims,
   versionFeature.httpClaims,
   admin.httpClaims,
@@ -2476,6 +2478,7 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
@@ -2682,6 +2685,7 @@ function handleRequest(req, res) {
   if (avatarFrames.handleHttp(req, res, url)) return;
   if (shop.handleHttp(req, res, url)) return;
   if (tutorial.handleHttp(req, res, url)) return;
+  if (guide.handleHttp(req, res, url)) return;
   if (workshop.handleHttp(req, res, url)) return;
   if (versionFeature.handleHttp(req, res, url)) return;
   if (admin.handleHttp(req, res, url)) return;
@@ -2732,6 +2736,7 @@ function healthPayload() {
 function boot() {
   api.writeSchemeProfile();
   if (typeof api.resetOwnedGeneralsToStarter === 'function') api.resetOwnedGeneralsToStarter();
+  if (typeof api.pruneBotLogs === 'function') api.pruneBotLogs();
 }
 boot();
 
@@ -2743,6 +2748,7 @@ function startHttps(lan) {
       hosts,
       opensslPath: findOpenSsl(),
     });
+    const trust = installLanCaCert({ caCertPath: cert.caCertPath });
     const httpsServer = https.createServer({
       key: fs.readFileSync(cert.keyPath),
       cert: fs.readFileSync(cert.certPath),
@@ -2755,6 +2761,8 @@ function startHttps(lan) {
       console.log(`  本机 HTTPS:  https://localhost:${HTTPS_PORT}`);
       for (const ip of lan) console.log(`  局域网 HTTPS: https://${ip}:${HTTPS_PORT}`);
       console.log(`  WebSocket:  wss://<同一地址>:${HTTPS_PORT}/ws`);
+      console.log(`  局域网根证书: ${cert.caCertPath}`);
+      console.log(`  ${trust.message}`);
     });
   } catch (err) {
     console.log(`  HTTPS 没开起来: ${err && err.message ? err.message : err}`);

@@ -1806,6 +1806,38 @@ async function handleAdminApi(req, res, url) {
       return sendJson(res, 200, result);
     }
 
+    if (method === 'GET' && p === '/guide') {
+      const config = typeof api.guideConfig === 'function' ? api.guideConfig() : { catalog: [], terms: {} };
+      return sendJson(res, 200, { ok: true, ...config });
+    }
+
+    if (method === 'PUT' && p === '/guide') {
+      const body = await readJsonBody(req, 256 * 1024);
+      const result = typeof api.replaceGuideConfig === 'function'
+        ? api.replaceGuideConfig(body)
+        : { error: '引导配置不可用' };
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && p === '/guide/image') {
+      const body = await readJsonBody(req, 3 * 1024 * 1024);
+      const result = typeof api.saveGuideImage === 'function'
+        ? api.saveGuideImage(body.dataUrl || body.image)
+        : { error: '引导图片不可用' };
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && p === '/guide/video') {
+      const body = await readJsonBody(req, 30 * 1024 * 1024);
+      const result = typeof api.saveGuideVideo === 'function'
+        ? api.saveGuideVideo(body.dataUrl || body.video)
+        : { error: '引导视频不可用' };
+      if (result.error) return sendJson(res, 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+
     if (method === 'GET' && p === '/hall-mall') {
       return sendJson(res, 200, { goods: loadHallMall() });
     }

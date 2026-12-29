@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import path from 'node:path';
+import { dataDir } from './botTestEnv.js';
+import { DATA_DIR } from './db/index.js';
 import { collectBotFacts } from './features/bots.js';
+import { botQueries } from './botScheme.js';
 import { api, createRoomState, inRoom, rooms } from './runtime.js';
+
+test('bot fact tests use a temp data dir', () => {
+  assert.equal(path.resolve(DATA_DIR), path.resolve(dataDir));
+});
 
 test('visible facts keep this seat view and drop other seats secrets', () => {
   const room = { id: 'bot-facts-test', origin: '', state: createRoomState() };
@@ -80,6 +88,78 @@ test('visible facts keep this seat view and drop other seats secrets', () => {
       assert.equal(next.battles[0].attackerTroops, 1);
       assert.equal(next.resources.players[1].resources.troops, 5);
       assert.equal(next.serverNow, 80);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});
+
+test('fact refresh remembers own battle intel before the daily think', () => {
+  const room = { id: 'bot-facts-probe', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    roomMap: api.roomMap,
+  };
+  api.roomMap = () => ({
+    id: 'm1', width: 4, height: 4, grid: [],
+    cities: [
+      { id: 'c0', name: '主城', x: 1, y: 1, level: 1 },
+      { id: 'c2', name: '邻城', x: 2, y: 1, level: 2 },
+    ],
+  });
+  api.marchStatePayload = () => ({
+    serverNow: 50,
+    marches: [{ id: 'm1', uid: -2, isOwn: true, targetCityId: 'c2', status: 'fighting', troops: 3 }],
+    battles: [{
+      id: 'b1',
+      cityId: 'c2',
+      attacker: { id: 'B2', uid: -2 },
+      attackerPlayers: [{ id: 'B2', uid: -2 }],
+      defenderTroops: 293,
+      defenderPlayers: [{ kinds: [{ unitType: 'infantry', troops: 293 }] }],
+    }],
+    bridges: [],
+    fortresses: [],
+    estates: [],
+  });
+  api.visibleResourceFacts = () => ({
+    day: 3,
+    players: [],
+    self: {
+      id: 'B2',
+      factionRootId: 'B2',
+      resources: { money: 200, food: 400, troops: 40, honor: 1 },
+      cities: [{ id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0, resources: { money: 200, food: 400, troops: 40, infantry: 40, archer: 0, cavalry: 0 } }],
+    },
+  });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: `U${uid}`, name: `玩家${uid}` });
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.players.set(-2, {
+        uid: -2, id: 'B2', role: 'player', bot: true, name: '机器人1',
+        botMind: {
+          thoughtDay: 3,
+          probes: { c2: { ownerId: '', lastSend: 3, failures: 0, known: false, out: true } },
+        },
+      });
+      api.refreshMatchBotFacts();
+      const probe = room.state.players.get(-2).botMind.probes.c2;
+      assert.equal(probe.known, true);
+      assert.equal(probe.troops, 293);
     });
   } finally {
     rooms.delete(room.id);
@@ -276,5 +356,44 @@ test('fact collection adds room rules and this bot seize offers', () => {
       if (value === undefined) delete api[key];
       else api[key] = value;
     }
+  }
+});
+
+test('queries omit hidden neighbor troops even when facts still carry them', () => {
+  const facts = {
+    resources: {
+      day: 2,
+      self: {
+        id: 'B1',
+        factionRootId: 'B1',
+        resources: { money: 200, food: 200, troops: 40, honor: 1 },
+        cities: [{
+          id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0,
+          resources: { money: 200, food: 200, troops: 40, infantry: 40, archer: 0, cavalry: 0 },
+        }],
+      },
+      players: [{
+        id: 'P2',
+        factionRootId: 'P2',
+        resources: { honor: 3 },
+        cities: [{ id: 'c1', resources: { money: 9, food: 9, troops: 50, infantry: 50, archer: 0, cavalry: 0 } }],
+      }],
+      neutralCities: [{ cityId: 'c2', troops: 300, infantry: 300, archer: 0, cavalry: 0 }],
+    },
+    marches: [],
+  };
+  const map = {
+    cities: [
+      { id: 'c0', x: 1, y: 1, level: 1, ownerId: 'B1', factionRootId: 'B1', attackable: false, neighborIds: ['c1', 'c2'] },
+      { id: 'c1', x: 2, y: 1, level: 1, ownerId: 'P2', factionRootId: 'P2', attackable: true, neighborIds: ['c0'] },
+      { id: 'c2', x: 1, y: 2, level: 2, ownerId: '', factionRootId: '', attackable: true, neighborIds: ['c0'] },
+    ],
+  };
+  const query = botQueries(facts, map, 'B1', { probes: {} });
+  for (const row of query.neighbors) {
+    assert.equal(row.troops, undefined);
+    assert.equal(row.infantry, undefined);
+    assert.equal(row.archer, undefined);
+    assert.equal(row.cavalry, undefined);
   }
 });

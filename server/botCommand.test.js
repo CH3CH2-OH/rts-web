@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { dataDir } from './botTestEnv.js';
+import { DATA_DIR } from './db/index.js';
 import { botCommandCatalog } from './features/bots.js';
 import { defaultBotScheme } from './botScheme.js';
 import { api, createRoomState, inRoom, rooms, send } from './runtime.js';
+import { botLogDir, readBotLogLines } from './botLog.js';
+
+test('bot command tests use a temp data dir', () => {
+  assert.equal(path.resolve(DATA_DIR), path.resolve(dataDir));
+});
 
 test('the command catalog lists in-match actions and skips the lobby', () => {
   const rows = botCommandCatalog();
@@ -290,6 +299,82 @@ test('resource refresh occupies a city but daily tick issues the next command', 
   }
 });
 
+test('daily think cancels a long infantry job after barracks unlock other units', async () => {
+  const room = { id: 'bot-recruit-switch', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    wsHandlers: api.wsHandlers,
+    cfg: api.cfg,
+    roomMap: api.roomMap,
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    seizeGarrisonRows: api.seizeGarrisonRows,
+  };
+  const seen = [];
+  api.wsHandlers = {
+    'cancel-recruit'(player, msg) {
+      seen.push({ command: 'cancel-recruit', cityId: msg.cityId, unitType: msg.unitType });
+      send(player.ws, { t: 'recruit-result', ok: true, cityId: msg.cityId });
+    },
+  };
+  api.cfg = () => ({ troopFoodPerDay: 1, recruitPrice: 10, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3 });
+  api.roomMap = () => ({
+    id: 'm1', width: 4, height: 4, grid: [],
+    cities: [{ id: 'c0', name: '主城', x: 1, y: 1, level: 1 }],
+  });
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({
+    day: 6,
+    players: [],
+    self: {
+      id: 'B2',
+      factionRootId: 'B2',
+      resources: { money: 200, food: 400, troops: 40, honor: 1 },
+      cities: [{
+        id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 3,
+        resources: { money: 200, food: 400, troops: 40, infantry: 40, archer: 0, cavalry: 0 },
+        recruit: { unitType: 'infantry' },
+      }],
+      buildings: {
+        completed: [
+          { id: 'barracks', cityId: 'c0' },
+          { id: 'archerBarracks', cityId: 'c0' },
+          { id: 'cavalryBarracks', cityId: 'c0' },
+        ],
+        pending: [],
+      },
+    },
+  });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: `U${uid}`, name: `玩家${uid}` });
+  api.seizeGarrisonRows = () => [];
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.players.set(-2, {
+        uid: -2, id: 'B2', role: 'player', bot: true, name: '机器人1', ws: null,
+        windowStart: 0, windowCount: 0, botBrain: 'scheme',
+        botScheme: defaultBotScheme(),
+        botMind: { day: 5, actions: 0, thoughtDay: 5, rejected: {}, branches: {} },
+      });
+      api.tickMatchBotsDaily();
+      assert.equal(seen.some((row) => row.command === 'cancel-recruit' && row.unitType === 'infantry'), true);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});
+
 test('a weights bot thinks with runBotWeights', async () => {
   const { thinkBot } = await import('./features/bots.js');
   const player = {
@@ -324,4 +409,105 @@ test('a weights bot thinks with runBotWeights', async () => {
   };
   const result = thinkBot(player);
   assert.equal(result.issues.some((issue) => issue.command === 'attack'), true);
+});
+
+test('released held attack logs recall-march in the think row', () => {
+  const room = { id: 'bot-release-log', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  room.state.roundStartedAt = 2_000;
+  room.state.round = 1;
+  const previous = {
+    wsHandlers: api.wsHandlers,
+    cfg: api.cfg,
+    roomMap: api.roomMap,
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    seizeGarrisonRows: api.seizeGarrisonRows,
+  };
+  const seen = [];
+  api.wsHandlers = {
+    'recall-march'(player, msg) {
+      seen.push({ command: 'recall-march', id: msg.id });
+      send(player.ws, { t: 'march-recalled', ok: true, id: msg.id });
+    },
+  };
+  api.cfg = () => ({ troopFoodPerDay: 1, recruitPrice: 10, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3 });
+  api.roomMap = () => ({
+    id: 'm1',
+    name: '15城',
+    width: 4,
+    height: 4,
+    grid: [],
+    cities: [
+      { id: 'c0', name: '主城', x: 1, y: 1, level: 1, neighborIds: ['c2'] },
+      { id: 'c2', name: '邻城', x: 2, y: 1, level: 2, neighborIds: ['c0'] },
+    ],
+  });
+  api.marchStatePayload = () => ({
+    marches: [{ id: 'M1', uid: -2, isOwn: true, status: 'garrison', targetCityId: 'c2', troops: 8, decoyTroops: 0 }],
+    battles: [],
+    bridges: [],
+    fortresses: [],
+    estates: [],
+    serverNow: 1,
+  });
+  api.visibleResourceFacts = () => ({
+    day: 4,
+    players: [{ id: 'B2', factionRootId: 'B2', resources: { money: 200, food: 400, troops: 40, honor: 1 }, cities: [{ id: 'c0' }, { id: 'c2' }] }],
+    self: {
+      id: 'B2',
+      factionRootId: 'B2',
+      resources: { money: 200, food: 400, troops: 40, honor: 1 },
+      cities: [
+        { id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0, resources: { money: 200, food: 400, troops: 40, infantry: 40, archer: 0, cavalry: 0 } },
+        { id: 'c2', isMain: false, x: 2, y: 1, buildingCount: 0, resources: { money: 10, food: 10, troops: 1, infantry: 1, archer: 0, cavalry: 0 } },
+      ],
+    },
+  });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: `U${uid}`, name: `玩家${uid}` });
+  api.seizeGarrisonRows = () => [];
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.players.set(-2, {
+        uid: -2, id: 'B2', role: 'player', bot: true, name: '机器人1', ws: null,
+        windowStart: 0, windowCount: 0, botBrain: 'scheme',
+        botScheme: defaultBotScheme(),
+        botMind: {
+          day: 3,
+          actions: 0,
+          thoughtDay: 3,
+          rejected: {},
+          branches: {
+            victory: {
+              command: 'attack',
+              args: { cityId: 'c2' },
+              while: { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
+            },
+          },
+        },
+      });
+      api.tickMatchBotsDaily();
+      assert.equal(seen.some((row) => row.command === 'recall-march' && row.id === 'M1'), true);
+      const files = fs.readdirSync(botLogDir(dataDir)).filter((name) => name.startsWith('bot-release-log-'));
+      assert.equal(files.length, 1);
+      const rows = readBotLogLines(path.join(botLogDir(dataDir), files[0]));
+      const think = rows.find((row) => row.t === 'think');
+      assert.equal(!!think, true);
+      assert.equal(think.issues.some((issue) => issue.command === 'recall-march' && issue.args.id === 'M1'), true);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
 });

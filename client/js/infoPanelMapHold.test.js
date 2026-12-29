@@ -11,6 +11,13 @@ test('军事面板正在选择攻打目标时，点地图不关这些面板', ()
   assert.equal(mapClickHoldsInfoPanels({ attackTargetPicking: true }), true);
 });
 
+test('手机点地图会收起军事面板，电脑仍留给选目标', async () => {
+  const hold = await import('./infoPanelMapHold.js');
+  assert.equal(typeof hold.mapClickClosesAttackPanel, 'function');
+  assert.equal(hold.mapClickClosesAttackPanel(true), true);
+  assert.equal(hold.mapClickClosesAttackPanel(false), false);
+});
+
 test('其它需要点地图的操作进行中，点地图也不关这些面板', () => {
   for (const key of [
     'schemeCityPick',

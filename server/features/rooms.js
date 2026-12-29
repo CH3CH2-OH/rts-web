@@ -919,6 +919,15 @@ function clearPlayerOffline(room, uid) {
   if (room && room.offlineSince) room.offlineSince.delete(Number(uid));
 }
 
+function isRoundBot(uid) {
+  const id = Number(uid);
+  if (id < 0) return true;
+  const seated = state.players.get(id);
+  if (seated && seated.bot === true) return true;
+  const profile = state.roundProfiles && state.roundProfiles.get(id);
+  return !!(profile && profile.botBrain);
+}
+
 function roomStillHasPeople(room) {
   if ([...state.players.values()].some((p) => p && socketOpen(p.ws))) return true;
   if (state.phase === 'lobby' || state.phase === 'countdown') {
@@ -927,6 +936,7 @@ function roomStillHasPeople(room) {
   if (state.phase === 'playing' || state.phase === 'result') {
     for (const uid of state.roundPlayers) {
       if (state.roundLeft.has(uid)) continue;
+      if (isRoundBot(uid)) return true;
       const since = room && room.offlineSince ? room.offlineSince.get(Number(uid)) : null;
       if (since == null || Date.now() - since < OFFLINE_QUIT_MS) return true;
     }
@@ -953,6 +963,10 @@ function expireOfflinePlayer(room, uid) {
   if (!room || !rooms.has(room.id)) return;
   const id = Number(uid);
   clearOfflineQuitTimer(room, id);
+  if (isRoundBot(id)) {
+    clearPlayerOffline(room, id);
+    return;
+  }
   const seated = state.players.get(id);
   if (seated && socketOpen(seated.ws)) {
     clearPlayerOffline(room, id);
@@ -1033,6 +1047,10 @@ function armOfflineQuit(room, uid) {
 function notePlayerOffline(room, uid, since) {
   if (!room || uid == null) return;
   const id = Number(uid);
+  if (isRoundBot(id)) {
+    clearPlayerOffline(room, id);
+    return;
+  }
   if (!room.offlineSince) room.offlineSince = new Map();
   if (!room.offlineSince.has(id)) room.offlineSince.set(id, since == null ? Date.now() : since);
   armOfflineQuit(room, id);
@@ -1154,6 +1172,10 @@ function sweepOfflinePlayers() {
       if (state.roundLeft.has(uid)) continue;
       const seated = state.players.get(uid);
       if (seated && socketOpen(seated.ws)) continue;
+      if (isRoundBot(uid)) {
+        clearPlayerOffline(room, uid);
+        continue;
+      }
       // 进程刚启动时房间里还没有任何连接。停机前的断线计时不接着算：
       // 否则差几秒满 10 分钟的玩家会在重连完成前被清掉全部驻军。从这次启动重新算 10 分钟。
       const since = Date.now();
@@ -1164,7 +1186,7 @@ function sweepOfflinePlayers() {
     return;
   }
   for (const p of [...state.players.values()]) {
-    if (!p || socketOpen(p.ws)) continue;
+    if (!p || socketOpen(p.ws) || p.bot === true) continue;
     notePlayerOffline(room, p.uid);
   }
   if (rooms.has(room.id) && room.playerCreated) destroyRoomIfEmpty(room);
@@ -3214,6 +3236,7 @@ function reconnectInfoOf(uid) {
       if (!state.roundPlayers.has(uid) || state.roundLeft.has(uid)) return null;
       const profile = state.roundProfiles.get(uid) || null;
       const mode = normalizeRoomMode(room.mode);
+      const map = api.roomMap();
       return {
         roomId: room.id,
         roomName: room.name || '',
@@ -3224,6 +3247,8 @@ function reconnectInfoOf(uid) {
         round: Number(state.round) || 0,
         seat: Number(profile && profile.seat) || 0,
         inGame: true,
+        mapName: map && map.name ? map.name : '',
+        players: api.roundParticipantList().map(api.playerInfoRow),
       };
     });
     if (info) return info;

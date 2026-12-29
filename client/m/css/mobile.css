@@ -67,12 +67,14 @@ body {
 #mobileStage:has(.lobby-card.is-room-catalog) .hall-nav-bleed,
 #mobileStage:has(#generalPage:not([hidden]):not(.match-lord)) .hall-nav-bleed,
 #mobileStage:has(#shopPage:not([hidden])) .hall-nav-bleed,
+#mobileStage:has(#guidePage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(#stargazePage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(.lobby-card.is-game-room) .hall-nav-bleed,
 #mobileStage:has(#bagPage:not([hidden])) .hall-nav-bleed,
-#mobileStage:has(#settingsPage:not([hidden])) .hall-nav-bleed,
+#mobileStage:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(#profilePage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(#workshopPage:not([hidden])) .hall-nav-bleed,
+#mobileStage:has(#createRoomPage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(#rankedPage:not([hidden])) .hall-nav-bleed,
 #mobileStage:has(.lobby-card.is-match-party) .hall-nav-bleed,
 #mobileStage:has(.lobby-card.is-room-lord) .hall-nav-bleed,
@@ -90,8 +92,9 @@ body {
 #mobileStage:has(.lobby-card.is-match-party) .hall-stage-bg,
 #mobileStage:has(.lobby-card.is-room-lord) .hall-stage-bg,
 #mobileStage:has(#shopPage:not([hidden])) .hall-stage-bg,
+#mobileStage:has(#guidePage:not([hidden])) .hall-stage-bg,
 #mobileStage:has(#bagPage:not([hidden])) .hall-stage-bg,
-#mobileStage:has(#settingsPage:not([hidden])) .hall-stage-bg {
+#mobileStage:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) .hall-stage-bg {
   background:
     radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
     linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
@@ -136,13 +139,15 @@ body {
 #mobileStage .lobby-card.is-room-lord,
 #mobileStage .lobby-card.has-lord-scene,
 #mobileStage .lobby-card:has(#shopPage:not([hidden])),
+#mobileStage .lobby-card:has(#guidePage:not([hidden])),
 #mobileStage .lobby-card:has(#stargazePage:not([hidden])),
 #mobileStage .lobby-card:has(#rankedPage:not([hidden])),
 #mobileStage .lobby-card:has(#bagPage:not([hidden])),
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])),
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])),
 #mobileStage .lobby-card:has(#profilePage:not([hidden])),
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])),
 #mobileStage #shopPage,
+#mobileStage #guidePage,
 #mobileStage #stargazePage,
 #mobileStage #rankedPage,
 #mobileStage #bagPage,
@@ -413,30 +418,34 @@ body {
 }
 
 #mobileStage .stage {
-  --chat-panel-top: 300px;
+  --chat-panel-top: 140px;
   --chat-dock-size: 100px;
   --chat-panel-width: 520px;
 }
 
 #mobileStage #gameOps {
-  height: auto;
-  min-height: 288px;
-  flex-wrap: wrap;
+  height: 128px;
+  min-height: 128px;
+  flex-wrap: nowrap;
   align-items: center;
-  row-gap: 8px;
-  background: rgba(8, 18, 20, 0.42);
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: rgba(8, 18, 20, 0.32);
 }
 
 #mobileStage #gameOps .ops-status {
-  flex: 1 1 100%;
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 #mobileStage #liveOps {
-  flex: 0 0 100%;
-  width: 100%;
+  flex: 0 0 auto;
+  width: auto;
   justify-content: flex-end;
-  margin-left: 0;
+  margin-left: auto;
   border-left: 0;
 }
 
@@ -458,24 +467,24 @@ body {
 
 #mobileStage #gameOps button,
 #mobileStage .game-ops button {
-  min-height: 140px;
-  height: 140px;
-  font-size: 40px;
+  min-height: 112px;
+  height: 112px;
+  font-size: 32px;
 }
 
 #mobileStage #gameOps button.day-timer-chip {
-  min-width: 140px;
-  width: 140px;
-  height: 140px;
-}
-
-#mobileStage .day-clock {
+  min-width: 112px;
   width: 112px;
   height: 112px;
 }
 
+#mobileStage .day-clock {
+  width: 92px;
+  height: 92px;
+}
+
 #mobileStage .day-clock b {
-  font-size: 36px;
+  font-size: 30px;
 }
 
 #mobileStage .game-viewport {
@@ -488,7 +497,13 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden) #gameOps {
-  padding-left: calc(12px + var(--safe-left, 0px));
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 16;
+  margin-bottom: 0;
+  padding-left: calc(4px + var(--safe-left, 0px));
   padding-right: calc(12px + var(--safe-right, 0px));
 }
 
@@ -498,7 +513,45 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden) .player-panel {
+  top: 128px;
   right: 0;
+}
+
+#mobileStage #mobileCityBtn {
+  display: none;
+  position: absolute;
+  right: calc(12px + var(--safe-right, 0px));
+  bottom: calc(12px + var(--safe-right, 0px));
+  z-index: 7;
+  align-items: center;
+  justify-content: center;
+  width: 128px;
+  height: 128px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  overflow: hidden;
+}
+
+#mobileStage #mobileCityBtn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+#mobileStage:has(#lobby.hidden):has(#cityInfoTag[hidden]) #mobileCityBtn {
+  display: inline-flex;
+}
+
+#mobileStage:has(#lobby.hidden):has(#cityInfoTag:not([hidden])) #mobileCityBtn {
+  display: none;
+}
+
+#mobileStage:has(#lobby.hidden) .game-viewport:has(> .player-panel:not(.hidden)) #mobileCityBtn {
+  right: calc(920px + 12px);
 }
 
 #mobileStage:has(#lobby.hidden) .city-info-tag {
@@ -508,7 +561,7 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden) .game-viewport:has(> .player-panel:not(.hidden)) > .city-info-tag {
-  right: calc(760px + 12px);
+  right: calc(920px + 12px);
 }
 
 #mobileStage .chat-dock,
@@ -537,7 +590,13 @@ body {
 #mobileStage #taskPanel,
 #mobileStage #noticePanel,
 #mobileStage #playerPanel {
-  width: 760px;
+  width: 920px;
+}
+
+#mobileStage #chasePanel,
+#mobileStage #mobilizePanel,
+#mobileStage #reliefPanel {
+  width: 920px;
 }
 
 #mobileStage .player-panel button,
@@ -562,7 +621,7 @@ body {
 
 #mobileStage .game-resources {
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: nowrap;
 }
 
@@ -574,57 +633,102 @@ body {
 #mobileStage .latency-chip,
 #mobileStage .city-cap-chip,
 #mobileStage .melee-start-chip {
-  flex-wrap: wrap;
-  flex-flow: row wrap;
+  flex-wrap: nowrap;
+  flex-flow: row nowrap;
+  align-items: center;
   width: max-content;
   max-width: none;
+}
+
+#mobileStage .daily-output-chip {
+  flex-flow: row wrap;
+  align-content: center;
+  row-gap: 2px;
+}
+
+#mobileStage .city-cap-chip,
+#mobileStage .latency-chip {
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  justify-content: center;
+  row-gap: 2px;
+  width: max-content;
+}
+
+#mobileStage .latency-chip[hidden],
+#mobileStage .fps-chip[hidden] {
+  display: none;
 }
 
 #mobileStage .daily-output-chip > em,
 #mobileStage .latency-chip > em,
 #mobileStage .city-cap-chip > em {
-  flex: 1 0 100%;
+  flex: 0 0 auto;
   width: auto;
-  margin-bottom: 2px;
-  font-size: 32px;
-  line-height: 34px;
+  margin-bottom: 0;
+  font-size: 24px;
+  line-height: 28px;
+  color: #f6ead2;
+}
+
+#mobileStage .daily-output-chip > em {
+  flex: 1 0 100%;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  font-size: 22px;
+  line-height: 22px;
+  color: #f6ead2;
+  text-align: left;
+}
+
+#mobileStage .city-cap-chip > em,
+#mobileStage .latency-chip > em {
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  margin: 0;
+  font-size: 22px;
+  line-height: 22px;
+  color: #f6ead2;
+  text-align: left;
 }
 
 #mobileStage .daily-output-chip .daily-output-item {
-  width: 148px;
-  min-width: 148px;
-  height: 72px;
-  padding: 0 8px;
-  gap: 8px;
-  border-width: 10px;
-  font-size: 32px;
+  width: 128px;
+  min-width: 128px;
+  height: 64px;
+  padding: 0 3px;
+  gap: 4px;
+  border-width: 4px;
+  font-size: 22px;
 }
 
 #mobileStage .daily-output-chip .daily-output-item:has(i) {
-  width: 220px;
-  min-width: 220px;
+  width: 128px;
+  min-width: 128px;
 }
 
 #mobileStage .daily-output-chip .daily-output-item .res-kind-icon {
-  width: 32px;
-  height: 32px;
+  width: 22px;
+  height: 22px;
 }
 
 #mobileStage .daily-output-chip .daily-output-item b,
 #mobileStage .daily-output-chip .daily-output-item:has(i) b > span.res-value::before {
-  font-size: 32px;
+  font-size: 22px;
 }
 
 #mobileStage .city-cap-chip > b,
 #mobileStage .latency-chip > b,
 #mobileStage .melee-start-chip > b {
-  height: 72px;
-  font-size: 32px;
+  height: 64px;
+  font-size: 26px;
 }
 
 #mobileStage .melee-start-chip {
-  align-items: flex-end;
-  height: 108px;
+  align-items: center;
+  height: 64px;
 }
 
 #mobileStage .melee-start-chip > b {
@@ -634,38 +738,118 @@ body {
 }
 
 #mobileStage #liveOps button {
-  min-width: 140px;
-  width: 140px;
-  height: 140px;
-  min-height: 140px;
-  padding: 0 8px;
-  font-size: 40px;
+  position: relative;
+  min-width: 112px;
+  width: 112px;
+  height: 112px;
+  min-height: 112px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  overflow: visible;
+  color: transparent;
+  font-size: 0;
+}
+
+#mobileStage #liveOps button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+#mobileStage #liveOps button.active {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+}
+
+#mobileStage #liveOps .ops-task-badge {
+  top: 2px;
+  right: 2px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 18px;
+  line-height: 28px;
 }
 
 @media (max-width: 1240px) {
   #mobileStage #gameOps {
-    height: auto;
-    min-height: 288px;
-    flex-wrap: wrap;
+    height: 128px;
+    min-height: 128px;
+    flex-wrap: nowrap;
     align-items: center;
   }
 
   #mobileStage #gameOps .ops-actions {
-    flex: 0 0 100%;
-    width: 100%;
+    flex: 0 0 auto;
+    width: auto;
     justify-content: flex-end;
   }
 
   #mobileStage .ops-status {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
   }
 }
 
 #mobileStage .goal-panel {
-  width: 420px;
-  gap: 12px;
-  padding: 16px;
+  width: 520px;
+  gap: 0;
+  padding: 0;
+  overflow: visible;
   font-size: 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+#mobileStage .goal-panel-body,
+#mobileStage .goal-panel-list {
+  background: transparent;
+}
+
+#mobileStage:has(#lobby.hidden) .goal-panel:not(.is-collapsed) {
+  height: auto;
+  max-height: calc(100% - var(--chat-panel-top) - 12px);
+  bottom: 12px;
+}
+
+#mobileStage .goal-panel.is-collapsed {
+  height: auto;
+  max-height: none;
+}
+
+#mobileStage .goal-panel.is-collapsed .goal-panel-body {
+  display: none;
+}
+
+#mobileStage .goal-panel-head {
+  min-height: 72px;
+  padding: 0 12px 0 16px;
+  justify-content: flex-start;
+  background: rgba(36, 36, 36, 0.78);
+}
+
+#mobileStage .goal-panel-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: #f4f4f4;
+}
+
+#mobileStage .goal-panel-mark svg,
+#mobileStage .goal-panel-toggle-icon {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 #mobileStage .goal-panel-head strong,
@@ -674,16 +858,92 @@ body {
   font-size: 28px;
 }
 
-#mobileStage .goal-panel-head button {
+#mobileStage .goal-panel-head strong {
+  color: #f4f4f4;
+  font-weight: 600;
+}
+
+#mobileStage .goal-panel-count {
+  margin-left: 12px;
+  color: #f4f4f4;
+  font-size: 26px;
+}
+
+#mobileStage .goal-panel-toggle {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 56px;
   height: 56px;
   min-height: 56px;
-  padding: 0 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f4f4;
   font-size: 24px;
+}
+
+#mobileStage .goal-panel.is-collapsed .goal-panel-toggle-icon {
+  transform: rotate(180deg);
+}
+
+#mobileStage .goal-panel-list {
+  gap: 0;
+  padding: 0;
 }
 
 #mobileStage .goal-card {
   gap: 12px;
-  padding: 12px 14px;
+  padding: 16px 18px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  background: url("/m/assets/ui/match/task-cell-fade.png") left center / 100% 100% no-repeat;
+}
+
+#mobileStage .goal-card:not(.goal-victory) {
+  display: grid;
+  grid-template-columns: 20px auto 1fr;
+  align-items: start;
+}
+
+#mobileStage .goal-card:not(.goal-victory)::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  margin-top: 10px;
+  background: #f4f4f4;
+  transform: rotate(45deg);
+}
+
+#mobileStage .goal-card:not(.goal-victory) .goal-card-progress {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+}
+
+#mobileStage .goal-card:not(.goal-victory) .goal-card-main {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+#mobileStage .goal-card-main {
+  flex: 1 1 auto;
+}
+
+#mobileStage .goal-card-reward {
+  display: none;
+}
+
+#mobileStage .goal-card-progress::before {
+  content: '(';
+}
+
+#mobileStage .goal-card-progress::after {
+  content: ')';
 }
 
 #mobileStage .goal-card-main span,
@@ -691,6 +951,35 @@ body {
 #mobileStage .goal-victory-owner,
 #mobileStage .goal-victory-faction-label {
   font-size: 22px;
+  color: #f0f0f0;
+}
+
+#mobileStage #inChatPanel.is-goal-hidden {
+  display: none;
+}
+
+#mobileStage:has(#lobby.hidden) #inChatToggleBtn {
+  display: none;
+}
+
+#mobileStage:has(#lobby.hidden) #inChatPanel .chat-sheet {
+  background: url("/m/assets/ui/match/task-cell-fade.png") left center / 100% 100% no-repeat;
+  border-color: transparent;
+}
+
+#mobileStage:has(#lobby.hidden) #inChatPanel .chat-log {
+  background: transparent;
+  border-color: transparent;
+}
+
+#mobileStage:has(#lobby.hidden) #inChatDock {
+  background: url("/m/assets/ui/match/panel-fade.png") left center / 100% 100% no-repeat;
+  border: 0;
+  box-shadow: none;
+}
+
+#mobileStage #goalPanel.is-chat-hidden {
+  display: none;
 }
 
 #mobileStage .goal-victory-item {
@@ -700,7 +989,7 @@ body {
 #mobileStage .city-info-tag {
   top: auto;
   bottom: 12px;
-  width: 640px;
+  width: 800px;
   font-size: 28px;
 }
 
@@ -807,9 +1096,22 @@ body {
   font-size: 26px;
 }
 
+#mobileStage #attackPanel .ap-target-cards {
+  align-items: stretch;
+}
+
 #mobileStage #attackPanel .ap-target-cards > .ap-target-box {
   height: auto;
   min-height: 140px;
+}
+
+#mobileStage #attackPanel .ap-target-cards > #apActionBtn {
+  flex: 0 0 200px;
+  width: 200px;
+  height: auto;
+  min-height: 140px;
+  padding: 8px 10px;
+  white-space: nowrap;
 }
 
 #mobileStage #attackPanel .ap-target-box strong {
@@ -862,6 +1164,15 @@ body {
   font-size: 32px;
 }
 
+#mobileStage #attackPanel,
+#mobileStage #vassalPanel,
+#mobileStage #taskPanel,
+#mobileStage #noticePanel {
+  background: url("/m/assets/ui/match/ops-panel-fade.png") left center / 100% 100% no-repeat;
+  border-left: 0;
+  box-shadow: none;
+}
+
 #mobileStage #attackPanel h2,
 #mobileStage #vassalPanel h2,
 #mobileStage #taskPanel h2,
@@ -878,7 +1189,6 @@ body {
 }
 
 #mobileStage #attackPanel .ap-source-op,
-#mobileStage #attackPanel #apSources .ap-source-cmds > .ap-source-op,
 #mobileStage #attackPanel .ap-confirm-btn,
 #mobileStage #attackPanel .ap-page-btn,
 #mobileStage #vassalPanel .ap-page-btn,
@@ -954,8 +1264,63 @@ body {
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-copy {
-  min-height: 96px;
+  min-height: 0;
   gap: 8px;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-card {
+  height: 72px;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-card em {
+  flex: 0 0 28px;
+  height: 28px;
+  font-size: 22px;
+  line-height: 28px;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-card b,
+#mobileStage #attackPanel .ap-source-board .ap-source-num {
+  height: 42px;
+  font-size: 22px;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-stock {
+  min-height: 72px;
+  margin-top: 0;
+  gap: 6px;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-stock {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-cmds {
+  flex: 0 0 auto;
+  width: auto;
+  margin-top: 0;
+  gap: 6px;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-cmds > .ap-source-op,
+#mobileStage #attackPanel .ap-source-board .ap-source-stock > .ap-source-op {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 112px;
+  height: 72px;
+  min-height: 72px;
+  padding: 0 10px;
+  font-size: 26px;
 }
 
 #mobileStage #playerPanel .pp-manage-tabs {
@@ -1299,6 +1664,26 @@ body {
   font-size: 48px;
 }
 
+#mobileStage .lobby-card.is-room-catalog > .lobby-head > .lobby-head-right {
+  padding-right: 28px;
+}
+
+#mobileStage .lobby-card.is-room-catalog .room-catalog-pager {
+  gap: 16px;
+}
+
+#mobileStage .lobby-card.is-room-catalog .room-catalog-pager .hall-menu-btn {
+  height: 72px;
+  min-height: 72px;
+  padding: 0 28px;
+  font-size: 28px;
+}
+
+#mobileStage .lobby-card.is-room-catalog .room-page-label {
+  min-width: 96px;
+  font-size: 32px;
+}
+
 #mobileStage .lobby-card.is-room-catalog #roomPicker {
   padding: 20px 40px 0;
 }
@@ -1354,39 +1739,78 @@ body {
   font-size: 32px;
 }
 
-#mobileStage #createRoomModal .create-room-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 36px;
-  width: min(1400px, 100%);
-  max-height: 960px;
-  padding: 40px 44px;
+#mobileStage #createRoomPage {
+  padding: 16px 36px 20px;
 }
 
-#mobileStage #createRoomModal .create-room-main,
-#mobileStage #createRoomModal .create-room-side,
-#mobileStage #createRoomModal .create-room-map-field,
-#mobileStage #createRoomModal .create-room-map-preview {
+#mobileStage #createRoomPage .create-room-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+  gap: 28px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #createRoomPage .create-room-main {
+  padding: 4px 4px 0;
+  border-radius: 0;
+}
+
+#mobileStage #createRoomPage .create-room-kicker {
+  font-size: 22px;
+}
+
+#mobileStage #createRoomPage .create-room-panel-head label,
+#mobileStage #createRoomPage .create-room-panel-head h3 {
+  font-size: 36px;
+}
+
+#mobileStage #createRoomPage .create-room-map-preview {
+  border-radius: 0;
+}
+
+#mobileStage #createRoomPage .create-room-help .pp-help-btn {
+  width: 40px;
+  height: 40px;
+  font-size: 24px;
+}
+
+#mobileStage #createRoomPage .create-room-help-tip {
+  width: min(560px, 70vw);
+  padding: 16px 18px;
+}
+
+#mobileStage #createRoomPage .create-room-help-tip .create-room-note {
+  font-size: 24px;
+  line-height: 1.5;
+}
+
+#mobileStage #createRoomPage .create-room-main,
+#mobileStage #createRoomPage .create-room-side,
+#mobileStage #createRoomPage .create-room-map-field,
+#mobileStage #createRoomPage .create-room-map-preview {
   min-width: 0;
   min-height: 0;
 }
 
-#mobileStage #createRoomModal .create-room-side,
-#mobileStage #createRoomModal .create-room-map-field,
-#mobileStage #createRoomModal .create-room-map-preview {
+#mobileStage #createRoomPage .create-room-side,
+#mobileStage #createRoomPage .create-room-map-field,
+#mobileStage #createRoomPage .create-room-map-preview {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
 
-#mobileStage #createRoomModal .create-room-card h2,
 #mobileStage #findRoomModal .create-room-card h2,
 #mobileStage #roomSettingsModal .create-room-card h2 {
   margin-bottom: 24px;
   font-size: 40px;
 }
 
-#mobileStage #createRoomModal .create-room-field,
 #mobileStage #findRoomModal .create-room-field,
 #mobileStage #roomSettingsModal .create-room-field {
   grid-template-columns: 160px minmax(0, 1fr);
@@ -1394,15 +1818,23 @@ body {
   margin-bottom: 24px;
 }
 
-#mobileStage #createRoomModal .create-room-field label,
+#mobileStage #createRoomPage .create-room-field {
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+#mobileStage #createRoomPage .create-room-field label,
 #mobileStage #findRoomModal .create-room-field label,
-#mobileStage #roomSettingsModal .create-room-field label,
-#mobileStage #createRoomModal .create-room-map-field label {
+#mobileStage #roomSettingsModal .create-room-field label {
   font-size: 28px;
 }
 
-#mobileStage #createRoomModal .create-room-field input,
-#mobileStage #createRoomModal .create-room-field select,
+#mobileStage #createRoomPage .create-room-panel-head label,
+#mobileStage #createRoomPage .create-room-panel-head h3 {
+  font-size: 36px;
+}
+
 #mobileStage #findRoomModal .create-room-field input,
 #mobileStage #roomSettingsModal .create-room-field input,
 #mobileStage #roomSettingsModal .create-room-field select {
@@ -1411,33 +1843,67 @@ body {
   font-size: 28px;
 }
 
-#mobileStage #createRoomModal .create-room-note,
+#mobileStage #createRoomPage .create-room-field input,
+#mobileStage #createRoomPage .create-room-field select {
+  min-height: 88px;
+  padding: 16px 20px;
+  font-size: 28px;
+  border-radius: 12px;
+}
+
+#mobileStage #createRoomPage .create-room-stepper {
+  grid-template-columns: 88px minmax(0, 1fr) 88px;
+  gap: 12px;
+}
+
+#mobileStage #createRoomPage .create-room-stepper button {
+  height: 88px;
+  border-radius: 12px;
+  font-size: 40px;
+}
+
+#mobileStage #createRoomPage .create-room-stepper input {
+  font-size: 36px;
+}
+
+#mobileStage #createRoomPage .create-room-note,
 #mobileStage #findRoomModal .create-room-note,
 #mobileStage #roomSettingsModal .create-room-note,
 #mobileStage #roomSettingsModal #roomSettingsNote {
   font-size: 24px;
 }
 
-#mobileStage #createRoomModal .create-room-map-preview {
+#mobileStage #createRoomPage .create-room-map-preview {
   flex: 1 1 auto;
 }
 
-#mobileStage #createRoomModal #createRoomMapCanvas {
+#mobileStage #createRoomPage #createRoomMapCanvas {
   width: 100%;
   height: 100%;
   min-height: 520px;
 }
 
-#mobileStage #createRoomModal .create-room-map-empty,
-#mobileStage #createRoomModal .create-room-map-caption {
+#mobileStage #createRoomPage .create-room-map-empty,
+#mobileStage #createRoomPage .create-room-map-caption {
   font-size: 24px;
 }
 
-#mobileStage #createRoomModal .modal-actions button,
 #mobileStage #findRoomModal .modal-actions button,
 #mobileStage #roomSettingsModal .modal-actions button {
   min-height: 100px;
   font-size: 32px;
+}
+
+#mobileStage #createRoomPage .create-room-actions .primary {
+  width: 100%;
+  min-height: 100px;
+  font-size: 32px;
+  letter-spacing: 0.16em;
+}
+
+#mobileStage #createRoomPage .create-room-map-caption,
+#mobileStage #createRoomPage .profile-hint {
+  font-size: 24px;
 }
 
 #mobileStage #findRoomModal .create-room-card {
@@ -1545,9 +2011,10 @@ body {
 }
 
 #mobileStage .general-own-tab.nav-ribbon {
-  width: 180px;
+  width: 220px;
   height: 72px;
   min-height: 72px;
+  padding: 0 28px 0 22px;
   font-size: 28px;
 }
 
@@ -2286,7 +2753,7 @@ body {
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-head,
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) > .lobby-head,
 #mobileStage .lobby-card:has(#generalPage:not([hidden])) > .lobby-head,
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) > .lobby-head,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) > .lobby-head,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) > .lobby-head,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head,
 #mobileStage .lobby-card.is-room-catalog > .lobby-head,
@@ -2300,7 +2767,7 @@ body {
   margin: 0;
 }
 
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) > .lobby-head::before,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) > .lobby-head::before,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) > .lobby-head::before,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head::before,
 #mobileStage .lobby-card:has(#generalPage.match-lord:not([hidden])) > .lobby-head::before,
@@ -2308,7 +2775,7 @@ body {
   display: none;
 }
 
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])),
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])),
 #mobileStage .lobby-card:has(#profilePage:not([hidden])),
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])),
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) {
@@ -2320,9 +2787,10 @@ body {
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageBackWrap,
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) #hallPageBackWrap,
 #mobileStage .lobby-card:has(#generalPage:not([hidden])) #hallPageBackWrap,
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) #hallPageBackWrap,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageBackWrap,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) #hallPageBackWrap,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) #hallPageBackWrap,
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])) #hallPageBackWrap,
 #mobileStage .lobby-card.is-room-catalog #hallPageBackWrap,
 #mobileStage .lobby-card.is-room-lord #hallPageBackWrap {
   position: absolute;
@@ -2335,9 +2803,10 @@ body {
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageBack,
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) #hallPageBack,
 #mobileStage .lobby-card:has(#generalPage:not([hidden])) #hallPageBack,
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) #hallPageBack,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageBack,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) #hallPageBack,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) #hallPageBack,
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])) #hallPageBack,
 #mobileStage .lobby-card.is-room-catalog #hallPageBack,
 #mobileStage .lobby-card.is-room-lord #hallPageBack,
 #mobileStage .lobby-card.is-game-room #switchRoomBtn,
@@ -2362,9 +2831,10 @@ body {
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) .lobby-title,
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) .lobby-title,
 #mobileStage .lobby-card:has(#generalPage:not([hidden])) .lobby-title,
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) .lobby-title,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) .lobby-title,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) .lobby-title,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) .lobby-title,
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])) .lobby-title,
 #mobileStage .lobby-card.is-room-catalog .lobby-title,
 #mobileStage .lobby-card.is-room-lord .lobby-title,
 #mobileStage .lobby-card.is-game-room .lobby-title,
@@ -2382,9 +2852,10 @@ body {
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#bagPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#generalPage:not([hidden])) #hallPageTitle,
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) #hallPageTitle,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) #hallPageTitle,
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card.is-room-catalog #hallPageTitle,
 #mobileStage .lobby-card.is-room-lord #hallPageTitle,
 #mobileStage .lobby-card.is-game-room #lobbyTitle,
@@ -2394,7 +2865,7 @@ body {
   font-size: 44px;
 }
 
-#mobileStage .lobby-card:has(#settingsPage:not([hidden])) #hallPageTitle,
+#mobileStage .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#profilePage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#workshopPage:not([hidden])) #hallPageTitle,
 #mobileStage .lobby-card:has(#generalPage.match-lord:not([hidden])) #hallPageTitle {
@@ -2468,35 +2939,35 @@ body {
 }
 
 #mobileStage .profile-page-nav {
-  flex-basis: 220px;
-  width: 220px;
-  gap: 28px;
-  padding: 24px 12px;
+  flex-basis: 300px;
+  width: 300px;
+  gap: 36px;
+  padding: 28px 16px;
 }
 
 #mobileStage .profile-page-tab {
-  width: 160px;
-  gap: 10px;
+  width: 240px;
+  gap: 14px;
 }
 
 #mobileStage .profile-page-tab img,
 #mobileStage .profile-page-tab-icon {
-  width: 112px;
-  height: 112px;
-  border-width: 3px;
+  width: 168px;
+  height: 168px;
+  border-width: 4px;
 }
 
 #mobileStage .profile-page-tab-icon {
-  background-size: 52px, auto;
+  background-size: 78px, auto;
 }
 
 #mobileStage .profile-page-tab span {
-  font-size: 32px;
+  font-size: 48px;
 }
 
 #mobileStage .profile-page-card,
 #mobileStage .profile-settings-pane {
-  width: min(760px, 100%);
+  width: min(1040px, 100%);
   padding: 28px 28px 24px;
   border: 0;
   border-radius: 0;
@@ -2526,9 +2997,9 @@ body {
 }
 
 #mobileStage .profile-avatar {
-  width: 112px;
-  height: 112px;
-  flex-basis: 112px;
+  width: 148px;
+  height: 148px;
+  flex-basis: 148px;
   border-radius: 18px;
   border-width: 3px;
 }
@@ -2539,7 +3010,7 @@ body {
 
 #mobileStage .profile-identity-text strong {
   color: #fff6d4;
-  font-size: 36px;
+  font-size: 44px;
 }
 
 #mobileStage .profile-identity-text span,
@@ -2547,7 +3018,7 @@ body {
 #mobileStage .profile-hint,
 #mobileStage .profile-rank-line,
 #mobileStage .profile-rank-progress {
-  font-size: 24px;
+  font-size: 30px;
 }
 
 #mobileStage .profile-field {
@@ -2556,14 +3027,14 @@ body {
 
 #mobileStage .profile-label {
   margin-bottom: 8px;
-  font-size: 26px;
+  font-size: 34px;
 }
 
 #mobileStage .profile-field input,
 #mobileStage .profile-field select {
-  height: 60px;
+  height: 72px;
   padding: 0 18px;
-  font-size: 28px;
+  font-size: 32px;
 }
 
 #mobileStage .profile-avatar-row {
@@ -2624,5 +3095,1005 @@ body {
   border-radius: 12px;
   background: rgba(8, 18, 20, 0.82);
   color: #f4ead8;
+}
+
+#mobileStage .hall-boot-load {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    linear-gradient(rgba(12, 10, 8, 0.38), rgba(12, 10, 8, 0.52)),
+    #1c1814 url("/m/assets/ui/hall/hall-home-bg.jpg") left center / cover no-repeat;
+}
+
+#mobileStage .hall-boot-load[hidden] {
+  display: none;
+}
+
+#mobileStage .hall-boot-load-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+}
+
+#mobileStage .hall-boot-spinner {
+  width: 140px;
+  height: 140px;
+  border: 10px solid rgba(226, 195, 122, 0.28);
+  border-top-color: #f3d48a;
+  border-radius: 50%;
+  box-shadow: 0 0 18px rgba(226, 195, 122, 0.35);
+  animation: hall-boot-spin 0.8s linear infinite;
+}
+
+#mobileStage .hall-boot-load-center p {
+  margin: 0;
+  color: #f4e9cf;
+  font-size: 36px;
+  letter-spacing: 0.08em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+
+#mobileStage .hall-boot-progress {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 56px;
+  height: 28px;
+  overflow: hidden;
+  border: 2px solid rgba(196, 160, 90, 0.55);
+  border-radius: 999px;
+  background: rgba(12, 10, 8, 0.72);
+}
+
+#mobileStage .hall-boot-progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #b8863a 0%, #e2c37a 55%, #f3ead4 100%);
+}
+
+#mobileStage .hall-boot-progress span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff4d6;
+  font-size: 20px;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+#mobileStage:has(#hallBootLoad:not([hidden])) #chatPanel,
+#mobileStage:has(#hallBootLoad:not([hidden])) #inChatPanel,
+#mobileStage:has(#hallBootLoad:not([hidden])) #roomPickerHint {
+  display: none;
+}
+
+@keyframes hall-boot-spin {
+  to { transform: rotate(360deg); }
+}
+
+#mobileStage .match-load {
+  position: absolute;
+  inset: 0;
+  gap: 36px;
+  padding: 48px calc(40px + var(--safe-right, 0px)) 56px calc(40px + var(--safe-left, 0px));
+}
+
+#mobileStage .match-load-status {
+  font-size: 40px;
+  letter-spacing: 0.12em;
+}
+
+#mobileStage .match-load-row {
+  gap: 24px;
+  padding: 0 8px;
+}
+
+#mobileStage .match-load-card {
+  flex: 0 1 360px;
+  width: 360px;
+  max-width: 360px;
+  border-width: 4px;
+  border-radius: 14px;
+}
+
+#mobileStage .match-load:has(#matchLoadBottom:not(:empty)) .match-load-card {
+  flex-basis: 240px;
+  width: 240px;
+  max-width: 240px;
+}
+
+#mobileStage .match-load-meta {
+  gap: 6px;
+  padding: 16px 16px 0;
+}
+
+#mobileStage .match-load-meta strong {
+  font-size: 28px;
+}
+
+#mobileStage .match-load-meta span {
+  font-size: 22px;
+}
+
+#mobileStage .match-load-bar {
+  height: 10px;
+}
+
+#mobileStage .match-load-pct {
+  right: 14px;
+  bottom: 18px;
+  font-size: 26px;
+}
+
+#mobileStage #leaveMatchMask,
+#mobileStage #reconnectMask {
+  position: absolute;
+}
+
+#mobileStage #leaveMatchMask .modal-card,
+#mobileStage #reconnectMask .modal-card {
+  width: min(920px, calc(100% - 96px));
+  padding: 48px 56px 40px;
+  background: url("/m/assets/ui/match/dialog-bg.png") center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#mobileStage #leaveMatchMask .modal-card h2,
+#mobileStage #reconnectMask .modal-card h2 {
+  margin: 0 0 18px;
+  color: #f3ead4;
+  font-size: 40px;
+}
+
+#mobileStage #leaveMatchMask .modal-card p,
+#mobileStage #reconnectMask .modal-card p {
+  margin: 0 0 32px;
+  color: #f3ead4;
+  font-size: 28px;
+  line-height: 1.6;
+}
+
+#mobileStage #leaveMatchMask .modal-actions,
+#mobileStage #reconnectMask .modal-actions {
+  gap: 20px;
+}
+
+#mobileStage #leaveMatchMask .modal-actions button,
+#mobileStage #reconnectMask .modal-actions button {
+  min-height: 96px;
+  padding: 0 24px;
+  border: 0;
+  background: transparent url("/m/assets/ui/match/dialog-btn.png") center / 100% 100% no-repeat;
+  color: #f3ead4;
+  font-size: 32px;
+}
+
+#mobileStage #leaveMatchMask .modal-actions button.primary,
+#mobileStage #reconnectMask .modal-actions button.primary {
+  background: transparent url("/m/assets/ui/match/dialog-btn-ok.png") center / 100% 100% no-repeat;
+  color: #ffe7a8;
+}
+
+#mobileStage .high-city-banner {
+  top: 50%;
+  left: 50%;
+  gap: 16px;
+  min-width: 980px;
+  max-width: calc(100% - 96px);
+  padding: 52px 80px 40px;
+  border-width: 5px;
+  border-radius: 24px;
+  box-shadow: 0 0 56px rgba(255, 186, 48, 0.62);
+  transform: translate(-50%, -50%);
+  animation-name: high-city-banner-pulse-center;
+}
+
+#mobileStage .high-city-banner strong {
+  font-size: 72px;
+  letter-spacing: 0.1em;
+  white-space: normal;
+  text-align: center;
+}
+
+#mobileStage .high-city-banner span {
+  font-size: 36px;
+}
+
+#mobileStage .high-city-banner .high-city-banner-dismiss {
+  font-size: 28px;
+}
+
+@keyframes high-city-banner-pulse-center {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 22px rgba(255, 186, 48, 0.4); }
+  50% { transform: translate(-50%, -50%) scale(1.04); box-shadow: 0 0 44px rgba(255, 210, 74, 0.85); }
+}
+
+#mobileStage #cityAssignmentMask {
+  position: absolute;
+  padding: 48px;
+}
+
+#mobileStage #cityAssignmentMask .modal-card {
+  width: min(920px, calc(100% - 96px));
+  padding: 48px 56px 40px;
+  background: url("/m/assets/ui/match/dialog-bg.png") center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#mobileStage #cityAssignmentMask .modal-card h2 {
+  margin: 0 0 18px;
+  color: #f3ead4;
+  font-size: 40px;
+}
+
+#mobileStage #cityAssignmentMask .modal-card p {
+  margin: 0 0 28px;
+  color: #f3ead4;
+  font-size: 28px;
+  line-height: 1.6;
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-list {
+  gap: 16px;
+  margin: 0 0 32px;
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-row {
+  gap: 20px;
+  padding: 18px 22px;
+  border: 1px solid rgba(226, 195, 122, 0.38);
+  border-radius: 8px;
+  background: rgba(12, 10, 8, 0.42);
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-color {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  border-color: rgba(243, 234, 212, 0.4);
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-info {
+  gap: 6px;
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-info strong {
+  color: #f3ead4;
+  font-size: 32px;
+}
+
+#mobileStage #cityAssignmentMask .city-assignment-info span {
+  color: #d8c7a4;
+  font-size: 24px;
+}
+
+#mobileStage #cityAssignmentMask .modal-actions {
+  gap: 20px;
+}
+
+#mobileStage #cityAssignmentMask .modal-actions button {
+  min-height: 96px;
+  padding: 0 24px;
+  border: 0;
+  background: transparent url("/m/assets/ui/match/dialog-btn.png") center / 100% 100% no-repeat;
+  color: #f3ead4;
+  font-size: 32px;
+}
+
+#mobileStage #cityAssignmentMask .modal-actions button.primary {
+  border-style: solid;
+  border-width: 32px;
+  border-color: transparent;
+  border-image: url("/m/assets/ui/match/dialog-btn-ok.png") 120 fill / 32px / 0 stretch;
+  background: transparent;
+  color: #ffe7a8;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) > .lobby-head {
+  height: 120px;
+  min-height: 120px;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) > .lobby-head::before {
+  display: none;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) .lobby-title {
+  padding-left: 188px;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) #hallPageTitle {
+  font-size: 44px;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) #hallPageBackWrap {
+  left: 28px;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) #hallPageBack {
+  width: 128px;
+  height: 80px;
+  min-width: 128px;
+  min-height: 80px;
+}
+
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) > .lobby-body {
+  padding: 20px 32px 24px 28px;
+}
+
+#mobileStage .guide-side {
+  width: 360px;
+  flex-basis: 360px;
+}
+
+#mobileStage .guide-search input {
+  height: 72px;
+  font-size: 28px;
+}
+
+#mobileStage .guide-cat-title {
+  font-size: 28px;
+}
+
+#mobileStage .guide-entry {
+  min-height: 64px;
+  padding: 12px 16px;
+  font-size: 28px;
+}
+
+#mobileStage .guide-demo {
+  flex: 0 0 auto;
+  height: min(64cqh, 700px);
+}
+
+#mobileStage .guide-text {
+  font-size: 30px;
+}
+
+#mobileStage .guide-term-tip {
+  width: min(420px, 70%);
+  padding: 16px 18px;
+}
+
+#mobileStage .guide-term-tip strong,
+#mobileStage .guide-term-tip p {
+  font-size: 26px;
+}
+
+#mobileStage .lobby-card:has(#workshopPage:not([hidden])) > .lobby-head > .lobby-head-right {
+  padding-right: 28px;
+}
+
+#mobileStage .workshop-nav {
+  gap: 16px;
+}
+
+#mobileStage .workshop-nav .hall-menu-btn {
+  min-width: 160px;
+  min-height: 100px;
+  height: 100px;
+  padding: 0 28px;
+  font-size: 32px;
+}
+
+#mobileStage #workshopPage {
+  padding: 16px 28px 20px;
+  gap: 12px;
+}
+
+#mobileStage .workshop-kind-bar {
+  flex-basis: 120px;
+  width: 120px;
+  gap: 16px;
+  padding: 18px 12px;
+}
+
+#mobileStage .workshop-kind-bar .hall-menu-btn {
+  min-height: 140px;
+  font-size: 28px;
+}
+
+#mobileStage .workshop-list {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+#mobileStage .workshop-card {
+  padding: 18px 18px 20px 20px;
+}
+
+#mobileStage .workshop-card-title {
+  font-size: 32px;
+}
+
+#mobileStage .workshop-card-k {
+  font-size: 22px;
+}
+
+#mobileStage .workshop-card-v {
+  font-size: 24px;
+}
+
+#mobileStage .workshop-card-field {
+  padding: 6px 12px;
+}
+
+#mobileStage .workshop-card-desc {
+  min-height: 88px;
+  padding: 12px 14px;
+}
+
+#mobileStage .workshop-card-desc .workshop-card-v {
+  font-size: 24px;
+}
+
+#mobileStage .workshop-rule-summary {
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  margin: 24px auto 0;
+  padding: 28px 32px;
+  border: 1px solid rgba(196, 160, 90, 0.42);
+  border-radius: 16px;
+  background: rgba(8, 16, 28, 0.55);
+  font-size: 32px;
+  line-height: 1.6;
+}
+
+#mobileStage .workshop-card-fav {
+  width: 56px;
+  height: 56px;
+  background-size: 36px 36px;
+}
+
+#mobileStage .workshop-page-label,
+#mobileStage #workshopList > .hall-page-note {
+  font-size: 28px;
+  line-height: 1.5;
+}
+
+#mobileStage .workshop-pager .hall-menu-btn,
+#mobileStage .workshop-toolbar .hall-menu-btn {
+  min-height: 100px;
+  height: 100px;
+  padding: 0 28px;
+  font-size: 30px;
+}
+
+#mobileStage .workshop-editor-bar,
+#mobileStage .workshop-editor-bar label,
+#mobileStage .workshop-editor-bar input,
+#mobileStage #workshopPage .btn,
+#mobileStage .map-asset-tab,
+#mobileStage .city-panel,
+#mobileStage .city-panel h3,
+#mobileStage .city-filter,
+#mobileStage .map-head-status,
+#mobileStage .zoom-label,
+#mobileStage .attr-legend,
+#mobileStage .map-drag-hint {
+  font-size: 26px;
+}
+
+#mobileStage #workshopPage .btn,
+#mobileStage .map-asset-tab,
+#mobileStage .tile-btn,
+#mobileStage #workshopPage input,
+#mobileStage #workshopPage select,
+#mobileStage #workshopPage textarea {
+  min-height: 72px;
+  padding: 10px 18px;
+  font-size: 26px;
+}
+
+#mobileStage #workshopEditor .map-layout {
+  grid-template-columns: minmax(0, 1fr) 480px;
+  gap: 18px;
+}
+
+#mobileStage #workshopEditor .map-assets {
+  height: 360px;
+}
+
+#mobileStage #workshopEditor .map-assets .terrain-swatch,
+#mobileStage #workshopEditor .map-assets .decor-swatch {
+  height: 96px;
+}
+
+#mobileStage #workshopEditor .map-assets .terrain-name {
+  font-size: 22px;
+  line-height: 28px;
+  padding: 2px 6px;
+}
+
+#mobileStage #workshopEditor .city-panel h3 {
+  font-size: 32px;
+}
+
+#mobileStage #mapCanvas {
+  touch-action: none;
+}
+
+#mobileStage #workshopRuleEditor {
+  font-size: 26px;
+  overflow: auto;
+}
+
+#mobileStage #workshopRuleEditor .field {
+  grid-template-columns: 200px 1fr auto;
+  gap: 12px;
+}
+
+#mobileStage #workshopRuleEditor .field label,
+#mobileStage #workshopRuleEditor .field .unit,
+#mobileStage #workshopRuleEditor .field-tip,
+#mobileStage #workshopRuleEditor .rule-entry-cat,
+#mobileStage #workshopRuleEditor .rule-entry-btn,
+#mobileStage #workshopRuleEditor .rule-tab,
+#mobileStage #workshopRuleEditor .rule-entry-crumb,
+#mobileStage #workshopRuleEditor .rule-cluster-head h3,
+#mobileStage #workshopRuleEditor .level-card-head strong,
+#mobileStage #workshopRuleEditor .level-badge,
+#mobileStage #workshopRuleEditor .neutral-plan-name,
+#mobileStage #workshopRuleEditor .level-troops,
+#mobileStage #workshopRuleEditor .level-count,
+#mobileStage #workshopRuleEditor .city-level-note,
+#mobileStage #workshopRuleEditor .level-buildings-title,
+#mobileStage #workshopRuleEditor .level-pick-card strong,
+#mobileStage #workshopRuleEditor .level-building-row,
+#mobileStage #workshopRuleEditor .level-empty,
+#mobileStage #workshopRuleEditor .rule-neutral-city-head h3,
+#mobileStage #workshopRuleEditor .rank-scheme-count,
+#mobileStage #workshopRuleEditor .rank-scheme-head label,
+#mobileStage #workshopRuleEditor .rank-reward-row label,
+#mobileStage #workshopRuleEditor .btn.tiny {
+  font-size: 26px;
+}
+
+#mobileStage #workshopRuleEditor .rule-entry-cat,
+#mobileStage #workshopRuleEditor .rule-entry-btn,
+#mobileStage #workshopRuleEditor .rule-tab,
+#mobileStage #workshopRuleEditor input,
+#mobileStage #workshopRuleEditor select,
+#mobileStage #workshopRuleEditor textarea,
+#mobileStage #workshopRuleEditor .btn {
+  min-height: 72px;
+  padding: 10px 18px;
+  font-size: 26px;
+}
+
+#mobileStage #workshopRuleEditor #rulesForm {
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 18px;
+}
+
+#mobileStage #workshopRuleEditor .rule-city-levels-wrap {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+#mobileStage #workshopRuleEditor .level-card {
+  padding: 16px 18px;
+}
+
+#mobileStage #workshopEditor,
+#mobileStage #workshopRuleEditor,
+#mobileStage .workshop-browse {
+  min-height: 0;
+  overflow: hidden;
+}
+
+#mobileStage #workshopRuleEditor {
+  overflow: auto;
+}
+
+#mobileStage #workshopEditor .map-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+#mobileStage #workshopRuleEditor .level-troops input,
+#mobileStage #workshopRuleEditor .level-count input {
+  width: 120px;
+}
+
+#mobileStage #workshopRuleEditor label,
+#mobileStage #workshopRuleEditor .hint,
+#mobileStage #workshopRuleEditor p,
+#mobileStage #workshopRuleEditor span,
+#mobileStage #workshopRuleEditor strong,
+#mobileStage #workshopRuleEditor em,
+#mobileStage #workshopRuleEditor h3,
+#mobileStage #workshopRuleEditor .unit,
+#mobileStage #workshopRuleEditor .battle-damage-field,
+#mobileStage #workshopRuleEditor .battle-damage-title,
+#mobileStage #workshopRuleEditor .rules-save-name {
+  font-size: 26px;
+}
+
+#mobileStage #workshopRuleEditor .battle-damage-field > input,
+#mobileStage #workshopRuleEditor .battle-damage-field > select {
+  flex: 0 0 140px;
+  width: 140px;
+  min-width: 140px;
+}
+
+#mobileStage #workshopRuleEditor #ruleSetNameInput {
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 280px;
+}
+
+#mobileStage #workshopRuleEditor .recruit-card .battle-damage-field > select {
+  flex-basis: 160px;
+  width: 160px;
+}
+
+#mobileStage #workshopNewModal .modal-card,
+#mobileStage #workshopPublishModal .modal-card {
+  width: min(860px, 86%);
+  padding: 36px 40px;
+}
+
+#mobileStage #workshopNewModal .modal-card h2,
+#mobileStage #workshopPublishModal .modal-card h2 {
+  font-size: 40px;
+}
+
+#mobileStage #workshopNewModal .modal-actions button,
+#mobileStage #workshopPublishModal .modal-actions button,
+#mobileStage .workshop-publish-field label,
+#mobileStage .workshop-publish-field input,
+#mobileStage .workshop-publish-field textarea {
+  min-height: 88px;
+  font-size: 28px;
+}
+
+#mobileStage #playerPanel .pp-build-queue {
+  flex: 0 0 260px;
+  height: 260px;
+  min-height: 260px;
+  max-height: 260px;
+  gap: 10px;
+}
+
+#mobileStage #playerPanel .pp-build-queue .build-list {
+  height: 188px;
+  min-height: 188px;
+  max-height: 188px;
+  gap: 10px;
+  overflow: auto;
+}
+
+#mobileStage #playerPanel .pp-build-queue .build-list > .pp-empty {
+  font-size: 28px;
+}
+
+#mobileStage #playerPanel .pp-build-queue .build-card {
+  padding: 10px;
+  gap: 6px;
+}
+
+#mobileStage #playerPanel .pp-build-queue .build-card-name,
+#mobileStage #playerPanel .pp-build-queue .build-card-cost {
+  font-size: 24px;
+}
+
+#mobileStage #ppViewBuild .pp-build-branch-pane {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#mobileStage #playerPanel .pp-build-branch-tabs .pp-transport-btn {
+  min-height: 72px;
+  height: 72px;
+  padding: 8px 18px;
+  font-size: 28px;
+}
+
+#mobileStage #playerPanel .build-modal-list,
+#mobileStage #playerPanel .outdoor-build-list {
+  gap: 10px;
+}
+
+#mobileStage #playerPanel .build-modal-row,
+#mobileStage #playerPanel .outdoor-build-card,
+#mobileStage #playerPanel .defense-fort-card {
+  padding: 12px;
+  gap: 8px;
+}
+
+#mobileStage #playerPanel .build-card-title,
+#mobileStage #playerPanel .build-card-title strong,
+#mobileStage #playerPanel .defense-info-head strong {
+  font-size: 26px;
+}
+
+#mobileStage #playerPanel .build-card-line,
+#mobileStage #playerPanel .build-type-quota,
+#mobileStage #playerPanel .outdoor-build-meta,
+#mobileStage #playerPanel .defense-level,
+#mobileStage #playerPanel .defense-meter-top span,
+#mobileStage #playerPanel .defense-meter-top b {
+  font-size: 22px;
+}
+
+#mobileStage #playerPanel .build-go,
+#mobileStage #playerPanel .pp-build-queue .build-card button,
+#mobileStage #playerPanel .defense-fort-card button,
+#mobileStage #playerPanel .defense-info-actions button,
+#mobileStage #playerPanel #cityDefenseRepairBtn,
+#mobileStage #playerPanel #cityDefenseUpgradeBtn,
+#mobileStage #playerPanel .outdoor-build-go {
+  min-height: 72px;
+  height: 72px;
+  padding: 0 12px;
+  font-size: 26px;
+  line-height: 72px;
+}
+
+#mobileStage #playerPanel .defense-info-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+#mobileStage #ppManagePane,
+#mobileStage #ppManageOfficePane {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#mobileStage #playerPanel .recruit-modes {
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .recruit-modes .recruit-mode {
+  min-height: 72px;
+  padding: 12px 16px;
+  gap: 12px;
+  font-size: 28px;
+}
+
+#mobileStage #playerPanel .recruit-modes .recruit-mode input,
+#mobileStage #playerPanel input[type="radio"] {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+#mobileStage #playerPanel .recruit-kind-list {
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .recruit-kind-card {
+  padding: 12px;
+  gap: 10px;
+}
+
+#mobileStage #playerPanel .recruit-kind-head {
+  height: auto;
+  min-height: 72px;
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .recruit-kind-head strong {
+  font-size: 28px;
+  line-height: 72px;
+}
+
+#mobileStage #playerPanel .recruit-kind-cost,
+#mobileStage #playerPanel .recruit-kind-lock {
+  font-size: 24px;
+  line-height: 72px;
+}
+
+#mobileStage #playerPanel .recruit-kind-head button {
+  min-width: 120px;
+  min-height: 72px;
+  height: 72px;
+  padding: 0 16px;
+  font-size: 26px;
+  line-height: 72px;
+}
+
+#mobileStage #playerPanel .recruit-kind-card .recruit-amount {
+  flex: 0 0 140px;
+  width: 140px;
+  height: 72px;
+  overflow: visible;
+}
+
+#mobileStage #playerPanel .recruit-kind-card .recruit-amount input {
+  width: 140px;
+  height: 72px;
+  max-height: 72px;
+  min-height: 72px;
+  flex-basis: 140px;
+  padding: 0 12px;
+  font-size: 28px;
+  line-height: 72px;
+}
+
+#mobileStage #playerPanel .recruit-job-progress .pp-task-meta,
+#mobileStage #playerPanel .recruit-boost-line {
+  font-size: 24px;
+}
+
+#mobileStage #playerPanel .pp-office-grid {
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .pp-office-card {
+  padding: 16px;
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .pp-office-portrait {
+  width: 88px;
+  height: 88px;
+}
+
+#mobileStage #playerPanel .pp-office-name {
+  font-size: 28px;
+}
+
+#mobileStage #playerPanel .pp-office-npc {
+  font-size: 24px;
+}
+
+#mobileStage #playerPanel .pp-office-stat {
+  padding: 8px 0;
+  font-size: 22px;
+}
+
+#mobileStage #playerPanel .office-roster-card {
+  min-height: 168px;
+  padding: 12px;
+  gap: 12px;
+}
+
+#mobileStage #playerPanel .office-roster-actions button {
+  min-height: 72px;
+  height: 72px;
+  font-size: 26px;
+}
+
+#mobileStage #playerPanel .office-modal-body {
+  --office-cell: 96px;
+  --office-gap: 12px;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+}
+
+#mobileStage #playerPanel .office-modal-portrait {
+  flex-basis: 64px;
+  width: 64px;
+  height: 64px;
+}
+
+#mobileStage #playerPanel .office-modal-id strong {
+  font-size: 26px;
+}
+
+#mobileStage #playerPanel .office-modal .office-modal-info p,
+#mobileStage #playerPanel .office-modal-stat b,
+#mobileStage #playerPanel .office-modal-stat i {
+  font-size: 22px;
+}
+
+#mobileStage #playerPanel #ppManagePane .manage-action-modal > .modal-actions button,
+#mobileStage #playerPanel #ppManageOfficePane .manage-action-modal > .modal-actions button {
+  min-height: 72px;
+  height: 72px;
+  font-size: 26px;
+}
+
+/* 导航栏返回：热区铺满栏高并贴到屏幕左缘；图标仍按原来的 128 宽显示，不随热区拉伸。 */
+#mobileStage:has(#lobby:not(.hidden)) #mobileSafe,
+#mobileStage:has(#lobby:not(.hidden)) #lobby,
+#mobileStage #stargazePage,
+#mobileStage #rankedPage.ranked-hall {
+  overflow: visible;
+}
+
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])),
+#mobileStage .lobby-card:has(#guidePage:not([hidden])),
+#mobileStage .lobby-card:has(#generalPage.match-lord:not([hidden])) {
+  padding-left: 0;
+}
+
+#mobileStage .lobby-card:has(#createRoomPage:not([hidden])) > .lobby-head,
+#mobileStage .lobby-card:has(#guidePage:not([hidden])) > .lobby-head {
+  height: 120px;
+  min-height: 120px;
+}
+
+#mobileStage #lobby .lobby-card:has(#shopPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#bagPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#generalPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#guidePage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#workshopPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card:has(#createRoomPage:not([hidden])) #hallPageBackWrap,
+#mobileStage #lobby .lobby-card.is-room-catalog #hallPageBackWrap,
+#mobileStage #lobby .lobby-card.is-room-lord #hallPageBackWrap {
+  left: calc(-1 * var(--safe-left, 0px));
+  top: 0;
+  width: calc(156px + var(--safe-left, 0px));
+  height: 120px;
+  transform: none;
+}
+
+#mobileStage #lobby .lobby-card.is-game-room #switchRoomBtn,
+#mobileStage #lobby .lobby-card.is-match-party #switchRoomBtn,
+#mobileStage #lobby .gaze-return.hall-return-icon,
+#mobileStage #lobby .ranked-hall-back.hall-return-icon {
+  left: calc(-1 * var(--safe-left, 0px));
+  top: 0;
+  width: calc(156px + var(--safe-left, 0px));
+  height: 120px;
+  min-width: 0;
+  min-height: 120px;
+  transform: none;
+}
+
+#mobileStage #lobby .lobby-card:has(#shopPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#bagPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#generalPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#guidePage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#workshopPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card:has(#createRoomPage:not([hidden])) #hallPageBack,
+#mobileStage #lobby .lobby-card.is-room-catalog #hallPageBack,
+#mobileStage #lobby .lobby-card.is-room-lord #hallPageBack,
+#mobileStage #lobby .lobby-card.is-game-room #switchRoomBtn,
+#mobileStage #lobby .lobby-card.is-match-party #switchRoomBtn,
+#mobileStage #lobby .gaze-return.hall-return-icon,
+#mobileStage #lobby .ranked-hall-back.hall-return-icon {
+  width: 100%;
+  height: 120px;
+  min-width: 0;
+  min-height: 120px;
+  background: transparent url("/m/assets/ui/nav/nav-back.png") right center / 128px auto no-repeat;
+}
+
+#mobileStage #lobby .lobby-card.is-game-room #switchRoomBtn,
+#mobileStage #lobby .lobby-card.is-match-party #switchRoomBtn,
+#mobileStage #lobby .gaze-return.hall-return-icon,
+#mobileStage #lobby .ranked-hall-back.hall-return-icon {
+  width: calc(156px + var(--safe-left, 0px));
+}
+
+#mobileStage #lobby .lobby-card:has(#shopPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#bagPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#generalPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#guidePage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden]) #settingsPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#profilePage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#workshopPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card:has(#createRoomPage:not([hidden])) #hallPageBack:hover,
+#mobileStage #lobby .lobby-card.is-room-catalog #hallPageBack:hover,
+#mobileStage #lobby .lobby-card.is-room-lord #hallPageBack:hover,
+#mobileStage #lobby .lobby-card.is-game-room #switchRoomBtn:hover,
+#mobileStage #lobby .lobby-card.is-match-party #switchRoomBtn:hover,
+#mobileStage #lobby .gaze-return.hall-return-icon:hover,
+#mobileStage #lobby .ranked-hall-back.hall-return-icon:hover,
+#mobileStage #lobby .hall-back-btn.hall-return-icon:hover {
+  background: transparent url("/m/assets/ui/nav/nav-back.png") right center / 128px auto no-repeat;
 }
 

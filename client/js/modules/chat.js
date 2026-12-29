@@ -465,7 +465,10 @@ function fitInChatSheet() {
   const stageTop = stageRect ? stageRect.top : 0;
   const viewH = stage ? stage.offsetHeight : window.innerHeight;
   const dockTop = (dockRect.top - stageTop) / scale;
-  const limit = viewH / 2 + split / 2;
+  const goal = document.getElementById('goalPanel');
+  const goalOpen = !!(goal && !goal.hidden && !goal.classList.contains('is-collapsed') && !goal.classList.contains('is-chat-hidden'));
+  const top = parseFloat(getComputedStyle(panel).getPropertyValue('--chat-panel-top')) || 0;
+  const limit = stage && !goalOpen ? top : viewH / 2 + split / 2;
   const max = Math.max(0, Math.floor(dockTop - gap - limit));
   panel.style.setProperty('--in-chat-sheet-max', `${max}px`);
 }
@@ -559,13 +562,20 @@ export function dismissHallPopups() {
   document.dispatchEvent(new CustomEvent('hall-dismiss-popups'));
 }
 
-const HALL_CHAT_HIDDEN_PAGES = ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage'];
+const HALL_CHAT_HIDDEN_PAGES = ['shopPage', 'stargazePage', 'generalPage', 'bagPage', 'guidePage', 'settingsPage', 'profilePage', 'workshopPage', 'rankedPage', 'createRoomPage'];
 
-/** 商城、观星、主公、背包、设置、个人信息、排位介绍不显示局外聊天区。大厅、房间、匹配组队、排位组队保留。 */
+/** 商城、观星、主公、背包、设置、个人信息、排位介绍、创建房间不显示局外聊天区。大厅、房间、匹配组队、排位组队保留。 */
 function hallPageHidesChat() {
+  const boot = document.getElementById('hallBootLoad');
+  if (boot && !boot.hidden) return true;
   return HALL_CHAT_HIDDEN_PAGES.some((id) => {
     const node = document.getElementById(id);
-    return node && !node.hidden;
+    if (!node || node.hidden) return false;
+    if (id === 'settingsPage') {
+      const profile = document.getElementById('profilePage');
+      return !!(profile && !profile.hidden);
+    }
+    return true;
   });
 }
 
@@ -1652,7 +1662,10 @@ export function initChat() {
     const root = document.getElementById(id);
     if (!root) continue;
     root.querySelector('.chat-toggle')?.addEventListener('click', () => setChatOpen(!zoneOpen()));
-    root.querySelector('.chat-peek')?.addEventListener('click', () => setChatOpen(true));
+    root.querySelector('.chat-peek')?.addEventListener('click', () => {
+      if (document.getElementById('mobileStage') && root.id === 'inChatPanel') setChatOpen(!zoneOpen());
+      else setChatOpen(true);
+    });
     root.querySelector('.chat-tabs')?.addEventListener('click', (e) => {
       const tab = e.target.closest('.chat-tab');
       if (!tab) return;

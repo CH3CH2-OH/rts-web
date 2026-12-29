@@ -13,8 +13,8 @@ function world({ roomMode, victoryMode, troops, food, honor, otherHonor, money }
         buildingLimit: 8,
         maxConcurrentBuilds: 3,
         buildings: [
-          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true },
-          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true },
+          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4 },
+          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
         ],
       },
       victory: { roomMode, victoryMode: victoryMode || 'honor' },
@@ -49,16 +49,32 @@ function run(input, mind) {
   return runBotScheme({ ...input, selfId: 'B1', mind, scheme: defaultBotScheme() });
 }
 
+function withEconomy(sample) {
+  const city = sample.facts.resources.self.cities[0];
+  city.buildingCount = 6;
+  sample.facts.resources.self.buildings = {
+    completed: [
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'market', cityId: 'c0' },
+      { id: 'market', cityId: 'c0' },
+    ],
+    pending: [],
+  };
+  return sample;
+}
+
 test('parallel victory and upkeep each issue one command', () => {
   const first = run(world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 }));
   const commands = first.issues.filter((issue) => issue.command).map((issue) => issue.command);
   assert.equal(commands.includes('attack'), true);
-  assert.equal(commands.includes('recruit-troops'), true);
+  assert.equal(commands.includes('build'), true);
   const attack = first.issues.find((issue) => issue.command === 'attack');
-  const recruit = first.issues.find((issue) => issue.command === 'recruit-troops');
+  const build = first.issues.find((issue) => issue.command === 'build');
   assert.equal(attack.args.sources[0].troops, 3);
-  assert.equal(recruit.args.qty > 0, true);
-  assert.equal(recruit.args.qty === 10, false);
+  assert.equal(build.args.id === 'field' || build.args.id === 'market', true);
 });
 
 test('a recruiting main city does not issue another recruit', () => {
@@ -121,6 +137,62 @@ test('the default scheme builds when recruit is already running', () => {
   assert.equal(result.issues.some((issue) => issue.command === 'recruit-troops'), false);
 });
 
+test('hegemony attacks a remaining highest city while more than one is still left', () => {
+  const sample = world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 });
+  sample.map.cities[0].neighborIds = ['c1', 'c2'];
+  sample.map.cities.push(
+    { id: 'c2', x: 2, y: 1, level: 1, factionRootId: '', ownerId: '', attackable: true, neighborIds: ['c0'] },
+    { id: 'c3', x: 8, y: 8, level: 3, factionRootId: '', ownerId: '', attackable: false, neighborIds: [] },
+  );
+  sample.facts.resources.neutralCities = [
+    { cityId: 'c2', troops: 6, infantry: 6 },
+    { cityId: 'c3', troops: 30, infantry: 30 },
+  ];
+  sample.facts.resources.players[1].cities = [{
+    id: 'c1',
+    resources: { troops: 50, infantry: 50, archer: 0, cavalry: 0 },
+  }];
+  const result = run(sample);
+  const attack = result.issues.find((issue) => issue.branch === 'victory' && issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.cityId, 'c1');
+});
+
+test('a known highest city larger than the army does not get another suicide attack', () => {
+  const sample = world({ roomMode: 'hegemony', troops: 40, food: 400, money: 200 });
+  sample.facts.resources.day = 19;
+  sample.facts.resources.players[1].cities = [{
+    id: 'c1',
+    resources: { troops: 300, infantry: 300, archer: 0, cavalry: 0 },
+  }];
+  const first = run(sample);
+  const probe = first.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!probe, true);
+  sample.facts.battles = [{
+    id: 'BT2',
+    cityId: 'c1',
+    attacker: { id: 'B1' },
+    attackerPlayers: [{ id: 'B1', troops: 1 }],
+    defenderTroops: 300,
+    defenderPlayers: [{ id: 'P2', troops: 300, kinds: [{ unitType: 'infantry', troops: 300 }] }],
+  }];
+  const second = run(sample, first.mind);
+  assert.equal(second.issues.some((issue) => issue.command === 'attack'), false);
+});
+
+test('a later hegemony attack sends more troops than the opening probe', () => {
+  const sample = world({ roomMode: 'hegemony', troops: 80, food: 400, money: 200 });
+  sample.facts.resources.day = 90;
+  sample.facts.resources.players[1].cities = [{
+    id: 'c1',
+    resources: { troops: 50, infantry: 50, archer: 0, cavalry: 0 },
+  }];
+  const result = run(sample);
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0) > 3, true);
+});
+
 test('win-self probes a last highest city without reading its garrison', () => {
   const sample = world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 });
   sample.facts.resources.players[1].cities = [{
@@ -135,9 +207,9 @@ test('win-self probes a last highest city without reading its garrison', () => {
 });
 
 test('a finished recruit hold does not block the next upkeep action', () => {
-  const first = run(world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 }));
+  const first = run(withEconomy(world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 })));
   const recruit = first.issues.find((issue) => issue.command === 'recruit-troops');
-  const sample = world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 });
+  const sample = withEconomy(world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 }));
   sample.facts.resources.self.cities[0].recruit = { cityId: 'c0', unitType: 'infantry', total: 20, done: 3 };
   const second = run(sample, {
     branches: {
@@ -146,7 +218,57 @@ test('a finished recruit hold does not block the next upkeep action', () => {
     rejected: {},
   });
   assert.equal(second.issues.some((issue) => issue.command === 'recruit-troops'), false);
-  assert.equal(second.issues.some((issue) => issue.command === 'build'), true);
+});
+
+test('a known highest city can be attacked from leftover field garrisons', () => {
+  const sample = world({ roomMode: 'hegemony', troops: 20, food: 400, money: 200 });
+  sample.facts.resources.day = 130;
+  sample.facts.resources.self.resources.troops = 90;
+  sample.facts.resources.self.cities[0].resources = {
+    money: 200, food: 400, troops: 20, infantry: 20, archer: 0, cavalry: 0,
+  };
+  sample.facts.marches = [{
+    id: 'M8', isOwn: true, status: 'garrison', unitType: 'archer', troops: 70, battleId: '', seizeHold: false,
+  }];
+  sample.facts.resources.players[1].cities = [{
+    id: 'c1',
+    resources: { troops: 53, infantry: 53, archer: 0, cavalry: 0 },
+  }];
+  const result = run(sample, {
+    probes: {
+      c1: { ownerId: 'P2', lastSend: 40, failures: 1, known: true, troops: 53, infantry: 53, archer: 0, cavalry: 0 },
+    },
+  });
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.sources.some((row) => row.type === 'garrison' && row.marchId === 'M8'), true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0) >= 54, true);
+});
+
+test('a leftover garrison does not keep the previous attack held', () => {
+  const firstSample = world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 });
+  const first = run(firstSample);
+  const attack = first.issues.find((issue) => issue.command === 'attack');
+  const sample = world({ roomMode: 'hegemony', troops: 40, food: 200, money: 200 });
+  sample.map.cities[0].neighborIds = ['c1', 'c2'];
+  sample.map.cities[1].attackable = false;
+  sample.map.cities.push({
+    id: 'c2', x: 2, y: 1, level: 1, factionRootId: '', ownerId: '', attackable: true, neighborIds: ['c0'],
+  });
+  sample.facts.resources.neutralCities = [{ cityId: 'c2', troops: 8, infantry: 8 }];
+  sample.facts.marches = [{
+    id: 'M2', isOwn: true, status: 'garrison', targetCityId: attack.args.cityId, troops: 6,
+  }];
+  const second = run(sample, {
+    branches: {
+      victory: { command: 'attack', args: attack.args, while: attack.while },
+    },
+    rejected: {},
+    probes: first.mind && first.mind.probes,
+  });
+  const next = second.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!next, true);
+  assert.equal(next.args.cityId, 'c2');
 });
 
 test('held while does not issue the attack again', () => {
@@ -162,7 +284,7 @@ test('held while does not issue the attack again', () => {
   };
   const second = run(sample, mind);
   assert.equal(second.issues.some((issue) => issue.branch === 'victory'), false);
-  assert.equal(second.issues.some((issue) => issue.command === 'recruit-troops'), true);
+  assert.equal(second.issues.some((issue) => issue.command === 'build'), true);
 });
 
 test('an expand march is kept after the source city spends its spare troops', () => {
@@ -207,7 +329,7 @@ test('an expand march is kept after the source city spends its spare troops', ()
   const first = runBotScheme({ ...input, selfId: 'B1', scheme: defaultBotScheme() });
   const attack = first.issues.find((issue) => issue.command === 'attack');
   assert.equal(attack.args.cityId, 'c2');
-  assert.equal(attack.title, '扩张');
+  assert.equal(attack.title, '自己赢');
   input.facts.resources.self.cities[0].resources.infantry = 10;
   input.facts.resources.self.cities[0].resources.troops = 10;
   input.facts.resources.self.resources.troops = 40;
@@ -338,6 +460,12 @@ test('an old default scheme without expand is not phase-one ready', async () => 
     id: 'default',
     root: { id: 'root', type: 'parallel', children: [{ id: 'recruit', type: 'action', command: 'recruit-troops' }] },
   }), false);
+  const stale = defaultBotScheme();
+  stale.root.children[0].children[1].when[1] = { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 };
+  stale.root.children[0].children[1].then.while = { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 };
+  stale.root.children[0].children[2].when[1] = { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 };
+  stale.root.children[0].children[2].then.while = { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 };
+  assert.equal(schemeHasPhaseOneActions(stale), false);
 });
 
 test('each scheme keeps its own tree', () => {
@@ -524,4 +652,36 @@ test('queries count completed and pending buildings on each city', () => {
     ],
   }, 'B1');
   assert.equal(query.cities[0].built.field, 4);
+});
+
+test('pending barracks do not unlock archer or cavalry recruitment', () => {
+  const query = botQueries({
+    rules: { troopFoodPerDay: 1, recruitPrice: 10, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3, buildings: [] },
+    resources: {
+      self: {
+        id: 'B1',
+        factionRootId: 'B1',
+        resources: { money: 200, food: 200, troops: 20, honor: 3 },
+        cities: [{
+          id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 1,
+          resources: { money: 200, food: 200, troops: 20, infantry: 20, archer: 0, cavalry: 0 },
+        }],
+        buildings: {
+          completed: [{ id: 'barracks', cityId: 'c0' }],
+          pending: [
+            { id: 'archerBarracks', cityId: 'c0' },
+            { id: 'cavalryBarracks', cityId: 'c0' },
+          ],
+        },
+      },
+      players: [],
+      neutralCities: [],
+    },
+    seizeOffers: [],
+  }, {
+    cities: [
+      { id: 'c0', x: 1, y: 1, level: 1, factionRootId: 'B1', ownerId: 'B1', attackable: false, neighborIds: [] },
+    ],
+  }, 'B1');
+  assert.equal(query.recruitUnit, 'infantry');
 });

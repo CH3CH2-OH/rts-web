@@ -3,11 +3,11 @@
  * 初始化地图贴图，并按每个玩家的进度等其他人对齐，再进入对局。
  */
 
-import { loadDecorImages } from '../decor.js';
+import { loadMatchDecorImages } from '../decor.js';
 import { net } from '../net.js';
 import { loadTerrainImages } from '../terrain.js';
 import { avatarOf } from './avatar.js';
-import { me, onExitGame } from './state.js';
+import { getGameMap, me, onExitGame } from './state.js';
 
 let active = null;
 
@@ -78,6 +78,10 @@ function paintStatus() {
   const el = document.getElementById('matchLoadStatus');
   if (!el || !active) return;
   const map = active.mapName ? ` · ${active.mapName}` : '';
+  if (active.hold || active.rejoin) {
+    el.textContent = `正在初始化地图${map}`;
+    return;
+  }
   const waiting = [...active.progress.entries()].some(([id, value]) => id !== me.id && value < 100);
   if (!active.localReady) el.textContent = `正在初始化地图${map}`;
   else if (waiting) el.textContent = '等待其他玩家';
@@ -131,7 +135,7 @@ export function isMatchLoading() {
 }
 
 /** 断线重连确认后立刻盖上预加载，等进入游戏推送再真正加载。 */
-export function holdMatchLoad() {
+export function holdMatchLoad(players = [], mapName = '') {
   const root = board();
   if (!root) return;
   if (active && !active.settled && active.hold) {
@@ -141,16 +145,24 @@ export function holdMatchLoad() {
   dismiss(false, false);
   active = {
     hold: true,
+    mapName: mapName || '',
+    localReady: false,
     settled: false,
+    progress: new Map(),
+    cards: new Map(),
     resolve: null,
   };
-  const status = document.getElementById('matchLoadStatus');
-  if (status) status.textContent = '正在回到对局';
-  const top = document.getElementById('matchLoadTop');
-  const bottom = document.getElementById('matchLoadBottom');
-  if (top) top.replaceChildren();
-  if (bottom) bottom.replaceChildren();
+  render(players);
+  paintStatus();
   root.hidden = false;
+  const token = active;
+  (async () => {
+    await loadTerrainImages();
+    if (active !== token) return;
+    loadMatchDecorImages(getGameMap(), players);
+    token.localReady = true;
+    paintStatus();
+  })();
 }
 
 export function dismissMatchLoad() {
@@ -168,6 +180,7 @@ export function startMatchLoad(players, mapName, options = {}) {
   active = {
     mapName: mapName || '',
     localReady: false,
+    rejoin: !!options.rejoin,
     gate: options.waitForOthers === false,
     settled: false,
     closing: false,
@@ -194,22 +207,25 @@ export function startMatchLoad(players, mapName, options = {}) {
   const tryDone = async () => {
     if (active !== token || token.closing || !token.localReady || !token.gate) return;
     token.closing = true;
-    const remain = 1600 - (Date.now() - token.shownAt);
-    if (remain > 0) await wait(remain);
+    if (!token.rejoin) {
+      const remain = 1600 - (Date.now() - token.shownAt);
+      if (remain > 0) await wait(remain);
+    }
     if (active !== token) return;
     dismiss(true);
   };
   token.tryDone = tryDone;
   (async () => {
     report(8);
-    await wait(220);
-    if (active !== token) return;
+    if (!token.rejoin) {
+      await wait(220);
+      if (active !== token) return;
+    }
     report(36);
     await loadTerrainImages();
     if (active !== token) return;
     report(74);
-    await loadDecorImages();
-    if (active !== token) return;
+    loadMatchDecorImages(getGameMap(), players);
     token.localReady = true;
     report(100);
     tryDone();

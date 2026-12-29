@@ -2396,27 +2396,27 @@ export function attackTargetPicking() {
   return !!(attackState.active && (attackPanelState.picking || attackPanelState.target));
 }
 
-/** 城池信息标签上的按钮：自己的城被攻打时左上角是求援，同势力其他城被攻打或己方正在攻打的城是助战，其余非己方城是攻打。 */
+/** 城池信息标签上的按钮：自己的城被攻打时左上角是驰援，同势力其他城被攻打或己方正在攻打的城是助战，其余非己方城是攻打。 */
 export function cityMapActionLabel(city) {
   if (!city) return '';
   const owner = ownerOfCity(city.id);
-  if (owner && String(owner.id) === String(me.id) && cityInBattle(city.id)) return '求援';
+  if (owner && String(owner.id) === String(me.id) && cityInBattle(city.id)) return '驰援';
   if (owner && factionPlayerIds().has(owner.id)) return cityInBattle(city.id) ? '助战' : '';
   if (ownFactionAttacking(city)) return '助战';
   return '攻打';
 }
 
-/** 攻打或助战被挡住时的原因。求援不走这里。 */
+/** 攻打、助战或驰援被挡住时的原因。 */
 export function cityMapActionBlock(city) {
   if (!city) return '无法攻打';
   if (!ownCities().length) return '你还没有城池，无法出征';
   return attackCoreBlockReason(city, ownerOfCity(city.id)) || '';
 }
 
-/** 城池信息上的攻打、助战现在就能发出。求援单独判断，不算可攻打。 */
+/** 城池信息上的攻打、助战、驰援现在就能发出。 */
 export function cityMapActionReady(city) {
   const label = cityMapActionLabel(city);
-  if (label !== '攻打' && label !== '助战') return false;
+  if (label !== '攻打' && label !== '助战' && label !== '驰援') return false;
   return !cityMapActionBlock(city);
 }
 

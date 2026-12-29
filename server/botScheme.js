@@ -41,7 +41,7 @@ export function defaultBotScheme() {
               title: '自己赢',
               when: [
                 { op: 'eq', fact: 'victory.roomMode', value: 'hegemony' },
-                { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
+                { op: 'gt', fact: 'query.highestCitiesLeft', value: 0 },
                 { op: 'eq', fact: 'query.victoryReady', value: true },
                 { op: 'exists', fact: 'query.mainCity.id' },
               ],
@@ -55,7 +55,7 @@ export function defaultBotScheme() {
                   y: '$query.lastHighest.y',
                   sources: '$query.victorySources',
                 },
-                while: { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
+                while: { op: 'gt', fact: 'query.highestCitiesLeft', value: 0 },
               },
             },
             {
@@ -63,7 +63,7 @@ export function defaultBotScheme() {
               title: '跟着赢',
               when: [
                 { op: 'eq', fact: 'victory.roomMode', value: 'hegemony' },
-                { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
+                { op: 'gt', fact: 'query.highestCitiesLeft', value: 0 },
                 { op: 'eq', fact: 'query.followReady', value: true },
                 { op: 'exists', fact: 'query.followTarget.id' },
               ],
@@ -77,7 +77,7 @@ export function defaultBotScheme() {
                   y: '$query.followTarget.y',
                   sources: '$query.followSources',
                 },
-                while: { op: 'eq', fact: 'query.highestCitiesLeft', value: 1 },
+                while: { op: 'gt', fact: 'query.highestCitiesLeft', value: 0 },
               },
             },
             {
@@ -217,7 +217,15 @@ export function botQueries(facts, map, selfId, mind) {
   const queryCities = owned.map((city) => {
     const stock = cityStock(city);
     const built = {};
-    for (const row of [...completed, ...pendingRows]) {
+    const readyBuilt = {};
+    for (const row of completed) {
+      if (!row || !row.id) continue;
+      const cityId = row.cityId || (main && main.id) || '';
+      if (String(cityId) !== String(city.id)) continue;
+      readyBuilt[row.id] = (readyBuilt[row.id] || 0) + 1;
+      built[row.id] = (built[row.id] || 0) + 1;
+    }
+    for (const row of pendingRows) {
       if (!row || !row.id) continue;
       const cityId = row.cityId || (main && main.id) || '';
       if (String(cityId) !== String(city.id)) continue;
@@ -236,6 +244,7 @@ export function botQueries(facts, map, selfId, mind) {
       troops: stock.troops,
       buildingCount: Math.max(0, Math.floor(Number(city.buildingCount) || 0)),
       built,
+      readyBuilt,
       recruit: city.recruit || null,
       recruits: Array.isArray(city.recruits) ? city.recruits : [],
     };
@@ -272,6 +281,7 @@ export function botQueries(facts, map, selfId, mind) {
   const pending = self && self.buildings && Array.isArray(self.buildings.pending) ? self.buildings.pending.length : 0;
   const seizeOffers = facts && Array.isArray(facts.seizeOffers) ? facts.seizeOffers : [];
   const query = {
+    day: Math.max(0, Math.floor(Number(resources.day) || 0)),
     marchTroops: troops,
     foodDays,
     money,
@@ -279,6 +289,10 @@ export function botQueries(facts, map, selfId, mind) {
     honor,
     units,
     cities: queryCities,
+    garrisons: ((facts && facts.marches) || []).filter((row) => (
+      row && row.isOwn && row.status === 'garrison' && !row.battleId && !row.seizeHold && !row.decoyArmy
+      && Math.max(0, Math.floor(Number(row.troops) || 0)) > 0
+    )),
     marchableTroops,
     neighbors,
     highestCitiesLeft: left.length,
@@ -444,7 +458,8 @@ function commandBlocked(ctx, picked) {
 function ownMarchTo(facts, cityId) {
   if (!cityId) return false;
   return ((facts && facts.marches) || []).some((march) => (
-    march && march.isOwn && String(march.targetCityId || '') === String(cityId) && march.status !== 'returning'
+    march && march.isOwn && String(march.targetCityId || '') === String(cityId)
+    && march.status !== 'returning' && march.status !== 'garrison'
   ));
 }
 
@@ -521,7 +536,8 @@ export function schemeHasPhaseOneActions(scheme) {
     && text.includes('query.stockpileReady')
     && text.includes('query.recruitQty')
     && text.includes('query.recruitUnit')
-    && text.includes('win-follow');
+    && text.includes('win-follow')
+    && text.includes('"op":"gt","fact":"query.highestCitiesLeft"');
 }
 
 function schemeNodeId(raw, used, fallback) {

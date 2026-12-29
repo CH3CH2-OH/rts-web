@@ -13,8 +13,8 @@ function world({ food, money, troops, neighborTroops }) {
         buildingLimit: 8,
         maxConcurrentBuilds: 3,
         buildings: [
-          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true },
-          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true },
+          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4 },
+          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
         ],
       },
       victory: { roomMode: 'hegemony', victoryMode: 'city' },
@@ -54,6 +54,48 @@ test('weights survive when food days are low', () => {
   assert.equal(result.issues.some((issue) => issue.command === 'attack'), false);
 });
 
+test('weights send more troops later in the match than the opening probe', () => {
+  const sample = world({ food: 400, money: 20, troops: 80, neighborTroops: 6 });
+  sample.facts.resources.day = 90;
+  sample.facts.resources.self.cities[0].resources.infantry = 80;
+  sample.facts.resources.self.cities[0].resources.troops = 80;
+  const result = runBotWeights({
+    config: defaultBotConfig(),
+    ...sample,
+    selfId: 'B1',
+  });
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0) > 3, true);
+});
+
+test('weights attack a remaining highest city instead of a nearby low city', () => {
+  const sample = world({ food: 400, money: 20, troops: 40, neighborTroops: 6 });
+  sample.facts.victory = { roomMode: 'hegemony', victoryMode: 'city' };
+  sample.map.cities[0].level = 3;
+  sample.map.cities[0].neighborIds = ['c1', 'c2'];
+  sample.map.cities.push(
+    { id: 'c1', x: 4, y: 2, level: 3, factionRootId: 'P2', ownerId: 'P2', attackable: true, neighborIds: ['c0'] },
+    { id: 'c3', x: 8, y: 8, level: 3, factionRootId: '', ownerId: '', attackable: false, neighborIds: [] },
+  );
+  sample.facts.resources.players = [
+    { id: 'B1', factionRootId: 'B1', resources: { troops: 40, food: 400, honor: 1 }, cities: [{ id: 'c0' }] },
+    { id: 'P2', factionRootId: 'P2', resources: { honor: 1 }, cities: [{ id: 'c1' }] },
+  ];
+  sample.facts.resources.neutralCities = [
+    { cityId: 'c2', troops: 6, infantry: 6, archer: 0, cavalry: 0 },
+    { cityId: 'c3', troops: 30, infantry: 30, archer: 0, cavalry: 0 },
+  ];
+  const result = runBotWeights({
+    config: defaultBotConfig(),
+    ...sample,
+    selfId: 'B1',
+  });
+  const attack = result.issues.find((issue) => issue.command === 'attack');
+  assert.equal(!!attack, true);
+  assert.equal(attack.args.cityId, 'c1');
+});
+
 test('weights expand when troops and food are enough', () => {
   const result = runBotWeights({
     config: defaultBotConfig(),
@@ -81,6 +123,17 @@ test('weights switch expand target after that city is rejected', () => {
   });
   const next = second.issues.find((issue) => issue.command === 'attack');
   assert.equal(next.args.cityId, 'c3');
+});
+
+test('weights still attack while leftover troops are only garrisoning', () => {
+  const sample = world({ food: 400, money: 20, troops: 40, neighborTroops: 6 });
+  sample.facts.marches = [{ id: 'M2', isOwn: true, status: 'garrison', targetCityId: 'c2', troops: 6 }];
+  const result = runBotWeights({
+    config: defaultBotConfig(),
+    ...sample,
+    selfId: 'B1',
+  });
+  assert.equal(result.issues.some((issue) => issue.command === 'attack'), true);
 });
 
 test('weights do not attack again while the expand march is still out', () => {
@@ -170,8 +223,25 @@ test('weights still probe the last highest city when spare troops look too few',
   assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
+function withEconomy(sample) {
+  const city = sample.facts.resources.self.cities[0];
+  city.buildingCount = 6;
+  sample.facts.resources.self.buildings = {
+    completed: [
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'field', cityId: 'c0' },
+      { id: 'market', cityId: 'c0' },
+      { id: 'market', cityId: 'c0' },
+    ],
+    pending: [],
+  };
+  return sample;
+}
+
 test('weights keep the same goal for the rest of the day', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  const sample = withEconomy(world({ food: 400, money: 200, troops: 12, neighborTroops: 20 }));
   sample.map.cities[1].attackable = false;
   const first = runBotWeights({
     config: defaultBotConfig(),
@@ -195,7 +265,7 @@ test('weights keep the same goal for the rest of the day', () => {
 });
 
 test('weights pick a new goal on the next day', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  const sample = withEconomy(world({ food: 400, money: 200, troops: 12, neighborTroops: 20 }));
   sample.map.cities[1].attackable = false;
   const first = runBotWeights({
     config: defaultBotConfig(),
@@ -230,7 +300,7 @@ test('weights expand from a small opening when a weak neighbor can be beaten', (
 });
 
 test('weights recruit when expand is not ready', () => {
-  const sample = world({ food: 400, money: 200, troops: 12, neighborTroops: 20 });
+  const sample = withEconomy(world({ food: 400, money: 200, troops: 12, neighborTroops: 20 }));
   sample.map.cities[1].attackable = false;
   const result = runBotWeights({
     config: defaultBotConfig(),

@@ -126,7 +126,7 @@ export function showCityAssignment(cities = []) {
   if (list.length) card.append(rows);
   card.append(actions);
   mask.append(card);
-  document.body.append(mask);
+  (document.getElementById('mobileSafe') || document.body).append(mask);
   cityAssignmentTimer = setInterval(() => {
     if (!document.getElementById('cityAssignmentMask')) {
       stopCityAssignmentCountdown();

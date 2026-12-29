@@ -4,13 +4,13 @@
  */
 
 import { fitRadius, hexAtPoint, hexEdgeNeighbor, hexMetrics, hexPath, strokeHexEdges, traceHex } from '../hex.js';
-import { adaptedHexRadius, mobileMapStageScale } from '../mobileMapView.js';
+import { adaptedHexRadius, mapCityInfoBadgeFontPx, mapCityNameFontPx, mapCoreCaptionFontPx, mobileMapMinScale, mobileMapStageScale, MOBILE_MAP_DEFAULT_SCALE } from '../mobileMapView.js';
 import { advanceHop, bridgeHopState, bridgeTouches, hopFromSchedule, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
 import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature } from '../mapGround.js';
 import { cellHiddenByBackground, drawMapBackground, terrainHiddenByBackground } from '../mapBackground.js';
-import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf, loadDecorImages } from '../decor.js';
+import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf } from '../decor.js';
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
 import { marchKindLabel } from '../unitKinds.js';
@@ -18,11 +18,11 @@ import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopM
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { incomeCitySwitchTargets } from '../cityIncomeSwitch.js';
-import { mapClickHoldsInfoPanels } from '../infoPanelMapHold.js';
+import { mapClickClosesAttackPanel, mapClickHoldsInfoPanels } from '../infoPanelMapHold.js';
 import { neutralCityClickClosesCityOps } from '../neutralCityOpsClose.js';
 import { net } from '../net.js';
 import { resourceIconHtml } from '../resourceKinds.js';
-import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityAid, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
+import { attackFlashCells, attackHoverKind, attackTargetPicking, beginCityMapAction, beginEstatePlunder, cityMapActionBlock, cityMapActionLabel, cityMapActionReady, closeCityAidMenu, handleAttackClick, handleReinforcePickClick, handleRetargetPickClick, previewAttackTarget, setAttackMode, showNotice, syncAttackBerserkMarks, syncAttackSlowMarks } from './march.js';
 import {
   createMapTouchState,
   mapTouchPointerDown,
@@ -30,6 +30,7 @@ import {
   mapTouchPointerUp,
 } from '../mapTouch.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
+import { noteMatchFrame } from './matchHudStats.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -62,7 +63,6 @@ import {
 } from './state.js';
 
 loadTerrainImages().then(() => { sceneDirty = true; }).catch(() => {});
-loadDecorImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadTroopMarkerImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadAvatarFrameImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadFortressArt().then(() => { sceneDirty = true; }).catch(() => {});
@@ -507,15 +507,46 @@ function canPan(w, h, layout, scale = camera.scale) {
   return boxW * scale > frame.width + 1 || boxH * scale > frame.height + 1;
 }
 
+function mobileStageOn() {
+  return typeof document !== 'undefined' && !!document.getElementById('mobileStage');
+}
+
+function mapFitScale(w, h, layout) {
+  const frame = viewFrame(w, h, layout);
+  const boxW = layout.boxW ?? layout.hex.totalW;
+  const boxH = layout.boxH ?? layout.hex.totalH;
+  return Math.min(frame.width / Math.max(1, boxW), frame.height / Math.max(1, boxH));
+}
+
+function cameraMinScale(w, h, layout) {
+  if (!mobileStageOn() || !layout) return MIN_SCALE;
+  return mobileMapMinScale(mapFitScale(w, h, layout));
+}
+
+function cameraDefaultScale() {
+  return mobileStageOn() ? MOBILE_MAP_DEFAULT_SCALE : 1;
+}
+
 function resetCamera() {
-  camera.scale = 1;
-  camera.targetScale = 1;
+  const scale = cameraDefaultScale();
+  camera.scale = scale;
+  camera.targetScale = scale;
   camera.panX = 0;
   camera.panY = 0;
   camera.targetPanX = 0;
   camera.targetPanY = 0;
   cameraAnimating = false;
   cameraAnim = null;
+}
+
+function centerCameraOnMap(w, h, layout, scale = camera.scale) {
+  const boxX = layout.boxX ?? layout.ox;
+  const boxY = layout.boxY ?? layout.oy;
+  const boxW = layout.boxW ?? layout.hex.totalW;
+  const boxH = layout.boxH ?? layout.hex.totalH;
+  const cx = boxX + boxW / 2;
+  const cy = boxY + boxH / 2;
+  return clampCamera(w / 2 - cx * scale, h / 2 - cy * scale, scale, w, h, layout);
 }
 
 /** 开局要聚焦的城。画布尺寸就绪后才移动镜头，避免第一帧宽高为 0。 */
@@ -753,6 +784,27 @@ function flyOpeningHighCities() {
   });
 }
 
+/** 开局提示高级城池时把镜头缩到整张地图并居中，手机默认放大时也能看见全部高级城池。 */
+function fitOpeningCameraToMap() {
+  const gameMap = getGameMap();
+  const canvas = refs.canvas;
+  const w = canvas ? canvas.clientWidth : 0;
+  const h = canvas ? canvas.clientHeight : 0;
+  if (!gameMap || !inGameView() || w < 2 || h < 2) return;
+  const layout = mapLayout(w, h, gameMap);
+  const endScale = mobileStageOn() ? cameraMinScale(w, h, layout) : cameraDefaultScale();
+  const raw = centerCameraOnMap(w, h, layout, endScale);
+  camera.scale = endScale;
+  camera.targetScale = endScale;
+  camera.panX = raw.panX;
+  camera.panY = raw.panY;
+  camera.targetPanX = raw.panX;
+  camera.targetPanY = raw.panY;
+  cameraAnimating = false;
+  cameraAnim = null;
+  sceneDirty = true;
+}
+
 function flashOpeningHighCities(ms) {
   const ids = openingHighCities().map((city) => String(city.id));
   if (!ids.length) {
@@ -760,6 +812,7 @@ function flashOpeningHighCities(ms) {
     revealOpeningOwnCity('no-banner');
     return;
   }
+  fitOpeningCameraToMap();
   cityGroupHighlight.ids = new Set(ids);
   cityGroupHighlight.startedAt = performance.now();
   cityGroupHighlight.duration = ms;
@@ -781,8 +834,10 @@ function beginOpeningZoomOut() {
   }
   openingTour.phase = 'out';
   const layout = mapLayout(w, h, gameMap);
-  const raw = clampCamera(0, 0, 1, w, h, layout);
-  camera.targetScale = 1;
+  // 拉回整张地图，高级城池才能落在视野里。手机默认倍率仍是放大，这里单独缩到能看全图。
+  const endScale = mobileStageOn() ? cameraMinScale(w, h, layout) : cameraDefaultScale();
+  const raw = centerCameraOnMap(w, h, layout, endScale);
+  camera.targetScale = endScale;
   camera.targetPanX = raw.panX;
   camera.targetPanY = raw.panY;
   const flash = openingTour.flash;
@@ -855,9 +910,10 @@ function applyPendingCityFocus(w, h, layout, gameMap) {
     return;
   }
   if (w < 2 || h < 2) return;
-  const scale = 2;
-  const cx = layout.ox + layout.hex.centerX(city.x, city.y);
-  const cy = layout.oy + layout.hex.centerY(city.y);
+  const scale = mobileStageOn() ? MOBILE_MAP_DEFAULT_SCALE : 2;
+  const core = city.core && Number.isFinite(city.core.x) && Number.isFinite(city.core.y) ? city.core : city;
+  const cx = layout.ox + layout.hex.centerX(core.x, core.y);
+  const cy = layout.oy + layout.hex.centerY(core.y);
   const raw = clampCamera(w / 2 - cx * scale, h / 2 - cy * scale, scale, w, h, layout);
   camera.targetScale = scale;
   camera.targetPanX = raw.panX;
@@ -949,7 +1005,7 @@ function zoomTo(nextScale, anchorX, anchorY) {
   const w = refs.canvas.clientWidth;
   const h = refs.canvas.clientHeight;
   const layout = mapLayout(w, h, gameMap);
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
+  const scale = Math.min(MAX_SCALE, Math.max(cameraMinScale(w, h, layout), nextScale));
   if (Math.abs(scale - camera.targetScale) < 0.0001 && !cameraAnimating) {
     updateOps();
     return;
@@ -976,7 +1032,7 @@ function zoomAt(nextScale, anchorX, anchorY) {
   const w = refs.canvas.clientWidth;
   const h = refs.canvas.clientHeight;
   const layout = mapLayout(w, h, gameMap);
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
+  const scale = Math.min(MAX_SCALE, Math.max(cameraMinScale(w, h, layout), nextScale));
   const ax = Number.isFinite(anchorX) ? anchorX : w / 2;
   const ay = Number.isFinite(anchorY) ? anchorY : h / 2;
   const oldScale = camera.scale || 1;
@@ -3150,9 +3206,9 @@ function coreFaceOf(player) {
   return face;
 }
 
-/** 名牌字号跟屏幕走，放大地图时不再被最小字号撑大。 */
+/** 名牌字号跟屏幕走，放大地图时不再被最小字号撑大。电脑和手机各用各的像素。 */
 function coreCaptionFontSize() {
-  return (11 * mobileMapUiScale()) / (camera.scale || 1);
+  return mapCoreCaptionFontPx(mobileStageOn()) / (camera.scale || 1);
 }
 
 function coreCaptionBoxHeight() {
@@ -3249,7 +3305,7 @@ function drawCityCoreAvatar(city, layout, cx, cy, marker) {
 function drawCityNameLabel(name, cx, topY) {
   const text = String(name || '城池');
   const scale = camera.scale || 1;
-  const fontSize = (12 * mobileMapUiScale()) / scale;
+  const fontSize = mapCityNameFontPx(mobileStageOn()) / scale;
   const padY = 3 / scale;
   g.save();
   g.font = `600 ${fontSize}px "Microsoft YaHei", "Segoe UI", sans-serif`;
@@ -3597,6 +3653,29 @@ function syncCityInfoSwitch(city, own) {
   }
 }
 
+function ownMainCity() {
+  const list = myCities.list || [];
+  const main = list.find((city) => city && city.isMain === true && city.isVassal !== true);
+  const fallback = main || list.find((city) => city && city.isVassal !== true) || null;
+  return fallback ? mapCityForSwitch(fallback.id) : null;
+}
+
+function openOwnCapitalFromMobileButton() {
+  if (!inGameView()) return;
+  const city = ownMainCity();
+  if (!city) {
+    showNotice('还没有主城');
+    return;
+  }
+  if (attackState.active) setAttackMode(false);
+  window.dispatchEvent(new Event('rts:dismiss-info-panels'));
+  showCityInfoTag(city);
+  selectCityCore(city);
+  panToCity(city);
+  pulseCity(city);
+  markSceneDirty();
+}
+
 function switchOwnIncomeCity(cityId) {
   const city = mapCityForSwitch(cityId);
   if (!city) return;
@@ -3799,7 +3878,7 @@ function fitCityInfoBadge() {
   badge.style.height = `${size}px`;
   badge.style.flexBasis = `${size}px`;
   badge.style.alignSelf = 'center';
-  badge.style.fontSize = `${(text.length > 1 ? 16 : 22) * mobileMapUiScale()}px`;
+  badge.style.fontSize = `${mapCityInfoBadgeFontPx(mobileStageOn(), text.length)}px`;
 }
 
 function syncCityInfoTools() {
@@ -3902,16 +3981,15 @@ function showCityInfoTag(city) {
   const label = cityMapActionLabel(city);
   const button = document.getElementById('cityInfoAction');
   if (button) {
-    const attackLabel = label === '攻打' || label === '助战';
+    const attackLabel = label === '攻打' || label === '助战' || label === '驰援';
     const ready = attackLabel && cityMapActionReady(city);
     button.hidden = !label;
     button.textContent = label || '攻打';
     button.disabled = attackLabel && !ready;
     button.classList.toggle('is-ready', ready);
     button.title = button.disabled ? (cityMapActionBlock(city) || '无法攻打') : '';
-    if (label === '求援') button.dataset.cityAction = 'aid';
-    else delete button.dataset.cityAction;
-    if (label !== '求援') closeCityAidMenu();
+    delete button.dataset.cityAction;
+    closeCityAidMenu();
   }
   const head = document.getElementById('cityInfoHead');
   const tools = document.getElementById('cityInfoTools');
@@ -5203,6 +5281,13 @@ export function drawScene(now) {
         selectedMapKey = mapKey;
         selected = null;
         resetCamera();
+        if (mobileStageOn() && w >= 2 && h >= 2) {
+          const centered = centerCameraOnMap(w, h, layout, camera.scale);
+          camera.panX = centered.panX;
+          camera.panY = centered.panY;
+          camera.targetPanX = centered.panX;
+          camera.targetPanY = centered.panY;
+        }
       }
       if (!forceGameView) applyPendingCityFocus(w, h, layout, gameMap);
 
@@ -5362,6 +5447,7 @@ function sceneMoving(now) {
 let last = 0;
 let drawErrorLogged = 0;
 function frame(now) {
+  noteMatchFrame(now);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   // 先排下一帧：单帧绘制报错不能把整个动画循环打断（否则画布会永远停在上一帧）
@@ -5494,6 +5580,9 @@ function onCanvasClick(e) {
   if (ignoreNextClick) {
     ignoreNextClick = false;
     return;
+  }
+  if (mapClickClosesAttackPanel(mobileMapTouch()) && attackState.active) {
+    setAttackMode(false);
   }
   dismissInfoPanelsFromMapClick();
   if (schemeCityPick.active) {
@@ -5816,6 +5905,14 @@ export function initView() {
   g = refs.canvas.getContext('2d');
 
   if (!mobileMapTouch()) refs.canvas.addEventListener('click', onCanvasClick);
+  const mobileCityBtn = document.getElementById('mobileCityBtn');
+  if (mobileCityBtn && mobileCityBtn.dataset.bound !== '1') {
+    mobileCityBtn.dataset.bound = '1';
+    mobileCityBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openOwnCapitalFromMobileButton();
+    });
+  }
   if (document.body.dataset.openingInputLock !== '1') {
     document.body.dataset.openingInputLock = '1';
     const swallowOpeningPointer = (event) => {
@@ -5885,13 +5982,10 @@ export function initView() {
       if (button.id === 'cityInfoAction') {
         const city = cityFromMapId(cityInfoTag.dataset.cityId);
         if (!city) return;
-        if (button.dataset.cityAction === 'aid') beginCityAid(button);
-        else {
-          beginCityMapAction(city);
-          if (cityInfoIsForeignFaction(city) && attackState.active) {
-            attackCityInfoHold = true;
-            hideCityInfoTag();
-          }
+        beginCityMapAction(city);
+        if (cityInfoIsForeignFaction(city) && attackState.active) {
+          attackCityInfoHold = true;
+          hideCityInfoTag();
         }
         return;
       }

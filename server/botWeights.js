@@ -34,7 +34,7 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
   }
   const issues = [];
   const marchOut = ((facts && facts.marches) || []).some((march) => (
-    march && march.isOwn && march.status !== 'returning' && march.targetCityId
+    march && march.isOwn && march.status !== 'returning' && march.status !== 'garrison' && march.targetCityId
   ));
   const options = [
     query.stockpileReady ? { id: 'stockpile', weight: weights.stockpile.weight, issue: {
@@ -53,7 +53,7 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp }) {
       },
       while: { op: 'eq', fact: 'query.expandReady', value: true },
     } } : null,
-    query.victoryReady && !marchOut ? { id: 'victory', weight: 50, issue: {
+    query.victoryReady && !marchOut ? { id: 'victory', weight: facts && facts.victory && facts.victory.roomMode === 'hegemony' ? 80 : 50, issue: {
       branch: 'victory', command: 'attack', title: '攻坚',
       args: {
         cityId: query.victoryTarget.id, x: query.victoryTarget.x, y: query.victoryTarget.y,

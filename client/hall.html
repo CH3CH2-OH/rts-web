@@ -147,7 +147,11 @@
             <em title="当前还有钱粮收益的城池 / 按城池衰减算出的最多座数 + 钱粮已被衰减打成 0 的城池">城池上限</em>
             <b id="resCityCap"><span class="city-cap-earn">--</span><span class="city-cap-silent"></span></b>
           </span>
-          <span class="res-chip latency-chip" title="到服务器的往返延迟。沿用已有心跳，大约每 2 秒刷新一次">
+          <span id="fpsChip" class="res-chip latency-chip fps-chip" title="局内画面帧率">
+            <em>帧率</em>
+            <b id="fpsText">--fps</b>
+          </span>
+          <span id="latencyChip" class="res-chip latency-chip" hidden title="到服务器的往返延迟。沿用已有心跳，大约每 2 秒刷新一次">
             <em>延迟</em>
             <b id="latencyText">--</b>
           </span>
@@ -824,6 +828,7 @@
                 <span class="hall-avatar-edit" aria-hidden="true"></span>
               </div>
               <div class="hall-home-tools">
+                <button id="hallGuideBtn" class="hall-home-tool hall-home-tool-a" type="button"><span>指引</span></button>
                 <button id="hallBagBtn" class="hall-home-tool hall-home-tool-a" type="button"><span>背包</span></button>
                 <button id="workshopOpenBtn" class="hall-home-tool hall-home-tool-b" type="button"><span>创意工坊</span></button>
               </div>
@@ -874,6 +879,11 @@
                     <b id="shopNavPremium">0</b>
                     <button id="shopPremiumPlus" class="shop-premium-plus" type="button" aria-label="购买元宝"></button>
                   </div>
+                </div>
+                <div id="roomCatalogPager" class="room-catalog-pager" hidden>
+                  <button id="roomPrevBtn" class="hall-menu-btn" type="button">上一页</button>
+                  <span id="roomPageLabel" class="room-page-label">1 / 1</span>
+                  <button id="roomNextBtn" class="hall-menu-btn" type="button">下一页</button>
                 </div>
                 <div id="workshopNav" class="workshop-nav" hidden>
                   <button id="workshopMineBtn" class="hall-menu-btn" type="button">我的</button>
@@ -1036,6 +1046,25 @@
                   </div>
                 </div>
               </section>
+              <section id="guidePage" class="hall-page" hidden>
+                <div class="guide-body">
+                  <aside class="guide-side">
+                    <label class="guide-search">
+                      <input id="guideSearch" type="search" placeholder="搜索条目" autocomplete="off" />
+                    </label>
+                    <div id="guideCatalog" class="guide-catalog"></div>
+                  </aside>
+                  <div class="guide-main">
+                    <img id="guideDemo" class="guide-demo" alt="演示图片" hidden />
+                    <video id="guideDemoVideo" class="guide-demo" preload="none" muted playsinline hidden></video>
+                    <div id="guideText" class="guide-text"></div>
+                    <div id="guideTermTip" class="guide-term-tip" hidden>
+                      <strong id="guideTermName"></strong>
+                      <p id="guideTermDesc"></p>
+                    </div>
+                  </div>
+                </div>
+              </section>
               <section id="bagPage" class="hall-page" hidden>
                 <div class="bag-body">
                   <div class="bag-board">
@@ -1122,6 +1151,14 @@
                     </div>
                   </div>
                   <div id="settingsPage" class="profile-page-pane profile-settings-pane" hidden>
+                    <label class="settings-row" for="showMatchLatencyToggle">
+                      <span>显示局内延迟</span>
+                      <input id="showMatchLatencyToggle" type="checkbox" />
+                    </label>
+                    <label class="settings-row" for="showMatchFpsToggle">
+                      <span>显示局内帧率</span>
+                      <input id="showMatchFpsToggle" type="checkbox" checked />
+                    </label>
                     <label class="settings-row" for="replayRecordToggle">
                       <span>记录回放</span>
                       <input id="replayRecordToggle" type="checkbox" />
@@ -1252,17 +1289,66 @@
               <p id="roomPickerHint" class="hall-menu-hint">正在检查登录状态…</p>
               <ul id="roomList" class="room-list" hidden></ul>
               <div id="roomCatalogFoot" class="room-catalog-foot" hidden>
-                <div class="room-catalog-pager">
-                  <button id="roomPrevBtn" class="hall-menu-btn" type="button">上一页</button>
-                  <span id="roomPageLabel" class="room-page-label">1 / 1</span>
-                  <button id="roomNextBtn" class="hall-menu-btn" type="button">下一页</button>
-                </div>
                 <div id="roomNavActions" class="room-nav-actions room-catalog-actions">
                   <button id="createRoomBtn" class="hall-menu-btn" type="button">创建房间</button>
                   <button id="quickJoinBtn" class="hall-menu-btn" type="button">快速加入</button>
                   <button id="hallFindBtn" class="hall-menu-btn" type="button">查看房间</button>
                 </div>
               </div>
+              <section id="createRoomPage" class="hall-page" hidden>
+                <div class="create-room-card">
+                  <div class="create-room-side">
+                    <div class="create-room-map-field">
+                      <div class="create-room-panel-head">
+                        <span class="create-room-kicker">战场</span>
+                        <label>地图预览</label>
+                      </div>
+                      <div class="create-room-map-preview">
+                        <canvas id="createRoomMapCanvas" aria-label="所选地图预览"></canvas>
+                        <span id="createRoomMapEmpty" class="create-room-map-empty hidden">暂无地图预览</span>
+                        <span id="createRoomMapCaption" class="create-room-map-caption"></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="create-room-main">
+                    <div class="create-room-panel-head">
+                      <span class="create-room-kicker">开局</span>
+                      <div class="create-room-title-row">
+                        <h3>房间设置</h3>
+                        <span id="createRoomHelp" class="pp-help create-room-help">
+                          <button type="button" class="pp-help-btn" aria-label="房间设置说明" aria-describedby="createRoomHelpTip">?</button>
+                          <span id="createRoomHelpTip" class="pp-help-tip create-room-help-tip" role="tooltip">
+                            <span class="create-room-note">1–12 人，房主点「开始」时以当前在座且已准备的玩家开局</span>
+                            <span id="createRoomRuleNote" class="create-room-note">可选默认规则、自己保存的规则和收藏的规则</span>
+                            <span id="createRoomMapNote" class="create-room-note">可选官方地图、自己保存的地图和收藏的地图</span>
+                            <span class="create-room-note">人数只影响本房间；地图在创建时选定，进房后不能再换</span>
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                    <div class="create-room-field">
+                      <label for="createRoomCapacity">房间人数</label>
+                      <div class="create-room-stepper">
+                        <button id="createRoomCapMinus" type="button" aria-label="减少人数">−</button>
+                        <input id="createRoomCapacity" type="number" min="1" max="12" step="1" value="6" inputmode="numeric" />
+                        <button id="createRoomCapPlus" type="button" aria-label="增加人数">+</button>
+                      </div>
+                    </div>
+                    <div class="create-room-field" id="createRoomRuleField">
+                      <label for="createRoomRule">游戏规则</label>
+                      <select id="createRoomRule"></select>
+                    </div>
+                    <div class="create-room-field">
+                      <label for="createRoomMap">游戏地图</label>
+                      <select id="createRoomMap"></select>
+                    </div>
+                    <p id="createRoomHint" class="profile-hint" aria-live="polite"></p>
+                    <div class="create-room-actions">
+                      <button id="createRoomConfirm" class="primary" type="button">创建并进入</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </section>
 
             <aside id="roomInviteModal" class="room-invite-drawer" hidden>
@@ -1444,41 +1530,6 @@
         <div class="modal-actions">
           <button id="workshopPublishCancelBtn" class="ghost" type="button">取消</button>
           <button id="workshopPublishConfirmBtn" class="primary" type="button">发布</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 玩家创建房间：人数 / 游戏地图；内测资格开启时才显示游戏规则。模式固定为争霸，不在弹窗里选 -->
-    <div id="createRoomModal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="createRoomTitle">
-      <div class="modal-card create-room-card">
-        <h2 id="createRoomTitle">创建房间</h2>
-        <div class="create-room-field">
-          <label for="createRoomCapacity">房间人数</label>
-          <input id="createRoomCapacity" type="number" min="1" max="12" step="1" value="6" inputmode="numeric" />
-          <span class="create-room-note">1–12 人，房主点「开始」时以当前在座且已准备的玩家开局</span>
-        </div>
-        <div class="create-room-field" id="createRoomRuleField">
-          <label for="createRoomRule">游戏规则</label>
-          <select id="createRoomRule"></select>
-          <span id="createRoomRuleNote" class="create-room-note">可选默认规则、自己保存的规则和收藏的规则</span>
-        </div>
-        <div class="create-room-field">
-          <label for="createRoomMap">游戏地图</label>
-          <select id="createRoomMap"></select>
-          <span id="createRoomMapNote" class="create-room-note">可选官方地图、自己保存的地图和收藏的地图</span>
-        </div>
-        <div class="create-room-map-field">
-          <label>地图预览</label>
-          <div class="create-room-map-preview">
-            <canvas id="createRoomMapCanvas" aria-label="所选地图预览"></canvas>
-            <span id="createRoomMapEmpty" class="create-room-map-empty hidden">暂无地图预览</span>
-            <span id="createRoomMapCaption" class="create-room-map-caption"></span>
-          </div>
-        </div>
-        <p id="createRoomHint" class="profile-hint" aria-live="polite"></p>
-        <div class="modal-actions">
-          <button id="createRoomCancel" class="ghost" type="button">取消</button>
-          <button id="createRoomConfirm" class="primary" type="button">创建并进入</button>
         </div>
       </div>
     </div>

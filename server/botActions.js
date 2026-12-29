@@ -28,8 +28,10 @@ function buildingAtMax(city, def) {
 
 function canBuildHere(city, query, def) {
   if (!city || !def || buildingAtMax(city, def)) return false;
+  const troops = city.troops != null ? Number(city.troops) || 0 : Number(query.marchTroops) || 0;
   return (Number(city.money) || Number(query.money) || 0) >= def.costMoney
-    && (Number(city.food) || Number(query.food) || 0) >= def.costFood;
+    && (Number(city.food) || Number(query.food) || 0) >= def.costFood
+    && troops >= Math.max(0, Math.floor(Number(def.costTroops) || 0));
 }
 
 function cityHasRecruitJob(city) {
@@ -56,10 +58,14 @@ function cityTroops(city) {
   return typed > 0 ? typed : Math.max(0, Math.floor(Number(city && city.troops) || 0));
 }
 
+function marchStillOut(march) {
+  return !!(march && march.status !== 'returning' && march.status !== 'garrison');
+}
+
 function ownMarchTo(facts, cityId) {
   if (!cityId) return false;
   return ((facts && facts.marches) || []).some((march) => (
-    march && march.isOwn && String(march.targetCityId || '') === String(cityId) && march.status !== 'returning'
+    march && march.isOwn && String(march.targetCityId || '') === String(cityId) && marchStillOut(march)
   ));
 }
 
@@ -146,14 +152,21 @@ export function rememberProbeAttack(probes, cityId, ownerId, sources) {
   return next;
 }
 
+function cityReadyBuilt(city) {
+  if (city && city.readyBuilt && typeof city.readyBuilt === 'object') return city.readyBuilt;
+  return (city && city.built) || {};
+}
+
 function barracksReady(city) {
-  return BARRACKS_ORDER.every((id) => Math.max(0, Math.floor(Number(city && city.built && city.built[id]) || 0)) >= 1);
+  const built = cityReadyBuilt(city);
+  return BARRACKS_ORDER.every((id) => Math.max(0, Math.floor(Number(built[id]) || 0)) >= 1);
 }
 
 function canRecruitUnit(city, unitType) {
+  const built = cityReadyBuilt(city);
   if (unitType === 'infantry') return true;
-  if (unitType === 'archer') return Math.max(0, Math.floor(Number(city && city.built && city.built.archerBarracks) || 0)) >= 1;
-  if (unitType === 'cavalry') return Math.max(0, Math.floor(Number(city && city.built && city.built.cavalryBarracks) || 0)) >= 1;
+  if (unitType === 'archer') return Math.max(0, Math.floor(Number(built.archerBarracks) || 0)) >= 1;
+  if (unitType === 'cavalry') return Math.max(0, Math.floor(Number(built.cavalryBarracks) || 0)) >= 1;
   return false;
 }
 
@@ -192,12 +205,65 @@ function preferredAttackUnit(query, target) {
   return best;
 }
 
-function sendNeed(query, target) {
+function matchDay(query) {
+  return Math.max(0, Math.floor(Number(query && query.day) || 0));
+}
+
+function siegeFloor(query) {
+  const day = matchDay(query);
+  const own = Math.max(0, Math.floor(Number(query && query.marchTroops) || 0));
+  if (day < 20) return PROBE_TROOPS;
+  const byDay = PROBE_TROOPS + Math.floor((day - 10) / 2);
+  const ratio = Math.min(0.6, (day - 10) / 180);
+  const byArmy = Math.floor(own * ratio);
+  return Math.max(PROBE_TROOPS, byDay, byArmy);
+}
+
+function usableGarrison(row) {
+  if (!row || row.isOwn === false) return false;
+  if (String(row.status || '') !== 'garrison') return false;
+  if (row.battleId || row.seizeHold) return false;
+  if (row.decoyArmy) return false;
+  return Math.max(0, Math.floor(Number(row.troops) || 0)) > 0 && !!(row.id || row.marchId);
+}
+
+function garrisonTroops(query) {
+  return ((query && query.garrisons) || []).reduce((sum, row) => (
+    usableGarrison(row) ? sum + Math.max(0, Math.floor(Number(row.troops) || 0)) : sum
+  ), 0);
+}
+
+function ownArmy(query) {
+  const listed = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0);
+  const field = garrisonTroops(query);
+  if (listed > 0 || field > 0) return listed + field;
+  return Math.max(0, Math.floor(Number(query && query.marchTroops) || 0));
+}
+
+function ownFieldGarrisons(facts) {
+  return ((facts && facts.marches) || []).filter((row) => row && row.isOwn && usableGarrison({ ...row, isOwn: true }));
+}
+
+function knownNeed(query, target) {
   const probe = target && query.probes ? query.probes[target.id] : null;
-  if (probe && probe.known) return Math.max(1, Math.floor(Number(probe.troops) || 0) + 1);
-  if (probe && probe.nextSend) return Math.max(1, Math.floor(Number(probe.nextSend) || 0));
-  if (probe && probe.failures > 0 && !probe.known) return Math.max(1, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) * 2));
-  return PROBE_TROOPS;
+  if (!probe || !probe.known) return 0;
+  return Math.max(1, Math.floor(Number(probe.troops) || 0) + 1);
+}
+
+function canAffordKnown(query, target) {
+  const need = knownNeed(query, target);
+  return need <= 0 || ownArmy(query) >= need;
+}
+
+function sendNeed(query, target) {
+  const floor = siegeFloor(query);
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (probe && probe.known) return Math.max(floor, Math.floor(Number(probe.troops) || 0) + 1);
+  if (probe && probe.nextSend) return Math.max(floor, Math.floor(Number(probe.nextSend) || 0));
+  if (probe && probe.failures > 0 && !probe.known) {
+    return Math.max(floor, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) * 2));
+  }
+  return floor;
 }
 
 function unitOrder(preferred) {
@@ -241,30 +307,32 @@ function pickBuild(city, query, rules, thresholds) {
   return economy;
 }
 
+function recruitPayOf(query, main, payKind) {
+  if (main && main[payKind] != null) return Math.max(0, Number(main[payKind]) || 0);
+  return Math.max(0, Number(payKind === 'food' ? query.food : query.money) || 0);
+}
+
+function stockpileReserve(pick, payKind) {
+  if (!pick) return 0;
+  return Math.max(0, Math.floor(Number(payKind === 'food' ? pick.costFood : pick.costMoney) || 0));
+}
+
+function economyBuildReady(query) {
+  return !!(query && query.stockpileReady && (query.buildId === 'field' || query.buildId === 'market'));
+}
+
 export function fillBotActionQueries(query, facts, thresholds, mind) {
   const rules = (facts && facts.rules) || {};
   const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
   const next = { ...query };
+  if (next.day == null) next.day = facts && facts.resources ? facts.resources.day : 0;
   next.probes = (mind && mind.probes) || query.probes || {};
-  const price = Math.max(1, Math.floor(Number(rules.recruitPrice) || 1));
-  const pay = rules.recruitPayKind === 'food' ? Number(query.food) || 0 : Number(query.money) || 0;
-  const afford = Math.floor(pay / price);
-  const upkeep = Math.max(0, Math.floor(Number(rules.troopFoodPerDay) || 0)) || 1;
-  const food = Number(query.food) || 0;
-  const troops = Number(query.marchTroops) || 0;
-  let recruitQty = 0;
-  for (let n = afford; n >= 1; n -= 1) {
-    const days = (troops + n) > 0 ? food / ((troops + n) * upkeep) : 99;
-    if (days >= t.recruitFoodDaysAfter) {
-      recruitQty = n;
-      break;
-    }
-  }
-  next.recruitQty = recruitQty;
+  if (!Array.isArray(next.garrisons)) next.garrisons = ownFieldGarrisons(facts);
   next.surviveReady = Number(query.foodDays) < t.surviveFoodDays;
   const main = (query.cities || []).find((row) => row && row.isMain) || (query.cities || [])[0] || query.mainCity;
   next.recruiting = cityHasRecruitJob(main);
   next.recruitingUnit = cityRecruitUnit(main) || 'infantry';
+  next.recruitSwitchReady = false;
 
   const city = (query.cities || []).find((row) => row && row.isMain) || (query.cities || [])[0] || null;
   const pending = Number(query.pendingBuilds) || 0;
@@ -277,13 +345,44 @@ export function fillBotActionQueries(query, facts, thresholds, mind) {
   next.buildCityId = next.stockpileReady ? city.id : '';
   next.buildId = next.stockpileReady ? pick.id : '';
 
+  const price = Math.max(1, Math.floor(Number(rules.recruitPrice) || 1));
+  const payKind = rules.recruitPayKind === 'food' ? 'food' : 'money';
+  const pay = recruitPayOf(query, main, payKind);
+  const reserve = next.stockpileReady ? stockpileReserve(pick, payKind) : 0;
+  const afford = Math.floor(Math.max(0, pay - reserve) / price);
+  const upkeep = Math.max(0, Math.floor(Number(rules.troopFoodPerDay) || 0)) || 1;
+  const food = Number(query.food) || 0;
+  const troops = Number(query.marchTroops) || 0;
+  let recruitQty = 0;
+  for (let n = afford; n >= 1; n -= 1) {
+    const days = (troops + n) > 0 ? food / ((troops + n) * upkeep) : 99;
+    if (days >= t.recruitFoodDaysAfter) {
+      recruitQty = n;
+      break;
+    }
+  }
+  next.recruitQty = recruitQty;
+
   Object.assign(next, pickExpand(next, t));
   Object.assign(next, pickVictory(next, t));
   Object.assign(next, pickFollow(next, t));
   next.recruitUnit = pickRecruitUnit(next, main);
-  next.recruitReady = !next.surviveReady && recruitQty >= 1 && !!query.mainCity && !next.recruiting
+  next.recruitReady = !next.surviveReady && !economyBuildReady(next) && recruitQty >= 1 && !!query.mainCity && !next.recruiting
     && canRecruitUnit(main, next.recruitUnit);
+  next.recruitSwitchReady = !next.surviveReady && next.recruiting && next.recruitingUnit === 'infantry'
+    && next.recruitUnit && next.recruitUnit !== 'infantry' && canRecruitUnit(main, next.recruitUnit);
   return next;
+}
+
+export function recruitSwitchIssues(query) {
+  const cityId = query && query.mainCity && query.mainCity.id;
+  if (!cityId || !query.recruitSwitchReady) return [];
+  return [{
+    branch: 'recruit',
+    command: 'cancel-recruit',
+    args: { cityId, unitType: query.recruitingUnit || 'infantry' },
+    title: '改招',
+  }];
 }
 
 function parseRejectedKey(key) {
@@ -317,6 +416,7 @@ function cityDistance(city, target) {
 function collectAttackSources(query, target, want, garrisonMin, preferred) {
   const cities = [...(query.cities || [])].filter((row) => row && row.id);
   cities.sort((a, b) => cityDistance(a, target) - cityDistance(b, target) || String(a.id).localeCompare(String(b.id)));
+  const fields = ((query && query.garrisons) || []).filter((row) => usableGarrison(row));
   const sources = [];
   let left = want;
   for (const unitType of unitOrder(preferred)) {
@@ -330,6 +430,17 @@ function collectAttackSources(query, target, want, garrisonMin, preferred) {
       left -= take;
       if (left <= 0) return sources;
     }
+    for (const row of fields) {
+      if ((row.unitType || 'infantry') !== unitType) continue;
+      const marchId = String(row.marchId || row.id || '');
+      const already = sources.filter((item) => item.marchId === marchId).reduce((sum, item) => sum + item.troops, 0);
+      const spare = Math.max(0, Math.floor(Number(row.troops) || 0) - already);
+      if (spare < 1) continue;
+      const take = Math.min(spare, left);
+      sources.push({ type: 'garrison', marchId, unitType, troops: take });
+      left -= take;
+      if (left <= 0) return sources;
+    }
   }
   return sources;
 }
@@ -338,12 +449,20 @@ function pickAttackSources(query, target, need, garrisonMin) {
   const want = Math.max(1, Math.floor(Number(need) || 0));
   const keep = Math.max(0, Math.floor(Number(garrisonMin) || 0));
   const preferred = preferredAttackUnit(query, target);
-  const total = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0);
+  const total = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0)
+    + garrisonTroops(query);
   if (total < 1) return [];
   const send = Math.min(want, total);
   const preferredSources = collectAttackSources(query, target, send, keep, preferred);
   const preferredCount = preferredSources.reduce((sum, row) => sum + row.troops, 0);
   if (preferredCount >= send) return preferredSources;
+  const keepOne = collectAttackSources(query, target, send, 1, preferred);
+  const keepOneCount = keepOne.reduce((sum, row) => sum + row.troops, 0);
+  if (keepOneCount >= send) return keepOne;
+  if (total > send) {
+    const spare = collectAttackSources(query, target, total - 1, 1, preferred);
+    if (spare.reduce((sum, row) => sum + row.troops, 0) >= 1) return spare;
+  }
   return collectAttackSources(query, target, send, 0, preferred);
 }
 
@@ -352,7 +471,7 @@ function attackPlan(query, raw, thresholds) {
   const target = raw && raw.id
     ? { id: raw.id, x: raw.x, y: raw.y, ownerId: raw.ownerId || '' }
     : null;
-  const sources = target && targetIsAttackable(query, raw)
+  const sources = target && targetIsAttackable(query, raw) && canAffordKnown(query, raw)
     ? pickAttackSources(query, raw, sendNeed(query, raw), t.garrisonMin)
     : [];
   return { target, sources, ready: sources.length > 0 };
@@ -397,14 +516,18 @@ function pickFollow(query, thresholds) {
 }
 
 function expandCandidates(query) {
-  const neighbors = (query.neighbors || []).filter((row) => neighborOpen(query, row));
+  const neighbors = (query.neighbors || []).filter((row) => neighborOpen(query, row) && canAffordKnown(query, row));
+  const maxLevel = neighbors.reduce((max, row) => Math.max(max, Number(row && row.level) || 0), 0);
+  const hasLower = neighbors.some((row) => (Number(row && row.level) || 0) < maxLevel);
   const fresh = neighbors.filter((row) => {
+    if (hasLower && (Number(row && row.level) || 0) >= maxLevel) return true;
     const probe = query.probes && query.probes[row.id];
     return !(probe && probe.failures >= PROBE_FAIL_SWITCH);
   });
   const pool = fresh.length ? fresh : neighbors;
   pool.sort((a, b) => (
-    Number(b.neutral) - Number(a.neutral)
+    (Number(b.level) || 0) - (Number(a.level) || 0)
+    || Number(b.neutral) - Number(a.neutral)
     || (Number(a.hops) || 0) - (Number(b.hops) || 0)
     || String(a.id).localeCompare(String(b.id))
   ));
@@ -464,8 +587,10 @@ export function applyRejectedFallbacks(query, rejected, stamp, thresholds) {
   while (qty >= 1 && blockedRecruit.has(qty)) qty -= 1;
   next.recruitQty = qty;
   const main = (next.cities || []).find((row) => row && row.isMain) || (next.cities || [])[0] || next.mainCity;
-  next.recruitReady = !next.surviveReady && qty >= 1 && !!next.mainCity && !next.recruiting
+  next.recruitReady = !next.surviveReady && !economyBuildReady(next) && qty >= 1 && !!next.mainCity && !next.recruiting
     && canRecruitUnit(main, next.recruitUnit || 'infantry');
+  next.recruitSwitchReady = !next.surviveReady && next.recruiting && next.recruitingUnit === 'infantry'
+    && next.recruitUnit && next.recruitUnit !== 'infantry' && canRecruitUnit(main, next.recruitUnit);
   return next;
 }
 

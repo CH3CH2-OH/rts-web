@@ -1,4 +1,3 @@
-export const MAP_DRAG_HOLD_MS = 100;
 export const MAP_TOUCH_SLOP = 10;
 
 export function createMapTouchState() {
@@ -7,13 +6,11 @@ export function createMapTouchState() {
     mode: 'idle',
     startX: 0,
     startY: 0,
-    startT: 0,
     lastX: 0,
     lastY: 0,
     pinchStartDist: 0,
     dragged: false,
     pinched: false,
-    swiped: false,
   };
 }
 
@@ -44,12 +41,10 @@ export function mapTouchPointerDown(state, pointer) {
     next.mode = 'press';
     next.startX = pointer.x;
     next.startY = pointer.y;
-    next.startT = pointer.t;
     next.lastX = pointer.x;
     next.lastY = pointer.y;
     next.dragged = false;
     next.pinched = false;
-    next.swiped = false;
     next.pinchStartDist = 0;
   } else if (list.length >= 2) {
     next.mode = 'pinch';
@@ -81,22 +76,16 @@ export function mapTouchPointerMove(state, pointer) {
   }
   if (next.mode === 'press') {
     const moved = Math.hypot(pointer.x - next.startX, pointer.y - next.startY);
-    if (pointer.t - next.startT >= MAP_DRAG_HOLD_MS) {
-      next.mode = 'ready';
-    } else if (moved > MAP_TOUCH_SLOP) {
-      next.mode = 'swipe';
-      next.swiped = true;
+    if (moved > MAP_TOUCH_SLOP) {
+      next.mode = 'drag';
+      next.dragged = true;
     }
   }
-  if (next.mode === 'ready' || next.mode === 'drag') {
+  if (next.mode === 'drag') {
     const panDx = pointer.x - next.lastX;
     const panDy = pointer.y - next.lastY;
     next.lastX = pointer.x;
     next.lastY = pointer.y;
-    if (panDx || panDy) {
-      next.mode = 'drag';
-      next.dragged = true;
-    }
     return { state: next, panDx, panDy, pinchScale: 0, pinchCenter: null };
   }
   next.lastX = pointer.x;
@@ -107,17 +96,16 @@ export function mapTouchPointerMove(state, pointer) {
 export function mapTouchPointerUp(state, pointer) {
   const next = cloneState(state);
   delete next.pointers[pointer.id];
-  const tap = (next.mode === 'press' || next.mode === 'ready')
+  const tap = next.mode === 'press'
     && !next.dragged
     && !next.pinched
-    && !next.swiped
     && Math.hypot(pointer.x - next.startX, pointer.y - next.startY) <= MAP_TOUCH_SLOP;
   if (!pointerList(next).length) {
     next.mode = 'idle';
     next.pinchStartDist = 0;
   } else if (pointerList(next).length === 1) {
     const remain = pointerList(next)[0];
-    next.mode = next.pinched ? 'swipe' : next.mode;
+    next.mode = next.pinched ? 'press' : next.mode;
     next.lastX = remain.x;
     next.lastY = remain.y;
   }
