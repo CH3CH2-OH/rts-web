@@ -13,9 +13,13 @@ function sampleFacts({ food, troops, neighborTroops }) {
       recruitPayKind: 'money',
       buildingLimit: 8,
       maxConcurrentBuilds: 3,
-      buildings: [
-        { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4 },
-      ],
+      minDailyFood: 100,
+      minDailyMoney: 100,
+      battleDamageLevels: [],
+        buildings: [
+          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4, produce: 'food', output: 20 },
+          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2, produce: 'money', output: 8 },
+        ],
     },
     victory: { roomMode: 'hegemony', victoryMode: 'city' },
     marches: [],
@@ -25,8 +29,9 @@ function sampleFacts({ food, troops, neighborTroops }) {
         id: 'B1',
         factionRootId: 'B1',
         resources: { money: 200, food, troops, honor: 1 },
+        buildings: { completed: [{ id: 'market', cityId: 'c0' }], pending: [] },
         cities: [{
-          id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0,
+          id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 1,
           resources: { money: 200, food, troops, infantry: troops, archer: 0, cavalry: 0 },
         }],
       },
@@ -252,4 +257,18 @@ test('replay includes recall-march when a held attack is released', () => {
   const replayed = replayBotLog([{ t: 'match' }, row]);
   assert.equal(replayed.ok, true);
   assert.equal(replayed.steps[0].issues.some((issue) => issue.command === 'recall-march' && issue.args.id === 'M1'), true);
+});
+
+test('replay recomputes the plan and still matches logged commands', () => {
+  const row = thinkRow({ food: 200, troops: 40, neighborTroops: 300 });
+  row.plan = {
+    goal: { win: '占领最高等级城', targetId: 'c2', gap: '' },
+    keep: false,
+    reason: '还没有计划',
+    current: row.issues[0] || null,
+    steps: [],
+  };
+  const replayed = replayBotLog([{ t: 'match' }, row]);
+  assert.equal(replayed.ok, true);
+  assert.equal(!!replayed.steps[0].plan, true);
 });

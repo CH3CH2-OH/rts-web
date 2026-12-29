@@ -3950,8 +3950,14 @@ function renderNpcView() {
     const card = document.createElement('article');
     card.className = holder ? 'pp-office-card' : 'pp-office-card is-empty';
     card.classList.toggle('is-picked', office.id === officeTargetId);
+    card.dataset.officeId = office.id;
+    if (holder) card.dataset.holderId = holder.id;
     if (city && city.id) {
       card.addEventListener('click', () => {
+        if (officeDragSuppressClick) {
+          officeDragSuppressClick = false;
+          return;
+        }
         officeTargetId = officeTargetId === office.id ? '' : office.id;
         renderNpcView();
       });
@@ -4005,6 +4011,146 @@ function renderNpcView() {
 /** 官员页里当前要任命的职位，以及选中的人才。 */
 let officeTargetId = '';
 let officePickId = '';
+const OFFICE_DRAG_MS = 480;
+const OFFICE_DRAG_SLOP = 10;
+let officeDrag = null;
+let officeDragGhost = null;
+let officeDragSuppressClick = false;
+
+function mobileOfficeUi() {
+  return !!document.getElementById('mobileStage');
+}
+
+function officeStagePoint(clientX, clientY) {
+  const stage = document.getElementById('mobileStage');
+  if (!stage) return { x: clientX, y: clientY };
+  const rect = stage.getBoundingClientRect();
+  const scaleX = rect.width ? stage.offsetWidth / rect.width : 1;
+  const scaleY = rect.height ? stage.offsetHeight / rect.height : 1;
+  return {
+    x: (clientX - rect.left) * scaleX,
+    y: (clientY - rect.top) * scaleY,
+  };
+}
+
+function clearOfficeDragGhost() {
+  if (officeDragGhost) officeDragGhost.remove();
+  officeDragGhost = null;
+  document.querySelectorAll('.is-office-dragging').forEach((node) => node.classList.remove('is-office-dragging'));
+}
+
+function moveOfficeGhost(x, y) {
+  if (!officeDragGhost) return;
+  const point = officeStagePoint(x, y);
+  officeDragGhost.style.left = `${point.x}px`;
+  officeDragGhost.style.top = `${point.y}px`;
+}
+
+function officeCardAt(x, y) {
+  const node = document.elementFromPoint(x, y);
+  return node && node.closest ? node.closest('#ppNpcList .pp-office-card') : null;
+}
+
+function startOfficeGhost(source, x, y, kind) {
+  clearOfficeDragGhost();
+  const ghost = document.createElement('div');
+  ghost.className = kind === 'dismiss' ? 'office-drag-ghost is-avatar' : 'office-drag-ghost';
+  if (kind === 'dismiss') {
+    const portrait = source.querySelector('.pp-office-portrait');
+    ghost.append(portrait ? portrait.cloneNode(true) : document.createTextNode(source.querySelector('.pp-office-npc')?.textContent || '官员'));
+  } else {
+    const clone = source.cloneNode(true);
+    clone.querySelectorAll('button').forEach((btn) => btn.remove());
+    ghost.append(clone);
+  }
+  const point = officeStagePoint(x, y);
+  ghost.style.left = `${point.x}px`;
+  ghost.style.top = `${point.y}px`;
+  (document.getElementById('mobileStage') || document.body).append(ghost);
+  officeDragGhost = ghost;
+  source.classList.add('is-office-dragging');
+}
+
+function finishOfficeDrag(x, y) {
+  const drag = officeDrag;
+  officeDrag = null;
+  clearOfficeDragGhost();
+  if (!drag || !drag.active) return;
+  officeDragSuppressClick = true;
+  const city = selectedCity();
+  if (!city || !city.id) return;
+  if (drag.kind === 'appoint') {
+    const card = officeCardAt(x, y);
+    const officeId = card && card.dataset.officeId;
+    if (!officeId || drag.captive || drag.appointed) return;
+    officePickId = drag.npcId;
+    officeTargetId = officeId;
+    net.send({ t: 'npc-office-set', id: drag.npcId, cityId: city.id, office: officeId });
+    return;
+  }
+  if (drag.kind !== 'dismiss' || drag.captive || !drag.officeId) return;
+  const card = officeCardAt(x, y);
+  if (card && card.dataset.officeId === drag.officeId) return;
+  net.send({ t: 'npc-office-set', id: '', cityId: city.id, office: drag.officeId });
+}
+
+function bindOfficeDrag() {
+  const pane = document.getElementById('ppManageOfficePane');
+  if (!pane || pane.dataset.officeDragBound === '1') return;
+  pane.dataset.officeDragBound = '1';
+  pane.addEventListener('pointerdown', (event) => {
+    if (!mobileOfficeUi() || (event.button && event.button !== 0)) return;
+    if (event.target.closest('button')) return;
+    const roster = event.target.closest('.office-roster-card');
+    const office = event.target.closest('#ppNpcList .pp-office-card');
+    if (!roster && !(office && office.dataset.holderId)) return;
+    const entry = roster
+      ? officeCandidates().find((row) => row && String(row.id) === String(roster.dataset.npcId))
+      : officeCandidates().find((row) => row && String(row.id) === String(office.dataset.holderId));
+    officeDrag = {
+      kind: roster ? 'appoint' : 'dismiss',
+      source: roster || office,
+      npcId: entry && entry.id,
+      officeId: office && office.dataset.officeId,
+      captive: npcIsCaptive(entry),
+      appointed: !!(entry && entryOffice(entry) && entryOffice(entry).office),
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      timer: window.setTimeout(() => {
+        if (!officeDrag) return;
+        officeDrag.active = true;
+        officeDrag.timer = 0;
+        startOfficeGhost(officeDrag.source, officeDrag.startX, officeDrag.startY, officeDrag.kind);
+      }, OFFICE_DRAG_MS),
+    };
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (!officeDrag) return;
+    const dist = Math.hypot(event.clientX - officeDrag.startX, event.clientY - officeDrag.startY);
+    if (!officeDrag.active) {
+      if (dist > OFFICE_DRAG_SLOP && officeDrag.timer) {
+        window.clearTimeout(officeDrag.timer);
+        officeDrag = null;
+      }
+      return;
+    }
+    event.preventDefault();
+    moveOfficeGhost(event.clientX, event.clientY);
+  }, { passive: false });
+  window.addEventListener('pointerup', (event) => {
+    if (!officeDrag) return;
+    if (officeDrag.timer) window.clearTimeout(officeDrag.timer);
+    if (officeDrag.active) finishOfficeDrag(event.clientX, event.clientY);
+    else officeDrag = null;
+  });
+  window.addEventListener('pointercancel', () => {
+    if (!officeDrag) return;
+    if (officeDrag.timer) window.clearTimeout(officeDrag.timer);
+    officeDrag = null;
+    clearOfficeDragGhost();
+  });
+}
 
 function effectOffice() {
   return CITY_OFFICES.find((item) => item.id === officeTargetId)
@@ -4028,8 +4174,13 @@ function renderOfficeRoster() {
     for (const entry of rows) {
       const card = document.createElement('article');
       card.className = 'office-roster-card';
+      card.dataset.npcId = entry.id;
       if (entry.id === officePickId) card.classList.add('is-picked');
       card.addEventListener('click', () => {
+        if (officeDragSuppressClick) {
+          officeDragSuppressClick = false;
+          return;
+        }
         officePickId = entry.id;
         renderOfficeRoster();
       });
@@ -5261,6 +5412,7 @@ function openEstateModal(kind, city) {
 }
 
 export function initPlayerPanel() {
+  bindOfficeDrag();
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !fortressPick.active) return;
     stopFortressPick();

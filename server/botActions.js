@@ -1,4 +1,11 @@
 import { UNIT_TYPES, hitDamage } from './unitTypes.js';
+import { estimateFight } from './botPlan.js';
+import { defaultBotPlanConfig, readBotPlanConfig } from './botConfig.js';
+
+function planCfg(planConfig) {
+  const parsed = readBotPlanConfig(planConfig);
+  return parsed.ok ? parsed.config : defaultBotPlanConfig();
+}
 
 const PROBE_TROOPS = 3;
 const PROBE_FAIL_SWITCH = 3;
@@ -69,29 +76,37 @@ function ownMarchTo(facts, cityId) {
   ));
 }
 
-function ownBattleIntel(facts, cityId, selfId) {
+function battleDefenderIntel(battle) {
+  const kinds = { infantry: 0, archer: 0, cavalry: 0 };
+  for (const row of battle.defenderPlayers || []) {
+    for (const kind of row.kinds || []) {
+      if (kinds[kind.unitType] == null) continue;
+      kinds[kind.unitType] += Math.max(0, Math.floor(Number(kind.troops) || 0));
+    }
+  }
+  const typed = kinds.infantry + kinds.archer + kinds.cavalry;
+  const troops = Math.max(typed, Math.max(0, Math.floor(Number(battle.defenderTroops) || 0)));
+  if (typed <= 0 && troops > 0) kinds.infantry = troops;
+  return { troops, ...kinds };
+}
+
+function ownBattleIntel(facts, cityId, selfId, watchOtherBattles) {
+  let seen = null;
   for (const battle of (facts && facts.battles) || []) {
     if (!battle || String(battle.cityId || '') !== String(cityId)) continue;
+    const intel = battleDefenderIntel(battle);
     const attackers = Array.isArray(battle.attackerPlayers) ? battle.attackerPlayers : [];
     const own = attackers.some((row) => row && (row.id === selfId || Number(row.uid) === Number(facts && facts.uid)))
       || (battle.attacker && (battle.attacker.id === selfId || Number(battle.attacker.uid) === Number(facts && facts.uid)));
-    if (!own) continue;
-    const kinds = { infantry: 0, archer: 0, cavalry: 0 };
-    for (const row of battle.defenderPlayers || []) {
-      for (const kind of row.kinds || []) {
-        if (kinds[kind.unitType] == null) continue;
-        kinds[kind.unitType] += Math.max(0, Math.floor(Number(kind.troops) || 0));
-      }
-    }
-    const typed = kinds.infantry + kinds.archer + kinds.cavalry;
-    const troops = Math.max(typed, Math.max(0, Math.floor(Number(battle.defenderTroops) || 0)));
-    if (typed <= 0 && troops > 0) kinds.infantry = troops;
-    return { troops, ...kinds };
+    if (own) return intel;
+    if (watchOtherBattles === 0) continue;
+    if (!seen) seen = intel;
   }
-  return null;
+  return seen;
 }
 
-export function syncBotProbes(mind, facts, map, selfId) {
+export function syncBotProbes(mind, facts, map, selfId, planConfig) {
+  const watchOtherBattles = planCfg(planConfig).watchOtherBattles;
   const probes = {};
   const cities = map && Array.isArray(map.cities) ? map.cities : [];
   for (const [cityId, row] of Object.entries((mind && mind.probes) || {})) {
@@ -112,7 +127,7 @@ export function syncBotProbes(mind, facts, map, selfId) {
       nextSend: Math.max(0, Math.floor(Number(row.nextSend) || 0)),
       out: row.out === true,
     };
-    const intel = ownBattleIntel(facts, cityId, selfId);
+    const intel = ownBattleIntel(facts, cityId, selfId, watchOtherBattles);
     if (intel) {
       next.known = true;
       next.troops = intel.troops;
@@ -128,6 +143,26 @@ export function syncBotProbes(mind, facts, map, selfId) {
       if (!next.known) next.nextSend = Math.max(1, (next.lastSend || PROBE_TROOPS) * 2);
     }
     probes[cityId] = next;
+  }
+  for (const battle of (facts && facts.battles) || []) {
+    const cityId = battle && battle.cityId ? String(battle.cityId) : '';
+    if (!cityId || probes[cityId]) continue;
+    const city = cities.find((item) => item && String(item.id) === cityId) || null;
+    if (!city || city.ownerId === selfId) continue;
+    const intel = ownBattleIntel(facts, cityId, selfId, watchOtherBattles);
+    if (!intel) continue;
+    probes[cityId] = {
+      ownerId: city.ownerId || '',
+      lastSend: 0,
+      failures: 0,
+      known: true,
+      troops: intel.troops,
+      infantry: intel.infantry,
+      archer: intel.archer,
+      cavalry: intel.cavalry,
+      nextSend: 0,
+      out: ownMarchTo(facts, cityId),
+    };
   }
   return probes;
 }
@@ -244,26 +279,69 @@ function ownFieldGarrisons(facts) {
   return ((facts && facts.marches) || []).filter((row) => row && row.isOwn && usableGarrison({ ...row, isOwn: true }));
 }
 
-function knownNeed(query, target) {
+function knownDefend(query, target) {
   const probe = target && query.probes ? query.probes[target.id] : null;
-  if (!probe || !probe.known) return 0;
-  return Math.max(1, Math.floor(Number(probe.troops) || 0) + 1);
+  if (!probe || !probe.known) return null;
+  return {
+    troops: Math.max(0, Math.floor(Number(probe.troops) || 0)),
+    infantry: Math.max(0, Math.floor(Number(probe.infantry) || 0)),
+    archer: Math.max(0, Math.floor(Number(probe.archer) || 0)),
+    cavalry: Math.max(0, Math.floor(Number(probe.cavalry) || 0)),
+  };
+}
+
+function plannedKnownSend(query, target) {
+  const defend = knownDefend(query, target);
+  if (!defend) return 0;
+  const own = {
+    infantry: Math.max(0, Math.floor(Number(query.units && query.units.infantry) || 0)),
+    archer: Math.max(0, Math.floor(Number(query.units && query.units.archer) || 0)),
+    cavalry: Math.max(0, Math.floor(Number(query.units && query.units.cavalry) || 0)),
+    troops: ownArmy(query),
+  };
+  if (own.troops <= 0) return 0;
+  const levels = Array.isArray(query.battleDamageLevels) ? query.battleDamageLevels : [];
+  const win = estimateFight(own, defend, levels);
+  if (win.win) {
+    for (let send = 1; send <= own.troops; send += 1) {
+      const slice = { infantry: 0, archer: 0, cavalry: 0, troops: send };
+      const preferred = preferredAttackUnit(query, target);
+      slice[preferred] = Math.min(send, Math.max(0, Math.floor(Number(query.units && query.units[preferred]) || 0)));
+      slice.troops = slice.infantry + slice.archer + slice.cavalry || send;
+      if (slice.infantry + slice.archer + slice.cavalry <= 0) slice.infantry = send;
+      if (estimateFight(slice, defend, levels).win) return send;
+    }
+    return own.troops;
+  }
+  if (win.weakened) return own.troops;
+  return 0;
+}
+
+function knownNeed(query, target) {
+  return plannedKnownSend(query, target);
 }
 
 function canAffordKnown(query, target) {
-  const need = knownNeed(query, target);
-  return need <= 0 || ownArmy(query) >= need;
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (!probe || !probe.known) return ownArmy(query) >= 1;
+  return plannedKnownSend(query, target) >= 1;
 }
 
 function sendNeed(query, target) {
   const floor = siegeFloor(query);
   const probe = target && query.probes ? query.probes[target.id] : null;
-  if (probe && probe.known) return Math.max(floor, Math.floor(Number(probe.troops) || 0) + 1);
+  if (probe && probe.known) return plannedKnownSend(query, target);
   if (probe && probe.nextSend) return Math.max(floor, Math.floor(Number(probe.nextSend) || 0));
   if (probe && probe.failures > 0 && !probe.known) {
     return Math.max(floor, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) * 2));
   }
   return floor;
+}
+
+function attackKeep(query, target, garrisonMin) {
+  const probe = target && query.probes ? query.probes[target.id] : null;
+  if (probe && probe.known) return 0;
+  return garrisonMin;
 }
 
 function unitOrder(preferred) {
@@ -327,6 +405,7 @@ export function fillBotActionQueries(query, facts, thresholds, mind) {
   const next = { ...query };
   if (next.day == null) next.day = facts && facts.resources ? facts.resources.day : 0;
   next.probes = (mind && mind.probes) || query.probes || {};
+  next.battleDamageLevels = Array.isArray(rules.battleDamageLevels) ? rules.battleDamageLevels : [];
   if (!Array.isArray(next.garrisons)) next.garrisons = ownFieldGarrisons(facts);
   next.surviveReady = Number(query.foodDays) < t.surviveFoodDays;
   const main = (query.cities || []).find((row) => row && row.isMain) || (query.cities || [])[0] || query.mainCity;
@@ -446,7 +525,8 @@ function collectAttackSources(query, target, want, garrisonMin, preferred) {
 }
 
 function pickAttackSources(query, target, need, garrisonMin) {
-  const want = Math.max(1, Math.floor(Number(need) || 0));
+  const want = Math.max(0, Math.floor(Number(need) || 0));
+  if (want < 1) return [];
   const keep = Math.max(0, Math.floor(Number(garrisonMin) || 0));
   const preferred = preferredAttackUnit(query, target);
   const total = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0)
@@ -472,7 +552,7 @@ function attackPlan(query, raw, thresholds) {
     ? { id: raw.id, x: raw.x, y: raw.y, ownerId: raw.ownerId || '' }
     : null;
   const sources = target && targetIsAttackable(query, raw) && canAffordKnown(query, raw)
-    ? pickAttackSources(query, raw, sendNeed(query, raw), t.garrisonMin)
+    ? pickAttackSources(query, raw, sendNeed(query, raw), attackKeep(query, raw, t.garrisonMin))
     : [];
   return { target, sources, ready: sources.length > 0 };
 }
@@ -537,7 +617,7 @@ function expandCandidates(query) {
 function pickExpand(query, thresholds) {
   const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
   const target = expandCandidates(query)[0] || null;
-  const expandSources = target ? pickAttackSources(query, target, sendNeed(query, target), t.garrisonMin) : [];
+  const expandSources = target ? pickAttackSources(query, target, sendNeed(query, target), attackKeep(query, target, t.garrisonMin)) : [];
   return {
     expandTarget: target,
     expandSources,

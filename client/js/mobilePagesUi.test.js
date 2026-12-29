@@ -487,7 +487,7 @@ test('手机城池信息标签在操作面板左侧下方并按横屏放大', ()
   assert.doesNotMatch(pcCss, /right:\s*calc\(920px \+ 12px\)/);
 });
 
-test('手机局内右下有城池按钮，点开自己主城并移动镜头', () => {
+test('手机局内右下有城池按钮，点击只开城池信息，长按再移动镜头', () => {
   const mobileHall = fs.readFileSync(new URL('../m/hall.html', import.meta.url), 'utf8');
   const pcHall = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../m/css/mobile.css', import.meta.url), 'utf8');
@@ -509,7 +509,10 @@ test('手机局内右下有城池按钮，点开自己主城并移动镜头', ()
   assert.match(css, /#mobileStage:has\(#lobby\.hidden\) \.game-viewport:has\(> \.player-panel:not\(\.hidden\)\) > \.city-info-tag\s*\{[^}]*right:\s*calc\(920px \+ 12px\)/);
   assert.match(viewJs, /mobileCityBtn/);
   assert.match(viewJs, /isMain === true/);
-  assert.match(viewJs, /panToCity\(/);
+  assert.match(viewJs, /openOwnCapitalFromMobileButton\(\{ pan: false \}\)/);
+  assert.match(viewJs, /openOwnCapitalFromMobileButton\(\{ pan: true \}\)/);
+  assert.match(viewJs, /if \(options\.pan\) panToCity\(city\)/);
+  assert.match(viewJs, /MOBILE_CITY_LONG_PRESS_MS/);
   assert.doesNotMatch(pcCss, /#mobileCityBtn/);
 });
 
@@ -662,22 +665,27 @@ test('手机对局任务面板改名加高，折叠按钮按任务条，并和�
   assert.match(pcTag, /<strong>目标<\/strong>/);
   assert.match(pcTag, />收起</);
   assert.doesNotMatch(pcTag, /对局任务/);
-  assert.match(mobileCss, /#mobileStage:has\(#lobby\.hidden\) \.goal-panel:not\(\.is-collapsed\)\s*\{[^}]*max-height:\s*calc\(100% - var\(--chat-panel-top\) - 12px\)/);
+  assert.match(mobileCss, /#mobileStage:has\(#lobby\.hidden\) \.goal-panel:not\(\.is-collapsed\)\s*\{[^}]*max-height:\s*824px/);
   assert.match(mobileCss, /#mobileStage \.goal-panel\.is-collapsed \.goal-panel-body\s*\{[^}]*display:\s*none/);
   assert.match(mobileCss, /#mobileStage #inChatPanel\.is-goal-hidden\s*\{[^}]*display:\s*none/);
   assert.match(mobileCss, /#mobileStage #goalPanel\.is-chat-hidden\s*\{[^}]*display:\s*none/);
   assert.match(mobileCss, /#mobileStage \.goal-panel-count\s*\{[^}]*margin-left:\s*12px/);
   assert.doesNotMatch(mobileCss, /#mobileStage \.goal-panel-count\s*\{[^}]*margin-left:\s*auto/);
   assert.match(mobileCss, /#mobileStage \.goal-panel-head\s*\{[^}]*justify-content:\s*flex-start/);
+  assert.match(mobileCss, /#mobileStage \.goal-panel-head\s*\{[^}]*cursor:\s*pointer/);
   assert.match(pcCss, /\.goal-panel-head\s*\{[^}]*justify-content:\s*space-between/);
-  assert.match(mobileCss, /#mobileStage \.goal-panel\s*\{[^}]*overflow:\s*visible/);
-  assert.match(mobileCss, /#mobileStage \.goal-panel-toggle\s*\{[^}]*left:\s*calc\(100% \+ 8px\)/);
+  assert.match(mobileCss, /#mobileStage \.goal-panel\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(mobileCss, /#mobileStage \.goal-panel-toggle\s*\{[^}]*right:\s*8px/);
+  assert.match(mobileCss, /#mobileStage \.goal-card-main strong\s*\{[^}]*color:\s*#ffe7a8/);
+  assert.match(mobileCss, /#mobileStage \.goal-card-cond,[\s\S]*color:\s*#cbb892/);
+  assert.match(mobileCss, /#mobileStage \.goal-card-progress\s*\{[^}]*color:\s*#7ee0a8/);
   assert.doesNotMatch(mobileCss, /#mobileStage \.goal-panel-head button\s*\{[^}]*margin-left:\s*auto/);
   assert.match(goalsJs, /mobileStage/);
   assert.match(goalsJs, /goalPanelCount/);
   assert.match(goalsJs, /is-goal-hidden/);
   assert.match(goalsJs, /is-chat-hidden/);
   assert.match(goalsJs, /rts-close-in-chat/);
+  assert.match(goalsJs, /goal-panel-head[\s\S]*toggleGoalPanel/);
   assert.match(chatJs, /rts-close-in-chat/);
   assert.match(chatJs, /goalPanel/);
 });
@@ -758,8 +766,13 @@ test('手机对局任务列表无底板，聊天左实右透，操作面板右�
   assert.match(mobileCss, /#mobileStage:has\(#lobby\.hidden\) #inChatPanel \.chat-sheet[\s\S]*task-cell-fade\.png/);
   assert.match(mobileCss, /#mobileStage:has\(#lobby\.hidden\) #inChatPanel \.chat-log\s*\{[^}]*background:\s*transparent/);
   assert.match(mobileCss, /#mobileStage:has\(#lobby\.hidden\) #inChatPanel \.chat-log\s*\{[^}]*border-color:\s*transparent/);
-  assert.match(mobileCss, /#mobileStage #attackPanel,\s*#mobileStage #vassalPanel,\s*#mobileStage #taskPanel,\s*#mobileStage #noticePanel\s*\{[^}]*ops-panel-fade\.png/);
-  assert.doesNotMatch(mobileCss, /#mobileStage #playerPanel\s*\{[^}]*ops-panel-fade\.png/);
+  assert.match(mobileCss, /#mobileStage #attackPanel,\s*#mobileStage #vassalPanel,\s*#mobileStage #taskPanel,\s*#mobileStage #noticePanel,\s*#mobileStage #playerPanel,[\s\S]*ops-panel-fade\.png/);
+  assert.match(mobileCss, /#mobileStage #playerPanel,[\s\S]*ops-panel-fade\.png/);
+  assert.match(mobileCss, /#mobileStage \.player-panel \.pp-sticky\s*\{[^}]*background:\s*transparent/);
+  assert.match(mobileCss, /#mobileStage #playerPanel \.build-modal-row,[\s\S]*rgba\(12, 10, 8, 0\.92\)/);
+  assert.match(mobileCss, /#mobileStage #attackPanel \.ap-source-card,[\s\S]*rgba\(12, 10, 8, 0\.92\)/);
+  assert.match(mobileCss, /#mobileStage #noticePanel \.notice-card,[\s\S]*rgba\(12, 10, 8, 0\.92\)/);
+  assert.match(mobileCss, /#mobileStage #playerPanel \.transport-task-resource,[\s\S]*rgba\(12, 10, 8, 0\.92\)/);
   assert.doesNotMatch(pcCss, /ops-panel-fade\.png/);
   assert.doesNotMatch(pcCss, /task-cell-fade\.png/);
 });
@@ -987,17 +1000,49 @@ test('手机创意工坊按横屏放大，电脑工坊不套手机尺寸', () =>
   assert.doesNotMatch(pcCss, /#mobileStage \.workshop-list/);
 });
 
-test('手机建筑面板加宽并缩小卡片按钮，正在建造和下面的建筑能看见', () => {
+test('手机建筑面板加宽，建造卡片一行三列，正在建造做成并列子标签', () => {
   const css = fs.readFileSync(new URL('../m/css/mobile.css', import.meta.url), 'utf8');
   const pcCss = fs.readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  const mobileHall = fs.readFileSync(new URL('../m/hall.html', import.meta.url), 'utf8');
+  const pcHall = fs.readFileSync(new URL('../hall.html', import.meta.url), 'utf8');
+  const buildJs = fs.readFileSync(new URL('./modules/buildPanel.js', import.meta.url), 'utf8');
+  const mobileBuild = mobileHall.slice(mobileHall.indexOf('id="ppViewBuild"'), mobileHall.indexOf('id="ppViewScheme"'));
+  const pcBuild = pcHall.slice(pcHall.indexOf('id="ppViewBuild"'), pcHall.indexOf('id="ppViewScheme"'));
   assert.match(css, /#mobileStage #playerPanel\s*\{[^}]*width:\s*920px/);
-  assert.match(css, /#mobileStage #playerPanel \.pp-build-queue\s*\{[^}]*min-height:\s*260px/);
-  assert.match(css, /#mobileStage #playerPanel \.pp-build-queue \.build-list\s*\{[^}]*min-height:\s*188px/);
-  assert.match(css, /#mobileStage #playerPanel \.build-go,[\s\S]*?min-height:\s*72px/);
+  assert.match(css, /#mobileStage #playerPanel \.build-modal-list,[\s\S]*?grid-template-columns:\s*repeat\(3,/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-fort-list,[\s\S]*?grid-template-columns:\s*repeat\(3,/);
+  assert.match(css, /#mobileStage #playerPanel \.build-modal-row,[\s\S]*?min-height:\s*220px/);
+  assert.match(css, /#mobileStage #playerPanel \.build-card-line\.is-cost \.res-value\s*\{[^}]*height:\s*34px/);
+  assert.match(css, /#mobileStage #playerPanel \.build-go,[\s\S]*?min-height:\s*64px/);
   assert.match(css, /#mobileStage #playerPanel #cityDefenseUpgradeBtn,[\s\S]*?min-height:\s*72px/);
+  assert.equal(fs.existsSync(new URL('../m/assets/ui/match/build-btn-bg.png', import.meta.url)), true);
+  assert.match(css, /#mobileStage #ppViewBuild button\s*\{[^}]*build-btn-bg\.png/);
+  assert.match(css, /#mobileStage #ppViewBuild button\s*\{[^}]*border-image:[^}]*52 fill/);
+  assert.match(css, /#mobileStage #ppViewBuild \.defense-meter-fill,[\s\S]*?#e8b45a/);
+  assert.match(css, /#mobileStage #ppViewBuild \.build-type-quota,[\s\S]*?#e8b45a/);
+  assert.doesNotMatch(css, /#mobileStage #ppViewBuild[\s\S]{0,400}#3fe0c8/);
+  assert.doesNotMatch(pcCss, /build-btn-bg\.png/);
   assert.match(css, /#mobileStage #ppViewBuild \.pp-build-branch-pane\s*\{[^}]*overflow:\s*auto/);
+  assert.match(css, /#mobileStage #ppViewBuild \.build-modal-row,[\s\S]*?rgba\(12, 10, 8, 0\.54\)/);
+  assert.match(css, /#mobileStage #ppViewBuild \.build-card\s*\{[\s\S]*?backdrop-filter:\s*blur\(8px\)/);
+  assert.doesNotMatch(css, /#mobileStage #ppViewBuild \.build-modal-row,[\s\S]*?rgba\(12, 10, 8, 0\.94\)/);
+  assert.match(css, /#mobileStage #ppViewBuild \.pp-build-block > h3,[\s\S]*?font-size:\s*32px/);
+  assert.doesNotMatch(pcCss, /#mobileStage #ppViewBuild \.build-card\s*\{[\s\S]*?backdrop-filter:\s*blur\(8px\)/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-tiles span,[\s\S]*?font-size:\s*24px/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-info-actions\s*\{[^}]*grid-column:\s*2/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-info-actions\s*\{[^}]*order:\s*3/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-tiles\s*\{[^}]*order:\s*6/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-meter-track\s*\{[^}]*grid-column:\s*1/);
+  assert.match(css, /#mobileStage #playerPanel \.defense-meter-track\s*\{[^}]*order:\s*3/);
+  assert.match(mobileBuild, /id="ppBuildTabConstruct"[\s\S]*id="ppBuildTabBuilt"[\s\S]*id="ppBuildTabQueue"/);
+  assert.match(mobileBuild, /id="ppBuildTabQueue"[\s\S]*正在建造/);
+  assert.match(mobileBuild, /id="ppBuildBuiltPane"[\s\S]*id="buildQueueSection"/);
+  assert.doesNotMatch(pcBuild, /id="ppBuildTabQueue"/);
+  assert.match(pcBuild, /id="buildQueueSection"[\s\S]*id="ppBuildTabConstruct"/);
+  assert.match(buildJs, /ppBuildTabQueue/);
   assert.doesNotMatch(pcCss, /#mobileStage #playerPanel \.pp-build-queue/);
   assert.doesNotMatch(pcCss, /width:\s*920px/);
+  assert.doesNotMatch(pcCss, /#playerPanel \.build-modal-list,[\s\S]*?repeat\(3,/);
 });
 
 test('手机管理面板招兵和官员按横屏放大，卡片按钮缩小后下面的内容能看见', () => {
@@ -1009,8 +1054,45 @@ test('手机管理面板招兵和官员按横屏放大，卡片按钮缩小后�
   assert.match(css, /#mobileStage #playerPanel \.pp-office-portrait\s*\{[^}]*width:\s*88px/);
   assert.match(css, /#mobileStage #playerPanel \.office-roster-actions button\s*\{[^}]*min-height:\s*72px/);
   assert.match(css, /#mobileStage #ppManagePane,\s*#mobileStage #ppManageOfficePane\s*\{[^}]*overflow:\s*auto/);
+  assert.match(css, /#mobileStage #ppCityDetail\s*\{[^}]*color:\s*#f3ead4/);
+  assert.match(css, /#mobileStage #ppCityDetail button\s*\{[^}]*build-btn-bg\.png/);
+  assert.match(css, /#mobileStage #ppCityDetail \.manage-modal-head h3,[\s\S]*?font-size:\s*32px/);
+  assert.match(css, /#mobileStage #ppCityDetail \.office-roster-card \.office-modal-portrait\s*\{[^}]*width:\s*88px/);
+  assert.match(css, /#mobileStage #ppCityDetail \.office-roster-card \.office-modal-portrait\s*\{[^}]*overflow:\s*visible/);
+  assert.match(css, /#mobileStage #ppCityDetail \.office-roster-card \.office-roster-name\s*\{[^}]*position:\s*static/);
+  assert.match(css, /#mobileStage #ppCityDetail \.office-roster-card \.office-modal-fact\s*\{[^}]*min-height:\s*64px/);
+  assert.match(css, /#mobileStage #ppCityDetail \.office-roster-card \.office-modal-stat i,[\s\S]*?font-size:\s*26px/);
+  assert.match(css, /#mobileStage #ppCityDetail \.recruit-kind-card,[\s\S]*?rgba\(12, 10, 8, 0\.54\)/);
+  assert.doesNotMatch(css, /#mobileStage #ppCityDetail[\s\S]{0,500}#3fe0c8/);
+  assert.doesNotMatch(pcCss, /#mobileStage #ppCityDetail/);
   assert.doesNotMatch(pcCss, /#mobileStage #playerPanel \.recruit-kind-head/);
   assert.doesNotMatch(pcCss, /#mobileStage #playerPanel \.pp-office-portrait/);
+});
+
+test('手机招募人才铺满屏幕，官员可拖放任职，势力面板去掉青色', () => {
+  const css = fs.readFileSync(new URL('../m/css/mobile.css', import.meta.url), 'utf8');
+  const pcCss = fs.readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  const panelJs = fs.readFileSync(new URL('./modules/playerPanel.js', import.meta.url), 'utf8');
+  const btn = new URL('../m/assets/ui/match/vassal-btn-bg.png', import.meta.url);
+  const tab = new URL('../m/assets/ui/match/vassal-tab-on-bg.png', import.meta.url);
+  assert.equal(fs.existsSync(btn), true);
+  assert.equal(fs.existsSync(tab), true);
+  assert.match(css, /#mobileStage:has\(#lobby\.hidden\) \.npc-draw-stage\s*\{[^}]*top:\s*128px/);
+  assert.match(css, /#mobileStage:has\(#lobby\.hidden\) \.npc-draw-stage\s*\{[^}]*left:\s*0/);
+  assert.match(css, /#mobileStage:has\(#lobby\.hidden\) \.npc-draw-stage\s*\{[^}]*right:\s*0/);
+  assert.match(css, /#mobileStage:has\(#lobby\.hidden\) \.npc-draw-stage\s*\{[^}]*bottom:\s*0/);
+  assert.match(css, /#mobileStage \.game-viewport:has\(> \.player-panel:not\(\.hidden\)\) > \.npc-draw-stage\s*\{[^}]*right:\s*0/);
+  assert.match(css, /#mobileStage:has\(#lobby\.hidden\):has\(#npcDrawStage:not\(\.hidden\)\) #mobileCityBtn\s*\{[^}]*display:\s*none/);
+  assert.match(css, /#mobileStage \.npc-draw-close,[\s\S]*?vassal-btn-bg\.png/);
+  assert.match(css, /#mobileStage \.draw-front \.npc-card-head span,[\s\S]*?font-size:\s*28px/);
+  assert.match(css, /#mobileStage #vassalPanel \.vassal-tabs button,[\s\S]*?vassal-btn-bg\.png/);
+  assert.match(css, /#mobileStage #vassalPanel \.vassal-tabs button\.active,[\s\S]*?vassal-tab-on-bg\.png/);
+  assert.doesNotMatch(css, /#mobileStage #vassalPanel[\s\S]{0,400}#3fe0c8/);
+  assert.match(panelJs, /office-drag-ghost/);
+  assert.match(panelJs, /npc-office-set/);
+  assert.match(panelJs, /kind: roster \? 'appoint' : 'dismiss'/);
+  assert.doesNotMatch(pcCss, /vassal-btn-bg\.png/);
+  assert.doesNotMatch(pcCss, /office-drag-ghost/);
 });
 
 test('手机军事面板选择目标在已选目标后面，部队操作和卡片同一行', () => {

@@ -147,3 +147,29 @@ test('export prints day, stock, branch, command, and result', () => {
   assert.equal(text.includes('vassal-choice'), true);
   assert.equal(text.includes('被拒'), true);
 });
+
+test('export prints plan goal, keep, current step, and reason', () => {
+  const text = formatBotLogExport([
+    { t: 'match', roomId: 'room-2', round: 3, mapName: '15城' },
+    {
+      t: 'think',
+      day: 2,
+      name: '机器人1',
+      money: 10,
+      food: 20,
+      troops: 30,
+      honor: 1,
+      plan: {
+        goal: { win: '占领最高等级城', targetId: 'c2', gap: '每日粮不够养计划兵力' },
+        keep: false,
+        reason: '还没有计划',
+        current: { id: 'build-field', command: 'build', args: { id: 'field' } },
+        steps: [{ id: 'build-field', command: 'build' }],
+      },
+      issues: [{ branch: 'plan', command: 'build', args: { id: 'field' }, ok: true }],
+    },
+  ]);
+  assert.equal(text.includes('占领最高等级城'), true);
+  assert.equal(text.includes('还没有计划'), true);
+  assert.equal(text.includes('build-field'), true);
+});

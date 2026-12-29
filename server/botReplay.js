@@ -88,7 +88,7 @@ export function replayBotLog(rows) {
       if (issue && issue.command) replayed.push(...commandIssues([issue]));
     }
     const logged = commandIssues(row.issues);
-    const step = { ...row, query: assembled.query, issues: replayed };
+    const step = { ...row, query: assembled.query, plan: assembled.plan, issues: replayed };
     try {
       assertReplayBaselines({ ...row, query: assembled.query, issues: assembled.issues });
       const matched = sameIssues(replayed, logged)

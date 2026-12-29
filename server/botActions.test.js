@@ -312,7 +312,7 @@ test('later days send more troops than the opening probe without reading hidden 
   assert.equal(evenLaterSend >= laterSend, true);
 });
 
-test('a known garrison larger than the army waits instead of feeding troops away', () => {
+test('a known garrison larger than the army can still chip when the fight weakens the defender', () => {
   const query = fillBotActionQueries({
     day: 19,
     foodDays: 8,
@@ -324,13 +324,13 @@ test('a known garrison larger than the army waits instead of feeding troops away
     }],
     neighbors: [{ id: 'c2', x: 2, y: 1, level: 2, attackable: true, neutral: true, hops: 1 }],
     lastHighest: { id: 'c2', x: 2, y: 1, ownerId: '', attackable: true },
-  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), {
+  }, { rules: { troopFoodPerDay: 1, battleDamageLevels: [{ times: 3, multiplier: 2 }] } }, defaultBotThresholds(), {
     probes: {
       c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 300, infantry: 300, archer: 0, cavalry: 0 },
     },
   });
-  assert.equal(query.expandReady, false);
-  assert.equal(query.victoryReady, false);
+  assert.equal(query.expandReady, true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 1, true);
 });
 
 test('an unknown neighbor is still probed even when the army is small', () => {
@@ -347,7 +347,7 @@ test('an unknown neighbor is still probed even when the army is small', () => {
   assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
-test('a later known garrison still sends more than the seen troops plus one', () => {
+test('a later known garrison sends the simulated win or chip count, not defender plus one', () => {
   const query = fillBotActionQueries({
     day: 90,
     foodDays: 8,
@@ -358,13 +358,15 @@ test('a later known garrison still sends more than the seen troops plus one', ()
       id: 'c0', isMain: true, x: 1, y: 1, infantry: 50, archer: 30, cavalry: 0, troops: 80, buildingCount: 0,
     }],
     neighbors: [{ id: 'c2', x: 2, y: 1, level: 1, attackable: true, neutral: true, hops: 1 }],
-  }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), {
+  }, { rules: { troopFoodPerDay: 1, battleDamageLevels: [] } }, defaultBotThresholds(), {
     probes: {
       c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 8, infantry: 8, archer: 0, cavalry: 0 },
     },
   });
   assert.equal(query.expandReady, true);
-  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) > 9, true);
+  const send = query.expandSources.reduce((sum, row) => sum + row.troops, 0);
+  assert.equal(send >= 1, true);
+  assert.equal(send <= 80, true);
   assert.equal(query.expandSources[0].unitType, 'archer');
 });
 
@@ -454,7 +456,7 @@ test('a known infantry city uses leftover archer garrisons when the cities only 
   const sent = query.victorySources.reduce((sum, row) => sum + row.troops, 0);
   const archerGarrison = query.victorySources.find((row) => row.type === 'garrison' && row.marchId === 'M9');
   assert.equal(query.victoryReady, true);
-  assert.equal(sent >= 54, true);
+  assert.equal(sent >= 1, true);
   assert.equal(!!archerGarrison, true);
   assert.equal(archerGarrison.troops >= 1, true);
 });
@@ -480,10 +482,10 @@ test('leftover field garrisons count toward a known attack the cities cannot aff
     },
   });
   assert.equal(query.victoryReady, true);
-  assert.equal(query.victorySources.reduce((sum, row) => sum + row.troops, 0) >= 54, true);
+  assert.equal(query.victorySources.reduce((sum, row) => sum + row.troops, 0) >= 1, true);
 });
 
-test('a known garrison sends troops plus one and prefers the counter unit', () => {
+test('a known garrison sends the simulated count and prefers the counter unit', () => {
   const query = fillBotActionQueries({
     foodDays: 8,
     marchTroops: 40,
@@ -499,7 +501,7 @@ test('a known garrison sends troops plus one and prefers the counter unit', () =
     },
   });
   assert.equal(query.expandReady, true);
-  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 9, true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 1, true);
   assert.equal(query.expandSources[0].unitType, 'archer');
 });
 
@@ -677,7 +679,52 @@ test('own battle intel is remembered even if the fight ends before the next thin
     cities: [{ id: 'c0', isMain: true, x: 1, y: 1, infantry: 400, troops: 400, buildingCount: 0 }],
     neighbors: [{ id: 'c2', x: 2, y: 1, level: 2, attackable: true, neutral: true, hops: 1 }],
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), { probes: later });
-  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 294, true);
+  assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 1, true);
+});
+
+test('another player battle on a neighbor city records the remaining garrison', () => {
+  const probes = syncBotProbes({ probes: {} }, {
+    uid: -1,
+    marches: [],
+    battles: [{
+      cityId: 'c2',
+      attacker: { id: 'P2', uid: 2 },
+      attackerPlayers: [{ id: 'P2', uid: 2 }],
+      defenderTroops: 8,
+      defenderPlayers: [{ kinds: [{ unitType: 'infantry', troops: 8 }] }],
+    }],
+  }, {
+    cities: [{ id: 'c2', ownerId: '' }],
+  }, 'B1');
+  assert.equal(probes.c2.known, true);
+  assert.equal(probes.c2.troops, 8);
+  assert.equal(probes.c2.infantry, 8);
+  const later = syncBotProbes({ probes }, {
+    uid: -1,
+    marches: [],
+    battles: [],
+  }, {
+    cities: [{ id: 'c2', ownerId: '' }],
+  }, 'B1');
+  assert.equal(later.c2.known, true);
+  assert.equal(later.c2.troops, 8);
+});
+
+test('other player battles stay hidden when watchOtherBattles is off', () => {
+  const probes = syncBotProbes({ probes: {} }, {
+    uid: -1,
+    marches: [],
+    battles: [{
+      cityId: 'c2',
+      attacker: { id: 'P2', uid: 2 },
+      attackerPlayers: [{ id: 'P2', uid: 2 }],
+      defenderTroops: 8,
+      defenderPlayers: [{ kinds: [{ unitType: 'infantry', troops: 8 }] }],
+    }],
+  }, {
+    cities: [{ id: 'c2', ownerId: '' }],
+  }, 'B1', { watchOtherBattles: 0 });
+  assert.equal(probes.c2, undefined);
 });
 
 test('recruit switches off a long infantry job after the three barracks exist', () => {

@@ -132,6 +132,8 @@ test('each seated bot copies its roster name and brain', () => {
       assert.equal(bots[1].name, '陈平');
       assert.equal(bots[1].botBrain, 'weights');
       assert.equal(bots[1].botWeightConfig.daily.maxActions, 3);
+      assert.equal(bots[0].botWeightConfig.plan.probeTroops, 3);
+      assert.equal(bots[1].botWeightConfig.plan.probeTroops, 3);
     });
   } finally {
     rooms.delete(room.id);

@@ -7360,11 +7360,11 @@ const BOT_ADMIN_TABS = [
   ['weights', '权重决策'],
 ];
 const BOT_HELP = {
-  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用上限、动作说明、方案树和权重。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
+  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用、动作说明、方案树和权重。共用页同时改每天上限和计划层。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
   save: '把名单、共用、方案树和权重写入后台。之后入座的机器人才会抄新配置。',
   reset: '恢复成只有默认方案，名单清空，权重回到默认。已经入座的机器人不受影响。',
   tabRoster: '决定开局补哪些机器人。第 1 个空位用第 1 条，最多 12 名。',
-  tabDaily: '方案树和权重决策共用的每天最多指令。',
+  tabDaily: '方案树和权重决策共用每天最多指令和计划层。',
   tabActions: '只说明现在会发哪些动作，不能在这里改机器人行为。',
   tabScheme: '给走方案树的机器人编辑行为树。名单里选了方案树的，才会用这里的方案。',
   tabWeights: '给走权重决策的机器人改权重和门槛。方案树节点不在这里改。',
@@ -7374,8 +7374,19 @@ const BOT_HELP = {
   rosterScheme: '这名方案树机器人入座时抄哪一份方案。大脑是权重决策时不用选。',
   rosterAdd: '在名单末尾加一名。最多 12 名。',
   rosterRemove: '去掉名单最后一名。',
-  daily: '两种大脑都用这一份每天上限。',
+  daily: '两种大脑都用这一份每天上限和计划层。',
   maxActions: '出征、建造、招兵加在一起，同一天不超过这个数。范围 1 到 8，默认 3。',
+  planSurviveFoodDays: '现存的粮养不到这么多天时，先保命再重算计划。默认 1。',
+  planProbeTroops: '未知城第一次合计派出这么多兵。默认 3。',
+  planProbeUnit: '未知城试探时优先使用的兵种。默认步兵。',
+  planMinMarkets: '每日粮够了之后，已建成坊市少于此数就先盖坊市。默认 1。',
+  planMinBarracks: '计划前几步做完后，主城步兵营少于此数且盖得起就补。默认 1。',
+  planFieldKeep: '还要盖田时留下的兵。0 表示跟本局田地耗兵。默认 0。',
+  planAllowChip: '已知城打不下但能削守军时，允许消耗进攻。默认开。',
+  planSwitchHopeless: '当前城打不动时改去打别的邻城。默认开。',
+  planWatchOtherBattles: '别人交战时，用看见的守军数更新情报。默认开。',
+  planAbortMaxRatio: '自己交战时吃到本局最大伤害倍数就召回。默认开。',
+  planAbortHopelessFight: '自己交战时既打不下也削不动就召回。默认开。',
   weights: '权重决策机器人共用这一份。能做的目标里，取权重最高的一条。保命成立时先保命。',
   surviveWeight: '粮不够时这一支的分数。越高越先保命，默认 100。',
   surviveFoodDays: '现存的粮养不了这么多天时，保命才成立。默认 1。',
@@ -7383,16 +7394,16 @@ const BOT_HELP = {
   recruitWeight: '招兵能做时，和屯田、扩张一起比这个权重。默认 55。',
   recruitFoodDaysAfter: '招完兵后粮养不到这么多天，这一支就不招。默认 2。',
   expandWeight: '扩张条件够时，和屯田、招兵一起比这个权重。默认 70。',
-  expandMinTroops: '可出征兵力低于这个数，扩张失败。默认 30。',
-  expandGarrisonMin: '出征后城里至少留这么多兵。默认 10。',
+  expandMinTroops: '可出征兵力低于这个数，扩张失败。默认 30。只在计划没有给出步骤时才用。',
+  expandGarrisonMin: '出征后城里至少留这么多兵。默认 10。只在计划没有给出步骤时才用。',
   expandFoodDaysAfter: '留下守军后粮养不到这么多天，扩张失败。默认 2。',
   actions: '列出第一期已经会发的动作，以及还没接上的动作。已支持的才会在对局里发出。',
   action: {
-    survive: '粮不够养指定天数时，取消持续招兵，召回在外的己方部队。已支持。',
-    stockpile: '有空建筑位、钱粮够时建造。粮紧盖田地，钱紧盖坊市。已支持。',
-    recruit: '招完后粮仍够养、钱也够时，在主城招兵。已支持。',
-    expand: '打接壤的扩张目标。先试探出兵，再按战报加兵或换城。已支持。',
-    victory: '推进最高等级城，或打领先者旁边能打的城。已支持。',
+    survive: '粮不够养计划里的保命天数时，取消持续招兵，召回在外的己方部队。已支持。',
+    stockpile: '先按计划盖田，每日粮够了再按最少坊市补坊市。已支持。',
+    recruit: '可出征兵力不够下一次试探或出征时招兵。已支持。',
+    expand: '未知城按试探兵力和试探兵种出征。已探明后按推演决定打下或削弱。硬城可换邻城。已支持。',
+    victory: '争霸局优先最高等级城。已支持。',
     seize: '城破后占领并留下守军，由共用层处理。已支持。',
     alliance: '邀请、回应结盟、申请内阁这些指令还没接上。',
     scheme: '放火、刺探、偷取、煽动、封锁这些计谋还没接上。',
@@ -7449,8 +7460,28 @@ function botDefaultWeights() {
     stockpile: { weight: 40 },
     recruit: { weight: 55, foodDaysAfter: 2 },
     expand: { weight: 70, minTroops: 30, garrisonMin: 10, foodDaysAfter: 2 },
+    plan: {
+      surviveFoodDays: 1, probeTroops: 3, probeUnit: 'infantry',
+      minMarkets: 1, minBarracks: 1, fieldKeep: 0,
+      allowChip: 1, switchHopeless: 1, watchOtherBattles: 1,
+      abortMaxRatio: 1, abortHopelessFight: 1,
+    },
   };
 }
+
+const BOT_PLAN_FIELDS = [
+  { key: 'surviveFoodDays', label: '保命粮不足天数', kind: 'number', min: 0, max: 30, fallback: 1, help: 'planSurviveFoodDays' },
+  { key: 'probeTroops', label: '试探兵力', kind: 'number', min: 1, max: 99999, fallback: 3, help: 'planProbeTroops' },
+  { key: 'probeUnit', label: '试探兵种', kind: 'unit', fallback: 'infantry', help: 'planProbeUnit' },
+  { key: 'minMarkets', label: '最少坊市', kind: 'number', min: 0, max: 8, fallback: 1, help: 'planMinMarkets' },
+  { key: 'minBarracks', label: '最少步兵营', kind: 'number', min: 0, max: 8, fallback: 1, help: 'planMinBarracks' },
+  { key: 'fieldKeep', label: '盖田留兵', kind: 'number', min: 0, max: 99999, fallback: 0, help: 'planFieldKeep' },
+  { key: 'allowChip', label: '打不下但能削守军时允许消耗进攻', kind: 'switch', fallback: 1, help: 'planAllowChip' },
+  { key: 'switchHopeless', label: '硬城换邻城', kind: 'switch', fallback: 1, help: 'planSwitchHopeless' },
+  { key: 'watchOtherBattles', label: '别人交战时更新守军', kind: 'switch', fallback: 1, help: 'planWatchOtherBattles' },
+  { key: 'abortMaxRatio', label: '吃到最大倍数就召回', kind: 'switch', fallback: 1, help: 'planAbortMaxRatio' },
+  { key: 'abortHopelessFight', label: '交战中打不下也削不动就召回', kind: 'switch', fallback: 1, help: 'planAbortHopelessFight' },
+];
 
 function botWeightValue(section, key, fallback) {
   const row = botAdmin.weights && botAdmin.weights[section];
@@ -7466,6 +7497,17 @@ function botEnsureWeights() {
     }
     if (!Number.isFinite(Number(botAdmin.weights[field.section][field.key]))) {
       botAdmin.weights[field.section][field.key] = field.fallback;
+    }
+  }
+  if (!botAdmin.weights.plan || typeof botAdmin.weights.plan !== 'object') botAdmin.weights.plan = {};
+  for (const field of BOT_PLAN_FIELDS) {
+    const value = botAdmin.weights.plan[field.key];
+    if (field.kind === 'unit') {
+      if (value !== 'infantry' && value !== 'archer' && value !== 'cavalry') botAdmin.weights.plan[field.key] = field.fallback;
+    } else if (!Number.isFinite(Number(value))) {
+      botAdmin.weights.plan[field.key] = field.fallback;
+    } else {
+      botAdmin.weights.plan[field.key] = Math.round(Number(value));
     }
   }
   return botAdmin.weights;
@@ -7717,7 +7759,7 @@ function renderBotActionTable() {
   const title = botTitleWithHelp('h3', '动作对照', BOT_HELP.actions);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '第一期已经会发的动作，和指令表里还没接上的动作。';
+  hint.textContent = '计划层现在会做的动作，和指令表里还没接上的动作。';
   panel.append(title, hint);
   const table = document.createElement('div');
   table.className = 'bot-action-table';
@@ -7759,14 +7801,48 @@ function renderBotDailyPanel() {
   const title = botTitleWithHelp('h3', '共用', BOT_HELP.daily);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '方案树和权重决策都用这个每天最多指令。';
+  hint.textContent = '方案树和权重决策都用这个每天最多指令和计划层。';
   panel.append(title, hint);
   const fields = document.createElement('div');
   fields.className = 'bot-fields bot-weight-fields';
   const daily = BOT_WEIGHT_FIELDS.find((field) => field.section === 'daily' && field.key === 'maxActions');
   if (daily) fields.append(renderBotWeightField(daily));
+  const weights = botEnsureWeights();
+  for (const field of BOT_PLAN_FIELDS) fields.append(renderBotPlanField(field, weights));
   panel.append(fields);
   return panel;
+}
+
+function renderBotPlanField(field, weights) {
+  if (field.kind === 'unit') {
+    const select = botChoiceSelect(BOT_UNIT_LABEL, weights.plan[field.key] || field.fallback);
+    select.addEventListener('change', () => {
+      weights.plan[field.key] = select.value;
+      botMarkDirty();
+    });
+    return botLabeled(field.label, select, BOT_HELP[field.help]);
+  }
+  if (field.kind === 'switch') {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = Number(weights.plan[field.key]) !== 0;
+    input.addEventListener('change', () => {
+      weights.plan[field.key] = input.checked ? 1 : 0;
+      botMarkDirty();
+    });
+    return botLabeled(field.label, input, BOT_HELP[field.help]);
+  }
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = String(field.min);
+  input.max = String(field.max);
+  input.step = '1';
+  input.value = String(weights.plan[field.key]);
+  input.addEventListener('input', () => {
+    weights.plan[field.key] = Math.round(Number(input.value));
+    botMarkDirty();
+  });
+  return botLabeled(field.label, input, BOT_HELP[field.help]);
 }
 
 function renderBotWeightsPanel() {

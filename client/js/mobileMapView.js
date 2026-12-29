@@ -5,7 +5,7 @@ export const MOBILE_MAP_DEFAULT_SCALE = 4;
 /** 电脑游戏地图区城池名字屏幕像素。 */
 export const PC_MAP_CITY_NAME_FONT = 12;
 /** 手机游戏地图区城池名字屏幕像素。 */
-export const MOBILE_MAP_CITY_NAME_FONT = 56;
+export const MOBILE_MAP_CITY_NAME_FONT = 44;
 /** 电脑头像下玩家名屏幕像素。 */
 export const PC_MAP_CORE_CAPTION_FONT = 11;
 /** 手机头像下玩家名屏幕像素。 */

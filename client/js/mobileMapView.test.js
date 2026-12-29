@@ -40,9 +40,9 @@ test('手机对局默认最大缩放，缩小后能看到整张地图', () => {
 
 test('电脑和手机地图城名字号分开保存', () => {
   assert.equal(PC_MAP_CITY_NAME_FONT, 12);
-  assert.equal(MOBILE_MAP_CITY_NAME_FONT, 56);
+  assert.equal(MOBILE_MAP_CITY_NAME_FONT, 44);
   assert.equal(mapCityNameFontPx(false), 12);
-  assert.equal(mapCityNameFontPx(true), 56);
+  assert.equal(mapCityNameFontPx(true), 44);
   assert.notEqual(mapCityNameFontPx(false), mapCityNameFontPx(true));
 });
 

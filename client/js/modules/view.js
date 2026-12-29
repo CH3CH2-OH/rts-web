@@ -3660,7 +3660,7 @@ function ownMainCity() {
   return fallback ? mapCityForSwitch(fallback.id) : null;
 }
 
-function openOwnCapitalFromMobileButton() {
+function openOwnCapitalFromMobileButton(options = {}) {
   if (!inGameView()) return;
   const city = ownMainCity();
   if (!city) {
@@ -3671,9 +3671,64 @@ function openOwnCapitalFromMobileButton() {
   window.dispatchEvent(new Event('rts:dismiss-info-panels'));
   showCityInfoTag(city);
   selectCityCore(city);
-  panToCity(city);
+  if (options.pan) panToCity(city);
   pulseCity(city);
   markSceneDirty();
+}
+
+const MOBILE_CITY_LONG_PRESS_MS = 480;
+const MOBILE_CITY_LONG_PRESS_SLOP = 10;
+
+function bindMobileCityButton(button) {
+  let timer = 0;
+  let longPressed = false;
+  let startX = 0;
+  let startY = 0;
+  const clearTimer = () => {
+    if (!timer) return;
+    window.clearTimeout(timer);
+    timer = 0;
+  };
+  button.addEventListener('pointerdown', (event) => {
+    if (event.button && event.button !== 0) return;
+    event.stopPropagation();
+    longPressed = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    clearTimer();
+    try {
+      if (typeof button.setPointerCapture === 'function') button.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成指针没有活动 pointer 时捕获失败，长按计时仍要继续
+    }
+    timer = window.setTimeout(() => {
+      timer = 0;
+      longPressed = true;
+      openOwnCapitalFromMobileButton({ pan: true });
+    }, MOBILE_CITY_LONG_PRESS_MS);
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (!timer) return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > MOBILE_CITY_LONG_PRESS_SLOP) clearTimer();
+  });
+  button.addEventListener('pointerup', (event) => {
+    event.stopPropagation();
+    const held = longPressed;
+    clearTimer();
+    longPressed = false;
+    if (!held) openOwnCapitalFromMobileButton({ pan: false });
+  });
+  button.addEventListener('pointercancel', () => {
+    clearTimer();
+    longPressed = false;
+  });
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  button.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
 }
 
 function switchOwnIncomeCity(cityId) {
@@ -4822,9 +4877,25 @@ function strokeCityInnerOutline(cells, radius, hex, ox, oy, cityIndex, gameMap, 
 }
 
 /** clip 有值时跳过视口外的格子。地形、城池、装饰、行军和选中都画在当前画布上。 */
+function terrainViewSettled() {
+  if (cameraAnimating) return false;
+  if (drag && drag.moved) return false;
+  return mapTouchState.mode !== 'drag' && mapTouchState.mode !== 'pinch';
+}
+
 function drawGameMap(layout, gameMap, now, mode = {}) {
   const { radius, hex, ox, oy } = layout;
   const clip = mode.clip || null;
+  const canvas = refs.canvas;
+  layout.terrainView = {
+    scale: camera.scale || 1,
+    dpr,
+    panX: camera.panX,
+    panY: camera.panY,
+    viewW: canvas ? canvas.clientWidth : 0,
+    viewH: canvas ? canvas.clientHeight : 0,
+    settled: terrainViewSettled(),
+  };
 
   const cities = Array.isArray(gameMap.cities) ? gameMap.cities : [];
 
@@ -5908,10 +5979,7 @@ export function initView() {
   const mobileCityBtn = document.getElementById('mobileCityBtn');
   if (mobileCityBtn && mobileCityBtn.dataset.bound !== '1') {
     mobileCityBtn.dataset.bound = '1';
-    mobileCityBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      openOwnCapitalFromMobileButton();
-    });
+    bindMobileCityButton(mobileCityBtn);
   }
   if (document.body.dataset.openingInputLock !== '1') {
     document.body.dataset.openingInputLock = '1';

@@ -77,3 +77,41 @@ test('admin bot payload shape keeps weights and roster beside schemes', async ()
   assert.equal(weights.config.daily.maxActions, 3);
   assert.equal(roster.roster[0].brain, 'weights');
 });
+
+test('default bot config includes the plan section', () => {
+  const config = defaultBotConfig();
+  assert.equal(config.plan.surviveFoodDays, 1);
+  assert.equal(config.plan.probeTroops, 3);
+  assert.equal(config.plan.probeUnit, 'infantry');
+  assert.equal(config.plan.minMarkets, 1);
+  assert.equal(config.plan.minBarracks, 1);
+  assert.equal(config.plan.fieldKeep, 0);
+  assert.equal(config.plan.allowChip, 1);
+  assert.equal(config.plan.switchHopeless, 1);
+  assert.equal(config.plan.watchOtherBattles, 1);
+  assert.equal(config.plan.abortMaxRatio, 1);
+  assert.equal(config.plan.abortHopelessFight, 1);
+});
+
+test('missing plan section falls back to defaults', () => {
+  const parsed = normalizeBotConfig({ daily: { maxActions: 3 } });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.config.plan.probeTroops, 3);
+  assert.equal(parsed.config.plan.probeUnit, 'infantry');
+});
+
+test('plan probe troops out of range is rejected', () => {
+  const config = defaultBotConfig();
+  config.plan.probeTroops = 0;
+  const parsed = normalizeBotConfig(config);
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /试探兵力/);
+});
+
+test('plan probe unit must be infantry archer or cavalry', () => {
+  const config = defaultBotConfig();
+  config.plan.probeUnit = 'spear';
+  const parsed = normalizeBotConfig(config);
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /试探兵种/);
+});

@@ -370,7 +370,9 @@ function flyOrigin(id) {
   const reward = card?.querySelector('.goal-card-reward');
   if (!hidden && reward && reward.getClientRects().length && (!collapsed || card.classList.contains('is-pinned'))) return reward;
   const toggle = el('goalPanelToggle');
-  if (!hidden && toggle) return toggle;
+  if (!hidden && toggle && toggle.getClientRects().length) return toggle;
+  const head = panel?.querySelector('.goal-panel-head');
+  if (!hidden && head) return head;
   return el('inChatToggleBtn') || panel;
 }
 
@@ -522,10 +524,15 @@ export function initAchievements() {
     highlightCity(button.dataset.cityId, 2000);
     panToCity({ id: button.dataset.cityId });
   });
-  el('goalPanelToggle')?.addEventListener('click', () => {
+  const toggleGoalPanel = () => {
     collapsed = !collapsed;
     if (!collapsed) closeMobileChat();
     syncGoalPanel();
+  };
+  el('goalPanelToggle')?.addEventListener('click', toggleGoalPanel);
+  el('goalPanel')?.querySelector('.goal-panel-head')?.addEventListener('click', () => {
+    if (!mobileMatchUi()) return;
+    toggleGoalPanel();
   });
   document.addEventListener('rts-in-chat-open', (event) => {
     if (!mobileMatchUi()) return;

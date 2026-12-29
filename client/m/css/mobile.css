@@ -532,6 +532,10 @@ body {
   border-radius: 50%;
   background: transparent;
   overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #mobileStage #mobileCityBtn img {
@@ -547,6 +551,10 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden):has(#cityInfoTag:not([hidden])) #mobileCityBtn {
+  display: none;
+}
+
+#mobileStage:has(#lobby.hidden):has(#npcDrawStage:not(.hidden)) #mobileCityBtn {
   display: none;
 }
 
@@ -798,7 +806,7 @@ body {
   width: 520px;
   gap: 0;
   padding: 0;
-  overflow: visible;
+  overflow: hidden;
   font-size: 24px;
   background: transparent;
   border: 0;
@@ -811,10 +819,20 @@ body {
   background: transparent;
 }
 
+#mobileStage .goal-panel-body {
+  min-height: 0;
+  overflow: hidden;
+}
+
+#mobileStage .goal-panel-list {
+  min-height: 0;
+  overflow: auto;
+}
+
 #mobileStage:has(#lobby.hidden) .goal-panel:not(.is-collapsed) {
   height: auto;
-  max-height: calc(100% - var(--chat-panel-top) - 12px);
-  bottom: 12px;
+  max-height: 824px;
+  bottom: auto;
 }
 
 #mobileStage .goal-panel.is-collapsed {
@@ -828,9 +846,10 @@ body {
 
 #mobileStage .goal-panel-head {
   min-height: 72px;
-  padding: 0 12px 0 16px;
+  padding: 0 64px 0 16px;
   justify-content: flex-start;
   background: rgba(36, 36, 36, 0.78);
+  cursor: pointer;
 }
 
 #mobileStage .goal-panel-mark {
@@ -858,6 +877,14 @@ body {
   font-size: 28px;
 }
 
+#mobileStage .goal-victory-title {
+  color: #fff4d4;
+}
+
+#mobileStage .goal-card-main strong {
+  color: #ffe7a8;
+}
+
 #mobileStage .goal-panel-head strong {
   color: #f4f4f4;
   font-weight: 600;
@@ -871,7 +898,8 @@ body {
 
 #mobileStage .goal-panel-toggle {
   position: absolute;
-  left: calc(100% + 8px);
+  right: 8px;
+  left: auto;
   top: 8px;
   display: grid;
   place-items: center;
@@ -915,7 +943,7 @@ body {
   width: 12px;
   height: 12px;
   margin-top: 10px;
-  background: #f4f4f4;
+  background: #e8b45a;
   transform: rotate(45deg);
 }
 
@@ -951,7 +979,25 @@ body {
 #mobileStage .goal-victory-owner,
 #mobileStage .goal-victory-faction-label {
   font-size: 22px;
-  color: #f0f0f0;
+}
+
+#mobileStage .goal-card-cond,
+#mobileStage .goal-victory-owner.is-none,
+#mobileStage .goal-victory-faction-label {
+  color: #cbb892;
+}
+
+#mobileStage .goal-card-progress {
+  color: #7ee0a8;
+  font-weight: 600;
+}
+
+#mobileStage .goal-victory-owner.is-ally {
+  color: #3ee27a;
+}
+
+#mobileStage .goal-victory-owner.is-enemy {
+  color: #ff6b6b;
 }
 
 #mobileStage #inChatPanel.is-goal-hidden {
@@ -1167,10 +1213,113 @@ body {
 #mobileStage #attackPanel,
 #mobileStage #vassalPanel,
 #mobileStage #taskPanel,
-#mobileStage #noticePanel {
+#mobileStage #noticePanel,
+#mobileStage #playerPanel,
+#mobileStage #chasePanel,
+#mobileStage #mobilizePanel,
+#mobileStage #reliefPanel {
   background: url("/m/assets/ui/match/ops-panel-fade.png") left center / 100% 100% no-repeat;
   border-left: 0;
   box-shadow: none;
+}
+
+#mobileStage .player-panel .pp-sticky {
+  background: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #playerPanel,
+#mobileStage #attackPanel,
+#mobileStage #vassalPanel,
+#mobileStage #taskPanel,
+#mobileStage #noticePanel,
+#mobileStage #chasePanel,
+#mobileStage #mobilizePanel,
+#mobileStage #reliefPanel {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);
+}
+
+#mobileStage #playerPanel button,
+#mobileStage #attackPanel button,
+#mobileStage #vassalPanel button,
+#mobileStage #taskPanel button,
+#mobileStage #noticePanel button,
+#mobileStage #chasePanel button,
+#mobileStage #mobilizePanel button,
+#mobileStage #reliefPanel button,
+#mobileStage #playerPanel input,
+#mobileStage #playerPanel select,
+#mobileStage #attackPanel input,
+#mobileStage #attackPanel select,
+#mobileStage #vassalPanel input,
+#mobileStage #vassalPanel select,
+#mobileStage #taskPanel input,
+#mobileStage #taskPanel select,
+#mobileStage #noticePanel input,
+#mobileStage #noticePanel select {
+  background-color: rgba(12, 10, 8, 0.92);
+}
+
+#mobileStage #playerPanel .pp-view-tab,
+#mobileStage #attackPanel .ap-tab,
+#mobileStage #vassalPanel .vassal-tabs button,
+#mobileStage #noticePanel .notice-tabs .pp-view-tab,
+#mobileStage #taskPanel .pp-view-tab {
+  background-color: rgba(12, 10, 8, 0.9);
+}
+
+#mobileStage #playerPanel .pp-section,
+#mobileStage #attackPanel .pp-section,
+#mobileStage #vassalPanel .pp-section,
+#mobileStage #taskPanel .pp-section,
+#mobileStage #noticePanel .pp-section,
+#mobileStage #chasePanel .pp-section,
+#mobileStage #mobilizePanel .pp-section,
+#mobileStage #reliefPanel .pp-section,
+#mobileStage #playerPanel .build-modal-row,
+#mobileStage #playerPanel .outdoor-build-card,
+#mobileStage #playerPanel .defense-info-card,
+#mobileStage #playerPanel .defense-fort-card,
+#mobileStage #playerPanel .build-card,
+#mobileStage #playerPanel .recruit-kind-card,
+#mobileStage #playerPanel .pp-office-card,
+#mobileStage #playerPanel .office-roster-card,
+#mobileStage #playerPanel .pp-task-card,
+#mobileStage #playerPanel .pp-city-card,
+#mobileStage #attackPanel .ap-target-box,
+#mobileStage #attackPanel .ap-source-card,
+#mobileStage #attackPanel .ap-source-side,
+#mobileStage #attackPanel .ap-source-board,
+#mobileStage #chasePanel .ap-target-box,
+#mobileStage #chasePanel .ap-source-card,
+#mobileStage #mobilizePanel .ap-source-card,
+#mobileStage #reliefPanel .ap-source-card,
+#mobileStage #vassalPanel .vassal-card,
+#mobileStage #vassalPanel .mine-lord,
+#mobileStage #vassalPanel .mine-trait,
+#mobileStage #vassalPanel .mine-skill-card,
+#mobileStage #vassalPanel .pp-city-card,
+#mobileStage #taskPanel .pp-task-card,
+#mobileStage #noticePanel .notice-card,
+#mobileStage #playerPanel .recruit-mode,
+#mobileStage #playerPanel .pp-manage-tabs > .pp-transport-btn,
+#mobileStage #playerPanel .transport-amount-row,
+#mobileStage #playerPanel .transport-task-resource,
+#mobileStage #playerPanel .transport-troop-block,
+#mobileStage #playerPanel .transport-task-card,
+#mobileStage #playerPanel .manage-action-modal,
+#mobileStage #playerPanel .scheme-card {
+  background: rgba(12, 10, 8, 0.92);
+  background-color: rgba(12, 10, 8, 0.92);
+}
+
+#mobileStage #playerPanel .recruit-kind-card.is-locked,
+#mobileStage #playerPanel button:disabled,
+#mobileStage #attackPanel button:disabled,
+#mobileStage #vassalPanel button:disabled,
+#mobileStage #taskPanel button:disabled,
+#mobileStage #noticePanel button:disabled {
+  opacity: 0.82;
 }
 
 #mobileStage #attackPanel h2,
@@ -3762,33 +3911,39 @@ body {
 }
 
 #mobileStage #playerPanel .pp-build-queue {
-  flex: 0 0 260px;
-  height: 260px;
-  min-height: 260px;
-  max-height: 260px;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
   gap: 10px;
 }
 
 #mobileStage #playerPanel .pp-build-queue .build-list {
-  height: 188px;
-  min-height: 188px;
-  max-height: 188px;
-  gap: 10px;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  gap: 8px;
   overflow: auto;
+  align-content: start;
+  align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 #mobileStage #playerPanel .pp-build-queue .build-list > .pp-empty {
-  font-size: 28px;
+  font-size: 24px;
 }
 
 #mobileStage #playerPanel .pp-build-queue .build-card {
-  padding: 10px;
-  gap: 6px;
+  height: auto;
+  min-height: 148px;
+  padding: 12px;
+  gap: 8px;
 }
 
 #mobileStage #playerPanel .pp-build-queue .build-card-name,
 #mobileStage #playerPanel .pp-build-queue .build-card-cost {
   font-size: 24px;
+  line-height: 1.35;
 }
 
 #mobileStage #ppViewBuild .pp-build-branch-pane {
@@ -3803,31 +3958,264 @@ body {
   font-size: 28px;
 }
 
-#mobileStage #playerPanel .build-modal-list,
-#mobileStage #playerPanel .outdoor-build-list {
+#mobileStage #ppViewBuild {
+  color: #f3ead4;
+}
+
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn,
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn:hover,
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn.is-active,
+#mobileStage #ppViewBuild button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-radius: 0;
+  border-image: url("/m/assets/ui/match/build-btn-bg.png") 52 fill / 14px / 0 stretch;
+  background: transparent;
+  box-shadow: none;
+  color: #ffe7a8;
+  line-height: 1.2;
+}
+
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn {
+  color: #d7c4a0;
+}
+
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn.is-active,
+#mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn:hover {
+  color: #ffe7a8;
+}
+
+#mobileStage #ppViewBuild button:disabled {
+  opacity: 0.72;
+  color: #d7c4a0;
+}
+
+#mobileStage #ppViewBuild .build-type-quota,
+#mobileStage #ppViewBuild .defense-meter-top b,
+#mobileStage #ppViewBuild .defense-fort-stat,
+#mobileStage #ppViewBuild .defense-count,
+#mobileStage #ppViewBuild .build-card-line.is-effect em,
+#mobileStage #ppViewBuild .build-card-line.is-effect b,
+#mobileStage #ppViewBuild .defense-fort-tip b,
+#mobileStage #ppViewBuild .manage-modal-note {
+  color: #e8b45a;
+}
+
+#mobileStage #ppViewBuild .defense-fort-tip,
+#mobileStage #ppViewBuild .defense-fort-tip span {
+  color: #f3ead4;
+  border-color: rgba(232, 180, 90, 0.4);
+}
+
+#mobileStage #ppViewBuild .build-type-quota.is-empty,
+#mobileStage #ppViewBuild .defense-meter-top span,
+#mobileStage #ppViewBuild .defense-tiles span,
+#mobileStage #ppViewBuild .defense-extra,
+#mobileStage #ppViewBuild .defense-repair-note,
+#mobileStage #ppViewBuild .build-card-line,
+#mobileStage #ppViewBuild .build-card-line em,
+#mobileStage #ppViewBuild .build-card-line.is-time b,
+#mobileStage #ppViewBuild .pp-empty {
+  color: #cbb892;
+}
+
+#mobileStage #ppViewBuild .defense-meter-fill,
+#mobileStage #ppViewBuild .defense-fort-meter span {
+  background: linear-gradient(90deg, #8a6230, #e8b45a);
+}
+
+#mobileStage #ppViewBuild .defense-info-card.is-battle .defense-meter-fill {
+  background: linear-gradient(90deg, #8a3a34, #ff6b5e);
+}
+
+#mobileStage #ppViewBuild .defense-info-card,
+#mobileStage #ppViewBuild .build-modal-row,
+#mobileStage #ppViewBuild .outdoor-build-card,
+#mobileStage #ppViewBuild .defense-fort-card,
+#mobileStage #ppViewBuild .build-card {
+  border-color: rgba(232, 180, 90, 0.42);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
+  background-color: rgba(12, 10, 8, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+#mobileStage #ppViewBuild .build-card-title,
+#mobileStage #ppViewBuild .build-card-title strong,
+#mobileStage #ppViewBuild .build-card-line,
+#mobileStage #ppViewBuild .build-card-name,
+#mobileStage #ppViewBuild .build-card-cost,
+#mobileStage #ppViewBuild .defense-info-card,
+#mobileStage #ppViewBuild .defense-fort-card {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+#mobileStage #ppViewBuild .pp-build-block > h3,
+#mobileStage #ppViewBuild .pp-build-block-head > h3,
+#mobileStage #ppViewBuild .pp-build-block-head > h3 .build-modal-count,
+#mobileStage #ppViewBuild .build-modal-count,
+#mobileStage #ppViewBuild .pp-build-block-head .manage-modal-note {
+  font-size: 32px;
+  line-height: 1.3;
+}
+
+#mobileStage #playerPanel .defense-info-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+}
+
+#mobileStage #playerPanel .defense-info-head {
+  grid-column: 1;
+  order: 1;
+}
+
+#mobileStage #playerPanel .defense-info-head strong {
+  display: none;
+}
+
+#mobileStage #playerPanel .defense-level {
+  margin-left: 0;
+}
+
+#mobileStage #playerPanel .defense-meter {
+  display: contents;
+}
+
+#mobileStage #playerPanel .defense-meter-top {
+  grid-column: 2;
+  order: 2;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#mobileStage #playerPanel .defense-meter-track {
+  grid-column: 1;
+  order: 3;
+  align-self: center;
+  height: 18px;
+}
+
+#mobileStage #playerPanel .defense-extra {
+  grid-column: 1 / -1;
+  order: 4;
+}
+
+#mobileStage #playerPanel .defense-info-actions {
+  grid-column: 2;
+  order: 3;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+#mobileStage #playerPanel .defense-tiles {
+  grid-column: 1 / -1;
+  order: 6;
   gap: 10px;
 }
 
+#mobileStage #playerPanel .defense-repair-note {
+  grid-column: 1 / -1;
+  order: 7;
+}
+
+#mobileStage #playerPanel .defense-tiles span,
+#mobileStage #playerPanel .defense-tiles b,
+#mobileStage #playerPanel .defense-extra,
+#mobileStage #playerPanel .defense-repair-note,
+#mobileStage #playerPanel .defense-battle {
+  font-size: 24px;
+  line-height: 1.35;
+}
+
+#mobileStage #playerPanel .defense-battle {
+  padding: 4px 10px;
+  line-height: 1.3;
+}
+
+#mobileStage #playerPanel .defense-tiles .res-kind-icon,
+#mobileStage #playerPanel .defense-repair-note .res-kind-icon {
+  width: 22px;
+  height: 22px;
+}
+
+#mobileStage #playerPanel .defense-tiles .res-value {
+  font-size: 22px;
+}
+
+#mobileStage #playerPanel .build-modal-list,
+#mobileStage #playerPanel .outdoor-build-list,
+#mobileStage #playerPanel .defense-fort-list,
+#mobileStage #ppBuildInnerPane .pp-manage-embedded .build-modal .build-modal-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
 #mobileStage #playerPanel .build-modal-row,
-#mobileStage #playerPanel .outdoor-build-card,
+#mobileStage #playerPanel .outdoor-build-card {
+  min-height: 220px;
+  padding: 12px;
+  gap: 8px;
+}
+
 #mobileStage #playerPanel .defense-fort-card {
+  min-height: 148px;
   padding: 12px;
   gap: 8px;
 }
 
 #mobileStage #playerPanel .build-card-title,
 #mobileStage #playerPanel .build-card-title strong,
+#mobileStage #playerPanel .defense-fort-card strong,
 #mobileStage #playerPanel .defense-info-head strong {
-  font-size: 26px;
+  font-size: 28px;
+  line-height: 1.3;
+}
+
+#mobileStage #playerPanel .build-type-icon {
+  width: 32px;
+  height: 32px;
 }
 
 #mobileStage #playerPanel .build-card-line,
 #mobileStage #playerPanel .build-type-quota,
 #mobileStage #playerPanel .outdoor-build-meta,
+#mobileStage #playerPanel .defense-fort-stat,
 #mobileStage #playerPanel .defense-level,
 #mobileStage #playerPanel .defense-meter-top span,
 #mobileStage #playerPanel .defense-meter-top b {
+  font-size: 24px;
+  line-height: 1.35;
+}
+
+#mobileStage #playerPanel .build-card-line {
+  min-height: 36px;
+  overflow: visible;
+}
+
+#mobileStage #playerPanel .build-card-line.is-cost .res-value {
+  flex: 0 0 76px;
+  width: 76px;
+  min-width: 76px;
+  max-width: 76px;
+  height: 34px;
   font-size: 22px;
+  line-height: 1;
+}
+
+#mobileStage #playerPanel .build-card-line.is-cost .res-value .res-kind-icon,
+#mobileStage #playerPanel .build-card-line .res-kind-icon {
+  width: 20px;
+  height: 20px;
 }
 
 #mobileStage #playerPanel .build-go,
@@ -3837,17 +4225,24 @@ body {
 #mobileStage #playerPanel #cityDefenseRepairBtn,
 #mobileStage #playerPanel #cityDefenseUpgradeBtn,
 #mobileStage #playerPanel .outdoor-build-go {
-  min-height: 72px;
-  height: 72px;
-  padding: 0 12px;
+  min-height: 64px;
+  height: 64px;
+  padding: 0 8px;
   font-size: 26px;
-  line-height: 72px;
+  line-height: 1.2;
 }
 
-#mobileStage #playerPanel .defense-info-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+#mobileStage #playerPanel .defense-info-actions button,
+#mobileStage #playerPanel #cityDefenseRepairBtn,
+#mobileStage #playerPanel #cityDefenseUpgradeBtn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 112px;
+  min-height: 72px;
+  height: 72px;
+  padding: 0 16px;
+  font-size: 26px;
+  line-height: 1.2;
 }
 
 #mobileStage #ppManagePane,
@@ -4001,6 +4396,303 @@ body {
   font-size: 26px;
 }
 
+/* 管理页：招兵、迁都、弃城、官员跟建筑页同一套金色半透明卡片。 */
+#mobileStage #ppCityDetail {
+  color: #f3ead4;
+}
+
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn,
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:hover,
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn.is-active,
+#mobileStage #ppCityDetail button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-radius: 0;
+  border-image: url("/m/assets/ui/match/build-btn-bg.png") 52 fill / 14px / 0 stretch;
+  background: transparent;
+  box-shadow: none;
+  color: #ffe7a8;
+  line-height: 1.2;
+}
+
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn {
+  color: #d7c4a0;
+  font-size: 28px;
+}
+
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn.is-active,
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:hover {
+  color: #ffe7a8;
+}
+
+#mobileStage #ppCityDetail button:disabled,
+#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:disabled {
+  opacity: 0.72;
+  color: #d7c4a0;
+}
+
+#mobileStage #ppCityDetail .manage-modal-head h3,
+#mobileStage #ppCityDetail .manage-action-modal > h2,
+#mobileStage #ppCityDetail .manage-action-modal > h3,
+#mobileStage #ppCityDetail h2 {
+  color: #f3ead4;
+  font-size: 32px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppCityDetail .manage-modal-note {
+  color: #e8b45a;
+  font-size: 24px;
+}
+
+#mobileStage #ppCityDetail .manage-modal-note.is-fail {
+  color: #ff8a7a;
+}
+
+#mobileStage #ppCityDetail .manage-modal-body p,
+#mobileStage #ppCityDetail .pp-empty,
+#mobileStage #ppCityDetail .recruit-mode,
+#mobileStage #ppCityDetail .recruit-kind-head strong,
+#mobileStage #ppCityDetail .recruit-kind-cost,
+#mobileStage #ppCityDetail .recruit-kind-lock,
+#mobileStage #ppCityDetail .recruit-job-progress .pp-task-meta,
+#mobileStage #ppCityDetail .recruit-boost-line,
+#mobileStage #ppCityDetail .pp-office-name,
+#mobileStage #ppCityDetail .pp-office-npc,
+#mobileStage #ppCityDetail .office-roster-name,
+#mobileStage #ppCityDetail .office-modal-id strong {
+  color: #f3ead4;
+  font-size: 28px;
+  line-height: 1.35;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost,
+#mobileStage #ppCityDetail .pp-office-name,
+#mobileStage #ppCityDetail .office-modal-stat b,
+#mobileStage #ppCityDetail .office-modal-fact b,
+#mobileStage #ppCityDetail .pp-office-stat i {
+  color: #e8b45a;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-lock,
+#mobileStage #ppCityDetail .pp-empty,
+#mobileStage #ppCityDetail .office-roster-card p,
+#mobileStage #ppCityDetail .office-modal-fact span,
+#mobileStage #ppCityDetail .pp-office-stat b {
+  color: #cbb892;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-card,
+#mobileStage #ppCityDetail .recruit-mode,
+#mobileStage #ppCityDetail .pp-office-card,
+#mobileStage #ppCityDetail .office-roster-card,
+#mobileStage #ppCityDetail .manage-action-modal {
+  border-color: rgba(232, 180, 90, 0.42);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
+  background-color: rgba(12, 10, 8, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+#mobileStage #ppCityDetail .pp-manage-embedded .manage-action-modal {
+  background: transparent;
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#mobileStage #ppCityDetail .pp-manage-embedded .manage-action-modal > .modal-actions {
+  background: transparent;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-head strong {
+  line-height: 1.3;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost,
+#mobileStage #ppCityDetail .recruit-kind-lock {
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-head button,
+#mobileStage #ppCityDetail .office-roster-actions button,
+#mobileStage #ppCityDetail .manage-action-modal > .modal-actions button {
+  min-height: 72px;
+  height: 72px;
+  font-size: 28px;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-card .recruit-amount input {
+  color: #f3ead4;
+  background: rgba(12, 10, 8, 0.45);
+  border: 1px solid rgba(232, 180, 90, 0.42);
+  font-size: 28px;
+}
+
+#mobileStage #ppCityDetail .recruit-mode input {
+  accent-color: #e8b45a;
+}
+
+#mobileStage #ppCityDetail .pp-task-progress {
+  height: 16px;
+}
+
+#mobileStage #ppCityDetail .pp-task-progress > span,
+#mobileStage #ppCityDetail .pp-task-progress.is-boosted > span {
+  background: linear-gradient(90deg, #8a6230, #e8b45a);
+}
+
+#mobileStage #ppCityDetail .recruit-boost-line,
+#mobileStage #ppCityDetail .recruit-boost-text {
+  color: #e8b45a;
+}
+
+#mobileStage #ppCityDetail .pp-office-stat,
+#mobileStage #ppCityDetail .office-modal-stat,
+#mobileStage #ppCityDetail .office-modal-fact {
+  background: rgba(232, 180, 90, 0.12);
+}
+
+#mobileStage #ppCityDetail .pp-office-stat b,
+#mobileStage #ppCityDetail .pp-office-stat i,
+#mobileStage #ppCityDetail .office-modal-stat b,
+#mobileStage #ppCityDetail .office-modal-stat i,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-stat i,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-fact b,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-fact span,
+#mobileStage #ppCityDetail .office-roster-card p {
+  font-size: 24px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-roster-name {
+  font-size: 22px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-portrait,
+#mobileStage #ppCityDetail .pp-office-portrait {
+  border-color: rgba(232, 180, 90, 0.55);
+}
+
+#mobileStage #ppCityDetail .pp-office-card.is-picked,
+#mobileStage #ppCityDetail .office-roster-card.is-picked {
+  border-color: rgba(232, 180, 90, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(232, 180, 90, 0.35);
+}
+
+#mobileStage #ppCityDetail .pp-office-tip {
+  color: #f3ead4;
+  border-color: rgba(232, 180, 90, 0.4);
+  background: rgba(12, 10, 8, 0.92);
+  font-size: 22px;
+}
+
+#mobileStage #ppCityDetail .office-roster {
+  gap: 12px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card {
+  min-height: 236px;
+  padding: 16px;
+  gap: 14px;
+}
+
+#mobileStage #ppCityDetail .office-roster-main {
+  align-items: stretch;
+  gap: 16px;
+  min-height: 132px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-id {
+  flex: 0 0 104px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-portrait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 88px;
+  height: auto;
+  min-height: 88px;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-portrait img {
+  width: 88px;
+  height: 88px;
+  border: 1px solid rgba(232, 180, 90, 0.55);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-portrait:not(:has(img)) {
+  min-height: 120px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-roster-name {
+  position: static;
+  width: 100%;
+  height: auto;
+  padding: 4px 0 0;
+  overflow: hidden;
+  background: transparent;
+  color: #f3ead4;
+  font-size: 24px;
+  line-height: 1.25;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-portrait .npc-quality {
+  top: 4px;
+  left: 6px;
+  font-size: 20px;
+}
+
+#mobileStage #ppCityDetail .office-roster-detail {
+  justify-content: center;
+  gap: 10px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-stats,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-facts {
+  gap: 8px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-stat,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-fact {
+  min-height: 64px;
+  padding: 8px 4px;
+  gap: 4px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-stat b,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-fact b {
+  font-size: 22px;
+}
+
+#mobileStage #ppCityDetail .office-roster-card .office-modal-stat i,
+#mobileStage #ppCityDetail .office-roster-card .office-modal-fact span {
+  font-size: 26px;
+}
+
+#mobileStage #ppCityDetail .office-roster-actions {
+  gap: 12px;
+}
+
 /* 导航栏返回：热区铺满栏高并贴到屏幕左缘；图标仍按原来的 128 宽显示，不随热区拉伸。 */
 #mobileStage:has(#lobby:not(.hidden)) #mobileSafe,
 #mobileStage:has(#lobby:not(.hidden)) #lobby,
@@ -4095,5 +4787,289 @@ body {
 #mobileStage #lobby .ranked-hall-back.hall-return-icon:hover,
 #mobileStage #lobby .hall-back-btn.hall-return-icon:hover {
   background: transparent url("/m/assets/ui/nav/nav-back.png") right center / 128px auto no-repeat;
+}
+
+/* 招募人才：铺满导航栏下方到屏幕三边，卡片和按钮按移动端放大。 */
+#mobileStage:has(#lobby.hidden) .npc-draw-stage {
+  top: 128px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(232, 180, 90, 0.16), transparent 42%),
+    rgba(8, 6, 4, 0.94);
+}
+
+#mobileStage .game-viewport:has(> .player-panel:not(.hidden)) > .npc-draw-stage {
+  right: 0;
+}
+
+#mobileStage .npc-draw-sky {
+  background:
+    repeating-conic-gradient(from 0deg at 50% 46%, rgba(232, 180, 90, 0.08) 0 8deg, transparent 8deg 20deg);
+}
+
+#mobileStage .npc-draw-ops-title {
+  height: 72px;
+  color: #ffe7a8;
+  font-size: 36px;
+}
+
+#mobileStage .npc-draw-head {
+  padding: 20px 28px 0;
+}
+
+#mobileStage .npc-draw-close,
+#mobileStage .npc-draw-confirm,
+#mobileStage .draw-front .npc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 88px;
+  height: 88px;
+  padding: 0 28px;
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-radius: 0;
+  border-image: url("/m/assets/ui/match/vassal-btn-bg.png") 48 fill / 16px / 0 stretch;
+  background: transparent;
+  color: #ffe7a8;
+  font-size: 32px;
+  letter-spacing: 0.08em;
+}
+
+#mobileStage .npc-draw-confirm {
+  min-width: 280px;
+}
+
+#mobileStage .npc-draw-hint {
+  color: #e8b45a;
+  font-size: 32px;
+}
+
+#mobileStage .npc-draw-board {
+  gap: 28px;
+  padding: 16px 40px 12px;
+}
+
+#mobileStage .draw-slot {
+  width: min(100%, 420px);
+  height: min(78%, 640px);
+}
+
+#mobileStage .draw-face {
+  gap: 16px;
+  padding: 24px 22px 22px;
+}
+
+#mobileStage .draw-back,
+#mobileStage .draw-front {
+  border: 1px solid rgba(232, 180, 90, 0.55);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.92), rgba(12, 10, 8, 0.92));
+  box-shadow: none;
+}
+
+#mobileStage .draw-back span {
+  width: 112px;
+  height: 112px;
+  font-size: 48px;
+  color: #ffe7a8;
+}
+
+#mobileStage .draw-front .npc-quality {
+  font-size: 40px;
+}
+
+#mobileStage .draw-front .npc-card-head span,
+#mobileStage .draw-front .npc-stat,
+#mobileStage .draw-front .npc-stat em,
+#mobileStage .draw-front .npc-stat b {
+  font-size: 28px;
+  color: #f3ead4;
+}
+
+#mobileStage .draw-front .npc-stat em {
+  color: #e8b45a;
+}
+
+#mobileStage .npc-draw-foot {
+  padding: 12px 0 32px;
+}
+
+/* 官员长按拖放 */
+#mobileStage #ppManageOfficePane .office-roster-card,
+#mobileStage #ppManageOfficePane .pp-office-card {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#mobileStage .office-roster-card.is-office-dragging,
+#mobileStage .pp-office-card.is-office-dragging {
+  opacity: 0.45;
+}
+
+#mobileStage .office-drag-ghost {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0.78;
+  transform: translate(-50%, -50%) scale(0.92);
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+}
+
+#mobileStage .office-drag-ghost .office-roster-card {
+  width: 520px;
+}
+
+#mobileStage .office-drag-ghost.is-avatar {
+  width: 120px;
+  height: 120px;
+}
+
+#mobileStage .office-drag-ghost.is-avatar .pp-office-portrait,
+#mobileStage .office-drag-ghost.is-avatar .pp-office-avatar {
+  width: 120px;
+  height: 120px;
+}
+
+/* 势力面板：自己、内阁、附庸、外交、徽章跟建筑页同一套金色。 */
+#mobileStage #vassalPanel {
+  color: #f3ead4;
+}
+
+#mobileStage #vassalPanel .vassal-tabs {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+#mobileStage #vassalPanel .vassal-tabs button,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab,
+#mobileStage #vassalPanel button:not(.pp-help-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-radius: 0;
+  border-image: url("/m/assets/ui/match/vassal-btn-bg.png") 48 fill / 16px / 0 stretch;
+  background: transparent;
+  box-shadow: none;
+  color: #ffe7a8;
+}
+
+#mobileStage #vassalPanel .vassal-tabs button,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab {
+  min-height: 112px;
+  height: 112px;
+  color: #d7c4a0;
+  font-size: 32px;
+}
+
+#mobileStage #vassalPanel .vassal-tabs button.active,
+#mobileStage #vassalPanel .vassal-tabs button:hover,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab.is-active,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab:hover {
+  border-image: url("/m/assets/ui/match/vassal-tab-on-bg.png") 48 fill / 16px / 0 stretch;
+  color: #fff4d4;
+  background: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #vassalPanel h2,
+#mobileStage #vassalPanel .mine-lord strong,
+#mobileStage #vassalPanel .vassal-lord-row strong {
+  color: #f3ead4;
+}
+
+#mobileStage #vassalPanel .vassal-hint,
+#mobileStage #vassalPanel .pp-empty,
+#mobileStage #vassalPanel label,
+#mobileStage #vassalPanel .mine-trait-name,
+#mobileStage #vassalPanel .mine-skill-desc,
+#mobileStage #vassalPanel .mine-skill-cd {
+  color: #cbb892;
+}
+
+#mobileStage #vassalPanel .vassal-card,
+#mobileStage #vassalPanel .mine-lord,
+#mobileStage #vassalPanel .mine-trait,
+#mobileStage #vassalPanel .mine-skill-card,
+#mobileStage #vassalPanel .pp-city-card,
+#mobileStage #vassalPanel .npc-card,
+#mobileStage #vassalPanel .pm-player-item {
+  border-color: rgba(232, 180, 90, 0.42);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
+  color: #f3ead4;
+}
+
+#mobileStage #vassalPanel .faction-badge-form input[type="text"],
+#mobileStage #vassalPanel input,
+#mobileStage #vassalPanel select {
+  border: 1px solid rgba(232, 180, 90, 0.42);
+  background: rgba(12, 10, 8, 0.72);
+  color: #f3ead4;
+}
+
+#mobileStage #vassalPanel .pp-view-tab.active,
+#mobileStage #vassalPanel .ap-tab.is-active {
+  color: #fff4d4;
+}
+
+#mobileStage #vassalPanel .npc-btn.is-acquire,
+#mobileStage #vassalPanel .mine-draw-btn {
+  color: #ffe7a8;
+}
+
+#mobileStage #vassalPanel .mine-trait-name,
+#mobileStage #vassalPanel .mine-trait.is-up .mine-trait-name,
+#mobileStage #vassalPanel .mine-trait.is-down .mine-trait-name {
+  background: rgba(232, 180, 90, 0.22);
+  color: #ffe7a8;
+  font-size: 22px;
+}
+
+#mobileStage #vassalPanel .mine-trait-value {
+  color: #f3ead4;
+  font-size: 32px;
+}
+
+#mobileStage #vassalPanel .vassal-card-head strong,
+#mobileStage #vassalPanel .npc-card-head span,
+#mobileStage #vassalPanel .npc-quality {
+  font-size: 28px;
+  color: #f3ead4;
+}
+
+#mobileStage #vassalPanel .vassal-card-head span,
+#mobileStage #vassalPanel .vassal-card-head .is-online,
+#mobileStage #vassalPanel .pp-help-tip b,
+#mobileStage #vassalPanel .pp-city-card-role {
+  color: #e8b45a;
+  font-size: 24px;
+}
+
+#mobileStage #vassalPanel .ap-tab,
+#mobileStage #vassalPanel .pp-view-tab {
+  box-shadow: none;
+}
+
+#mobileStage #vassalPanel .npc-avatar {
+  width: 72px;
+  height: 84px;
+}
+
+#mobileStage #vassalPanel .pp-help-btn {
+  border: 1px solid rgba(232, 180, 90, 0.55);
+  background: rgba(12, 10, 8, 0.72);
+  color: #e8b45a;
+  box-shadow: none;
 }
 

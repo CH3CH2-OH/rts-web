@@ -313,21 +313,12 @@
           </div>
           </section>
           
-          <!-- 建筑：顶部是正在建造。建造按城防、内城、外城三块排。已建造只排内城和外城。 -->
+          <!-- 建筑：建造、已建造、正在建造三个子标签并列。建造按城防、内城、外城三块排。已建造只排内城和外城。 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
-          <section id="buildQueueSection" class="pp-build-queue" aria-label="正在建造">
-          <div class="build-section-head">
-          <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
-          <div id="queuePager" class="build-pager hidden">
-          <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
-          <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
-          </div>
-          </div>
-          <ul id="buildQueue" class="build-list"></ul>
-          </section>
           <div class="pp-build-branch-tabs" role="tablist" aria-label="建筑">
           <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造<span class="pp-tab-dot" hidden></span></button>
           <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
+          <button id="ppBuildTabQueue" class="pp-transport-btn" type="button" role="tab" aria-selected="false">正在建造</button>
           </div>
           <div id="ppBuildConstructPane" class="pp-build-branch-pane">
           <section class="pp-build-block" aria-label="城防">
@@ -366,6 +357,16 @@
           </div>
           </section>
           </div>
+          <section id="buildQueueSection" class="pp-build-queue pp-build-branch-pane hidden" aria-label="正在建造">
+          <div class="build-section-head">
+          <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
+          <div id="queuePager" class="build-pager hidden">
+          <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
+          <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
+          </div>
+          </div>
+          <ul id="buildQueue" class="build-list"></ul>
+          </section>
           </section>
           
           <!-- 计谋：这座城的幕府计谋。没建成幕府时仍提示去建造。 -->

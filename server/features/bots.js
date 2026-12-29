@@ -20,7 +20,8 @@ import {
   safeBotLog,
 } from '../botLog.js';
 import { defaultBotScheme, normalizeBotScheme, normalizeBotSchemeStore, runBotScheme, schemeHasPhaseOneActions } from '../botScheme.js';
-import { assembleBotThink, capBotIssues, heldAttackRecallIssues } from '../botThink.js';
+import { assembleBotThink, battleAbortIssues, capBotIssues, heldAttackRecallIssues } from '../botThink.js';
+import { compactBotPlan } from '../botPlan.js';
 import { runBotWeights } from '../botWeights.js';
 import { dispatchMessage } from '../registry.js';
 import { api, currentRoom, inRoom, publishBinding, rooms, send, state } from '../runtime.js';
@@ -196,7 +197,7 @@ function seatMatchBots() {
       bot: true,
       botBrain: entry.brain,
       botScheme: entry.brain === 'scheme' ? schemeSnapshot(entry.schemeId) : schemeSnapshot(rule.schemeId),
-      botWeightConfig: entry.brain === 'weights' ? weightSnapshot() : null,
+      botWeightConfig: weightSnapshot(),
       botMind: entry.brain === 'weights'
         ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
         : { branches: {}, rejected: {}, probes: {} },
@@ -250,7 +251,7 @@ function restoreMatchBots() {
       bot: true,
       botBrain: brain,
       botScheme: brain === 'scheme' ? schemeSnapshot(schemeId) : schemeSnapshot(rule.schemeId),
-      botWeightConfig: brain === 'weights' ? weightSnapshot() : null,
+      botWeightConfig: weightSnapshot(),
       botMind: brain === 'weights'
         ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
         : { branches: {}, rejected: {}, probes: {} },
@@ -377,12 +378,19 @@ function ruleFacts() {
   const buildings = Array.isArray(fromRoom) && fromRoom.length
     ? fromRoom
     : (Array.isArray(conf.buildings) ? conf.buildings : []);
+  const levels = Array.isArray(conf.battleDamageLevels) ? conf.battleDamageLevels : [];
   return {
     troopFoodPerDay: Math.max(0, Math.floor(Number(conf.troopFoodPerDay) || 0)),
     recruitPrice: Math.max(1, Math.floor(Number(conf.recruitPrice) || 1)),
     recruitPayKind: conf.recruitPayKind || 'money',
     buildingLimit: Math.max(0, Math.floor(Number(conf.buildingLimit) || 0)),
     maxConcurrentBuilds: Math.max(0, Math.floor(Number(conf.maxConcurrentBuilds) || 0)),
+    minDailyFood: Math.max(0, Math.floor(Number(conf.minDailyFood) || 0)),
+    minDailyMoney: Math.max(0, Math.floor(Number(conf.minDailyMoney) || 0)),
+    battleDamageLevels: levels.map((row) => ({
+      times: Number(row && row.times) || 0,
+      multiplier: Number(row && row.multiplier) || 0,
+    })).filter((row) => row.times > 0),
     buildings: buildings.map((row) => ({
       id: row && row.id ? String(row.id) : '',
       costMoney: Math.max(0, Math.floor(Number(row && row.costMoney) || 0)),
@@ -390,6 +398,8 @@ function ruleFacts() {
       costTroops: Math.max(0, Math.floor(Number(row && row.costTroops) || 0)),
       enabled: row && row.enabled !== false,
       maxCount: Math.max(0, Math.floor(Number(row && row.maxCount) || 0)),
+      produce: row && row.produce ? String(row.produce) : 'none',
+      output: Math.max(0, Math.floor(Number(row && row.output) || 0)),
     })).filter((row) => row.id),
   };
 }
@@ -834,6 +844,7 @@ function logThink(player, before, assembled, issuedRows) {
       cities: ownCityLogRows(before.facts),
       probes: before.mind && before.mind.probes || {},
       query: compactBotQuery(assembled.query),
+      plan: compactBotPlan(assembled.plan || (assembled.mind && assembled.mind.plan)),
       maxActions: botMaxActions(player),
       issues: issuedRows,
       facts: before.facts,
@@ -842,12 +853,11 @@ function logThink(player, before, assembled, issuedRows) {
     };
     const filePath = header.path || botLogFilePath(meta);
     if (botBrainAlreadyLogged(filePath, player.uid, brain)) {
-      if (brain === 'weights') row.weightsRef = true;
-      else row.schemeRef = true;
-    } else if (brain === 'weights') {
-      row.weights = player.botWeightConfig;
+      row.weightsRef = true;
+      if (brain !== 'weights') row.schemeRef = true;
     } else {
-      row.scheme = player.botScheme;
+      row.weights = player.botWeightConfig;
+      if (brain !== 'weights') row.scheme = player.botScheme;
     }
     return appendBotLogLine({ ...meta, row });
   });
@@ -888,6 +898,7 @@ export function thinkBot(player) {
     map: player.botMap,
     selfId: player.id,
     mind: player.botMind,
+    planConfig: player.botWeightConfig && player.botWeightConfig.plan,
   });
 }
 
@@ -954,7 +965,13 @@ function rememberBotBattleIntel(player) {
   if (!player) return;
   if (!player.botMind) player.botMind = {};
   if (!player.botFacts || !player.botMap) return;
-  player.botMind.probes = syncBotProbes(player.botMind, player.botFacts, player.botMap, player.id);
+  player.botMind.probes = syncBotProbes(
+    player.botMind,
+    player.botFacts,
+    player.botMap,
+    player.id,
+    player.botWeightConfig && player.botWeightConfig.plan,
+  );
 }
 
 function refreshBotFactsOnly(player) {
@@ -974,12 +991,22 @@ function refreshMatchBotFacts() {
       refreshBotFactsOnly(player);
       if (botFactsReady(player.botFacts) && botThoughtDay(player) !== botFactDay(player)) {
         stepBotMind(player);
+      } else if (botFactsReady(player.botFacts)) {
+        abortHopelessBattle(player);
       }
       count += 1;
     }
     return count;
   } finally {
     refreshingFacts = false;
+  }
+}
+
+function abortHopelessBattle(player) {
+  const issues = battleAbortIssues(player.botFacts, player.id, player.botWeightConfig && player.botWeightConfig.plan);
+  for (const issue of issues) {
+    if (!issue || issue.command !== 'recall-march') continue;
+    issueBotCommand(player.uid, issue.command, issue.args || {});
   }
 }
 

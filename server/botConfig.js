@@ -132,6 +132,76 @@ function walk(nodes, visit) {
   }
 }
 
+const PLAN_UNITS = new Set(['infantry', 'archer', 'cavalry']);
+
+export function defaultBotPlanConfig() {
+  return {
+    surviveFoodDays: 1,
+    probeTroops: 3,
+    probeUnit: 'infantry',
+    minMarkets: 1,
+    minBarracks: 1,
+    fieldKeep: 0,
+    allowChip: 1,
+    switchHopeless: 1,
+    watchOtherBattles: 1,
+    abortMaxRatio: 1,
+    abortHopelessFight: 1,
+  };
+}
+
+function readPlanInt(raw, key, min, max) {
+  if (raw == null || raw === '') return undefined;
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+function planFieldLabel(key) {
+  return {
+    surviveFoodDays: '保命粮不足天数',
+    probeTroops: '试探兵力',
+    minMarkets: '最少坊市',
+    minBarracks: '最少步兵营',
+    fieldKeep: '盖田留兵',
+    allowChip: '打不下但能削守军时允许消耗进攻',
+    switchHopeless: '硬城换邻城',
+    watchOtherBattles: '别人交战时更新守军',
+    abortMaxRatio: '吃到最大倍数就召回',
+    abortHopelessFight: '交战中打不下也削不动就召回',
+  }[key] || key;
+}
+
+export function readBotPlanConfig(raw) {
+  const fallback = defaultBotPlanConfig();
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const next = { ...fallback };
+  const ints = [
+    ['surviveFoodDays', 0, 30],
+    ['probeTroops', 1, 99999],
+    ['minMarkets', 0, 8],
+    ['minBarracks', 0, 8],
+    ['fieldKeep', 0, 99999],
+    ['allowChip', 0, 1],
+    ['switchHopeless', 0, 1],
+    ['watchOtherBattles', 0, 1],
+    ['abortMaxRatio', 0, 1],
+    ['abortHopelessFight', 0, 1],
+  ];
+  for (const [key, min, max] of ints) {
+    if (source[key] == null || source[key] === '') continue;
+    const value = readPlanInt(source[key], key, min, max);
+    if (value == null) return { ok: false, error: `计划的「${planFieldLabel(key)}」需要是 ${min}–${max} 的整数` };
+    next[key] = value;
+  }
+  if (source.probeUnit != null && source.probeUnit !== '') {
+    const unit = String(source.probeUnit);
+    if (!PLAN_UNITS.has(unit)) return { ok: false, error: '计划的「试探兵种」需要是步兵、弓兵或骑兵' };
+    next.probeUnit = unit;
+  }
+  return { ok: true, config: next };
+}
+
 export function defaultBotConfig() {
   const config = {};
   walk(botTree(), (node) => {
@@ -140,6 +210,7 @@ export function defaultBotConfig() {
     for (const field of node.fields) row[field.key] = field.fallback;
     config[node.id] = row;
   });
+  config.plan = defaultBotPlanConfig();
   return config;
 }
 
@@ -177,6 +248,9 @@ export function normalizeBotConfig(body) {
     config[node.id] = row;
   });
   if (error) return { ok: false, error };
+  const plan = readBotPlanConfig(source.plan);
+  if (!plan.ok) return plan;
+  config.plan = plan.config;
   const goals = ['survive', 'stockpile', 'recruit', 'expand'];
   if (goals.every((id) => config[id].weight === 0)) {
     return { ok: false, error: '保命、屯田、招兵、扩张的权重不能全是 0' };

@@ -319,10 +319,13 @@ test('fact collection adds room rules and this bot seize offers', () => {
     recruitPayKind: 'money',
     buildingLimit: 8,
     maxConcurrentBuilds: 3,
+    minDailyFood: 100,
+    minDailyMoney: 100,
+    battleDamageLevels: [{ times: 3, multiplier: 2 }, { times: 5, multiplier: 3 }],
   });
   api.roomBuildings = () => ([
-    { id: 'field', costMoney: 200, costFood: 0, costTroops: 1, enabled: true, maxCount: 4 },
-    { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
+    { id: 'field', costMoney: 200, costFood: 0, costTroops: 1, enabled: true, maxCount: 4, produce: 'food', output: 40 },
+    { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2, produce: 'money', output: 30 },
   ]);
   api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
   api.visibleResourceFacts = () => ({ players: [], self: null, day: 2 });
@@ -347,6 +350,16 @@ test('fact collection adds room rules and this bot seize offers', () => {
       assert.equal(facts.rules.recruitPrice, 200);
       assert.equal(facts.rules.buildings[0].id, 'field');
       assert.equal(facts.rules.buildings[0].maxCount, 4);
+      assert.equal(facts.rules.minDailyFood, 100);
+      assert.equal(facts.rules.minDailyMoney, 100);
+      assert.equal(facts.rules.buildings[0].produce, 'food');
+      assert.equal(facts.rules.buildings[0].output, 40);
+      assert.equal(facts.rules.buildings[1].produce, 'money');
+      assert.equal(facts.rules.buildings[1].output, 30);
+      assert.deepEqual(facts.rules.battleDamageLevels, [
+        { times: 3, multiplier: 2 },
+        { times: 5, multiplier: 3 },
+      ]);
       assert.deepEqual(facts.seizeOffers.map((row) => row.offerId), ['V-1']);
       assert.equal(facts.seizeOffers[0].marches[0].troops, 12);
     });

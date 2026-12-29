@@ -14,6 +14,11 @@ export function formatBotLogExport(rows) {
       lines.push(`  seize ${row.command} ${row.ok ? '成功' : '被拒'}`);
       continue;
     }
+    if (row.plan) {
+      const goal = row.plan.goal && row.plan.goal.win ? row.plan.goal.win : '';
+      const current = row.plan.current && row.plan.current.id ? row.plan.current.id : '';
+      lines.push(`  计划 ${goal} ${row.plan.keep ? '维持' : '重算'} ${row.plan.reason || ''} ${current}`.trim());
+    }
     const issues = Array.isArray(row.issues) ? row.issues : [];
     if (!issues.length) lines.push('  无指令');
     for (const issue of issues) {

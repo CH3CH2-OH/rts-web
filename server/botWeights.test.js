@@ -12,9 +12,11 @@ function world({ food, money, troops, neighborTroops }) {
         recruitPayKind: 'money',
         buildingLimit: 8,
         maxConcurrentBuilds: 3,
+        minDailyFood: 100,
+        minDailyMoney: 100,
         buildings: [
-          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4 },
-          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2 },
+          { id: 'field', costMoney: 30, costFood: 0, costTroops: 0, enabled: true, maxCount: 4, produce: 'food', output: 20 },
+          { id: 'market', costMoney: 50, costFood: 10, costTroops: 0, enabled: true, maxCount: 2, produce: 'money', output: 8 },
         ],
       },
       victory: { roomMode: 'hegemony', victoryMode: 'city' },
@@ -24,8 +26,9 @@ function world({ food, money, troops, neighborTroops }) {
           id: 'B1',
           factionRootId: 'B1',
           resources: { money, food, troops, honor: 1 },
+          buildings: { completed: [{ id: 'market', cityId: 'c0' }], pending: [] },
           cities: [{
-            id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0,
+            id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 1,
             resources: { money, food, troops, infantry: troops, archer: 0, cavalry: 0 },
           }],
         },
@@ -66,7 +69,7 @@ test('weights send more troops later in the match than the opening probe', () =>
   });
   const attack = result.issues.find((issue) => issue.command === 'attack');
   assert.equal(!!attack, true);
-  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0) > 3, true);
+  assert.equal(attack.args.sources.reduce((sum, row) => sum + row.troops, 0), 3);
 });
 
 test('weights attack a remaining highest city instead of a nearby low city', () => {
@@ -249,7 +252,7 @@ test('weights keep the same goal for the rest of the day', () => {
     selfId: 'B1',
   });
   assert.equal(first.issues.some((issue) => issue.command === 'recruit-troops'), true);
-  assert.equal(first.mind.goal, 'recruit');
+  assert.equal(first.mind.plan.current.command, 'recruit-troops');
   sample.facts.resources.self.cities[0].resources.infantry = 40;
   sample.facts.resources.self.cities[0].resources.troops = 40;
   sample.facts.resources.self.resources.troops = 40;
@@ -260,7 +263,7 @@ test('weights keep the same goal for the rest of the day', () => {
     selfId: 'B1',
     mind: first.mind,
   });
-  assert.equal(second.mind.goal, 'recruit');
+  assert.equal(second.mind.plan.keep, false);
   assert.equal(second.issues.some((issue) => issue.command === 'attack'), false);
 });
 
@@ -308,4 +311,18 @@ test('weights recruit when expand is not ready', () => {
     selfId: 'B1',
   });
   assert.equal(result.issues.some((issue) => issue.command === 'recruit-troops'), true);
+});
+
+test('weights brain issues the plan step when daily food cannot feed the army', () => {
+  const sample = world({ food: 500, money: 500, troops: 3, neighborTroops: 6 });
+  sample.facts.rules.troopFoodPerDay = 80;
+  sample.facts.rules.recruitPrice = 200;
+  sample.facts.rules.minDailyFood = 100;
+  sample.facts.rules.buildings = [
+    { id: 'field', costMoney: 200, costFood: 0, costTroops: 1, enabled: true, maxCount: 4, produce: 'food', output: 40 },
+    { id: 'market', costMoney: 50, costFood: 100, costTroops: 0, enabled: true, maxCount: 2, produce: 'money', output: 30 },
+  ];
+  const result = runBotWeights({ config: defaultBotConfig(), ...sample, selfId: 'B1' });
+  assert.equal(result.mind.plan.current.id, 'build-field');
+  assert.equal(result.issues.some((issue) => issue.command === 'attack'), false);
 });

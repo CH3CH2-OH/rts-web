@@ -15,6 +15,8 @@ test('机器人页用绿色问号说明页眉、标签、按钮和字段', () =>
     'tabRoster', 'tabDaily', 'tabActions', 'tabScheme', 'tabWeights',
     'rosterName', 'rosterBrain', 'rosterScheme', 'rosterAdd', 'rosterRemove',
     'maxActions',
+    'planSurviveFoodDays', 'planProbeTroops', 'planProbeUnit', 'planMinMarkets', 'planMinBarracks', 'planFieldKeep',
+    'planAllowChip', 'planSwitchHopeless', 'planWatchOtherBattles', 'planAbortMaxRatio', 'planAbortHopelessFight',
     'surviveWeight', 'surviveFoodDays', 'stockpileWeight', 'recruitWeight', 'recruitFoodDaysAfter',
     'expandWeight', 'expandMinTroops', 'expandGarrisonMin', 'expandFoodDaysAfter',
     'schemeName', 'schemeId', 'schemeCreate', 'schemeDelete', 'schemeOutline',

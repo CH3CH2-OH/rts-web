@@ -3917,6 +3917,7 @@ input[type="number"] { font-family: var(--mono); }
 .bot-fields textarea,
 .bot-condition input,
 .bot-condition select { font: inherit; color: var(--text); background: var(--panel-solid); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; }
+.bot-fields input[type="checkbox"] { width: auto; align-self: flex-start; }
 .bot-arg-row { display: flex; gap: 6px; align-items: center; }
 .bot-arg-row input { flex: 1; }
 .bot-create { display: flex; gap: 6px; margin-top: 12px; }

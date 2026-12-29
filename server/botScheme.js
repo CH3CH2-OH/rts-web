@@ -4,6 +4,8 @@
  */
 
 import { defaultBotThresholds, fillBotActionQueries, applyRejectedFallbacks, syncBotProbes, rememberProbeAttack } from './botActions.js';
+import { defaultBotPlanConfig, readBotPlanConfig } from './botConfig.js';
+import { planBotDay, planIssues } from './botPlan.js';
 
 export function defaultBotScheme() {
   return {
@@ -172,7 +174,7 @@ function cityStock(city) {
   };
 }
 
-export function botQueries(facts, map, selfId, mind) {
+export function botQueries(facts, map, selfId, mind, planConfig) {
   const resources = facts && facts.resources ? facts.resources : {};
   const players = Array.isArray(resources.players) ? resources.players : [];
   const self = resources.self || players.find((player) => player && player.id === selfId) || null;
@@ -317,9 +319,11 @@ export function botQueries(facts, map, selfId, mind) {
     victoryTarget: null,
     victorySources: [],
     seizeOffer: seizeOffers[0] || null,
-    probes: syncBotProbes(mind, facts, map, selfId),
+    probes: syncBotProbes(mind, facts, map, selfId, planConfig),
   };
-  return fillBotActionQueries(query, facts, defaultBotThresholds(), { probes: query.probes });
+  const parsed = readBotPlanConfig(planConfig);
+  const cfg = parsed.ok ? parsed.config : defaultBotPlanConfig();
+  return fillBotActionQueries(query, facts, { ...defaultBotThresholds(), surviveFoodDays: cfg.surviveFoodDays }, { probes: query.probes });
 }
 
 export function botFactStamp(facts, query) {
@@ -684,23 +688,35 @@ export function normalizeBotSchemeStore(raw) {
   return { ok: true, schemes };
 }
 
-export function runBotScheme({ scheme, facts, map, selfId, mind, stamp }) {
+export function runBotScheme({ scheme, facts, map, selfId, mind, stamp, plan, planConfig }) {
   const tree = scheme || defaultBotScheme();
-  const baseQuery = botQueries(facts, map, selfId, mind);
+  const baseQuery = botQueries(facts, map, selfId, mind, planConfig);
   const nextStamp = stamp || botFactStamp(facts, baseQuery);
   const query = applyRejectedFallbacks(baseQuery, mind && mind.rejected, nextStamp);
+  const nextPlan = plan || planBotDay({ facts, query, mind, planConfig });
   const state = {
     branches: { ...(mind && mind.branches) },
     rejected: { ...(mind && mind.rejected) },
     probes: { ...(query.probes || {}) },
+    plan: nextPlan,
   };
   const issues = [];
-  const ctx = { facts: facts || {}, query, mind: state, stamp: nextStamp, issues };
-  const root = tree.root;
-  if (root && root.type === 'parallel') {
-    for (const child of root.children || []) considerBranch(child, ctx);
-  } else if (root) {
-    considerBranch({ ...root, id: root.id || 'root' }, ctx);
+  for (const [branch, held] of Object.entries(state.branches || {})) {
+    if (!held || held.command !== 'attack') continue;
+    if (ownMarchTo(facts, held.args && held.args.cityId)) continue;
+    issues.push({ branch, release: true, previous: held });
+    state.branches[branch] = null;
+  }
+  if (nextPlan && nextPlan.current && nextPlan.current.command && !query.surviveReady) {
+    issues.push(...planIssues(nextPlan));
+  } else {
+    const ctx = { facts: facts || {}, query, mind: state, stamp: nextStamp, issues };
+    const root = tree.root;
+    if (root && root.type === 'parallel') {
+      for (const child of root.children || []) considerBranch(child, ctx);
+    } else if (root) {
+      considerBranch({ ...root, id: root.id || 'root' }, ctx);
+    }
   }
   for (const issue of issues) {
     if (issue && issue.command === 'attack' && issue.args && issue.args.cityId) {
@@ -708,5 +724,5 @@ export function runBotScheme({ scheme, facts, map, selfId, mind, stamp }) {
       state.probes = rememberProbeAttack(state.probes, issue.args.cityId, neighbor && neighbor.ownerId, issue.args.sources);
     }
   }
-  return { mind: state, issues, query, stamp: nextStamp };
+  return { mind: state, issues, query, stamp: nextStamp, plan: nextPlan };
 }

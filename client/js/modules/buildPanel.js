@@ -1,6 +1,7 @@
 /**
  * 建筑子视图（城池面板内）
- * 顶部是这座城正在建造的建筑。下面两个子标签：建造、已建造。
+ * 电脑顶部是这座城正在建造的建筑，下面两个子标签：建造、已建造。
+ * 手机把正在建造做成和建造、已建造并列的子标签。
  * 建造按城防、内城建造、外城建造三块排。已建造只排内城和外城。
  * 面板本身由 playerPanel 统一控制显隐，这里只负责渲染。
  */
@@ -343,10 +344,16 @@ export function closeBuildModal() {
 let buildSubTab = 'construct';
 let buildSubTabListener = null;
 
-const BUILD_SUB_TABS = [
-  ['construct', 'ppBuildTabConstruct', 'ppBuildConstructPane'],
-  ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
-];
+function buildSubTabs() {
+  const tabs = [
+    ['construct', 'ppBuildTabConstruct', 'ppBuildConstructPane'],
+    ['built', 'ppBuildTabBuilt', 'ppBuildBuiltPane'],
+  ];
+  if (document.getElementById('ppBuildTabQueue')) {
+    tabs.push(['queue', 'ppBuildTabQueue', 'buildQueueSection']);
+  }
+  return tabs;
+}
 
 export function currentBuildSubTab() {
   return buildSubTab;
@@ -357,7 +364,7 @@ export function onBuildSubTabChange(fn) {
 }
 
 export function setBuildSubTab(tab) {
-  if (!BUILD_SUB_TABS.some(([id]) => id === tab)) return;
+  if (!buildSubTabs().some(([id]) => id === tab)) return;
   if (buildSubTab === tab) {
     syncBuildSubTab();
     return;
@@ -379,7 +386,7 @@ function catalogStamp() {
 }
 
 function syncBuildSubTab() {
-  for (const [id, buttonId, paneId] of BUILD_SUB_TABS) {
+  for (const [id, buttonId, paneId] of buildSubTabs()) {
     const on = buildSubTab === id;
     const button = document.getElementById(buttonId);
     const pane = document.getElementById(paneId);
@@ -700,7 +707,7 @@ function startWorksiteTicker() {
 export function initBuildPanel() {
   startWorksiteTicker();
   registerCityView('build', renderBuildPanel);
-  for (const [id, buttonId] of BUILD_SUB_TABS) {
+  for (const [id, buttonId] of buildSubTabs()) {
     const button = document.getElementById(buttonId);
     if (!button || button.dataset.bound === '1') continue;
     button.dataset.bound = '1';
