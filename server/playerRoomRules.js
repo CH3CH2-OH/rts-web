@@ -8,12 +8,21 @@ export function playerRoomDefaultRule(ruleSets, defaultRuleId) {
   return (Array.isArray(ruleSets) ? ruleSets : []).find((item) => item && String(item.id) === id) || null;
 }
 
-export function playerRoomRuleChoices({ defaultRule, drafts, favorites, uid }) {
+export function playerRoomRuleChoices({ defaultRule, drafts, favorites, uid, betaAccess = false, betaRules = [] }) {
   const self = Number(uid);
+  // 官方规则里只有后台指定的默认规则对普通玩家可见；勾选「对内测玩家可见」的规则只追加给内测玩家
+  const defaultRuleId = String(defaultRule && defaultRule.id ? defaultRule.id : '');
+  const betaList = betaAccess === true
+    ? (Array.isArray(betaRules) ? betaRules : [])
+        .filter((item) => item && String(item.id) !== defaultRuleId)
+        .map((item) => ({ kind: 'beta', id: String(item.id), name: String(item.name || '未命名规则') }))
+    : [];
+  const defaultEntry = { kind: 'default', id: '', name: '默认规则' };
+  if (betaList.length) defaultEntry.extra = betaList;
   return {
     defaultRuleReady: !!defaultRule,
     rules: {
-      default: { kind: 'default', id: '', name: '默认规则' },
+      default: defaultEntry,
       mine: (Array.isArray(drafts) ? drafts : [])
         .filter((row) => Number(row.ownerUid) === self)
         .map((row) => ({ kind: 'mine', id: String(row.id), name: String(row.name || '未命名规则') })),

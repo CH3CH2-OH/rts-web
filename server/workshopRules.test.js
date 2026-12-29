@@ -107,4 +107,13 @@ test('开房可选默认规则、自己的稿、自己的收藏', () => {
     resolvePlayerRoomRule({ uid: 3, kind: 'official', id: 'rule-set-2', defaultRule, drafts, favorites }).error,
     '请选择游戏规则',
   );
+  const betaRule = { id: 'rule-set-2', name: '内测规则', ...ruleBody, name: '内测规则' };
+  assert.equal(
+    resolvePlayerRoomRule({ uid: 3, kind: 'beta', id: 'rule-set-2', defaultRule, drafts, favorites, betaAccess: false, betaRules: [betaRule] }).error,
+    '规则不可见',
+  );
+  assert.equal(
+    resolvePlayerRoomRule({ uid: 3, kind: 'beta', id: 'rule-set-2', defaultRule, drafts, favorites, betaAccess: true, betaRules: [betaRule] }).rule.name,
+    '内测规则',
+  );
 });

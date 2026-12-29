@@ -70,7 +70,7 @@ export function ruleFavoriteCopy({ uid, draft, version, authorName, now }) {
   };
 }
 
-export function resolvePlayerRoomRule({ uid, kind, id, defaultRule, drafts, favorites }) {
+export function resolvePlayerRoomRule({ uid, kind, id, defaultRule, drafts, favorites, betaAccess = false, betaRules = [] }) {
   const self = Number(uid);
   const picked = String(kind || 'default');
   if (!defaultRule) return { error: '请先到管理后台指定自创房间规则' };
@@ -81,6 +81,13 @@ export function resolvePlayerRoomRule({ uid, kind, id, defaultRule, drafts, favo
       ruleId: String(defaultRule.id),
       ruleLabel: '默认规则',
     };
+  }
+  if (picked === 'beta') {
+    // 标记「对内测玩家可见」的官方规则：仅内测玩家可选用
+    if (betaAccess !== true) return { error: '规则不可见' };
+    const rule = (Array.isArray(betaRules) ? betaRules : []).find((item) => String(item.id) === String(id || ''));
+    if (!rule) return { error: '规则不存在' };
+    return { kind: 'beta', rule, ruleId: String(rule.id), ruleLabel: `规则「${rule.name || '未命名规则'}」` };
   }
   if (picked === 'mine') {
     const draft = (drafts || []).find((item) => String(item.id) === String(id || ''));

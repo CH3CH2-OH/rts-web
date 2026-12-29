@@ -360,19 +360,12 @@
           </div>
         </div>
         <div class="head-actions">
-          <button class="btn primary small" type="button" id="saveRuleSetBtn">保存规则</button>
-        </div>
-        <div class="rule-edit-sticky">
-        <div class="rules-save-row">
-          <label class="rules-save-name">规则名称
+          <label class="rules-save-name rule-head-name">规则名称
             <input id="ruleSetNameInput" maxlength="12" placeholder="最多 12 字" />
           </label>
-          <label class="rules-save-name" for="ruleHiddenFromPlayers">
-            <input id="ruleHiddenFromPlayers" type="checkbox" />
-            对玩家不可见
-          </label>
+          <button class="btn ghost small" type="button" id="ruleHiddenFromPlayers" role="switch" aria-checked="false" aria-label="对内测玩家可见">对内测玩家可见</button>
           <button class="btn ghost small" type="button" id="cancelRuleSetBtn" hidden>取消编辑</button>
-        </div>
+          <button class="btn primary small" type="button" id="saveRuleSetBtn">保存规则</button>
         </div>
       </div>
 

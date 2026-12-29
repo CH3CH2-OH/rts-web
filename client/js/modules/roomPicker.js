@@ -555,7 +555,11 @@ function fillRuleSelect(select, rules, selectedValue) {
     }
     select.appendChild(group);
   };
-  addGroup('默认规则', groups.default || { kind: 'default', id: '', name: '默认规则' });
+  const defaultRow = groups.default || { kind: 'default', id: '', name: '默认规则' };
+  const defaultList = Array.isArray(defaultRow.extra) && defaultRow.extra.length
+    ? [defaultRow, ...defaultRow.extra]
+    : [defaultRow];
+  addGroup('默认规则', defaultList);
   addGroup('我的规则', groups.mine);
   addGroup('我的收藏', groups.favorites);
   if (selectedValue && [...select.options].some((option) => option.value === selectedValue)) {
@@ -671,7 +675,7 @@ function updateCreateRoomState() {
   const picked = selectedCreateRoomMap();
   const mapLimit = createRoomMapLimit(picked && picked.map);
   const note = el('createRoomRuleNote');
-  if (note) note.textContent = '可选默认规则、自己保存的规则和收藏的规则';
+  if (note) note.textContent = '默认规则来自后台自建房间配置，可选用自己保存的规则和收藏的规则';
   const ruleField = el('createRoomRuleField');
   if (ruleField) ruleField.hidden = false;
   const mapNote = el('createRoomMapNote');

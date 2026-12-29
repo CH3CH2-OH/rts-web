@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-test('共用规则编辑器 markup 含后台页签，工坊稿不含对玩家不可见', () => {
+test('共用规则编辑器 markup 含后台页签，工坊稿不含内测可见开关', () => {
   const html = fs.readFileSync(new URL('../rule-editor.html', import.meta.url), 'utf8');
   assert.match(html, /data-rule-tab="economy"/);
   assert.match(html, /data-rule-tab="city"/);
@@ -13,11 +13,11 @@ test('共用规则编辑器 markup 含后台页签，工坊稿不含对玩家不
   assert.match(html, /data-rule-tab="people"/);
   assert.match(html, /id="ruleSetNameInput"/);
   assert.match(html, /maxlength="12"/);
-  assert.doesNotMatch(html, /对玩家不可见/);
+  assert.doesNotMatch(html, /对内测玩家可见/);
   assert.doesNotMatch(html, /ruleHiddenFromPlayers/);
 });
 
-test('规则编辑核心可按开关隐藏对玩家不可见', () => {
+test('规则编辑核心可按开关控制内测可见', () => {
   const js = fs.readFileSync(new URL('./ruleEditorCore.js', import.meta.url), 'utf8');
   assert.match(js, /export function createRuleEditor/);
   assert.match(js, /allowHiddenFromPlayers/);

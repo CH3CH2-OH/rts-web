@@ -744,8 +744,15 @@ function workshopRuleSources() {
   };
 }
 
+function betaVisibleRuleSets(betaAccess) {
+  if (betaAccess !== true) return [];
+  return ruleSets.filter((item) => item && item.hiddenFromPlayers === true);
+}
+
 function resolvePlayerRulePick(uid, kind, id) {
   const sources = workshopRuleSources();
+  const acc = (typeof api.findUserByUid === 'function' && api.findUserByUid(uid) && api.findUserByUid(uid).user) || null;
+  const betaAccess = betaAccessOf(acc);
   return resolvePlayerRoomRule({
     uid,
     kind: String(kind || 'default'),
@@ -753,6 +760,8 @@ function resolvePlayerRulePick(uid, kind, id) {
     defaultRule: playerRoomDefaultRule(ruleSets, getMatchSettings().playerRoomRuleId),
     drafts: sources.drafts,
     favorites: sources.favorites,
+    betaAccess,
+    betaRules: betaVisibleRuleSets(betaAccess),
   });
 }
 
@@ -4976,6 +4985,8 @@ function handleRoomRoutes(req, res, url) {
       uid: acc.uid,
       drafts: ruleSources.drafts,
       favorites: ruleSources.favorites,
+      betaAccess,
+      betaRules: betaVisibleRuleSets(betaAccess),
     });
     const drafts = typeof api.workshopDrafts === 'function' ? api.workshopDrafts() : [];
     const favorites = typeof api.workshopFavorites === 'function' ? api.workshopFavorites() : [];

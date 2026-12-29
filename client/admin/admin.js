@@ -5223,7 +5223,7 @@ function renderRuleSets(state) {
     card.className = `rule-card${rule.id === editingRuleId ? ' editing' : ''}`;
     const name = document.createElement('strong');
     name.className = 'rule-card-name';
-    name.textContent = rule.hiddenFromPlayers ? `${rule.name}（对玩家不可见）` : rule.name;
+    name.textContent = rule.hiddenFromPlayers ? `${rule.name}（内测可见）` : rule.name;
     const actions = document.createElement('div');
     actions.className = 'order-actions';
     const view = document.createElement('button');
@@ -5295,6 +5295,7 @@ function applyRuleFormMode() {
   }
   syncRuleBotFields();
   if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.disabled = readonly;
+  if (refs.ruleHiddenFromPlayers) syncHiddenFromPlayersBtn();
   if (refs.dirtyPill) refs.dirtyPill.hidden = readonly;
   if (refs.ruleEditHint) {
     refs.ruleEditHint.textContent = readonly
@@ -5313,12 +5314,27 @@ function releaseRuleLock() {
   if (id) releaseEditLockQuiet('rule', id);
 }
 
+function syncHiddenFromPlayersBtn() {
+  const btn = refs.ruleHiddenFromPlayers;
+  if (!btn) return;
+  const on = btn.dataset.on === '1';
+  btn.classList.toggle('is-on', on);
+  btn.setAttribute('aria-checked', on ? 'true' : 'false');
+}
+
+function setHiddenFromPlayers(on) {
+  const btn = refs.ruleHiddenFromPlayers;
+  if (!btn) return;
+  btn.dataset.on = on ? '1' : '0';
+  syncHiddenFromPlayersBtn();
+}
+
 function exitRuleSetEdit() {
   releaseRuleLock();
   editingRuleId = null;
   ruleFormMode = 'create';
   if (refs.ruleSetNameInput) refs.ruleSetNameInput.value = '';
-  if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = false;
+  setHiddenFromPlayers(false);
   setRuleSetEditUI();
 }
 
@@ -5335,7 +5351,7 @@ function loadRuleSetForm(rule) {
     editingRuleId = rule.id;
     const fixed = rule.fixed && typeof rule.fixed === 'object' ? rule.fixed : {};
     refs.ruleSetNameInput.value = rule.name || '';
-    if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = rule.hiddenFromPlayers === true;
+    setHiddenFromPlayers(rule.hiddenFromPlayers === true);
     fillRulesValues(fixed);
     renderRuleBuildings(rule.buildings && rule.buildings.length ? rule.buildings : (snapshot.buildingDefaults || []));
     loadRuleCityLevels('', rule.cityLevels || [], ruleDecayPercentOf(fixed))
@@ -5347,7 +5363,7 @@ function loadRuleSetForm(rule) {
   } else {
     editingRuleId = null;
     refs.ruleSetNameInput.value = '';
-    if (refs.ruleHiddenFromPlayers) refs.ruleHiddenFromPlayers.checked = false;
+    setHiddenFromPlayers(false);
     if (snapshot) {
       fillRulesForm(snapshot);
       renderMatchSettings(snapshot, snapshot.matchSettings || {});
@@ -5372,6 +5388,11 @@ async function showRuleEdit(rule) {
   showRuleEntry('map');
   loadRuleSetForm(rule || null);
   applyRuleFormMode();
+  // 标题栏与标签栏高度在表单回填后才稳定，布局、字体、下一帧各校正一次吸顶位置
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    syncRuleEditorSticky();
+    window.dispatchEvent(new Event('resize'));
+  }));
   if (refs.rulesStatus) {
     refs.rulesStatus.className = 'status-line';
     refs.rulesStatus.textContent = rule
@@ -5631,7 +5652,7 @@ async function saveRuleSet() {
     cityLevels: readRuleCityLevels(),
     buildings: readRuleBuildings(),
     match: readMatchForm(),
-    hiddenFromPlayers: refs.ruleHiddenFromPlayers ? refs.ruleHiddenFromPlayers.checked === true : false,
+    hiddenFromPlayers: refs.ruleHiddenFromPlayers ? refs.ruleHiddenFromPlayers.dataset.on === '1' : false,
   };
   const wasEditing = !!editingRuleId;
   const data = editingRuleId
@@ -7000,8 +7021,8 @@ function playerBetaButton(player) {
 
 async function setPlayerBeta(player, betaAccess) {
   const text = betaAccess
-    ? `给「${player.name}」开启内测资格？\n\n之后他作为房主时可以看到并改游戏规则，包括对玩家不可见的规则。`
-    : `关闭「${player.name}」的内测资格？\n\n之后他创建房间和房间设置里都看不到游戏规则。`;
+    ? `给「${player.name}」开启内测资格？\n\n之后他作为房主时可以看到并改游戏规则，包括标记「对内测玩家可见」的规则。`
+    : `关闭「${player.name}」的内测资格？\n\n之后他创建房间和房间设置里只能看到默认规则。`;
   if (!window.confirm(text) || playerAdminBusy) return;
   playerAdminBusy = true;
   try {
@@ -9009,6 +9030,11 @@ if (refs.saveRuleSetBtn) {
 if (refs.cancelRuleSetBtn) {
   refs.cancelRuleSetBtn.addEventListener('click', () => cancelEditRuleSet());
 }
+if (refs.ruleHiddenFromPlayers) {
+  refs.ruleHiddenFromPlayers.addEventListener('click', () => {
+    setHiddenFromPlayers(refs.ruleHiddenFromPlayers.dataset.on !== '1');
+  });
+}
 if (el('workshopRuleBackBtn')) {
   el('workshopRuleBackBtn').addEventListener('click', () => switchView('rules'));
 }
@@ -9104,6 +9130,9 @@ function syncRuleEditorSticky() {
   const head = document.querySelector('#view-ruleEdit .panel-head');
   const topbar = document.querySelector('.topbar');
   const topbarH = topbar && getComputedStyle(topbar).display !== 'none' ? topbar.offsetHeight : 0;
+  // 标签栏是 sticky 吸顶元素：自身停在 top 位置后往下占满自身高度。
+  // top 只给标题栏留出高度，不再叠加标签栏自身高度；标签栏底边由正常文档流紧贴表单内容顶部，
+  // 吸顶后表单首行不会被标签栏压住。
   const headH = head ? head.offsetHeight : 0;
   document.documentElement.style.setProperty('--rule-editor-sticky-top', `${Math.ceil(topbarH + headH + 8)}px`);
 }
@@ -9174,6 +9203,10 @@ if (ruleEntryNav) {
 }
 syncRuleEditorSticky();
 window.addEventListener('resize', syncRuleEditorSticky);
+// 进入规则编辑页时标题栏（含规则名称一行）才从 hidden 变为可见，高度此时才稳定；
+// 首次计算可能读到 0，待布局与字体加载完成后再校正一次，避免条目栏定位偏高遮挡内容。
+requestAnimationFrame(() => requestAnimationFrame(syncRuleEditorSticky));
+window.addEventListener('load', syncRuleEditorSticky);
 
 refs.rulesForm.addEventListener('submit', (e) => e.preventDefault());
 refs.rulesForm.addEventListener('input', (event) => {

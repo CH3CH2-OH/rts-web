@@ -63,6 +63,7 @@
   background: var(--panel);
   border: 1px solid var(--border-dim);
   border-radius: 6px;
+  margin-bottom: 55px;
 }
 
 .rule-entry-nav[hidden] { display: none; }
@@ -75,6 +76,12 @@
   gap: 6px;
 }
 
+/* 父级分类与子级条目之间留出层级分隔：子级行整体缩进一档，视觉上从属于父级 */
+.rule-entry-group {
+  margin-left: 14px;
+  margin-top: 2px;
+}
+
 .rule-entry-group[hidden] { display: none !important; }
 
 .rule-entry-cat,
@@ -82,33 +89,49 @@
   appearance: none;
   width: auto;
   margin: 0;
-  padding: 5px 12px;
   text-align: center;
   color: var(--dim);
   background: transparent;
   border: 1px solid var(--border-dim);
-  border-radius: 999px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
   letter-spacing: 0.04em;
   cursor: pointer;
 }
 
+/* 父级分类：参考地图页签的扁平标签，深色底、窄圆角、顶部强调条 */
+.rule-entry-cat {
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(8, 20, 19, 0.92);
+  border-radius: 5px 5px 0 0;
+}
+
 .rule-entry-cat::before { content: none; }
+
+/* 子级条目：长方形次级标签，小圆角而非胶囊 */
+.rule-entry-btn {
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 400;
+  background: rgba(5, 12, 13, 0.5);
+  border-radius: 4px;
+}
+
 .rule-entry-cat:hover,
 .rule-entry-btn:hover { color: var(--text); border-color: rgba(63, 224, 200, 0.45); }
 
 .rule-entry-cat.is-active {
-  color: #041311;
-  background: var(--accent);
-  border-color: transparent;
+  color: var(--text);
+  background: rgba(8, 20, 19, 0.95);
+  border-color: var(--border-dim);
+  border-bottom-color: transparent;
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
-.rule-entry-btn { font-weight: 400; color: var(--text); }
 .rule-entry-btn.is-active {
   color: var(--accent);
-  background: rgba(63, 224, 200, 0.1);
+  background: rgba(63, 224, 200, 0.12);
   border-color: rgba(63, 224, 200, 0.55);
   box-shadow: none;
   font-weight: 600;
