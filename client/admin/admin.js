@@ -7377,25 +7377,25 @@ const BOT_ADMIN_TABS = [
   ['roster', '名单'],
   ['daily', '共用'],
   ['actions', '动作对照'],
-  ['scheme', '方案树'],
-  ['weights', '权重决策'],
+  ['scheme', '方案模型'],
+  ['weights', '决策模型'],
 ];
 const BOT_HELP = {
-  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用、动作说明、方案树和权重。共用页同时改每天上限和计划层。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
-  save: '把名单、共用、方案树和权重写入后台。之后入座的机器人才会抄新配置。',
+  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用、动作说明、方案模型和决策模型。共用页同时改每天上限和计划层。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
+  save: '把名单、共用、方案模型和决策模型写入后台。之后入座的机器人才会抄新配置。',
   reset: '恢复成只有默认方案，名单清空，权重回到默认。已经入座的机器人不受影响。',
   tabRoster: '决定开局补哪些机器人。第 1 个空位用第 1 条，最多 12 名。',
-  tabDaily: '方案树和权重决策共用每天最多指令和计划层。',
+  tabDaily: '方案模型和决策模型共用每天最多指令和计划层。',
   tabActions: '只说明现在会发哪些动作，不能在这里改机器人行为。',
-  tabScheme: '给走方案树的机器人编辑行为树。名单里选了方案树的，才会用这里的方案。',
-  tabWeights: '给走权重决策的机器人改权重和门槛。方案树节点不在这里改。',
-  roster: '开局按空位顺序补人。名单缺项或没写大脑时，这一名按方案树入座，并抄房间规则里的回退方案。',
+  tabScheme: '给走方案模型的机器人编辑行为树。名单里选了方案模型的，才会用这里的方案。',
+  tabWeights: '给走决策模型的机器人改权重和门槛。方案模型节点不在这里改。',
+  roster: '开局按空位顺序补人。名单缺项或没选模型时，这一名按方案模型入座，并抄房间规则里的回退方案。',
   rosterName: '入座后显示的名字。空着就用机器人1、机器人2。最多 12 个字。',
-  rosterBrain: '方案树按节点条件选动作。权重决策在能做的目标里取权重最高的一条。未写大脑时按方案树，并用房间回退方案。',
-  rosterScheme: '这名方案树机器人入座时抄哪一份方案。大脑是权重决策时不用选。',
+  rosterBrain: '方案模型按节点条件选动作。决策模型在能做的目标里取权重最高的一条。未选模型时按方案模型，并用房间回退方案。',
+  rosterScheme: '这名方案模型机器人入座时抄哪一份方案。模型是决策模型时不用选。',
   rosterAdd: '在名单末尾加一名。最多 12 名。',
   rosterRemove: '去掉名单最后一名。',
-  daily: '两种大脑都用这一份每天上限和计划层。',
+  daily: '两种模型都用这一份每天上限和计划层。',
   maxActions: '出征、建造、招兵加在一起，同一天不超过这个数。范围 1 到 8，默认 3。',
   planSurviveFoodDays: '现存的粮养不到这么多天时，先保命再重算计划。默认 1。',
   planProbeTroops: '未知城第一次合计派出这么多兵。默认 3。',
@@ -7408,7 +7408,7 @@ const BOT_HELP = {
   planWatchOtherBattles: '别人交战时，用看见的守军数更新情报。默认开。',
   planAbortMaxRatio: '自己交战时吃到本局最大伤害倍数就召回。默认开。',
   planAbortHopelessFight: '自己交战时既打不下也削不动就召回。默认开。',
-  weights: '权重决策机器人共用这一份。能做的目标里，取权重最高的一条。保命成立时先保命。',
+  weights: '决策模型机器人共用这一份。能做的目标里，取权重最高的一条。保命成立时先保命。',
   surviveWeight: '粮不够时这一支的分数。越高越先保命，默认 100。',
   surviveFoodDays: '现存的粮养不了这么多天时，保命才成立。默认 1。',
   stockpileWeight: '有空建筑位并且钱够盖时，这一支的分数就是这个权重。默认 40。',
@@ -7692,7 +7692,7 @@ function renderBotRosterPanel() {
   const title = botTitleWithHelp('h3', '名单', BOT_HELP.roster);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。大脑为权重决策时不选方案。';
+  hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。模型为决策模型时不选方案。';
   panel.append(title, hint);
   const table = document.createElement('div');
   table.className = 'bot-roster-table';
@@ -7700,7 +7700,7 @@ function renderBotRosterPanel() {
   head.className = 'bot-roster-row bot-roster-head';
   head.append(
     botTitleWithHelp('span', '名字', BOT_HELP.rosterName),
-    botTitleWithHelp('span', '大脑', BOT_HELP.rosterBrain),
+    botTitleWithHelp('span', '模型', BOT_HELP.rosterBrain),
     botTitleWithHelp('span', '方案', BOT_HELP.rosterScheme),
   );
   table.append(head);
@@ -7716,7 +7716,7 @@ function renderBotRosterPanel() {
       botMarkDirty();
     });
     const brain = document.createElement('select');
-    for (const [value, label] of [['', '未写，回退方案树'], ['scheme', '方案树'], ['weights', '权重决策']]) {
+    for (const [value, label] of [['', '未写，回退方案模型'], ['scheme', '方案模型'], ['weights', '决策模型']]) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = label;
@@ -7822,7 +7822,7 @@ function renderBotDailyPanel() {
   const title = botTitleWithHelp('h3', '共用', BOT_HELP.daily);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '方案树和权重决策都用这个每天最多指令和计划层。';
+  hint.textContent = '方案模型和决策模型都用这个每天最多指令和计划层。';
   panel.append(title, hint);
   const fields = document.createElement('div');
   fields.className = 'bot-fields bot-weight-fields';
@@ -7869,10 +7869,10 @@ function renderBotPlanField(field, weights) {
 function renderBotWeightsPanel() {
   const panel = document.createElement('section');
   panel.className = 'bot-column bot-weights-panel';
-  const title = botTitleWithHelp('h3', '权重决策', BOT_HELP.weights);
+  const title = botTitleWithHelp('h3', '决策模型', BOT_HELP.weights);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '权重决策机器人共用这一份。方案树的节点不在这里改。';
+  hint.textContent = '决策模型机器人共用这一份。方案模型的节点不在这里改。';
   panel.append(title, hint);
   const fields = document.createElement('div');
   fields.className = 'bot-fields bot-weight-fields';
@@ -8543,7 +8543,7 @@ async function saveBotAdmin() {
       body: JSON.stringify({ schemes: botAdmin.schemes, weights: botEnsureWeights(), roster: botAdmin.roster }),
     });
     botApplyLoaded(data, botAdmin.schemeId);
-    botStatus('已保存。之后入座的机器人按名单抄走名字和大脑。', true);
+    botStatus('已保存。之后入座的机器人按名单抄走名字和模型。', true);
     toast('机器人方案已保存');
   } catch (err) {
     botStatus(err.message || '保存失败');

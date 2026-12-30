@@ -1,7 +1,7 @@
 /**
  * 机器人实例。对局需要补空位时坐进房间，对局结束离开。
  * 入局时抄一份方案。可见数据在 botFacts，房间逻辑地图在 botMap，局内操作在 botCommands。
- * 事实更新后按方案树走一轮：并行的胜负和过日子各最多发一条指令。
+ * 事实更新后按方案模型走一轮：并行的胜负和过日子各最多发一条指令。
  */
 
 import { DATA_DIR, loadBotConfig as dbLoadBotConfig, saveBotConfig as dbSaveBotConfig } from '../db/index.js';

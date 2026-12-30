@@ -6,13 +6,13 @@ const adminJs = fs.readFileSync(new URL('../admin/admin.js', import.meta.url), '
 const adminHtml = fs.readFileSync(new URL('../admin/index.html', import.meta.url), 'utf8');
 const adminCss = fs.readFileSync(new URL('../admin/admin.css', import.meta.url), 'utf8');
 
-test('机器人页用五个标签页分开名单、共用、动作对照、方案树和权重决策', () => {
-  assert.match(adminHtml, /名单、共用、动作对照、方案树、权重决策分开配置/);
+test('机器人页用五个标签页分开名单、共用、动作对照、方案模型和决策模型', () => {
+  assert.match(adminHtml, /名单、共用、动作对照、方案模型、决策模型分开配置/);
   assert.match(adminJs, /\['roster',\s*'名单'\]/);
   assert.match(adminJs, /\['daily',\s*'共用'\]/);
   assert.match(adminJs, /\['actions',\s*'动作对照'\]/);
-  assert.match(adminJs, /\['scheme',\s*'方案树'\]/);
-  assert.match(adminJs, /\['weights',\s*'权重决策'\]/);
+  assert.match(adminJs, /\['scheme',\s*'方案模型'\]/);
+  assert.match(adminJs, /\['weights',\s*'决策模型'\]/);
 });
 
 test('机器人页一次只显示当前标签页内容', () => {
