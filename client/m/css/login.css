@@ -19,6 +19,8 @@ html, body {
   min-height: 100%;
   color: var(--text);
   font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
 }
 
 body {

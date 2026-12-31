@@ -11,6 +11,8 @@ import { clearRoundTasks } from './playerPanel.js';
 import { showGameToast, showReconnectPrompt } from './modals.js';
 import { closeProfile } from './profilePanel.js';
 import { fitRadius, hexMetrics, hexPath } from '../hex.js';
+import { canvasPaintDpr, canvasViewWidth } from '../canvasPaintDpr.js';
+import { canvasMaxSide, clampCanvasSize, IOS_CANVAS_MAX_PIXELS } from '../canvasBudget.js';
 import { offerMatchReconnect } from './matchmaking.js';
 import { avatarElement } from './avatar.js';
 import { lobby, me, reconnectExit, rejoinLoad, tileCodeAt, tileIndexOfCode } from './state.js';
@@ -321,6 +323,17 @@ export function enterRoom(room) {
   net.connect();
 }
 
+/** 重连进对局时房间内容被藏起。预加载结束或结算回房后，仍在房间里就把房间内容露出来。 */
+export function restoreRoomLobby() {
+  if (!net.roomId || rejoinLoad.pending) return;
+  const picker = el('roomPicker');
+  if (picker && !picker.hidden) return;
+  const body = el('lobbyBody');
+  if (body && !body.hidden) return;
+  hidePicker();
+  if (lobby.roomName || lobby.roomCode) setCurrentRoomName(lobby.roomName, lobby.roomCode);
+}
+
 /** 匹配或排位已经由服务器开出正式房间。留在房间里选主公，不打开选择主公页。 */
 export function revealGameRoom() {
   const lordWasOpen = roomLordIsOpen();
@@ -598,12 +611,26 @@ function drawCreateRoomMap() {
   const cssH = canvas.clientHeight || 132;
   if (cssW < 20 || cssH < 20) return;
 
-  const dpr = Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1));
-  canvas.width = Math.round(cssW * dpr);
-  canvas.height = Math.round(cssH * dpr);
+  const rect = canvas.getBoundingClientRect();
+  const dpr = canvasPaintDpr({
+    devicePixelRatio: window.devicePixelRatio || 1,
+    clientWidth: cssW,
+    viewWidth: canvasViewWidth({
+      clientWidth: cssW,
+      rectWidth: rect.width || cssW,
+      viewportWidth: window.innerWidth || rect.width || cssW,
+      mobileStage: !!document.getElementById('mobileStage'),
+    }),
+  });
+  const sized = clampCanvasSize(Math.round(cssW * dpr), Math.round(cssH * dpr), {
+    maxSide: canvasMaxSide(),
+    maxPixels: IOS_CANVAS_MAX_PIXELS,
+  });
+  canvas.width = sized.width;
+  canvas.height = sized.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(canvas.width / cssW, 0, 0, canvas.height / cssH, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
   const radius = fitRadius(map.width, map.height, cssW - 6, cssH - 6, 2, 18);

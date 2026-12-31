@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { botSeatPlan, isBot } from './features/bots.js';
+import './features/resources.js';
 import { api, createRoomState, inRoom, rooms } from './runtime.js';
 
 test('bot seats fill open seats up to the configured count', () => {
@@ -114,8 +115,8 @@ test('each seated bot copies its roster name and brain', () => {
     { id: 'hold', name: '固守', root: { id: 'root', type: 'action', title: '待命', command: null, args: {} } },
   ];
   api.botRoster = [
-    { name: '张角', brain: 'scheme', schemeId: 'hold' },
-    { name: '陈平', brain: 'weights', schemeId: '' },
+    { name: '张角', style: 'aggressive' },
+    { name: '陈平', style: 'diplomatic' },
   ];
   api.botWeights = { daily: { maxActions: 3 } };
   api.cfg = () => ({ capacity: 4, bots: { fillEmpty: true, count: 2, schemeId: 'default' } });
@@ -127,13 +128,15 @@ test('each seated bot copies its roster name and brain', () => {
       api.seatMatchBots();
       const bots = [...room.state.players.values()].filter(isBot).sort((a, b) => a.seat - b.seat);
       assert.equal(bots[0].name, '张角');
-      assert.equal(bots[0].botBrain, 'scheme');
-      assert.equal(bots[0].botScheme.id, 'hold');
+      assert.equal(bots[0].botStyle, 'aggressive');
       assert.equal(bots[1].name, '陈平');
-      assert.equal(bots[1].botBrain, 'weights');
+      assert.equal(bots[1].botStyle, 'diplomatic');
       assert.equal(bots[1].botWeightConfig.daily.maxActions, 3);
       assert.equal(bots[0].botWeightConfig.plan.probeTroops, 3);
       assert.equal(bots[1].botWeightConfig.plan.probeTroops, 3);
+      assert.equal(bots[0].botWeightConfig.late.allowAlly, 1);
+      assert.equal(bots[0].botWeightConfig.late.allowSplit, 1);
+      assert.equal(bots[0].botWeightConfig.late.seekRate, 5);
     });
   } finally {
     rooms.delete(room.id);
@@ -175,7 +178,7 @@ test('snapshot restore puts match bots back on their old seats', () => {
       assert.equal(isBot(bot), true);
       assert.equal(bot.name, '机器人1');
       assert.equal(bot.seat, 2);
-      assert.equal(bot.botBrain, 'scheme');
+      assert.equal(bot.botStyle, 'steady');
       assert.equal(bot.cityId, 'c-huang');
     });
   } finally {
@@ -187,6 +190,57 @@ test('snapshot restore puts match bots back on their old seats', () => {
     else api.lordCatalog = previousCatalog;
     if (previousBadge === undefined) delete api.factionBadgeForColor;
     else api.factionBadgeForColor = previousBadge;
+  }
+});
+
+test('round profile keeps the seated bot style', () => {
+  const room = { id: 'bot-profile-style', origin: '', closedSeats: [], state: createRoomState() };
+  rooms.set(room.id, room);
+  const previousCfg = api.cfg;
+  const previousRoster = api.botRoster;
+  const previousCatalog = api.lordCatalog;
+  const previousBadge = api.factionBadgeForColor;
+  api.botRoster = [{ name: '张角', style: 'aggressive' }];
+  api.cfg = () => ({ capacity: 4, bots: { fillEmpty: true, count: 1, schemeId: 'default' } });
+  api.lordCatalog = [{ id: 7, name: '测试主公' }];
+  api.factionBadgeForColor = () => ({ glyph: '', color: '', key: '' });
+  const previousPlayerCity = api.playerCity;
+  const previousOwned = api.ownedCityIdsOf;
+  const previousMain = api.designatedMainCityId;
+  api.playerCity = (player) => (player && player.cityId ? { id: player.cityId, name: player.cityName || '' } : null);
+  api.ownedCityIdsOf = (uid) => {
+    const player = room.state.players.get(Number(uid));
+    return player && player.cityId ? [player.cityId] : [];
+  };
+  api.designatedMainCityId = (player) => (player && player.cityId) || '';
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.roundProfiles = new Map();
+      room.state.players.set(1, { uid: 1, role: 'player', seat: 1, name: '玩家' });
+      api.seatMatchBots();
+      const bot = [...room.state.players.values()].find(isBot);
+      const profile = api.roundProfileOf(bot.uid);
+      assert.equal(profile.botStyle, 'aggressive');
+      room.state.players.delete(bot.uid);
+      const restored = api.roundProfileOf(bot.uid);
+      assert.equal(restored.botStyle, 'aggressive');
+    });
+  } finally {
+    rooms.delete(room.id);
+    api.botRoster = previousRoster;
+    if (previousCfg === undefined) delete api.cfg;
+    else api.cfg = previousCfg;
+    if (previousCatalog === undefined) delete api.lordCatalog;
+    else api.lordCatalog = previousCatalog;
+    if (previousBadge === undefined) delete api.factionBadgeForColor;
+    else api.factionBadgeForColor = previousBadge;
+    if (previousPlayerCity === undefined) delete api.playerCity;
+    else api.playerCity = previousPlayerCity;
+    if (previousOwned === undefined) delete api.ownedCityIdsOf;
+    else api.ownedCityIdsOf = previousOwned;
+    if (previousMain === undefined) delete api.designatedMainCityId;
+    else api.designatedMainCityId = previousMain;
   }
 });
 
@@ -207,7 +261,7 @@ test('an empty roster still seats scheme bots from the room scheme', () => {
       api.seatMatchBots();
       const bot = [...room.state.players.values()].find(isBot);
       assert.equal(bot.name, '机器人1');
-      assert.equal(bot.botBrain, 'scheme');
+      assert.equal(bot.botStyle, 'steady');
       assert.equal(bot.botScheme.id, 'default');
     });
   } finally {

@@ -372,6 +372,94 @@ test('fact collection adds room rules and this bot seize offers', () => {
   }
 });
 
+test('main city seize offer facts keep public break fields and drop hidden stock', () => {
+  const room = { id: 'bot-facts-break', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    cfg: api.cfg,
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    seizeGarrisonRows: api.seizeGarrisonRows,
+    lootNpcsAt: api.lootNpcsAt,
+    publicLootNpcs: api.publicLootNpcs,
+    raidHonorCost: api.raidHonorCost,
+    clampVassalTax: api.clampVassalTax,
+    captiveCountOf: api.captiveCountOf,
+    captiveMax: api.captiveMax,
+  };
+  api.cfg = () => ({ victoryMode: 'honor', troopFoodPerDay: 1, recruitPrice: 1, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3 });
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({
+    day: 2,
+    players: [{ id: 'P9', cities: [{ id: 'c9', resources: { money: 800, food: 800, troops: 30 } }] }],
+    self: { id: 'B2', resources: { money: 200, food: 200, troops: 10, honor: 20 }, cities: [{ id: 'c0', isMain: true }] },
+  });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: uid === 9 ? 'P9' : `U${uid}`, name: uid === 9 ? '守方' : `玩家${uid}` });
+  api.seizeGarrisonRows = () => [];
+  api.lootNpcsAt = () => [{ id: 'n1', name: '甲' }];
+  api.publicLootNpcs = (rows) => rows;
+  api.raidHonorCost = () => 10;
+  api.clampVassalTax = (value) => value;
+  api.captiveCountOf = () => 1;
+  api.captiveMax = () => 12;
+  try {
+    inRoom(room, () => {
+      room.state.players.set(-2, { uid: -2, id: 'B2', role: 'player', bot: true });
+      room.state.vassalOffers.set('V-9', {
+        id: 'V-9', attackerUid: -2, defenderUid: 9, defenderId: 'P9', defenderName: '守方',
+        cityId: 'c9', cityName: '辽宁', expiresAt: Date.now() + 30_000,
+        canVassal: true, neutral: false, resolved: false,
+      });
+      const facts = collectBotFacts(-2);
+      const offer = facts.seizeOffers[0];
+      assert.equal(offer.canVassal, true);
+      assert.equal(offer.defenderId, 'P9');
+      assert.equal(offer.cityName, '辽宁');
+      assert.equal(offer.raidHonorCost, 10);
+      assert.equal(offer.npcs[0].id, 'n1');
+      assert.equal(offer.money, undefined);
+      assert.equal(offer.food, undefined);
+      assert.equal(facts.captives.count, 1);
+      assert.equal(facts.captives.max, 12);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});
+
+test('people facts keep own family and city offices and drop other seats', () => {
+  const room = { id: 'bot-people-facts', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  try {
+    inRoom(room, () => {
+      room.state.npcCards = [
+        { id: 'n1', name: '甲' },
+        { id: 'n2', name: '乙' },
+      ];
+      room.state.npcOwned = new Map([[-2, ['n1']], [9, ['n2']]]);
+      room.state.npcOffices = new Map([['n1', { cityId: 'c0', office: 'taishou' }]]);
+      room.state.npcPosts = new Map([['n1', 'c0']]);
+      const facts = collectBotFacts(-2);
+      assert.equal(facts.people.family.some((row) => row.id === 'n1' && row.name === '甲'), true);
+      assert.equal(facts.people.family.some((row) => row.id === 'n2'), false);
+      assert.equal(facts.people.offices.some((row) => row.cityId === 'c0' && row.office === 'taishou' && row.cardId === 'n1'), true);
+    });
+  } finally {
+    rooms.delete(room.id);
+  }
+});
+
 test('queries omit hidden neighbor troops even when facts still carry them', () => {
   const facts = {
     resources: {
@@ -408,5 +496,88 @@ test('queries omit hidden neighbor troops even when facts still carry them', () 
     assert.equal(row.infantry, undefined);
     assert.equal(row.archer, undefined);
     assert.equal(row.cavalry, undefined);
+  }
+});
+
+test('faction facts name the lord and the lord main city without copying hidden stock', () => {
+  const room = { id: 'bot-faction-facts', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    visibleResourceFacts: api.visibleResourceFacts,
+    relationsPayload: api.relationsPayload,
+    marchStatePayload: api.marchStatePayload,
+  };
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({
+    day: 2,
+    players: [
+      { id: 'B2', cities: [{ id: 'c0', isMain: true }] },
+      { id: 'P9', cities: [{ id: 'c9', isMain: true }] },
+    ],
+    self: { id: 'B2', cities: [{ id: 'c0', isMain: true }] },
+  });
+  api.relationsPayload = () => ([{
+    lordId: 'P9', lordUid: 9, vassalId: 'B2', vassalUid: -2,
+    money: 777, food: 666, troops: 555, cabinet: false,
+  }]);
+  try {
+    inRoom(room, () => {
+      room.state.players.set(-2, { uid: -2, id: 'B2', role: 'player', bot: true });
+      const facts = collectBotFacts(-2);
+      assert.equal(facts.faction.isLord, false);
+      assert.equal(facts.faction.lordId, 'P9');
+      assert.equal(facts.faction.lordMainCityId, 'c9');
+      assert.equal(Object.prototype.hasOwnProperty.call(facts.faction, 'money'), false);
+      assert.equal(Object.prototype.hasOwnProperty.call(facts.faction, 'food'), false);
+      assert.equal(Object.prototype.hasOwnProperty.call(facts.faction, 'troops'), false);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});
+
+test('faction facts expose cabinet seats without copying hidden stock', () => {
+  const room = { id: 'bot-cabinet-facts', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    visibleResourceFacts: api.visibleResourceFacts,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    marchStatePayload: api.marchStatePayload,
+  };
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({
+    day: 2,
+    players: [
+      { id: 'B1', cities: [{ id: 'c0', isMain: true }] },
+      { id: 'B2', cities: [{ id: 'c2', isMain: true }] },
+    ],
+    self: { id: 'B1', cities: [{ id: 'c0', isMain: true }] },
+  });
+  api.vassalCostsFor = () => ({ cabinetMax: 3 });
+  api.relationsPayload = () => ([{
+    lordId: 'B1', lordUid: -1, vassalId: 'B2', vassalUid: -2,
+    money: 777, food: 666, troops: 555, cabinet: false,
+  }]);
+  try {
+    inRoom(room, () => {
+      room.state.players.set(-1, { uid: -1, id: 'B1', role: 'player', bot: true });
+      const facts = collectBotFacts(-1);
+      assert.equal(facts.faction.hasFollowers, true);
+      assert.equal(facts.faction.anyRelation, true);
+      assert.equal(facts.faction.cabinetOpen, true);
+      assert.equal(facts.faction.promoteVassalId, 'B2');
+      assert.equal(Object.prototype.hasOwnProperty.call(facts.faction, 'money'), false);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
   }
 });

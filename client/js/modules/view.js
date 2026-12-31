@@ -8,8 +8,8 @@ import { adaptedHexRadius, mapCityInfoBadgeFontPx, mapCityNameFontPx, mapCoreCap
 import { advanceHop, bridgeHopState, bridgeTouches, hopFromSchedule, mergeBridgeWindows } from '../bridgeMarch.js';
 import { colorWithAlpha, innerContours } from '../cityOutline.js';
 import { loadTerrainImages, terrainCodeAt, terrainOf } from '../terrain.js';
-import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature } from '../mapGround.js';
-import { cellHiddenByBackground, drawMapBackground, terrainHiddenByBackground } from '../mapBackground.js';
+import { drawDecorCover, drawFeatureCover, drawGroundBase, drawNaturalFeature, paintHexBounds, releaseMatchGroundCaches } from '../mapGround.js';
+import { cellHiddenByBackground, drawMapBackground, releaseBackgroundSheets, terrainHiddenByBackground } from '../mapBackground.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, drawDecorSprite, drawLevelMarkerSprite, isLevelMarkerDecor, levelMarkerCodeOf } from '../decor.js';
 import { fortressCellAllowed } from '../fortressPick.js';
 import { collapsedSideFocus } from '../battleIconLines.js';
@@ -18,6 +18,7 @@ import { connectedMarkerIndexes, crispSpriteRect, garrisonIconDivisors, isTroopM
 import { avatarFrameImage, avatarFrameOpening, isAvatarFrame, loadAvatarFrameImages } from '../avatarFrames.js';
 import { openingOwnCityToReveal, openingPointerBlocked, openingTourAcceptsPointer } from '../openingTour.js';
 import { incomeCitySwitchTargets } from '../cityIncomeSwitch.js';
+import { cityInfoBadgeFocusCityId } from '../cityInfoBadgeFocus.js';
 import { mapClickClosesAttackPanel, mapClickHoldsInfoPanels } from '../infoPanelMapHold.js';
 import { neutralCityClickClosesCityOps } from '../neutralCityOpsClose.js';
 import { net } from '../net.js';
@@ -31,6 +32,10 @@ import {
 } from '../mapTouch.js';
 import { badgeForPlayer, NEUTRAL_BADGE } from './factionBadge.js';
 import { noteMatchFrame } from './matchHudStats.js';
+import { mapLayerNeedsRedraw, troopLayerNeedsRedraw } from '../mapTroopLayers.js';
+import { canvasPaintDpr, canvasViewWidth } from '../canvasPaintDpr.js';
+import { canvasMaxSide, clampCanvasSize, IOS_CANVAS_MAX_PIXELS, releaseCanvas } from '../canvasBudget.js';
+import { mapPanPad, mapPanCacheCanBlit, mapPanCacheBlitOrigin } from '../mapPanCache.js';
 import { handleLordHexPick } from './minePanel.js';
 import { avatarOf } from './avatar.js';
 import {
@@ -59,15 +64,18 @@ import {
   neutralCities,
   myBuildings,
   myCities,
+  onExitGame,
   territoryOutline,
 } from './state.js';
 
 loadTerrainImages().then(() => { sceneDirty = true; }).catch(() => {});
-loadTroopMarkerImages().then(() => { sceneDirty = true; }).catch(() => {});
+loadTroopMarkerImages().then(() => { sceneDirty = true; troopDirty = true; }).catch(() => {});
 loadAvatarFrameImages().then(() => { sceneDirty = true; }).catch(() => {});
 loadFortressArt().then(() => { sceneDirty = true; }).catch(() => {});
 
 let g = null;
+let gMap = null;
+let gTroop = null;
 let dpr = 1;
 /** 回放播放器借用同一套绘制时为真。不改对局镜头，也不吃掉对局里还没画完的高亮。 */
 let forceGameView = false;
@@ -83,6 +91,10 @@ const cityPulse = { index: -1, active: false, pending: false, startedAt: 0 };
 
 /** 部队面板点击某支部队后，对应的地图标记与路线闪烁 3 次 */
 const MARCH_HIGHLIGHT_MS = 1600;
+/** 行军路线箭头的不透明度。低于 1，多条路线叠在一起时仍能看见底下的地图。 */
+const MARCH_ROUTE_ALPHA = 0.36;
+/** 行军终点圈的不透明度，和箭头一起淡下去。 */
+const MARCH_ROUTE_END_ALPHA = 0.26;
 const marchHighlight = { id: '', startedAt: 0 };
 const cityHighlight = { id: '', startedAt: 0, duration: MARCH_HIGHLIGHT_MS };
 const cityGroupHighlight = { ids: new Set(), startedAt: 0, duration: 2000, strong: false };
@@ -217,7 +229,7 @@ function syncAttackHover(hit) {
   if (!changed) return;
   attackHover = hit;
   previewAttackTarget(hit ? hit.x : null, hit ? hit.y : null);
-  markSceneDirty();
+  markTroopDirty();
 }
 /** 每次 hover 部队后，信息气泡最多展示 3 秒；移开后重新 hover 才重新计时 */
 const MARCH_HOVER_MS = 3000;
@@ -256,6 +268,9 @@ let cameraAnim = null;
 let zoomWheelLockUntil = 0;
 /** 下一帧需要把画面画出来。行军、交战、呼吸灯不靠这个标记，它们自己会持续动。 */
 let sceneDirty = true;
+let troopDirty = true;
+let mapPanCache = null;
+let mapPanCacheCanvas = null;
 let lastRafAt = 0;
 /** 最近一帧算好的部队标记屏幕坐标，鼠标命中直接用，不再重算路线 */
 const markerHits = [];
@@ -367,22 +382,30 @@ function contentPixelBox(hex, radius, bounds) {
   };
 }
 
-/** 当前画面盖住的格子。非城池区地形只铺在地图外面看得见的边上。 */
-function viewportPaintBounds(hex, ox, oy, viewW, viewH) {
-  const minWorldX = -ox;
-  const maxWorldX = viewW - ox;
-  const minWorldY = -oy;
-  const maxWorldY = viewH - oy;
-  const minY = Math.floor((minWorldY - hex.radius) / hex.rowStep) - 1;
-  const maxY = Math.ceil((maxWorldY - hex.radius) / hex.rowStep) + 1;
-  let minX = Infinity;
-  let maxX = -Infinity;
-  for (const y of [minY, minY + 1, maxY - 1, maxY]) {
-    const shift = Math.abs(y) % 2 === 1 ? hex.colStep / 2 : 0;
-    minX = Math.min(minX, Math.floor((minWorldX - shift) / hex.colStep) - 2);
-    maxX = Math.max(maxX, Math.ceil((maxWorldX - shift) / hex.colStep) + 2);
-  }
-  return { minX, minY, maxX, maxY };
+function unionHexBounds(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    minX: Math.min(a.minX, b.minX),
+    minY: Math.min(a.minY, b.minY),
+    maxX: Math.max(a.maxX, b.maxX),
+    maxY: Math.max(a.maxY, b.maxY),
+  };
+}
+
+/** 缩小到能看见整图时，地形和非城池区铺满当前镜头。 */
+function layoutPaintBounds(hex, ox, oy, viewW, viewH, boxX, boxY, boxW, boxH, mapBounds) {
+  const fitScale = Math.min(viewW / Math.max(1, boxW), viewH / Math.max(1, boxH));
+  const scale = mobileStageOn() ? mobileMapMinScale(fitScale) : 1;
+  const panX = viewW / 2 - (boxX + boxW / 2) * scale;
+  const panY = viewH / 2 - (boxY + boxH / 2) * scale;
+  return unionHexBounds(mapBounds, paintHexBounds(hex, ox, oy, {
+    panX,
+    panY,
+    scale,
+    viewW,
+    viewH,
+  }));
 }
 
 /** 地图在画布里的基础布局（缩放前）。按地图本身适配窗口，四周留一点边。非城池区地形补在露出来的空白上，不把地图缩小。 */
@@ -429,7 +452,7 @@ function mapLayout(w, h, gameMap) {
     boxH: box.contentH,
     viewLeft: 0,
     viewRight: 0,
-    paintBounds: wild ? viewportPaintBounds(hex, ox, oy, viewW, h) : null,
+    paintBounds: wild ? layoutPaintBounds(hex, ox, oy, viewW, h, ox + box.leftPx, oy + box.topPx, box.contentW, box.contentH, base) : null,
     lockPan: wild,
   };
   layoutCache = {
@@ -925,11 +948,18 @@ function applyPendingCityFocus(w, h, layout, gameMap) {
 
 export function markSceneDirty() {
   sceneDirty = true;
+  troopDirty = true;
+}
+
+/** 只有部队、路线或攻打闪烁变了。地图层保持上一帧。 */
+export function markTroopDirty() {
+  troopDirty = true;
 }
 
 /** 地形、城名、头像有变化，下一帧按当前视野重画。 */
 export function invalidateStaticMap() {
   sceneDirty = true;
+  troopDirty = true;
   marchView.routeVersion += 1;
 }
 
@@ -952,6 +982,7 @@ function stepCamera() {
   camera.panX = cameraAnim.fromPanX + (camera.targetPanX - cameraAnim.fromPanX) * ease;
   camera.panY = cameraAnim.fromPanY + (camera.targetPanY - cameraAnim.fromPanY) * ease;
 
+  const scaleChanged = camera.scale !== cameraAnim.fromScale || camera.targetScale !== cameraAnim.fromScale;
   if (t >= 1) {
     camera.scale = camera.targetScale;
     camera.panX = camera.targetPanX;
@@ -960,12 +991,13 @@ function stepCamera() {
     cameraAnimating = false;
     cameraAnim = null;
     if (typeof done === 'function') done();
+    sceneDirty = true;
   } else {
     const clamped = clampCamera(camera.panX, camera.panY, camera.scale, w, h, layout);
     camera.panX = clamped.panX;
     camera.panY = clamped.panY;
+    if (scaleChanged) sceneDirty = true;
   }
-  sceneDirty = true;
 }
 
 function startCameraTicker(durationMs, onDone) {
@@ -1118,11 +1150,46 @@ function onCanvasWheel(e) {
 /** 操作区不再显示缩放百分比、拖拽状态、选区与攻打提示；缩放只保留滚轮 */
 function updateOps() {}
 
+function canvasSizeLimit() {
+  return {
+    maxSide: canvasMaxSide(),
+    maxPixels: IOS_CANVAS_MAX_PIXELS,
+  };
+}
+
+function sizeCanvas(canvas) {
+  if (!canvas) return;
+  const sized = clampCanvasSize(
+    Math.floor(canvas.clientWidth * dpr),
+    Math.floor(canvas.clientHeight * dpr),
+    canvasSizeLimit(),
+  );
+  canvas.width = sized.width;
+  canvas.height = sized.height;
+}
+
+function paintDprOf(canvas) {
+  const clientWidth = canvas && canvas.clientWidth ? canvas.clientWidth : 1;
+  const rectWidth = canvas ? canvas.getBoundingClientRect().width : clientWidth;
+  const viewWidth = canvasViewWidth({
+    clientWidth,
+    rectWidth: rectWidth || clientWidth,
+    viewportWidth: window.innerWidth || rectWidth || clientWidth,
+    mobileStage: !!document.getElementById('mobileStage'),
+  });
+  return canvasPaintDpr({
+    devicePixelRatio: window.devicePixelRatio || 1,
+    clientWidth,
+    viewWidth: viewWidth || clientWidth,
+  });
+}
+
 function resize() {
+  if (!forceGameView && !inGameView()) return;
   const c = refs.canvas;
-  dpr = Math.min(2, window.devicePixelRatio || 1);
-  c.width = Math.floor(c.clientWidth * dpr);
-  c.height = Math.floor(c.clientHeight * dpr);
+  dpr = paintDprOf(c);
+  sizeCanvas(c);
+  sizeCanvas(refs.troopCanvas);
 
   // 窗口变化后目标位置按新尺寸重新限制
   const gameMap = getGameMap();
@@ -1150,8 +1217,9 @@ let outsideHexTile = null;
 
 /** 底色和网格不随行军变化。窗口尺寸没变时直接贴上一次的图，避免每帧重描整屏网格。 */
 function drawGrid(w, h) {
-  const pw = Math.max(1, Math.ceil(w * dpr));
-  const ph = Math.max(1, Math.ceil(h * dpr));
+  const sized = clampCanvasSize(Math.ceil(w * dpr), Math.ceil(h * dpr), canvasSizeLimit());
+  const pw = sized.width;
+  const ph = sized.height;
   if (!gridLayer || gridLayer.w !== pw || gridLayer.h !== ph || gridLayer.dpr !== dpr) {
     const canvas = gridLayer && gridLayer.canvas ? gridLayer.canvas : document.createElement('canvas');
     canvas.width = pw;
@@ -1417,6 +1485,8 @@ export function paintMatchFrame(canvas, now, cam, serverNowMs) {
     anim: cameraAnim,
   };
   const prevG = g;
+  const prevGMap = gMap;
+  const prevGTroop = gTroop;
   const prevCanvas = refs.canvas;
   const prevDpr = dpr;
   const prevKey = selectedMapKey;
@@ -1429,10 +1499,17 @@ export function paintMatchFrame(canvas, now, cam, serverNowMs) {
   cameraAnimating = false;
   cameraAnim = null;
   g = canvas.getContext('2d');
+  gMap = g;
+  gTroop = null;
   refs.canvas = canvas;
-  dpr = Math.min(2, window.devicePixelRatio || 1);
-  const pixelW = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-  const pixelH = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  dpr = paintDprOf(canvas);
+  const sized = clampCanvasSize(
+    Math.floor(canvas.clientWidth * dpr),
+    Math.floor(canvas.clientHeight * dpr),
+    canvasSizeLimit(),
+  );
+  const pixelW = sized.width;
+  const pixelH = sized.height;
   if (canvas.width !== pixelW || canvas.height !== pixelH) {
     canvas.width = pixelW;
     canvas.height = pixelH;
@@ -1454,11 +1531,17 @@ export function paintMatchFrame(canvas, now, cam, serverNowMs) {
     cameraAnimating = live.animating;
     cameraAnim = live.anim;
     g = prevG;
+    gMap = prevGMap;
+    gTroop = prevGTroop;
     refs.canvas = prevCanvas;
     dpr = prevDpr;
     selectedMapKey = prevKey;
     forceGameView = false;
     replayClock = 0;
+    if (!inGameView()) {
+      releaseCanvas(refs.canvas);
+      markSceneDirty();
+    }
   }
 }
 
@@ -2813,7 +2896,7 @@ function drawMarchRouteLayer(layout, gameMap, now) {
     });
   }
   for (const row of routes.values()) {
-    eachRouteRun(row.path, row.points, (run) => drawArrowRun(run, row.color, 1));
+    eachRouteRun(row.path, row.points, (run) => drawArrowRun(run, row.color, MARCH_ROUTE_ALPHA));
     if (row.blink > 0.05) {
       eachRouteRun(row.path, row.points, (run) => {
         strokePolyline(run, `rgba(255, 226, 120, ${0.85 * row.blink})`, baseWidth + 5.5, null);
@@ -2825,7 +2908,7 @@ function drawMarchRouteLayer(layout, gameMap, now) {
     drawnEnds.add(endKey);
     const end = row.points[row.points.length - 1];
     hexPath(g, end.x, end.y, layout.radius * 0.92, 1);
-    g.strokeStyle = `${row.color}bb`;
+    g.strokeStyle = colorWithAlpha(row.color, MARCH_ROUTE_END_ALPHA);
     g.lineWidth = 2 / camera.scale;
     g.stroke();
   }
@@ -3660,6 +3743,33 @@ function ownMainCity() {
   return fallback ? mapCityForSwitch(fallback.id) : null;
 }
 
+function cityInfoShownCity() {
+  const tag = document.getElementById('cityInfoTag');
+  if (!tag || tag.hidden) return null;
+  return cityFromMapId(tag.dataset.cityId);
+}
+
+function focusCityFromInfoBadge() {
+  if (!inGameView()) return;
+  const shown = cityInfoShownCity();
+  const ownMain = ownMainCity();
+  const focusId = cityInfoBadgeFocusCityId(
+    shown && shown.id,
+    shown ? cityInfoIsOwn(shown) : true,
+    ownMain && ownMain.id,
+  );
+  const city = (shown && String(shown.id) === focusId)
+    ? shown
+    : (ownMain && String(ownMain.id) === focusId ? ownMain : cityFromMapId(focusId));
+  if (!city) {
+    showNotice(shown && !cityInfoIsOwn(shown) ? '找不到这座城' : '还没有主城');
+    return;
+  }
+  panToCity(city);
+  pulseCity(city);
+  markSceneDirty();
+}
+
 function openOwnCapitalFromMobileButton(options = {}) {
   if (!inGameView()) return;
   const city = ownMainCity();
@@ -3731,12 +3841,18 @@ function bindMobileCityButton(button) {
   });
 }
 
+let citySwitchLockUntil = 0;
+const CITY_SWITCH_LOCK_MS = 450;
+
 function switchOwnIncomeCity(cityId) {
+  const now = Date.now();
+  if (now < citySwitchLockUntil) return;
   const city = mapCityForSwitch(cityId);
   if (!city) return;
   const own = cityInfoIsOwn(city)
     || (myCities.list || []).some((item) => item && String(item.id) === String(city.id) && item.isVassal !== true);
   if (!own) return;
+  citySwitchLockUntil = Date.now() + CITY_SWITCH_LOCK_MS;
   showCityInfoTag(city);
   selectCityCore(city);
   panToCity(city);
@@ -4001,6 +4117,7 @@ function showCityInfoTag(city) {
     badgeEl.style.setProperty('--badge-color', badge.color || NEUTRAL_BADGE.color);
     badgeEl.style.setProperty('--badge-text', badge.textColor || NEUTRAL_BADGE.textColor);
     badgeEl.textContent = badge.glyph || NEUTRAL_BADGE.glyph;
+    badgeEl.setAttribute('aria-label', own ? '聚焦主城' : '聚焦该城');
   }
   const role = cityInfoRole(city, roster);
   setText('cityInfoRole', role);
@@ -4892,8 +5009,8 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
     dpr,
     panX: camera.panX,
     panY: camera.panY,
-    viewW: canvas ? canvas.clientWidth : 0,
-    viewH: canvas ? canvas.clientHeight : 0,
+    viewW: mode.viewW || (canvas ? canvas.clientWidth : 0),
+    viewH: mode.viewH || (canvas ? canvas.clientHeight : 0),
     settled: terrainViewSettled(),
   };
 
@@ -5013,8 +5130,6 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawFireWallFlames(gameMap, radius, hex, ox, oy, now);
   drawFortressPickHighlight(layout, gameMap, now);
 
-  drawAttackHover(gameMap, radius, ox, oy, hex);
-  drawAttackCellFlash(gameMap, radius, ox, oy, hex, now);
   drawCityHighlight(gameMap, radius, ox, oy, hex, now);
   drawCityGroupHighlight(gameMap, radius, ox, oy, hex, now);
   drawGiftCityFlash(gameMap, radius, ox, oy, hex, now);
@@ -5053,6 +5168,12 @@ function drawGameMap(layout, gameMap, now, mode = {}) {
   drawFortressHighlight(layout, gameMap, now);
   drawAmbushMarkers(layout, gameMap);
   drawCityFaces(layout, gameMap, citySpots, radius, hex, ox, oy);
+}
+
+function drawTroopMarks(layout, gameMap, now, clip = null) {
+  const { hex, radius, ox, oy } = layout;
+  drawAttackHover(gameMap, radius, ox, oy, hex);
+  drawAttackCellFlash(gameMap, radius, ox, oy, hex, now);
   drawMarchRouteLayer(layout, gameMap, now);
   drawMarchLayer(layout, gameMap, now, clip);
 }
@@ -5318,12 +5439,150 @@ function layoutClip(w, h, layout) {
   return clipBox;
 }
 
-export function drawScene(now) {
-  if (!g) return;
+function layeredTroops() {
+  return !forceGameView && !!gTroop && !!refs.troopCanvas;
+}
+
+function clearTroopCanvas() {
+  if (!gTroop || !refs.troopCanvas) return;
+  const prev = g;
+  g = gTroop;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, refs.troopCanvas.width, refs.troopCanvas.height);
+  g = prev;
+}
+
+function prepareMatchView(now) {
   const c = refs.canvas;
   const w = c.clientWidth;
   const h = c.clientHeight;
+  const gameMap = getGameMap();
+  if (!gameMap) return null;
+  const layout = mapLayout(w, h, gameMap);
 
+  if (!forceGameView && cityPulse.pending) {
+    cityPulse.startedAt = now;
+    cityPulse.pending = false;
+  }
+
+  const mapKey = `${gameMap.id || gameMap.name || ''}|${gameMap.width}x${gameMap.height}`;
+  if (!forceGameView && selectedMapKey !== mapKey) {
+    selectedMapKey = mapKey;
+    selected = null;
+    resetCamera();
+    if (mobileStageOn() && w >= 2 && h >= 2) {
+      const centered = centerCameraOnMap(w, h, layout, camera.scale);
+      camera.panX = centered.panX;
+      camera.panY = centered.panY;
+      camera.targetPanX = centered.panX;
+      camera.targetPanY = centered.panY;
+    }
+  }
+  if (!forceGameView) applyPendingCityFocus(w, h, layout, gameMap);
+
+  const clamped = clampCamera(camera.panX, camera.panY, camera.scale, w, h, layout);
+  camera.panX = clamped.panX;
+  camera.panY = clamped.panY;
+  sceneMode.clip = layoutClip(w, h, layout);
+  return { gameMap, layout, w, h };
+}
+
+function writeMapCameraDataset(canvas) {
+  if (!canvas) return;
+  const zoomText = camera.scale.toFixed(2);
+  const panText = `${Math.round(camera.panX)},${Math.round(camera.panY)}`;
+  if (canvas.dataset.zoom !== zoomText) canvas.dataset.zoom = zoomText;
+  if (canvas.dataset.pan !== panText) canvas.dataset.pan = panText;
+}
+
+function paintMatchMap(ctx, viewW, viewH, panX, panY, now, layout, gameMap) {
+  const prevPanX = camera.panX;
+  const prevPanY = camera.panY;
+  const prevG = g;
+  camera.panX = panX;
+  camera.panY = panY;
+  g = ctx;
+  try {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0a1211';
+    ctx.fillRect(0, 0, viewW, viewH);
+    sceneMode.clip = layoutClip(viewW, viewH, layout);
+    sceneMode.viewW = viewW;
+    sceneMode.viewH = viewH;
+    ctx.save();
+    ctx.translate(panX, panY);
+    ctx.scale(camera.scale, camera.scale);
+    drawGameMap(layout, gameMap, now, sceneMode);
+    if (!layeredTroops()) drawTroopMarks(layout, gameMap, now, sceneMode.clip);
+    ctx.restore();
+  } finally {
+    camera.panX = prevPanX;
+    camera.panY = prevPanY;
+    g = prevG;
+    sceneMode.viewW = 0;
+    sceneMode.viewH = 0;
+  }
+}
+
+function ensureMapPanCacheCanvas(cssW, cssH) {
+  if (!mapPanCacheCanvas) mapPanCacheCanvas = document.createElement('canvas');
+  const sized = clampCanvasSize(Math.floor(cssW * dpr), Math.floor(cssH * dpr), canvasSizeLimit());
+  const pixelW = sized.width;
+  const pixelH = sized.height;
+  if (mapPanCacheCanvas.width !== pixelW) mapPanCacheCanvas.width = pixelW;
+  if (mapPanCacheCanvas.height !== pixelH) mapPanCacheCanvas.height = pixelH;
+  return mapPanCacheCanvas;
+}
+
+function rebuildMapPanCache(now, layout, gameMap, w, h) {
+  const pad = mapPanPad(w, h);
+  const cacheW = w + pad * 2;
+  const cacheH = h + pad * 2;
+  const canvas = ensureMapPanCacheCanvas(cacheW, cacheH);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  paintMatchMap(ctx, cacheW, cacheH, camera.panX + pad, camera.panY + pad, now, layout, gameMap);
+  mapPanCache = {
+    canvas,
+    panX: camera.panX,
+    panY: camera.panY,
+    scale: camera.scale,
+    dpr,
+    width: w,
+    height: h,
+    pad,
+  };
+  return mapPanCache;
+}
+
+function blitMapPanCache() {
+  const c = refs.canvas;
+  if (!c || !mapPanCache || !mapPanCache.canvas || !g) return false;
+  const origin = mapPanCacheBlitOrigin(mapPanCache, camera.panX, camera.panY);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(
+    mapPanCache.canvas,
+    Math.round(origin.x * dpr),
+    Math.round(origin.y * dpr),
+    c.width,
+    c.height,
+    0,
+    0,
+    c.width,
+    c.height,
+  );
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  writeMapCameraDataset(c);
+  return true;
+}
+
+function drawMapLayer(now, contentDirty = false) {
+  if (!gMap && !g) return;
+  const c = refs.canvas;
+  const w = c.clientWidth;
+  const h = c.clientHeight;
+  g = forceGameView ? g : (gMap || g);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const showMatch = forceGameView || inGameView();
   if (!showMatch) {
@@ -5332,59 +5591,46 @@ export function drawScene(now) {
     cancelOpeningTour();
     hideHighCityBanner();
     endOpeningInputLock();
+    mapPanCache = null;
     drawGrid(w, h);
+    clearTroopCanvas();
   }
 
   if (showMatch) {
-    const gameMap = getGameMap();
-    if (gameMap) {
-      const layout = mapLayout(w, h, gameMap);
-
-      // 呼吸灯的计时从真正画出对局地图这一帧开始。回放不消耗对局里还没开始的呼吸灯。
-      if (!forceGameView && cityPulse.pending) {
-        cityPulse.startedAt = now;
-        cityPulse.pending = false;
+    const view = prepareMatchView(now);
+    if (view) {
+      const { gameMap, layout } = view;
+      const panView = {
+        panX: camera.panX,
+        panY: camera.panY,
+        scale: camera.scale,
+        dpr,
+        width: w,
+        height: h,
+        mapDirty: !!contentDirty,
+        contentAnimating: mapContentAnimating(now),
+      };
+      if (!forceGameView && cameraMoving() && !contentDirty && !mapContentAnimating(now)) {
+        if (!mapPanCacheCanBlit(mapPanCache, panView)) rebuildMapPanCache(now, layout, gameMap, w, h);
+        if (mapPanCacheCanBlit(mapPanCache, panView) && blitMapPanCache()) return;
       }
-
-      // 换地图 / 新一局：重置相机与选中。回放用自己的镜头，不改对局这份。
-      const mapKey = `${gameMap.id || gameMap.name || ''}|${gameMap.width}x${gameMap.height}`;
-      if (!forceGameView && selectedMapKey !== mapKey) {
-        selectedMapKey = mapKey;
-        selected = null;
-        resetCamera();
-        if (mobileStageOn() && w >= 2 && h >= 2) {
-          const centered = centerCameraOnMap(w, h, layout, camera.scale);
-          camera.panX = centered.panX;
-          camera.panY = centered.panY;
-          camera.targetPanX = centered.panX;
-          camera.targetPanY = centered.panY;
-        }
-      }
-      if (!forceGameView) applyPendingCityFocus(w, h, layout, gameMap);
-
-      const clamped = clampCamera(camera.panX, camera.panY, camera.scale, w, h, layout);
-      camera.panX = clamped.panX;
-      camera.panY = clamped.panY;
-
       g.fillStyle = '#0a1211';
       g.fillRect(0, 0, w, h);
       g.save();
       g.translate(camera.panX, camera.panY);
       g.scale(camera.scale, camera.scale);
-      sceneMode.clip = layoutClip(w, h, layout);
       drawGameMap(layout, gameMap, now, sceneMode);
+      if (!layeredTroops()) drawTroopMarks(layout, gameMap, now, sceneMode.clip);
       g.restore();
 
-      if (!forceGameView) {
+      if (!forceGameView && !layeredTroops()) {
         drawMarchHoverOverlay(now);
         drawAmbushHoverOverlay();
         drawFortressHoverOverlay();
         updateOps();
       }
-      const zoomText = camera.scale.toFixed(2);
-      const panText = `${Math.round(camera.panX)},${Math.round(camera.panY)}`;
-      if (c.dataset.zoom !== zoomText) c.dataset.zoom = zoomText;
-      if (c.dataset.pan !== panText) c.dataset.pan = panText;
+      writeMapCameraDataset(c);
+      if (!cameraMoving()) mapPanCache = null;
       return;
     }
     drawGrid(w, h);
@@ -5399,6 +5645,35 @@ export function drawScene(now) {
     return;
   }
 
+  drawLobbyOverlay(now, w, h);
+}
+
+function drawTroopLayer(now) {
+  if (!layeredTroops() || !inGameView()) return;
+  const view = prepareMatchView(now);
+  const prev = g;
+  g = gTroop;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, refs.troopCanvas.width, refs.troopCanvas.height);
+  if (!view) {
+    g = prev;
+    return;
+  }
+  const { gameMap, layout } = view;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.save();
+  g.translate(camera.panX, camera.panY);
+  g.scale(camera.scale, camera.scale);
+  drawTroopMarks(layout, gameMap, now, sceneMode.clip);
+  g.restore();
+  drawMarchHoverOverlay(now);
+  drawAmbushHoverOverlay();
+  drawFortressHoverOverlay();
+  updateOps();
+  g = prev;
+}
+
+function drawLobbyOverlay(now, w, h) {
   if (lobby.phase === 'countdown') {
     g.fillStyle = 'rgba(232, 180, 90, 0.9)';
     g.font = '700 56px "Segoe UI", "Microsoft YaHei", sans-serif';
@@ -5423,6 +5698,12 @@ export function drawScene(now) {
   g.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
   g.textAlign = 'center';
   g.fillText(lobby.phase === 'playing' ? '本局进行中 · 在大厅等待下一局' : '等待对局开始', w / 2, h / 2 + 62);
+}
+
+export function drawScene(now) {
+  if (!g && !gMap) return;
+  drawMapLayer(now);
+  drawTroopLayer(now);
 }
 
 let rushBadgeLive = false;
@@ -5487,14 +5768,15 @@ function bridgeVisualAnimating() {
   return live || linger;
 }
 
-function sceneMoving(now) {
-  const rush = rushBadgeAnimating();
-  const berserk = berserkBadgeAnimating();
+function cameraMoving() {
+  if (cameraAnimating || drag) return true;
+  return mapTouchState.mode === 'drag' || mapTouchState.mode === 'pinch';
+}
+
+function mapContentAnimating(now) {
   const bridge = bridgeVisualAnimating();
   if (!inGameView()) return true;
-  if (cameraAnimating || drag) return true;
   if (cityPulse.active || cityPulse.pending) return true;
-  if (marchHighlight.id && now - marchHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
   if (cityHighlight.id && now - cityHighlight.startedAt < (cityHighlight.duration || MARCH_HIGHLIGHT_MS)) return true;
   if (cityGroupHighlight.ids.size && now - cityGroupHighlight.startedAt < (cityGroupHighlight.duration || 2000)) return true;
   if (fortressPick.active) return true;
@@ -5502,7 +5784,20 @@ function sceneMoving(now) {
   if (fireWallFlashLive(now)) return true;
   if (giftFlash.active && giftFlash.selectedId) return true;
   if (schemeCityPick.active) return true;
-  if (attackFlashCells().length) return true;
+  return bridge;
+}
+
+function mapSceneAnimating(now) {
+  if (!inGameView()) return true;
+  if (cameraMoving()) return true;
+  return mapContentAnimating(now);
+}
+
+function troopSceneAnimating(now) {
+  const rush = rushBadgeAnimating();
+  const berserk = berserkBadgeAnimating();
+  if (!inGameView()) return false;
+  if (marchHighlight.id && now - marchHighlight.startedAt < MARCH_HIGHLIGHT_MS) return true;
   const marches = Array.isArray(marchView.marches) ? marchView.marches : [];
   for (let i = 0; i < marches.length; i += 1) {
     const march = marches[i];
@@ -5512,7 +5807,8 @@ function sceneMoving(now) {
     }
   }
   if (Array.isArray(marchView.battles) && marchView.battles.length > 0) return true;
-  return rush || berserk || bridge;
+  if (attackFlashCells().length) return true;
+  return rush || berserk;
 }
 
 let last = 0;
@@ -5527,12 +5823,33 @@ function frame(now) {
   stepCamera();
   if (inGameView()) syncAttackSlowMarks();
   if (inGameView()) syncAttackBerserkMarks();
-  if (inGameView() && !sceneDirty && !sceneMoving(now)) return;
-  sceneDirty = false;
+  const inGame = forceGameView || inGameView();
+  const movingCamera = cameraMoving();
+  const mapAnimating = mapSceneAnimating(now);
+  const troopsMoving = troopSceneAnimating(now);
+  const contentDirty = sceneDirty;
+  const drawMap = mapLayerNeedsRedraw({
+    inGame,
+    mapDirty: sceneDirty,
+    cameraMoving: movingCamera,
+    mapAnimating,
+  });
+  const drawTroops = troopLayerNeedsRedraw({
+    inGame,
+    troopDirty,
+    cameraMoving: movingCamera,
+    troopsMoving,
+    mapRedrawn: drawMap,
+  });
+  if (!drawMap && !drawTroops) return;
+  if (drawMap) sceneDirty = false;
+  if (drawTroops) troopDirty = false;
   try {
-    drawScene(now);
+    if (drawMap) drawMapLayer(now, contentDirty);
+    if (drawTroops) drawTroopLayer(now);
   } catch (err) {
     sceneDirty = true;
+    troopDirty = true;
     // 同一类错误只记一次，避免 60fps 刷屏；修好问题后计数重置
     if (drawErrorLogged < 3) {
       drawErrorLogged += 1;
@@ -5785,7 +6102,6 @@ function onMobileCanvasPointerMove(e) {
   camera.panY = clamped.panY;
   camera.targetPanX = camera.panX;
   camera.targetPanY = camera.panY;
-  markSceneDirty();
 }
 
 function onMobileCanvasPointerUp(e) {
@@ -5860,7 +6176,6 @@ function onCanvasPointerMove(e) {
       camera.panY = clamped.panY;
       camera.targetPanX = camera.panX;
       camera.targetPanY = camera.panY;
-      markSceneDirty();
       return;
     }
   }
@@ -5973,7 +6288,10 @@ function endDrag(e) {
 
 /** 启动画面：右键拦截、缩放按钮、拖拽、尺寸监听、首帧与动画循环 */
 export function initView() {
-  g = refs.canvas.getContext('2d');
+  gMap = refs.canvas.getContext('2d');
+  g = gMap;
+  refs.troopCanvas = refs.troopCanvas || document.getElementById('gameTroops');
+  gTroop = refs.troopCanvas ? refs.troopCanvas.getContext('2d') : null;
 
   if (!mobileMapTouch()) refs.canvas.addEventListener('click', onCanvasClick);
   const mobileCityBtn = document.getElementById('mobileCityBtn');
@@ -6023,6 +6341,24 @@ export function initView() {
     syncCityInfoTools();
   });
   const cityInfoTag = document.getElementById('cityInfoTag');
+  const cityInfoBadge = document.getElementById('cityInfoBadge');
+  if (cityInfoBadge && cityInfoBadge.dataset.bound !== '1') {
+    cityInfoBadge.dataset.bound = '1';
+    cityInfoBadge.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    cityInfoBadge.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      focusCityFromInfoBadge();
+    });
+    cityInfoBadge.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      focusCityFromInfoBadge();
+    });
+  }
   const cityInfoSwitch = document.getElementById('cityInfoSwitch');
   if (cityInfoSwitch && cityInfoSwitch.dataset.bound !== '1') {
     cityInfoSwitch.dataset.bound = '1';
@@ -6118,9 +6454,27 @@ export function initView() {
     releaseOutdoorPick();
   });
 
-  new ResizeObserver(resize).observe(refs.canvas);
-  window.addEventListener('rts:redraw', () => {
+  document.addEventListener('rts-enter-game', () => {
+    resize();
     markSceneDirty();
+  });
+  onExitGame(() => {
+    releaseMatchGroundCaches();
+    releaseBackgroundSheets();
+    mapPanCache = null;
+    releaseCanvas(mapPanCacheCanvas);
+    if (gridLayer && gridLayer.canvas) releaseCanvas(gridLayer.canvas);
+    gridLayer = null;
+    if (outsideHexTile && outsideHexTile.canvas) releaseCanvas(outsideHexTile.canvas);
+    outsideHexTile = null;
+    releaseCanvas(refs.canvas);
+    releaseCanvas(refs.troopCanvas);
+    markSceneDirty();
+  });
+  new ResizeObserver(resize).observe(refs.canvas);
+  window.addEventListener('rts:redraw', (event) => {
+    if (event.detail && event.detail.troopsOnly) markTroopDirty();
+    else markSceneDirty();
     if (!attackState.active) attackCityInfoHold = false;
     refreshCityInfoTag();
   });

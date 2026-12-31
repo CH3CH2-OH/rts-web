@@ -2,6 +2,7 @@
  * 新地面层绘制：地面材质按同类格子合并后连续平铺，自然特征再按行叠在上面。
  * 游戏前端和管理后台共用这里的实现。
  */
+import { canvasMaxSide, releaseCanvas, terrainCachePixelBudget } from './canvasBudget.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, decorImageVersion, drawDecorSprite } from './decor.js';
 import { SQRT3, traceHex } from './hex.js';
 import {
@@ -16,7 +17,6 @@ import {
 export const TERRAIN_BASE_CACHE_SCALE = 2;
 const CACHE_SCALE = TERRAIN_BASE_CACHE_SCALE;
 const TILE_HEXES = 2.4;
-const MAX_CACHE_PIXELS = 18_000_000;
 const DETAIL_PAD_RATIO = 0.5;
 
 const FEATURE_STYLE = {
@@ -33,6 +33,19 @@ let groundCanvas = null;
 let detailGround = null;
 let detailGroundCanvas = null;
 let lastTerrainView = null;
+
+/** 离开对局后丢掉地形缓存，避免大厅还占着大画布把 iPhone 页面挤掉。 */
+export function releaseMatchGroundCaches() {
+  cache = null;
+  detailGround = null;
+  lastTerrainView = null;
+  releaseCanvas(groundCanvas);
+  releaseCanvas(detailGroundCanvas);
+  for (const slot of [featureSlot, decorSlot, detailFeatureSlot, detailDecorSlot]) {
+    slot.cache = null;
+    releaseCanvas(slot.canvas);
+  }
+}
 
 export function terrainDetailScale(cameraScale, dpr) {
   const scale = Number(cameraScale) > 0 ? Number(cameraScale) : 1;
@@ -77,6 +90,15 @@ export function rectContains(outer, inner) {
     && inner.y0 >= outer.y0
     && inner.x1 <= outer.x1
     && inner.y1 <= outer.y1;
+}
+
+/** 地面图案相位。分块缓存换原点后，同一世界坐标仍采到同一纹理。 */
+export function groundPatternPhase(frameOrigin, scale, options = {}) {
+  const origin = Number(frameOrigin) || 0;
+  const safeScale = Number(scale) || 0;
+  if (options.patternOrigin != null) return (Number(options.patternOrigin) - origin) * safeScale;
+  if (options.alignWorld) return -origin * safeScale;
+  return 0;
 }
 
 export function shouldRebuildDetailCache({ settled, neededScale, cacheScale, cacheRect, viewRect } = {}) {
@@ -151,15 +173,17 @@ function takeDetailGroundCanvas(width, height) {
 }
 
 function fitCacheScale(frame, wanted) {
+  const maxPixels = terrainCachePixelBudget();
+  const maxSide = canvasMaxSide();
   let scale = Math.max(0.2, Number(wanted) || CACHE_SCALE);
   let width = Math.ceil(frame.width * scale);
   let height = Math.ceil(frame.height * scale);
-  while (scale > 0.2 && (width * height > MAX_CACHE_PIXELS || width > 8192 || height > 8192)) {
+  while (scale > 0.2 && (width * height > maxPixels || width > maxSide || height > maxSide)) {
     scale /= 2;
     width = Math.ceil(frame.width * scale);
     height = Math.ceil(frame.height * scale);
   }
-  if (width < 1 || height < 1 || width * height > MAX_CACHE_PIXELS) return null;
+  if (width < 1 || height < 1 || width * height > maxPixels || width > maxSide || height > maxSide) return null;
   return { scale, width, height };
 }
 
@@ -174,6 +198,24 @@ function cellBoundsForWorld(hex, rect, radius) {
     maxX = Math.max(maxX, Math.ceil((rect.x1 - shift) / hex.colStep) + 2);
   }
   return { minX, minY, maxX, maxY };
+}
+
+/** 当前镜头盖住的格子。ox/oy 是六边形坐标落到画布上的偏移。 */
+export function paintHexBounds(hex, ox, oy, view) {
+  if (!hex) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  const rect = viewWorldRect(
+    view && view.panX,
+    view && view.panY,
+    view && view.scale,
+    view && view.viewW,
+    view && view.viewH,
+  );
+  return cellBoundsForWorld(hex, {
+    x0: rect.x0 - (Number(ox) || 0),
+    y0: rect.y0 - (Number(oy) || 0),
+    x1: rect.x1 - (Number(ox) || 0),
+    y1: rect.y1 - (Number(oy) || 0),
+  }, hex.radius);
 }
 
 function intersectBounds(a, b) {
@@ -239,12 +281,14 @@ function buildGroundLayer(map, hex, radius, terrainAt, bounds, alignWorld, optio
     if (typeof pattern.setTransform === 'function') {
       const s = tile / img.width;
       // 分块绘制时图案要按世界坐标对齐，相邻块的纹理才接得上
-      const phaseX = options.patternOriginX != null
-        ? (frame.originX - options.patternOriginX) * scale
-        : (alignWorld ? -frame.originX * scale : 0);
-      const phaseY = options.patternOriginY != null
-        ? (frame.originY - options.patternOriginY) * scale
-        : (alignWorld ? -frame.originY * scale : 0);
+      const phaseX = groundPatternPhase(frame.originX, scale, {
+        patternOrigin: options.patternOriginX,
+        alignWorld,
+      });
+      const phaseY = groundPatternPhase(frame.originY, scale, {
+        patternOrigin: options.patternOriginY,
+        alignWorld,
+      });
       pattern.setTransform(new DOMMatrix([s, 0, 0, s, phaseX, phaseY]));
     }
     ctx.save();

@@ -1295,9 +1295,13 @@
       <div class="panel-head">
         <div>
           <h2>机器人</h2>
-          <p class="hint">名单、共用、动作对照、方案模型、决策模型分开配置。名单决定每名机器人的名字和模型。共用页同时改每天上限和计划层。房间规则里的「回退方案」只在名单缺项或没选模型时使用。已经入座的机器人仍用入座时抄走的那一份。</p>
+          <p class="hint">名单、共用、动作对照分开配置。名单决定每名机器人的名字和风格。共用页同时改每天上限、计划层、主城破城的阈值和因素权重、可结盟、可分工、未结盟时寻求结盟概率，以及三档风格默认值。已经入座的机器人仍用入座时抄走的那一份。</p>
         </div>
         <div class="head-actions">
+          <span class="bot-help-wrap">
+            <button class="btn ghost small" id="botLogToggleBtn" type="button" aria-pressed="true" title="关闭后不再落盘机器人决策日志">机器人日志：已开启</button>
+          </span>
+          <button class="btn ghost small" id="botLogClearBtn" type="button">清理日志</button>
           <button class="btn ghost small" id="botResetBtn" type="button">恢复默认</button>
           <button class="btn primary small" id="botSaveBtn" type="button">保存</button>
         </div>

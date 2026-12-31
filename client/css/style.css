@@ -37,6 +37,8 @@ html,
 body {
   margin: 0;
   height: 100%;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
 }
 
 body {
@@ -49,6 +51,8 @@ body {
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
 }
 
 input,
@@ -483,6 +487,7 @@ textarea,
   height: 56px;
   aspect-ratio: auto;
   font-size: 22px;
+  cursor: pointer;
 }
 
 .city-info-card {
@@ -9588,6 +9593,17 @@ html.is-npc-draw #inChatPanel {
   touch-action: none;
 }
 
+#gameTroops {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: transparent;
+  pointer-events: none;
+}
+
 /* 对局信息条 */
 .game-bar {
   position: absolute;
@@ -14992,53 +15008,61 @@ button.tiny {
   }
 }
 
-/* 结算界面：只盖住游戏区，聊天区仍可使用。倒计时写在返回按钮上。 */
+/* 结算界面：铺满窗口，背景与商城一致。倒计时写在返回按钮上。 */
 .round-result {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 90;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.55);
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 48px 56px 40px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
+    linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
 }
 .round-result.hidden {
   display: none;
 }
 .round-result-card {
-  width: min(760px, 100%);
-  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: none;
   overflow: auto;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .round-result-card h2 {
-  margin: 0 0 8px;
-  font-size: 18px;
+  margin: 0 0 12px;
+  font-size: 28px;
   color: #f5d785;
+  text-align: center;
 }
 .round-result-reason {
-  margin: 0 0 14px;
-  color: var(--dim);
-  font-size: 13px;
+  margin: 0 0 24px;
+  color: #d8c7a4;
+  font-size: 15px;
   line-height: 1.6;
+  text-align: center;
 }
 .round-result-board {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin: 0 0 16px;
+  justify-content: center;
+  gap: 20px;
+  flex: 1 1 auto;
+  margin: 0 0 24px;
 }
 .round-result-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  justify-content: flex-start;
-  gap: 10px;
+  justify-content: center;
+  gap: 14px;
 }
 .round-result-row.is-single,
 .round-result-row.is-lose {
@@ -15049,32 +15073,32 @@ button.tiny {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  width: 148px;
-  padding: 12px 10px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: rgba(8, 18, 18, 0.72);
+  gap: 6px;
+  width: 180px;
+  padding: 18px 12px 14px;
+  border: 1px solid rgba(226, 195, 122, 0.38);
+  border-radius: 8px;
+  background: rgba(8, 12, 20, 0.55);
   text-align: center;
 }
 .round-result-player.is-lord,
 .round-result-player.is-win {
-  border-color: rgba(245, 215, 133, 0.7);
-  background: rgba(255, 210, 74, 0.1);
+  border-color: rgba(245, 215, 133, 0.78);
+  background: rgba(255, 210, 74, 0.12);
 }
 .round-result-player.is-cabinet {
-  border-color: rgba(63, 224, 200, 0.4);
-  background: rgba(63, 224, 200, 0.06);
+  border-color: rgba(226, 195, 122, 0.5);
+  background: rgba(232, 180, 90, 0.08);
 }
 .round-result-player.is-lose {
   opacity: 0.82;
 }
 .round-result-crown {
   position: absolute;
-  top: -10px;
+  top: -12px;
   left: 50%;
-  width: 28px;
-  height: 18px;
+  width: 36px;
+  height: 22px;
   transform: translateX(-50%);
   color: #f3c85f;
   filter: drop-shadow(0 1px 0 #5b3d0a);
@@ -15086,9 +15110,9 @@ button.tiny {
   fill: currentColor;
 }
 .round-result-avatar {
-  width: 42px;
-  height: 42px;
-  border-radius: 6px;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
   object-fit: cover;
   background: #14211f;
 }
@@ -15097,24 +15121,25 @@ button.tiny {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 16px;
+  color: #f3ead4;
 }
 .round-result-player em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 13px;
   color: #f5d785;
 }
 .round-result-player.is-cabinet em {
-  color: var(--accent);
+  color: #f5d785;
 }
 .round-result-player.is-lose em {
-  color: var(--dim);
+  color: #d8c7a4;
 }
 .round-result-city,
 .round-result-stats {
   max-width: 100%;
-  color: var(--dim);
-  font-size: 11px;
+  color: #d8c7a4;
+  font-size: 13px;
   line-height: 1.4;
 }
 .round-result-stats {
@@ -15126,8 +15151,8 @@ button.tiny {
 }
 .round-result-stats .res-kind-icon,
 #replayRes .res-kind-icon {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 #replayRes {
   display: inline-flex;
@@ -15141,15 +15166,21 @@ button.tiny {
 .round-result-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+  justify-content: center;
+  gap: 12px;
 }
 .round-result-actions button {
-  min-width: 148px;
+  min-width: 180px;
+  min-height: 44px;
+  padding: 0 24px;
+  border: 0;
+  background: #f0c26a;
+  color: #201402;
+  font-size: 16px;
 }
 .round-result-countdown {
-  color: var(--dim);
-  font-size: 14px;
+  color: #d8c7a4;
+  font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
 .round-result-countdown[hidden] { display: none; }

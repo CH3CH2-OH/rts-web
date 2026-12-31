@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fillBotActionQueries, seizeChoiceArgs, defaultBotThresholds, applyRejectedFallbacks, syncBotProbes } from './botActions.js';
+import { fillBotActionQueries, seizeChoiceArgs, defaultBotThresholds, applyRejectedFallbacks, syncBotProbes, schemeIntelIssue, allianceIssues, officeIssue, transportIssue, schemeIssues } from './botActions.js';
 
 test('recruit qty follows money and food leftover even when both are huge', () => {
   const query = fillBotActionQueries({
@@ -225,9 +225,14 @@ test('phase-one action table marks the six actions supported and later commands 
     assert.equal(byId[id].supported, true);
     assert.equal(byId[id].commands.length > 0, true);
   }
-  assert.equal(byId.alliance.supported, false);
-  assert.equal(byId.scheme.supported, false);
-  assert.equal(byId.transport.supported, false);
+  assert.equal(byId.alliance.supported, true);
+  assert.equal(byId.alliance.commands.includes('vassal-cabinet-apply-reply'), true);
+  assert.equal(byId.alliance.commands.includes('vassal-cabinet'), true);
+  assert.equal(byId.scheme.supported, true);
+  assert.equal(byId.scheme.commands.includes('scheme-intel'), true);
+  assert.equal(byId.scheme.commands.includes('scheme-fire'), true);
+  assert.equal(byId.scheme.commands.includes('scheme-steal'), true);
+  assert.equal(byId.transport.supported, true);
 });
 
 test('a small opening can expand against a weak neighbor without waiting for 30 troops', () => {
@@ -652,7 +657,8 @@ test('own battle intel is remembered even if the fight ends before the next thin
     battles: [{
       cityId: 'c2',
       attacker: { id: 'B1', uid: -1 },
-      attackerPlayers: [{ id: 'B1', uid: -1 }],
+      attackerPlayers: [{ id: 'B1', uid: -1, kinds: [{ unitType: 'infantry', troops: 12 }] }],
+      attackerTroops: 15,
       defenderTroops: 293,
       defenderPlayers: [{ kinds: [{ unitType: 'infantry', troops: 293 }] }],
     }],
@@ -662,6 +668,7 @@ test('own battle intel is remembered even if the fight ends before the next thin
   assert.equal(probes.c2.known, true);
   assert.equal(probes.c2.troops, 293);
   assert.equal(probes.c2.infantry, 293);
+  assert.equal(probes.c2.ownLeft, 12);
   const later = syncBotProbes({ probes }, {
     uid: -1,
     marches: [],
@@ -680,6 +687,67 @@ test('own battle intel is remembered even if the fight ends before the next thin
     neighbors: [{ id: 'c2', x: 2, y: 1, level: 2, attackable: true, neutral: true, hops: 1 }],
   }, { rules: { troopFoodPerDay: 1 } }, defaultBotThresholds(), { probes: later });
   assert.equal(query.expandSources.reduce((sum, row) => sum + row.troops, 0) >= 1, true);
+});
+
+test('scheme intel result writes an unknown neighbor into the probe memory', () => {
+  const probes = syncBotProbes({ probes: {} }, {
+    uid: -1,
+    marches: [],
+    battles: [],
+    schemes: {
+      recentIntel: [{ cityId: 'c3', intel: { resources: { troops: 40, infantry: 40 } } }],
+    },
+  }, {
+    cities: [{ id: 'c3', ownerId: 'E1' }],
+  }, 'B1');
+  assert.equal(probes.c3.known, true);
+  assert.equal(probes.c3.troops, 40);
+  assert.equal(probes.c3.infantry, 40);
+});
+
+test('scheme intel issue stays off by default', () => {
+  const issue = schemeIntelIssue(
+    { neighbors: [{ id: 'c3' }], probes: {} },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: { o1: { intel: { remainingDays: 0 } } } } },
+    { enableSchemeIntel: 0 },
+  );
+  assert.equal(issue, null);
+});
+
+test('scheme intel issues against an unknown ready neighbor', () => {
+  const issue = schemeIntelIssue(
+    { neighbors: [{ id: 'c3' }], probes: {} },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: { o1: { intel: { remainingDays: 0 } } } } },
+    { enableSchemeIntel: 1 },
+  );
+  assert.equal(issue.command, 'scheme-intel');
+  assert.equal(issue.args.sourceCityId, 'c0');
+  assert.equal(issue.args.cityId, 'c3');
+});
+
+test('scheme intel waits while the office is on cooldown or the neighbor is known', () => {
+  const known = schemeIntelIssue(
+    { neighbors: [{ id: 'c3' }], probes: { c3: { known: true } } },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: { o1: { intel: { remainingDays: 0 } } } } },
+    { enableSchemeIntel: 1 },
+  );
+  assert.equal(known, null);
+  const cooling = schemeIntelIssue(
+    { neighbors: [{ id: 'c3' }], probes: {} },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: { o1: { intel: { remainingDays: 2 } } } } },
+    { enableSchemeIntel: 1 },
+  );
+  assert.equal(cooling, null);
+});
+
+test('probe retry adds the fixed step instead of doubling the last send', () => {
+  const probes = syncBotProbes({
+    probes: { c2: { ownerId: '', lastSend: 10, failures: 0, known: false, out: true } },
+  }, { uid: -1, marches: [], battles: [] }, {
+    cities: [{ id: 'c2', ownerId: '' }],
+  }, 'B1', { probeStep: 5 });
+  assert.equal(probes.c2.failures, 1);
+  assert.equal(probes.c2.nextSend, 15);
 });
 
 test('another player battle on a neighbor city records the remaining garrison', () => {
@@ -855,6 +923,154 @@ test('recruit waits while a missing market can still be built', () => {
   assert.equal(query.recruitReady, false);
 });
 
+test('recruit is allowed once the minimum market and barracks are built', () => {
+  const query = fillBotActionQueries({
+    money: 400,
+    food: 27000,
+    marchTroops: 10,
+    foodDays: 27000 / 80,
+    pendingBuilds: 0,
+    mainCity: { id: 'c0' },
+    cities: [{
+      id: 'c0', isMain: true, money: 400, food: 27000, infantry: 10, troops: 10, buildingCount: 2,
+      built: { market: 1, barracks: 1 },
+      readyBuilt: { market: 1, barracks: 1 },
+    }],
+    neighbors: [],
+  }, {
+    rules: {
+      recruitPrice: 200,
+      recruitPayKind: 'money',
+      troopFoodPerDay: 80,
+      buildingLimit: 8,
+      maxConcurrentBuilds: 3,
+      buildings: [
+        { id: 'field', costMoney: 200, costFood: 0, maxCount: 8, enabled: true },
+        { id: 'market', costMoney: 200, costFood: 100, maxCount: 8, enabled: true },
+        { id: 'barracks', costMoney: 200, costFood: 200, maxCount: 8, enabled: true },
+      ],
+    },
+  }, defaultBotThresholds());
+  assert.equal(query.economySaturated, true);
+  assert.equal(query.stockpileReady, true);
+  assert.equal(query.recruitReady, true);
+});
+
+test('incoming alliance request is answered with vassal-response', () => {
+  const issues = allianceIssues({}, {
+    diplomacy: { requests: [{ id: 'R1', kind: '', role: 'incoming', fromId: 'P2' }] },
+    resources: { day: 3 },
+  }, { memory: {} }, { picked: { id: 'reply', score: 72 } });
+  const reply = issues.find((issue) => issue.command === 'vassal-response');
+  assert.equal(!!reply, true);
+  assert.equal(reply.args.requestId, 'R1');
+});
+
+test('a lord accepts a cabinet apply while a seat remains', () => {
+  const issues = allianceIssues({}, {
+    diplomacy: {
+      costs: { cabinetMax: 3 },
+      relations: [{ lordId: 'B1', vassalId: 'B2', cabinet: false }],
+      requests: [{ id: 'C1', kind: 'cabinet-apply', role: 'incoming', fromId: 'B2' }],
+    },
+    resources: { day: 3, self: { id: 'B1' } },
+  }, { memory: {} }, { picked: { id: 'reply', score: 72 } });
+  const reply = issues.find((issue) => issue.command === 'vassal-cabinet-apply-reply');
+  assert.equal(!!reply, true);
+  assert.equal(reply.args.accept, true);
+});
+
+test('betrayal memory rejects an incoming alliance', () => {
+  const issues = allianceIssues({}, {
+    diplomacy: { requests: [{ id: 'R1', kind: '', role: 'incoming', fromId: 'P2' }] },
+    resources: { day: 5 },
+  }, { memory: { P2: { betrayed: true, day: 5, lastSeenDay: 5 } } }, { picked: { id: 'reply', score: 18 } });
+  const reply = issues.find((issue) => issue.command === 'vassal-response');
+  assert.equal(!!reply, true);
+  assert.equal(reply.args.requestId, 'R1');
+  assert.equal(reply.args.accept, false);
+});
+
+test('office issue appoints an idle family member', () => {
+  const issue = officeIssue({
+    people: {
+      family: [{ id: 'n1', name: '甲', appointable: true }],
+      offices: [],
+    },
+    resources: { self: { cities: [{ id: 'c0', isMain: true }] } },
+  });
+  assert.equal(issue.command, 'npc-office-set');
+  assert.equal(issue.args.cityId, 'c0');
+  assert.equal(issue.args.id, 'n1');
+  assert.equal(['taishou', 'sinong', 'sishang', 'xiaowei'].includes(issue.args.office), true);
+});
+
+test('hungry main city pulls food from a branch city', () => {
+  const issue = transportIssue({
+    cities: [
+      { id: 'c0', isMain: true, food: 0, money: 10, troops: 8 },
+      { id: 'c1', isMain: false, food: 80, money: 10, troops: 8 },
+    ],
+  }, {
+    serverNow: 1000,
+    resources: {
+      self: {
+        cities: [
+          { id: 'c0', isMain: true, transportCooldownUntilMs: 0, resources: { food: 0, money: 10, troops: 8 } },
+          { id: 'c1', isMain: false, transportCooldownUntilMs: 0, resources: { food: 80, money: 10, troops: 8 } },
+        ],
+      },
+    },
+    transports: { tasks: [], incoming: [] },
+  });
+  assert.equal(issue.command, 'transport-resource');
+  assert.equal(issue.args.kind, 'food');
+  assert.equal(issue.args.sourceCityId, 'c1');
+  assert.equal(issue.args.targetCityId, 'c0');
+});
+
+test('transport waits while the source city is cooling down', () => {
+  const issue = transportIssue({
+    cities: [
+      { id: 'c0', isMain: true, food: 0, money: 10, troops: 8 },
+      { id: 'c1', isMain: false, food: 80, money: 10, troops: 8 },
+    ],
+  }, {
+    serverNow: 1000,
+    resources: {
+      self: {
+        cities: [
+          { id: 'c0', isMain: true, transportCooldownUntilMs: 0, resources: { food: 0, money: 10, troops: 8 } },
+          { id: 'c1', isMain: false, transportCooldownUntilMs: 5000, resources: { food: 80, money: 10, troops: 8 } },
+        ],
+      },
+    },
+    transports: { tasks: [], incoming: [] },
+  });
+  assert.equal(issue, null);
+});
+
+test('steal stays out without scouted stock', () => {
+  const issues = schemeIssues(
+    { probes: { c2: { known: true, troops: 8 } }, neighbors: [{ id: 'c2' }] },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: {}, recentIntel: [] } },
+    { enableSchemeIntel: 1 },
+    { focusCityId: 'c2' },
+  );
+  assert.equal(issues.some((issue) => issue.command === 'scheme-steal'), false);
+});
+
+test('fire prefers a scouted field', () => {
+  const issues = schemeIssues(
+    { probes: { c2: { known: true, troops: 8 } }, neighbors: [{ id: 'c2' }] },
+    { schemes: { offices: [{ key: 'o1', cityId: 'c0' }], cooldowns: {}, recentIntel: [{ cityId: 'c2', intel: { buildings: [{ id: 'field' }], resources: { money: 10, food: 10 } } }] } },
+    { enableSchemeIntel: 1 },
+    { focusCityId: 'c2' },
+  );
+  const fire = issues.find((issue) => issue.command === 'scheme-fire');
+  assert.equal(fire.args.buildingId, 'field');
+});
+
 test('stockpile skips a field that costs troops when the city has none', () => {
   const query = fillBotActionQueries({
     money: 2000,
@@ -887,4 +1103,126 @@ test('stockpile skips a field that costs troops when the city has none', () => {
   }, defaultBotThresholds());
   assert.equal(query.stockpileReady, true);
   assert.equal(query.buildId, 'market');
+});
+
+test('main city break never returns seize', async () => {
+  const { breakChoiceArgs } = await import('./botActions.js');
+  const choice = breakChoiceArgs({
+    offer: {
+      offerId: 'V-1', canVassal: true, defenderId: 'P9',
+      raidHonorCost: 10, raidMoneyPercent: 40, raidFoodPercent: 40,
+      defaultTaxMoneyRate: 30, defaultTaxFoodRate: 30, npcs: [],
+    },
+    facts: {
+      resources: { self: { id: 'B2', resources: { money: 500, food: 500, troops: 10, honor: 20 }, cities: [{ id: 'c0', isMain: true }] } },
+      rules: { troopFoodPerDay: 1 },
+      victory: { roomMode: 'hegemony' },
+      captives: { count: 0, max: 12 },
+    },
+    map: { cities: [{ id: 'c9', ownerId: 'P9' }] },
+    mind: { memory: {} },
+    style: { attack: 80, farm: 35, ally: 30, scheme: 45, caution: 25 },
+  });
+  assert.equal(choice.action === 'raid' || choice.action === 'vassal', true);
+  assert.notEqual(choice.action, 'seize');
+});
+
+test('low honor forces vassal on a main city break', async () => {
+  const { breakChoiceArgs } = await import('./botActions.js');
+  const choice = breakChoiceArgs({
+    offer: {
+      offerId: 'V-1', canVassal: true, defenderId: 'P9',
+      raidHonorCost: 10, raidMoneyPercent: 40, raidFoodPercent: 40,
+      defaultTaxMoneyRate: 30, defaultTaxFoodRate: 30, npcs: [],
+    },
+    facts: {
+      resources: { self: { id: 'B2', resources: { money: 0, food: 0, troops: 10, honor: 1 }, cities: [{ id: 'c0', isMain: true }] } },
+      rules: { troopFoodPerDay: 1 },
+      victory: { roomMode: 'honor' },
+      captives: { count: 0, max: 12 },
+    },
+    map: { cities: [{ id: 'c9', ownerId: 'P9' }] },
+    mind: { memory: { P9: { attacked: true } } },
+    style: { attack: 80, farm: 35, ally: 30, scheme: 45, caution: 25 },
+  });
+  assert.equal(choice.action, 'vassal');
+  assert.equal(choice.reason, '荣誉不够劫掠');
+});
+
+test('hungry vengeful aggressive bot raids when the score clears the threshold', async () => {
+  const { breakChoiceArgs } = await import('./botActions.js');
+  const choice = breakChoiceArgs({
+    offer: {
+      offerId: 'V-1', canVassal: true, defenderId: 'P9',
+      raidHonorCost: 10, raidMoneyPercent: 40, raidFoodPercent: 40,
+      defaultTaxMoneyRate: 30, defaultTaxFoodRate: 30, npcs: [],
+    },
+    facts: {
+      resources: { self: { id: 'B2', resources: { money: 0, food: 0, troops: 10, honor: 20 }, cities: [{ id: 'c0', isMain: true }] } },
+      rules: { troopFoodPerDay: 1 },
+      victory: { roomMode: 'honor' },
+      captives: { count: 0, max: 12 },
+    },
+    map: { cities: [{ id: 'c9', ownerId: 'P9' }] },
+    mind: { memory: { P9: { attacked: true, tookCity: true } } },
+    style: { attack: 80, farm: 35, ally: 30, scheme: 45, caution: 25 },
+    breakConfig: { threshold: 0 },
+  });
+  assert.equal(choice.action, 'raid');
+  assert.equal(choice.raidScore >= choice.vassalScore, true);
+});
+
+test('diplomatic style vassalizes the same comfortable main city', async () => {
+  const { breakChoiceArgs } = await import('./botActions.js');
+  const base = {
+    offer: {
+      offerId: 'V-1', canVassal: true, defenderId: 'P9',
+      raidHonorCost: 10, raidMoneyPercent: 40, raidFoodPercent: 40,
+      defaultTaxMoneyRate: 30, defaultTaxFoodRate: 30, npcs: [],
+    },
+    facts: {
+      resources: { self: { id: 'B2', resources: { money: 500, food: 500, troops: 10, honor: 20 }, cities: [{ id: 'c0', isMain: true }] } },
+      rules: { troopFoodPerDay: 1 },
+      victory: { roomMode: 'hegemony' },
+      captives: { count: 0, max: 12 },
+    },
+    map: { cities: [{ id: 'c9', ownerId: 'P9' }, { id: 'c8', ownerId: 'P9' }] },
+    mind: { memory: {} },
+  };
+  const diplomatic = breakChoiceArgs({
+    ...base,
+    style: { attack: 45, farm: 50, ally: 85, scheme: 40, caution: 55 },
+  });
+  assert.equal(diplomatic.action, 'vassal');
+});
+
+test('break formula ignores hidden city stock on the offer and facts players', async () => {
+  const { breakChoiceArgs } = await import('./botActions.js');
+  const facts = {
+    resources: {
+      self: { id: 'B2', resources: { money: 500, food: 500, troops: 10, honor: 20 }, cities: [{ id: 'c0', isMain: true }] },
+      players: [{ id: 'P9', cities: [{ id: 'c9', resources: { money: 1, food: 1, troops: 1 } }] }],
+    },
+    rules: { troopFoodPerDay: 1 },
+    victory: { roomMode: 'hegemony' },
+    captives: { count: 0, max: 12 },
+  };
+  const offer = {
+    offerId: 'V-1', canVassal: true, defenderId: 'P9',
+    raidHonorCost: 10, raidMoneyPercent: 40, raidFoodPercent: 40,
+    defaultTaxMoneyRate: 30, defaultTaxFoodRate: 30, npcs: [],
+  };
+  const left = breakChoiceArgs({
+    offer, facts, map: { cities: [{ id: 'c9', ownerId: 'P9' }] }, mind: { memory: {} },
+    style: { attack: 40, farm: 80, ally: 45, scheme: 35, caution: 75 },
+  });
+  facts.resources.players[0].cities[0].resources = { money: 9999, food: 9999, troops: 9999 };
+  const right = breakChoiceArgs({
+    offer: { ...offer, money: 9999, food: 9999 }, facts,
+    map: { cities: [{ id: 'c9', ownerId: 'P9' }] }, mind: { memory: {} },
+    style: { attack: 40, farm: 80, ally: 45, scheme: 35, caution: 75 },
+  });
+  assert.equal(left.action, right.action);
+  assert.equal(left.raidScore, right.raidScore);
+  assert.equal(left.vassalScore, right.vassalScore);
 });

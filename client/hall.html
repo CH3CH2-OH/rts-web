@@ -169,6 +169,7 @@
       </div>
       <div class="game-viewport">
         <canvas id="game"></canvas>
+        <canvas id="gameTroops"></canvas>
         <div id="estatePlunderTag" class="estate-plunder-tag" hidden>
           <strong id="estatePlunderTitle"></strong>
           <span id="estatePlunderMeta"></span>
@@ -177,7 +178,7 @@
         <div id="cityInfoTag" class="city-info-tag" hidden>
           <div id="cityInfoSwitch" class="city-info-switch" hidden aria-label="切换有收益的城池"></div>
           <div class="city-info-body">
-            <div id="cityInfoBadge" class="faction-badge city-info-badge" aria-hidden="true"></div>
+            <div id="cityInfoBadge" class="faction-badge city-info-badge" role="button" tabindex="0" aria-label="聚焦主城"></div>
             <div class="city-info-card">
               <div class="city-info-main">
                 <div class="city-info-title">
@@ -999,11 +1000,11 @@
                 </header>
                 <div class="gaze-spots" aria-label="橙色主公">
                   <article class="gaze-spot">
-                    <img src="/assets/lords/liu-bei.png" alt="" />
+                    <img src="/assets/lords/liu-bei.webp" alt="" />
                     <span><strong>刘备</strong><em>橙色主公</em></span>
                   </article>
                   <article class="gaze-spot">
-                    <img src="/assets/lords/xiang-yu.png" alt="" />
+                    <img src="/assets/lords/xiang-yu.webp" alt="" />
                     <span><strong>项羽</strong><em>橙色主公</em></span>
                   </article>
                 </div>
@@ -1379,20 +1380,6 @@
           </div>
         </section>
       </div>
-
-      <!-- 对局结算：只盖住游戏区，不挡左侧聊天区。倒计时写在返回按钮上。 -->
-      <div id="roundResult" class="round-result hidden" role="dialog" aria-modal="true">
-        <div class="round-result-card">
-          <h2 id="roundResultTitle">对局结束</h2>
-          <p id="roundResultReason" class="round-result-reason"></p>
-          <div id="roundResultRankings" class="round-result-board"></div>
-          <div class="round-result-actions">
-            <button id="roundResultReplay" type="button" hidden>观看回放</button>
-            <button id="roundResultBack" type="button">返回房间</button>
-            <span id="roundResultCountdown" class="round-result-countdown" hidden></span>
-          </div>
-        </div>
-      </div>
     </section>
 
     <div id="passwordLock" class="modal-mask password-lock hidden" role="dialog" aria-modal="true" aria-labelledby="passwordLockTitle">
@@ -1575,6 +1562,20 @@
     </div>
 
   </main>
+
+  <!-- 对局结算：铺满窗口的界面。倒计时写在返回按钮上。 -->
+  <div id="roundResult" class="round-result hidden" role="dialog" aria-modal="true">
+    <div class="round-result-card">
+      <h2 id="roundResultTitle">对局结束</h2>
+      <p id="roundResultReason" class="round-result-reason"></p>
+      <div id="roundResultRankings" class="round-result-board"></div>
+      <div class="round-result-actions">
+        <button id="roundResultReplay" type="button" hidden>观看回放</button>
+        <button id="roundResultBack" type="button">返回房间</button>
+        <span id="roundResultCountdown" class="round-result-countdown" hidden></span>
+      </div>
+    </div>
+  </div>
 
   <div id="replayStage" class="replay-stage" hidden>
     <div id="replayBar" class="replay-stage-bar">

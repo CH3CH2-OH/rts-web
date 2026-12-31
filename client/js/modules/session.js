@@ -8,7 +8,7 @@ import { cardOf, renderLobby, roleLabel, setStatus } from './lobby.js';
 import { closeCityAssignment, closeHegemonySolo, closeRoomFull, closeRoundModals, hideRoundResultPanel, showCityAssignment, showGameToast, showHegemonySolo, showIdleRoomClosed, showRoomDestroyed, showRoomFull } from './modals.js';
 import { clearRoundTasks, paintOpenCityPanels, refreshTaskAlerts, renderPlayerPanel, shownCityOutput } from './playerPanel.js';
 import { refreshGameNotices } from './notices.js';
-import { revealGameRoom, renderMatchLordPlayers, holdMatchPartyPage, showRoomPicker } from './roomPicker.js';
+import { revealGameRoom, restoreRoomLobby, renderMatchLordPlayers, holdMatchPartyPage, showRoomPicker } from './roomPicker.js';
 import { abandonMatchPartyView, resumeMatchParty } from './matchmaking.js';
 import { renderShopPanel, applyShopSettings, resolveShopPurchase, resolveRechargeOrder } from './shopPanel.js';
 import { applyAvatar, avatarElement } from './avatar.js';
@@ -768,10 +768,7 @@ function leaveMatch() {
       return;
     }
     net.send({ t: 'stop' });
-    return;
   }
-  net.forgetToken();
-  location.replace(`${loginBasePath(location.pathname)}?switch=1`);
 }
 
 /** 被宗主剥夺附庸身份 / 没有城池：本局禁用操作区里的攻打、势力、任务 */
@@ -1354,6 +1351,7 @@ export function initSession() {
       loadTerrainImages();
       loadMatchDecorImages(getGameMap(), roundRoster.players);
       enterGame();
+      restoreRoomLobby();
       refreshTaskAlerts();
       refreshGameNotices();
       // 分配弹窗只展示开局主城；副城是后续占领的城池，断线重连时也不在弹窗里列出

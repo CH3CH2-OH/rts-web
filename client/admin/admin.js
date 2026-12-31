@@ -7377,25 +7377,21 @@ const BOT_ADMIN_TABS = [
   ['roster', '名单'],
   ['daily', '共用'],
   ['actions', '动作对照'],
-  ['scheme', '方案模型'],
-  ['weights', '决策模型'],
 ];
 const BOT_HELP = {
-  page: '这一页配置之后入座的机器人。五个标签分开改名单、共用、动作说明、方案模型和决策模型。共用页同时改每天上限和计划层。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
-  save: '把名单、共用、方案模型和决策模型写入后台。之后入座的机器人才会抄新配置。',
+  page: '这一页配置之后入座的机器人。三个标签分开改名单、共用和动作说明。共用页同时改每天上限、计划层、主城破城和三档风格。改完要点保存。已经在打的局仍用入座时抄走的那一份。',
+  save: '把名单、共用和风格写入后台。之后入座的机器人才会抄新配置。',
   reset: '恢复成只有默认方案，名单清空，权重回到默认。已经入座的机器人不受影响。',
+  logToggle: '开启后把机器人每轮决策写入日志，供离线回放和复盘；关闭后不再落盘，已有日志保留。清理日志会删掉全部历史记录，不可恢复。',
   tabRoster: '决定开局补哪些机器人。第 1 个空位用第 1 条，最多 12 名。',
-  tabDaily: '方案模型和决策模型共用每天最多指令和计划层。',
+  tabDaily: '共用每天最多指令、计划层和三档风格默认值。',
   tabActions: '只说明现在会发哪些动作，不能在这里改机器人行为。',
-  tabScheme: '给走方案模型的机器人编辑行为树。名单里选了方案模型的，才会用这里的方案。',
-  tabWeights: '给走决策模型的机器人改权重和门槛。方案模型节点不在这里改。',
-  roster: '开局按空位顺序补人。名单缺项或没选模型时，这一名按方案模型入座，并抄房间规则里的回退方案。',
+  roster: '开局按空位顺序补人。名单缺项或没选风格时，这一名按求稳入座。',
   rosterName: '入座后显示的名字。空着就用机器人1、机器人2。最多 12 个字。',
-  rosterBrain: '方案模型按节点条件选动作。决策模型在能做的目标里取权重最高的一条。未选模型时按方案模型，并用房间回退方案。',
-  rosterScheme: '这名方案模型机器人入座时抄哪一份方案。模型是决策模型时不用选。',
+  rosterStyle: '进取更容易出征，求稳更容易先补经济，结交更容易先处理外交。',
   rosterAdd: '在名单末尾加一名。最多 12 名。',
   rosterRemove: '去掉名单最后一名。',
-  daily: '两种模型都用这一份每天上限和计划层。',
+  daily: '之后入座的机器人都用这一份每天上限、计划层和风格默认值。',
   maxActions: '出征、建造、招兵加在一起，同一天不超过这个数。范围 1 到 8，默认 3。',
   planSurviveFoodDays: '现存的粮养不到这么多天时，先保命再重算计划。默认 1。',
   planProbeTroops: '未知城第一次合计派出这么多兵。默认 3。',
@@ -7408,6 +7404,23 @@ const BOT_HELP = {
   planWatchOtherBattles: '别人交战时，用看见的守军数更新情报。默认开。',
   planAbortMaxRatio: '自己交战时吃到本局最大伤害倍数就召回。默认开。',
   planAbortHopelessFight: '自己交战时既打不下也削不动就召回。默认开。',
+  planExpeditionLine: '出征额外要求的兵力线；0 表示沿用旧门槛。默认 0。',
+  planProbeStep: '未知情报试探失败后，每次在上次出兵基础上增加的固定兵数。默认 3。',
+  planChipMinAttackerLeft: '磨血出兵时我方预计至少剩余的兵；0 表示不限制，沿用旧行为。默认 0。',
+  planChipDefenderDrop: '磨血出兵时守军至少被削掉的数量；0 表示不限制。默认 0。',
+  planRejectedTtlDays: '被拒攻城城的缓存过期天数；0 表示沿用旧的同事实内永久拉黑。默认 0。',
+  planGarrisonRatioPct: '守城留兵占己方总兵数的百分比；0 表示沿用固定留兵（garrisonMin）。默认 0。',
+  planFoodNetBuffer: '出征后按每日净粮收支留的安全垫天数；0 表示只按现存粮天数判断，沿用旧行为。默认 0。',
+  planEnableSchemeIntel: '开启后对未知目标优先派情报计谋侦察，再决定出兵；0 关闭，仍靠出兵探路。默认 0。',
+  planMaxProbeTimes: '同一座城连续试探达到这个次数后，不再派同等小股。默认 2。',
+  planSwitchMargin: '邻城分数要高出当前焦点这么多，才改焦点。默认 8。',
+  planMemoryDays: '外交记忆持续的天数。默认 6。',
+  planMoodDays: '临场倾向持续的天数。默认 3。',
+  styleAttack: '攻城、削守的倾向，0 到 100。',
+  styleFarm: '补粮、补兵、运输的倾向，0 到 100。',
+  styleAlly: '求盟、纳盟、回应结盟的倾向，0 到 100。',
+  styleScheme: '计谋的倾向，0 到 100。',
+  styleCaution: '谨慎程度，0 到 100。越高越少冒进。',
   weights: '决策模型机器人共用这一份。能做的目标里，取权重最高的一条。保命成立时先保命。',
   surviveWeight: '粮不够时这一支的分数。越高越先保命，默认 100。',
   surviveFoodDays: '现存的粮养不了这么多天时，保命才成立。默认 1。',
@@ -7459,7 +7472,7 @@ const BOT_HELP = {
   condOp: '怎么比较。有值表示这一项存在即可，不用填右边的值。',
   condValue: '要拿来比较的值。选了「有值」时不用填。',
 };
-const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null, weights: null, roster: [], actionTable: [], brainTab: 'roster' };
+const botAdmin = { schemes: [], commands: [], facts: [], schemeId: 'default', path: [], drag: null, weights: null, roster: [], actionTable: [], brainTab: 'roster', logEnabled: true, logBytes: 0 };
 
 const BOT_WEIGHT_FIELDS = [
   { section: 'daily', key: 'maxActions', label: '每天最多指令', min: 1, max: 8, fallback: 3, help: 'maxActions' },
@@ -7486,7 +7499,21 @@ function botDefaultWeights() {
       minMarkets: 1, minBarracks: 1, fieldKeep: 0,
       allowChip: 1, switchHopeless: 1, watchOtherBattles: 1,
       abortMaxRatio: 1, abortHopelessFight: 1,
+      expeditionLine: 0, probeStep: 3, chipMinAttackerLeft: 0, chipDefenderDrop: 0, rejectedTtlDays: 0,
+      garrisonRatioPct: 0, foodNetBuffer: 0, enableSchemeIntel: 0,
+      maxProbeTimes: 2, switchMargin: 8, memoryDays: 6, moodDays: 3,
     },
+    styles: {
+      aggressive: { attack: 80, farm: 35, ally: 30, scheme: 45, caution: 25 },
+      steady: { attack: 40, farm: 80, ally: 45, scheme: 35, caution: 75 },
+      diplomatic: { attack: 45, farm: 50, ally: 85, scheme: 40, caution: 55 },
+    },
+    break: {
+      threshold: 0, food: 40, money: 20, attack: 35, revenge: 25, raidRate: 15,
+      ally: 40, caution: 20, cities: 25, hegemony: 20, oldTie: 15,
+      moneyLine: 200, cityCap: 4,
+    },
+    late: { allowAlly: 1, allowSplit: 1, seekRate: 5 },
   };
 }
 
@@ -7502,6 +7529,47 @@ const BOT_PLAN_FIELDS = [
   { key: 'watchOtherBattles', label: '别人交战时更新守军', kind: 'switch', fallback: 1, help: 'planWatchOtherBattles' },
   { key: 'abortMaxRatio', label: '吃到最大倍数就召回', kind: 'switch', fallback: 1, help: 'planAbortMaxRatio' },
   { key: 'abortHopelessFight', label: '交战中打不下也削不动就召回', kind: 'switch', fallback: 1, help: 'planAbortHopelessFight' },
+  { key: 'expeditionLine', label: '出征兵力线', kind: 'number', min: 0, max: 99999, fallback: 0, help: 'planExpeditionLine' },
+  { key: 'probeStep', label: '试探加兵步长', kind: 'number', min: 1, max: 99999, fallback: 3, help: 'planProbeStep' },
+  { key: 'chipMinAttackerLeft', label: '磨血最少剩余兵', kind: 'number', min: 0, max: 99999, fallback: 0, help: 'planChipMinAttackerLeft' },
+  { key: 'chipDefenderDrop', label: '守军最少削损', kind: 'number', min: 0, max: 99999, fallback: 0, help: 'planChipDefenderDrop' },
+  { key: 'rejectedTtlDays', label: '拒攻缓存过期天数', kind: 'number', min: 0, max: 30, fallback: 0, help: 'planRejectedTtlDays' },
+  { key: 'garrisonRatioPct', label: '守城留兵占比', kind: 'number', min: 0, max: 90, fallback: 0, help: 'planGarrisonRatioPct' },
+  { key: 'foodNetBuffer', label: '出征后净粮安全垫天数', kind: 'number', min: 0, max: 30, fallback: 0, help: 'planFoodNetBuffer' },
+  { key: 'enableSchemeIntel', label: '情报计谋侦察未知目标', kind: 'switch', fallback: 0, help: 'planEnableSchemeIntel' },
+  { key: 'maxProbeTimes', label: '连续试探上限', kind: 'number', min: 1, max: 8, fallback: 2, help: 'planMaxProbeTimes' },
+  { key: 'switchMargin', label: '换向差额', kind: 'number', min: 0, max: 40, fallback: 8, help: 'planSwitchMargin' },
+  { key: 'memoryDays', label: '记忆持续天数', kind: 'number', min: 1, max: 30, fallback: 6, help: 'planMemoryDays' },
+  { key: 'moodDays', label: '临场持续天数', kind: 'number', min: 1, max: 10, fallback: 3, help: 'planMoodDays' },
+];
+
+const BOT_BREAK_FIELDS = [
+  { key: 'threshold', label: '阈值', min: 0, max: 100, fallback: 0 },
+  { key: 'food', label: '缺粮', min: 0, max: 100, fallback: 40 },
+  { key: 'money', label: '缺钱', min: 0, max: 100, fallback: 20 },
+  { key: 'attack', label: '进取', min: 0, max: 100, fallback: 35 },
+  { key: 'revenge', label: '记仇', min: 0, max: 100, fallback: 25 },
+  { key: 'raidRate', label: '劫掠比例', min: 0, max: 100, fallback: 15 },
+  { key: 'ally', label: '结交', min: 0, max: 100, fallback: 40 },
+  { key: 'caution', label: '谨慎', min: 0, max: 100, fallback: 20 },
+  { key: 'cities', label: '对方城多', min: 0, max: 100, fallback: 25 },
+  { key: 'hegemony', label: '争霸', min: 0, max: 100, fallback: 20 },
+  { key: 'oldTie', label: '旧交', min: 0, max: 100, fallback: 15 },
+  { key: 'moneyLine', label: '缺钱线', min: 0, max: 99999, fallback: 200 },
+  { key: 'cityCap', label: '对方城数计入上限', min: 1, max: 12, fallback: 4 },
+];
+
+const BOT_STYLE_IDS = [
+  ['aggressive', '进取'],
+  ['steady', '求稳'],
+  ['diplomatic', '结交'],
+];
+const BOT_STYLE_KEYS = [
+  ['attack', '攻城', 'styleAttack'],
+  ['farm', '经营', 'styleFarm'],
+  ['ally', '结交', 'styleAlly'],
+  ['scheme', '计谋', 'styleScheme'],
+  ['caution', '谨慎', 'styleCaution'],
 ];
 
 function botWeightValue(section, key, fallback) {
@@ -7521,6 +7589,19 @@ function botEnsureWeights() {
     }
   }
   if (!botAdmin.weights.plan || typeof botAdmin.weights.plan !== 'object') botAdmin.weights.plan = {};
+  if (!botAdmin.weights.styles || typeof botAdmin.weights.styles !== 'object') {
+    botAdmin.weights.styles = botDefaultWeights().styles;
+  }
+  for (const [id] of BOT_STYLE_IDS) {
+    if (!botAdmin.weights.styles[id] || typeof botAdmin.weights.styles[id] !== 'object') {
+      botAdmin.weights.styles[id] = { ...botDefaultWeights().styles[id] };
+    }
+    for (const [key] of BOT_STYLE_KEYS) {
+      if (!Number.isFinite(Number(botAdmin.weights.styles[id][key]))) {
+        botAdmin.weights.styles[id][key] = botDefaultWeights().styles[id][key];
+      }
+    }
+  }
   for (const field of BOT_PLAN_FIELDS) {
     const value = botAdmin.weights.plan[field.key];
     if (field.kind === 'unit') {
@@ -7531,6 +7612,27 @@ function botEnsureWeights() {
       botAdmin.weights.plan[field.key] = Math.round(Number(value));
     }
   }
+  if (!botAdmin.weights.break || typeof botAdmin.weights.break !== 'object') {
+    botAdmin.weights.break = { ...botDefaultWeights().break };
+  }
+  for (const field of BOT_BREAK_FIELDS) {
+    if (!Number.isFinite(Number(botAdmin.weights.break[field.key]))) {
+      botAdmin.weights.break[field.key] = field.fallback;
+    } else {
+      botAdmin.weights.break[field.key] = Math.round(Number(botAdmin.weights.break[field.key]));
+    }
+  }
+  if (!botAdmin.weights.late || typeof botAdmin.weights.late !== 'object') {
+    botAdmin.weights.late = { ...botDefaultWeights().late };
+  }
+  if (botAdmin.weights.late.allowAlly !== 0 && botAdmin.weights.late.allowAlly !== 1) {
+    botAdmin.weights.late.allowAlly = 1;
+  }
+  if (botAdmin.weights.late.allowSplit !== 0 && botAdmin.weights.late.allowSplit !== 1) {
+    botAdmin.weights.late.allowSplit = 1;
+  }
+  const seekRate = Math.round(Number(botAdmin.weights.late.seekRate));
+  botAdmin.weights.late.seekRate = Number.isFinite(seekRate) ? Math.max(0, Math.min(100, seekRate)) : 5;
   return botAdmin.weights;
 }
 
@@ -7577,9 +7679,12 @@ function botApplyLoaded(data, schemeId) {
   botAdmin.actionTable = Array.isArray(data.actionTable) ? data.actionTable : [];
   botAdmin.roster = Array.isArray(data.roster) ? data.roster.map((row) => ({
     name: row && row.name ? String(row.name) : '',
-    brain: row && (row.brain === 'scheme' || row.brain === 'weights') ? row.brain : '',
-    schemeId: row && row.schemeId ? String(row.schemeId) : 'default',
+    style: row && (row.style === 'aggressive' || row.style === 'diplomatic' || row.style === 'steady') ? row.style : 'steady',
   })) : [];
+  botAdmin.logEnabled = data.logEnabled !== false;
+  botAdmin.logBytes = Math.max(0, Math.floor(Number(data.logBytes) || 0));
+  renderBotLogToggle();
+  renderBotLogClear();
   botEnsureWeights();
   const wanted = schemeId || botAdmin.schemeId;
   botAdmin.schemeId = botAdmin.schemes.some((scheme) => scheme.id === wanted)
@@ -7627,6 +7732,11 @@ function decorateBotPageHelp() {
     save.replaceWith(wrap);
     wrap.append(save, botHelpMark(BOT_HELP.save));
   }
+  const logToggle = el('botLogToggleBtn');
+  const logWrap = logToggle && logToggle.closest('.bot-help-wrap');
+  if (logWrap && !logWrap.querySelector('.help-mark')) {
+    logWrap.append(botHelpMark(BOT_HELP.logToggle));
+  }
 }
 
 function setBotBrainTab(tab) {
@@ -7642,8 +7752,6 @@ function renderBotBrainTabs() {
     roster: BOT_HELP.tabRoster,
     daily: BOT_HELP.tabDaily,
     actions: BOT_HELP.tabActions,
-    scheme: BOT_HELP.tabScheme,
-    weights: BOT_HELP.tabWeights,
   };
   for (const [value, label] of BOT_ADMIN_TABS) {
     const wrap = document.createElement('span');
@@ -7670,19 +7778,11 @@ function renderBotAdmin() {
   dailyPane.hidden = botAdmin.brainTab !== 'daily';
   const actionPane = renderBotActionTable();
   actionPane.hidden = botAdmin.brainTab !== 'actions';
-  const schemePane = document.createElement('div');
-  schemePane.className = 'bot-admin-tree';
-  schemePane.hidden = botAdmin.brainTab !== 'scheme';
-  schemePane.append(renderBotSchemeColumn(), renderBotOutline(), renderBotInspector());
-  const weightsPane = renderBotWeightsPanel();
-  weightsPane.hidden = botAdmin.brainTab !== 'weights';
   root.append(
     renderBotBrainTabs(),
     rosterPane,
     dailyPane,
     actionPane,
-    schemePane,
-    weightsPane,
   );
 }
 
@@ -7692,7 +7792,7 @@ function renderBotRosterPanel() {
   const title = botTitleWithHelp('h3', '名单', BOT_HELP.roster);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。模型为决策模型时不选方案。';
+  hint.textContent = '开局按空位顺序补人。第 1 个空位用第 1 条。最多 12 名。没选风格时按求稳。';
   panel.append(title, hint);
   const table = document.createElement('div');
   table.className = 'bot-roster-table';
@@ -7700,8 +7800,7 @@ function renderBotRosterPanel() {
   head.className = 'bot-roster-row bot-roster-head';
   head.append(
     botTitleWithHelp('span', '名字', BOT_HELP.rosterName),
-    botTitleWithHelp('span', '模型', BOT_HELP.rosterBrain),
-    botTitleWithHelp('span', '方案', BOT_HELP.rosterScheme),
+    botTitleWithHelp('span', '风格', BOT_HELP.rosterStyle),
   );
   table.append(head);
   botAdmin.roster.forEach((row, index) => {
@@ -7715,33 +7814,19 @@ function renderBotRosterPanel() {
       row.name = name.value;
       botMarkDirty();
     });
-    const brain = document.createElement('select');
-    for (const [value, label] of [['', '未写，回退方案模型'], ['scheme', '方案模型'], ['weights', '决策模型']]) {
+    const style = document.createElement('select');
+    for (const [value, label] of BOT_STYLE_IDS) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = label;
-      brain.append(option);
+      style.append(option);
     }
-    brain.value = row.brain || '';
-    const scheme = document.createElement('select');
-    for (const item of botAdmin.schemes) {
-      const option = document.createElement('option');
-      option.value = item.id;
-      option.textContent = item.name || item.id;
-      scheme.append(option);
-    }
-    scheme.value = botAdmin.schemes.some((item) => item.id === row.schemeId) ? row.schemeId : (botAdmin.schemes[0] ? botAdmin.schemes[0].id : 'default');
-    scheme.disabled = row.brain === 'weights';
-    brain.addEventListener('change', () => {
-      row.brain = brain.value;
-      scheme.disabled = row.brain === 'weights';
+    style.value = row.style === 'aggressive' || row.style === 'diplomatic' ? row.style : 'steady';
+    style.addEventListener('change', () => {
+      row.style = style.value;
       botMarkDirty();
     });
-    scheme.addEventListener('change', () => {
-      row.schemeId = scheme.value;
-      botMarkDirty();
-    });
-    line.append(name, brain, scheme);
+    line.append(name, style);
     table.append(line);
   });
   panel.append(table);
@@ -7754,7 +7839,7 @@ function renderBotRosterPanel() {
   add.disabled = botAdmin.roster.length >= 12;
   add.addEventListener('click', () => {
     if (botAdmin.roster.length >= 12) return;
-    botAdmin.roster.push({ name: '', brain: 'scheme', schemeId: botAdmin.schemeId || 'default' });
+    botAdmin.roster.push({ name: '', style: 'steady' });
     renderBotAdmin();
     botMarkDirty();
   });
@@ -7822,7 +7907,7 @@ function renderBotDailyPanel() {
   const title = botTitleWithHelp('h3', '共用', BOT_HELP.daily);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '方案模型和决策模型都用这个每天最多指令和计划层。';
+  hint.textContent = '之后入座的机器人都用这个每天最多指令、计划层、主城破城、结盟开关和三档风格。';
   panel.append(title, hint);
   const fields = document.createElement('div');
   fields.className = 'bot-fields bot-weight-fields';
@@ -7831,7 +7916,115 @@ function renderBotDailyPanel() {
   const weights = botEnsureWeights();
   for (const field of BOT_PLAN_FIELDS) fields.append(renderBotPlanField(field, weights));
   panel.append(fields);
+  panel.append(renderBotLateFields(weights));
+  panel.append(renderBotBreakFields(weights));
+  panel.append(renderBotSeekRateField(weights));
+  panel.append(renderBotStyleDefaults(weights));
   return panel;
+}
+
+function renderBotSeekRateField(weights) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-style-defaults';
+  const title = document.createElement('h4');
+  title.textContent = '决策模型';
+  wrap.append(title);
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '0';
+  input.max = '100';
+  input.step = '1';
+  input.value = String(weights.late.seekRate);
+  input.addEventListener('change', () => {
+    const value = Math.round(Number(input.value));
+    weights.late.seekRate = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 5;
+    input.value = String(weights.late.seekRate);
+    botMarkDirty();
+  });
+  wrap.append(botLabeled('未结盟时寻求结盟概率', input));
+  return wrap;
+}
+
+function renderBotLateFields(weights) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-style-defaults';
+  const title = document.createElement('h4');
+  title.textContent = '结盟';
+  wrap.append(title);
+  const block = document.createElement('div');
+  block.className = 'bot-fields bot-weight-fields';
+  const fields = [
+    ['allowAlly', '可结盟'],
+    ['allowSplit', '可分工'],
+  ];
+  for (const [key, label] of fields) {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = Number(weights.late[key]) !== 0;
+    input.addEventListener('change', () => {
+      weights.late[key] = input.checked ? 1 : 0;
+      botMarkDirty();
+    });
+    block.append(botLabeled(label, input));
+  }
+  wrap.append(block);
+  return wrap;
+}
+
+function renderBotBreakFields(weights) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-style-defaults';
+  const title = document.createElement('h4');
+  title.textContent = '主城破城';
+  wrap.append(title);
+  const block = document.createElement('div');
+  block.className = 'bot-fields bot-weight-fields';
+  for (const field of BOT_BREAK_FIELDS) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(field.min);
+    input.max = String(field.max);
+    input.step = '1';
+    input.value = String(weights.break[field.key]);
+    input.addEventListener('input', () => {
+      weights.break[field.key] = Math.round(Number(input.value));
+      botMarkDirty();
+    });
+    block.append(botLabeled(field.label, input));
+  }
+  wrap.append(block);
+  return wrap;
+}
+
+function renderBotStyleDefaults(weights) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bot-style-defaults';
+  const title = document.createElement('h4');
+  title.textContent = '三档风格默认值';
+  wrap.append(title);
+  for (const [id, label] of BOT_STYLE_IDS) {
+    const block = document.createElement('div');
+    block.className = 'bot-fields bot-weight-fields';
+    const heading = document.createElement('p');
+    heading.className = 'hint';
+    heading.textContent = label;
+    block.append(heading);
+    for (const [key, fieldLabel, help] of BOT_STYLE_KEYS) {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.max = '100';
+      input.step = '1';
+      input.value = String(weights.styles[id][key]);
+      input.addEventListener('input', () => {
+        weights.styles[id][key] = Math.round(Number(input.value));
+        botMarkDirty();
+      });
+      block.append(botLabeled(fieldLabel, input, BOT_HELP[help]));
+    }
+    wrap.append(block);
+  }
+  return wrap;
 }
 
 function renderBotPlanField(field, weights) {
@@ -8564,6 +8757,56 @@ async function resetBotAdmin() {
   }
 }
 
+function renderBotLogToggle() {
+  const btn = el('botLogToggleBtn');
+  if (!btn) return;
+  const on = botAdmin.logEnabled;
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.textContent = on ? '机器人日志：已开启' : '机器人日志：已关闭';
+}
+
+function formatBotLogSize(bytes) {
+  const n = Math.max(0, Math.floor(Number(bytes) || 0));
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function renderBotLogClear() {
+  const btn = el('botLogClearBtn');
+  if (!btn) return;
+  btn.textContent = `清理日志（${formatBotLogSize(botAdmin.logBytes)}）`;
+}
+
+async function toggleBotLog() {
+  const enabled = !botAdmin.logEnabled;
+  try {
+    const data = await api('/bots/log-toggle', { method: 'POST', body: JSON.stringify({ enabled }) });
+    botApplyLoaded(data, botAdmin.schemeId);
+    botStatus(enabled ? '机器人日志已开启。' : '机器人日志已关闭，不再落盘。', true);
+    toast(enabled ? '机器人日志已开启' : '机器人日志已关闭');
+  } catch (err) {
+    renderBotLogToggle();
+    botStatus(err.message || '设置失败');
+    toast(err.message || '设置失败', 'error');
+  }
+}
+
+async function clearBotLogs() {
+  if (!window.confirm('确定清空全部机器人决策日志？此操作不可恢复。')) return;
+  try {
+    const data = await api('/bots/logs/clear', { method: 'POST', body: '{}' });
+    botAdmin.logBytes = Math.max(0, Math.floor(Number(data.logBytes) || 0));
+    renderBotLogClear();
+    botStatus(`已清空 ${data.removed || 0} 个日志文件。`, true);
+    toast('机器人日志已清空');
+  } catch (err) {
+    botStatus(err.message || '清理失败');
+    toast(err.message || '清理失败', 'error');
+  }
+}
+
 async function loadClientVersion() {
   const data = await api('/version');
   const input = el('clientVersionInput');
@@ -8829,6 +9072,8 @@ if (el('saveClientVersionBtn')) {
 }
 if (el('botSaveBtn')) el('botSaveBtn').addEventListener('click', () => saveBotAdmin());
 if (el('botResetBtn')) el('botResetBtn').addEventListener('click', () => resetBotAdmin());
+if (el('botLogToggleBtn')) el('botLogToggleBtn').addEventListener('click', toggleBotLog);
+if (el('botLogClearBtn')) el('botLogClearBtn').addEventListener('click', clearBotLogs);
 decorateBotPageHelp();
 if (el('addRankSettingBtn')) {
   el('addRankSettingBtn').addEventListener('click', () => addRankSetting());

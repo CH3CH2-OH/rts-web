@@ -581,7 +581,7 @@ function setBattleDetail(open, battle) {
 }
 
 function paintTabs() {
-  const root = refs.noticePanel;
+  const root = document;
   if (!root) return;
   for (const button of root.querySelectorAll('[data-notice-tab]')) {
     const tab = button.dataset.noticeTab;
@@ -850,10 +850,9 @@ export function initNotices() {
     button.dataset.bound = '1';
     button.addEventListener('click', toggleNoticePanel);
   }
-  const root = refs.noticePanel;
-  if (root && root.dataset.bound !== '1') {
-    root.dataset.bound = '1';
-    root.addEventListener('click', (event) => {
+  if (!document.body.dataset.noticeBound) {
+    document.body.dataset.noticeBound = '1';
+    document.addEventListener('click', (event) => {
       const pageBtn = event.target.closest('[data-tick-page]');
       if (pageBtn && !pageBtn.disabled) {
         event.stopPropagation();

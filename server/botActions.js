@@ -1,6 +1,8 @@
 import { UNIT_TYPES, hitDamage } from './unitTypes.js';
 import { estimateFight } from './botPlan.js';
-import { defaultBotPlanConfig, readBotPlanConfig } from './botConfig.js';
+import { defaultBotPlanConfig, readBotPlanConfig, defaultBotBreakConfig, readBotBreakConfig, defaultBotStyles } from './botConfig.js';
+import { memoryScoreAdjust } from './botMind.js';
+import { factionRole } from './botLate.js';
 
 function planCfg(planConfig) {
   const parsed = readBotPlanConfig(planConfig);
@@ -18,6 +20,11 @@ export function defaultBotThresholds() {
     expandMinTroops: 30,
     garrisonMin: 10,
     expandFoodDaysAfter: 2,
+    minMarkets: 1,
+    minBarracks: 1,
+    probeStep: 3,
+    garrisonRatioPct: 0,
+    foodNetBuffer: 0,
   };
 }
 
@@ -65,6 +72,31 @@ function cityTroops(city) {
   return typed > 0 ? typed : Math.max(0, Math.floor(Number(city && city.troops) || 0));
 }
 
+function ownTotalTroops(query) {
+  return (query.cities || []).reduce((sum, city) => sum + cityTroops(city), 0)
+    + garrisonTroops(query);
+}
+
+function baselineKeep(query, thresholds, total) {
+  const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
+  const ratioPct = Math.max(0, Math.floor(Number(t.garrisonRatioPct) || 0));
+  if (ratioPct <= 0) return Math.max(0, Math.floor(Number(t.garrisonMin) || 0));
+  return Math.max(0, Math.floor((Math.max(0, total) * ratioPct) / 100));
+}
+
+function netFoodOk(query, send, thresholds) {
+  const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
+  const buffer = Math.max(0, Math.floor(Number(t.foodNetBuffer) || 0));
+  if (buffer <= 0) return true; // 旧行为：只看存量天数
+  const total = ownTotalTroops(query);
+  const dailyFood = Number(query.dailyFood) || 0;
+  const food = Number(query.food) || 0;
+  const foodDays = Number(query.foodDays) || 0;
+  const upkeep = (total > 0 && foodDays > 0 && food > 0) ? food / (total * foodDays) : 1;
+  const remain = Math.max(0, total - Math.floor(Number(send) || 0));
+  return dailyFood >= remain * upkeep - buffer * upkeep;
+}
+
 function marchStillOut(march) {
   return !!(march && march.status !== 'returning' && march.status !== 'garrison');
 }
@@ -90,14 +122,41 @@ function battleDefenderIntel(battle) {
   return { troops, ...kinds };
 }
 
-function ownBattleIntel(facts, cityId, selfId, watchOtherBattles) {
-  let seen = null;
+function battleAttackerLeft(battle, selfId, uid) {
+  const attackers = Array.isArray(battle.attackerPlayers) ? battle.attackerPlayers : [];
+  const own = attackers.find((row) => row && (row.id === selfId || Number(row.uid) === Number(uid)));
+  if (own && Array.isArray(own.kinds)) {
+    const typed = own.kinds.reduce((sum, kind) => sum + Math.max(0, Math.floor(Number(kind.troops) || 0)), 0);
+    if (typed > 0) return typed;
+  }
+  if (battle.attacker && (battle.attacker.id === selfId || Number(battle.attacker.uid) === Number(uid))) {
+    return Math.max(0, Math.floor(Number(battle.attackerTroops) || 0));
+  }
+  return null;
+}
+
+function schemeIntelOf(facts, cityId) {
+  const schemes = facts && facts.schemes;
+  const list = schemes && Array.isArray(schemes.recentIntel) ? schemes.recentIntel : [];
+  const row = list.find((item) => item && String(item.cityId) === String(cityId));
+  if (!row || !row.intel) return null;
+  const res = row.intel.resources || {};
+  const infantry = Math.max(0, Math.floor(Number(res.infantry) || 0));
+  const archer = Math.max(0, Math.floor(Number(res.archer) || 0));
+  const cavalry = Math.max(0, Math.floor(Number(res.cavalry) || 0));
+  const typed = infantry + archer + cavalry;
+  let troops = Math.max(0, Math.floor(Number(res.troops) || 0));
+  if (typed > 0) troops = Math.max(troops, typed);
+  else if (troops > 0) return { troops, infantry: troops, archer: 0, cavalry: 0 };
+  return { troops, infantry, archer, cavalry };
+}
+
+function ownBattleIntel(facts, cityId, selfId, watchOtherBattles) {  let seen = null;
   for (const battle of (facts && facts.battles) || []) {
     if (!battle || String(battle.cityId || '') !== String(cityId)) continue;
     const intel = battleDefenderIntel(battle);
-    const attackers = Array.isArray(battle.attackerPlayers) ? battle.attackerPlayers : [];
-    const own = attackers.some((row) => row && (row.id === selfId || Number(row.uid) === Number(facts && facts.uid)))
-      || (battle.attacker && (battle.attacker.id === selfId || Number(battle.attacker.uid) === Number(facts && facts.uid)));
+    const own = battleAttackerLeft(battle, selfId, facts && facts.uid) != null;
+    intel.ownLeft = own ? battleAttackerLeft(battle, selfId, facts && facts.uid) : null;
     if (own) return intel;
     if (watchOtherBattles === 0) continue;
     if (!seen) seen = intel;
@@ -106,7 +165,9 @@ function ownBattleIntel(facts, cityId, selfId, watchOtherBattles) {
 }
 
 export function syncBotProbes(mind, facts, map, selfId, planConfig) {
-  const watchOtherBattles = planCfg(planConfig).watchOtherBattles;
+  const plan = planCfg(planConfig);
+  const watchOtherBattles = plan.watchOtherBattles;
+  const probeStep = Math.max(1, Math.floor(Number(plan.probeStep) || 3));
   const probes = {};
   const cities = map && Array.isArray(map.cities) ? map.cities : [];
   for (const [cityId, row] of Object.entries((mind && mind.probes) || {})) {
@@ -126,6 +187,7 @@ export function syncBotProbes(mind, facts, map, selfId, planConfig) {
       cavalry: Math.max(0, Math.floor(Number(row.cavalry) || 0)),
       nextSend: Math.max(0, Math.floor(Number(row.nextSend) || 0)),
       out: row.out === true,
+      ownLeft: row.ownLeft == null ? null : Math.max(0, Math.floor(Number(row.ownLeft) || 0)),
     };
     const intel = ownBattleIntel(facts, cityId, selfId, watchOtherBattles);
     if (intel) {
@@ -134,13 +196,22 @@ export function syncBotProbes(mind, facts, map, selfId, planConfig) {
       next.infantry = intel.infantry;
       next.archer = intel.archer;
       next.cavalry = intel.cavalry;
+      next.ownLeft = intel.ownLeft == null ? next.ownLeft : intel.ownLeft;
+    }
+    const scheme = schemeIntelOf(facts, cityId);
+    if (scheme) {
+      next.known = true;
+      next.troops = scheme.troops;
+      next.infantry = scheme.infantry;
+      next.archer = scheme.archer;
+      next.cavalry = scheme.cavalry;
     }
     if (ownMarchTo(facts, cityId)) {
       next.out = true;
     } else if (row.out) {
       next.out = false;
       next.failures += 1;
-      if (!next.known) next.nextSend = Math.max(1, (next.lastSend || PROBE_TROOPS) * 2);
+      if (!next.known) next.nextSend = Math.max(1, (next.lastSend || PROBE_TROOPS) + probeStep);
     }
     probes[cityId] = next;
   }
@@ -161,6 +232,28 @@ export function syncBotProbes(mind, facts, map, selfId, planConfig) {
       archer: intel.archer,
       cavalry: intel.cavalry,
       nextSend: 0,
+      ownLeft: intel.ownLeft == null ? null : intel.ownLeft,
+      out: ownMarchTo(facts, cityId),
+    };
+  }
+  for (const entry of (facts && facts.schemes && facts.schemes.recentIntel) || []) {
+    const cityId = String((entry && entry.cityId) || '');
+    if (!cityId || probes[cityId]) continue;
+    const city = cities.find((item) => item && String(item.id) === cityId) || null;
+    if (!city || city.ownerId === selfId) continue;
+    const scheme = schemeIntelOf(facts, cityId);
+    if (!scheme) continue;
+    probes[cityId] = {
+      ownerId: city.ownerId || '',
+      lastSend: 0,
+      failures: 0,
+      known: true,
+      troops: scheme.troops,
+      infantry: scheme.infantry,
+      archer: scheme.archer,
+      cavalry: scheme.cavalry,
+      nextSend: 0,
+      ownLeft: null,
       out: ownMarchTo(facts, cityId),
     };
   }
@@ -182,6 +275,7 @@ export function rememberProbeAttack(probes, cityId, ownerId, sources) {
     archer: Math.max(0, Math.floor(Number(prev.archer) || 0)),
     cavalry: Math.max(0, Math.floor(Number(prev.cavalry) || 0)),
     nextSend: Math.max(0, Math.floor(Number(prev.nextSend) || 0)),
+    ownLeft: prev.ownLeft == null ? null : Math.max(0, Math.floor(Number(prev.ownLeft) || 0)),
     out: true,
   };
   return next;
@@ -190,6 +284,11 @@ export function rememberProbeAttack(probes, cityId, ownerId, sources) {
 function cityReadyBuilt(city) {
   if (city && city.readyBuilt && typeof city.readyBuilt === 'object') return city.readyBuilt;
   return (city && city.built) || {};
+}
+
+function builtCountOf(city, id) {
+  const built = (city && city.built) || cityReadyBuilt(city);
+  return Math.max(0, Math.floor(Number(built[id]) || 0));
 }
 
 function barracksReady(city) {
@@ -327,21 +426,16 @@ function canAffordKnown(query, target) {
   return plannedKnownSend(query, target) >= 1;
 }
 
-function sendNeed(query, target) {
+function sendNeed(query, target, probeStep) {
   const floor = siegeFloor(query);
   const probe = target && query.probes ? query.probes[target.id] : null;
   if (probe && probe.known) return plannedKnownSend(query, target);
   if (probe && probe.nextSend) return Math.max(floor, Math.floor(Number(probe.nextSend) || 0));
+  const step = Math.max(1, Math.floor(Number(probeStep) || 3));
   if (probe && probe.failures > 0 && !probe.known) {
-    return Math.max(floor, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) * 2));
+    return Math.max(floor, (Math.floor(Number(probe.lastSend) || PROBE_TROOPS) + step));
   }
   return floor;
-}
-
-function attackKeep(query, target, garrisonMin) {
-  const probe = target && query.probes ? query.probes[target.id] : null;
-  if (probe && probe.known) return 0;
-  return garrisonMin;
 }
 
 function unitOrder(preferred) {
@@ -423,6 +517,11 @@ export function fillBotActionQueries(query, facts, thresholds, mind) {
   next.stockpileReady = !next.surviveReady && slots > 0 && pending < (Number(rules.maxConcurrentBuilds) || 0) && !!canPay;
   next.buildCityId = next.stockpileReady ? city.id : '';
   next.buildId = next.stockpileReady ? pick.id : '';
+  const builtMarkets = (next.cities || []).reduce((sum, row) => sum + builtCountOf(row, 'market'), 0);
+  const builtBarracks = (next.cities || []).reduce((sum, row) => sum + builtCountOf(row, 'barracks'), 0);
+  const minMarkets = Math.max(0, Math.floor(Number(t.minMarkets) || 0));
+  const minBarracks = Math.max(0, Math.floor(Number(t.minBarracks) || 0));
+  next.economySaturated = builtMarkets >= minMarkets && builtBarracks >= minBarracks;
 
   const price = Math.max(1, Math.floor(Number(rules.recruitPrice) || 1));
   const payKind = rules.recruitPayKind === 'food' ? 'food' : 'money';
@@ -446,7 +545,7 @@ export function fillBotActionQueries(query, facts, thresholds, mind) {
   Object.assign(next, pickVictory(next, t));
   Object.assign(next, pickFollow(next, t));
   next.recruitUnit = pickRecruitUnit(next, main);
-  next.recruitReady = !next.surviveReady && !economyBuildReady(next) && recruitQty >= 1 && !!query.mainCity && !next.recruiting
+  next.recruitReady = !next.surviveReady && (next.economySaturated || !economyBuildReady(next)) && recruitQty >= 1 && !!query.mainCity && !next.recruiting
     && canRecruitUnit(main, next.recruitUnit);
   next.recruitSwitchReady = !next.surviveReady && next.recruiting && next.recruitingUnit === 'infantry'
     && next.recruitUnit && next.recruitUnit !== 'infantry' && canRecruitUnit(main, next.recruitUnit);
@@ -492,7 +591,7 @@ function cityDistance(city, target) {
     + Math.abs((Number(city.y) || 0) - (Number(target.y) || 0));
 }
 
-function collectAttackSources(query, target, want, garrisonMin, preferred) {
+function collectAttackSources(query, target, want, keepOf, preferred) {
   const cities = [...(query.cities || [])].filter((row) => row && row.id);
   cities.sort((a, b) => cityDistance(a, target) - cityDistance(b, target) || String(a.id).localeCompare(String(b.id)));
   const fields = ((query && query.garrisons) || []).filter((row) => usableGarrison(row));
@@ -500,7 +599,7 @@ function collectAttackSources(query, target, want, garrisonMin, preferred) {
   let left = want;
   for (const unitType of unitOrder(preferred)) {
     for (const city of cities) {
-      const spareTotal = Math.max(0, cityTroops(city) - garrisonMin);
+      const spareTotal = Math.max(0, cityTroops(city) - keepOf(city));
       const already = sources.filter((row) => row.cityId === city.id).reduce((sum, row) => sum + row.troops, 0);
       const spare = Math.max(0, Math.min(cityUnit(city, unitType), spareTotal - already));
       if (spare < 1) continue;
@@ -524,26 +623,28 @@ function collectAttackSources(query, target, want, garrisonMin, preferred) {
   return sources;
 }
 
-function pickAttackSources(query, target, need, garrisonMin) {
+function pickAttackSources(query, target, need, thresholds) {
   const want = Math.max(0, Math.floor(Number(need) || 0));
   if (want < 1) return [];
-  const keep = Math.max(0, Math.floor(Number(garrisonMin) || 0));
   const preferred = preferredAttackUnit(query, target);
-  const total = (query.cities || []).reduce((sum, city) => sum + (city && city.id ? cityTroops(city) : 0), 0)
-    + garrisonTroops(query);
-  if (total < 1) return [];
+  const total = ownTotalTroops(query);
+  const keep = baselineKeep(query, thresholds, total);
+  const known = target && query.probes && query.probes[target.id] && query.probes[target.id].known === true;
+  const keepOf = () => (known ? 0 : keep);
+  const keepOneOf = () => 1;
+  const noneOf = () => 0;
   const send = Math.min(want, total);
-  const preferredSources = collectAttackSources(query, target, send, keep, preferred);
+  const preferredSources = collectAttackSources(query, target, send, keepOf, preferred);
   const preferredCount = preferredSources.reduce((sum, row) => sum + row.troops, 0);
-  if (preferredCount >= send) return preferredSources;
-  const keepOne = collectAttackSources(query, target, send, 1, preferred);
-  const keepOneCount = keepOne.reduce((sum, row) => sum + row.troops, 0);
-  if (keepOneCount >= send) return keepOne;
+  if (preferredCount >= want) return preferredSources;
+  const keepOneSources = collectAttackSources(query, target, send, keepOneOf, preferred);
+  const keepOneCount = keepOneSources.reduce((sum, row) => sum + row.troops, 0);
+  if (keepOneCount >= send) return keepOneSources;
   if (total > send) {
-    const spare = collectAttackSources(query, target, total - 1, 1, preferred);
+    const spare = collectAttackSources(query, target, total - 1, keepOneOf, preferred);
     if (spare.reduce((sum, row) => sum + row.troops, 0) >= 1) return spare;
   }
-  return collectAttackSources(query, target, send, 0, preferred);
+  return collectAttackSources(query, target, send, noneOf, preferred);
 }
 
 function attackPlan(query, raw, thresholds) {
@@ -552,7 +653,7 @@ function attackPlan(query, raw, thresholds) {
     ? { id: raw.id, x: raw.x, y: raw.y, ownerId: raw.ownerId || '' }
     : null;
   const sources = target && targetIsAttackable(query, raw) && canAffordKnown(query, raw)
-    ? pickAttackSources(query, raw, sendNeed(query, raw), attackKeep(query, raw, t.garrisonMin))
+    ? pickAttackSources(query, raw, sendNeed(query, raw, t.probeStep), t)
     : [];
   return { target, sources, ready: sources.length > 0 };
 }
@@ -564,7 +665,8 @@ function pickVictory(query, thresholds) {
   return {
     victoryTarget: plan.target,
     victorySources: plan.sources,
-    victoryReady: plan.ready && Number(query.foodDays) >= t.surviveFoodDays,
+    victoryReady: plan.ready && Number(query.foodDays) >= t.surviveFoodDays
+      && netFoodOk(query, plan.sources.reduce((s, row) => s + row.troops, 0), t),
   };
 }
 
@@ -589,7 +691,8 @@ function pickFollow(query, thresholds) {
     return {
       followTarget: plan.target,
       followSources: plan.sources,
-      followReady: plan.ready && Number(query.foodDays) >= defaultBotThresholds().surviveFoodDays,
+      followReady: plan.ready && Number(query.foodDays) >= defaultBotThresholds().surviveFoodDays
+        && netFoodOk(query, plan.sources.reduce((s, row) => s + row.troops, 0), thresholds),
     };
   }
   return empty;
@@ -617,11 +720,12 @@ function expandCandidates(query) {
 function pickExpand(query, thresholds) {
   const t = { ...defaultBotThresholds(), ...(thresholds || {}) };
   const target = expandCandidates(query)[0] || null;
-  const expandSources = target ? pickAttackSources(query, target, sendNeed(query, target), attackKeep(query, target, t.garrisonMin)) : [];
+  const expandSources = target ? pickAttackSources(query, target, sendNeed(query, target, t.probeStep), t) : [];
   return {
     expandTarget: target,
     expandSources,
-    expandReady: expandSources.length > 0 && Number(query.foodDays) >= t.surviveFoodDays,
+    expandReady: expandSources.length > 0 && Number(query.foodDays) >= t.surviveFoodDays
+      && netFoodOk(query, expandSources.reduce((s, row) => s + row.troops, 0), t),
   };
 }
 
@@ -633,11 +737,126 @@ export function botPhaseOneActionTable() {
     { id: 'expand', title: '扩张', supported: true, commands: ['attack'] },
     { id: 'victory', title: '攻坚', supported: true, commands: ['attack'] },
     { id: 'seize', title: '留守', supported: true, commands: ['vassal-choice'] },
-    { id: 'alliance', title: '结盟', supported: false, commands: ['vassal-request', 'vassal-response', 'vassal-cabinet-apply'] },
-    { id: 'scheme', title: '计谋', supported: false, commands: ['scheme-fire', 'scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-block'] },
-    { id: 'transport', title: '运输', supported: false, commands: ['transport-resource', 'transport-task-create'] },
-    { id: 'office', title: '任官', supported: false, commands: ['npc-office-set'] },
+    { id: 'alliance', title: '结盟', supported: true, commands: ['vassal-request', 'vassal-response', 'vassal-cabinet', 'vassal-cabinet-apply', 'vassal-cabinet-apply-reply'] },
+    { id: 'scheme', title: '计谋', supported: true, commands: ['scheme-intel', 'scheme-steal', 'scheme-incite', 'scheme-fire', 'scheme-dagger', 'scheme-publicity', 'scheme-block', 'scheme-claim'] },
+    { id: 'transport', title: '运输', supported: true, commands: ['transport-resource', 'transport-task-create'] },
+    { id: 'office', title: '任官', supported: true, commands: ['npc-office-set'] },
   ];
+}
+
+export function schemeIntelIssue(query, facts, planConfig) {
+  const cfg = planCfg(planConfig);
+  if (cfg.enableSchemeIntel === 0) return null;
+  const schemes = (query && query.schemes) || (facts && facts.schemes) || null;
+  const offices = schemes && Array.isArray(schemes.offices) ? schemes.offices : [];
+  const office = offices[0];
+  if (!office || !office.cityId) return null;
+  const cooldowns = schemes.cooldowns || {};
+  const cd = cooldowns[office.key] && cooldowns[office.key].intel;
+  if (cd && Number(cd.remainingDays) > 0) return null;
+  const probes = (query && query.probes) || {};
+  const unknown = (query && query.neighbors || []).find((row) => {
+    if (!row || !row.id) return false;
+    const probe = probes[row.id];
+    if (probe && (probe.known === true || probe.out === true)) return false;
+    return true;
+  });
+  if (!unknown) return null;
+  return {
+    branch: 'plan',
+    command: 'scheme-intel',
+    title: 'intel',
+    args: { sourceCityId: office.cityId, cityId: unknown.id },
+  };
+}
+
+function schemeReady(schemes, office, kind) {
+  const cooldowns = (schemes && schemes.cooldowns) || {};
+  const row = office && cooldowns[office.key] && cooldowns[office.key][kind];
+  return !(row && Number(row.remainingDays) > 0);
+}
+
+function intelOf(schemes, cityId) {
+  const rows = schemes && Array.isArray(schemes.recentIntel) ? schemes.recentIntel : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row && String(row.cityId) === String(cityId) && row.intel) return row.intel;
+  }
+  return null;
+}
+
+function fireBuildingId(intel) {
+  const buildings = intel && Array.isArray(intel.buildings) ? intel.buildings : [];
+  const prefer = ['field', 'market', 'barracks', 'archerBarracks', 'cavalryBarracks'];
+  for (const id of prefer) {
+    if (buildings.some((row) => row && (row.id === id || row.buildingId === id))) return id;
+  }
+  return '';
+}
+
+export function schemeIssues(query, facts, planConfig, intent) {
+  const issues = [];
+  const schemes = (facts && facts.schemes) || (query && query.schemes) || null;
+  if (!schemes) return issues;
+  if (Number(schemes.pendingClaims) > 0) {
+    const results = Array.isArray(schemes.results) ? schemes.results : [];
+    const claim = results.find((row) => row && row.claimable && !row.claimed && row.id);
+    issues.push({
+      branch: 'scheme',
+      command: 'scheme-claim',
+      args: claim ? { resultId: claim.id } : {},
+      title: '领取计谋',
+    });
+  }
+  const offices = Array.isArray(schemes.offices) ? schemes.offices : [];
+  const office = offices[0];
+  if (!office || !office.cityId) return issues;
+  const focusId = intent && intent.focusCityId ? String(intent.focusCityId) : '';
+  const neighbors = (query && query.neighbors) || [];
+  const focus = neighbors.find((row) => row && String(row.id) === focusId) || neighbors[0] || null;
+  const cityId = focus && focus.id ? focus.id : focusId;
+  if (!cityId) return issues;
+  const intel = intelOf(schemes, cityId);
+  const sourceCityId = office.cityId;
+
+  const intelIssue = schemeIntelIssue(query, facts, planConfig);
+  if (intelIssue && (!focusId || String(intelIssue.args.cityId) === focusId || !(query.probes && query.probes[focusId] && query.probes[focusId].known))) {
+    issues.push(intelIssue);
+  }
+
+  const buildingId = fireBuildingId(intel);
+  if (buildingId && schemeReady(schemes, office, 'fire')) {
+    issues.push({
+      branch: 'scheme',
+      command: 'scheme-fire',
+      args: { sourceCityId, cityId, buildingId },
+      title: '火攻',
+    });
+  }
+
+  const stock = intel && intel.resources;
+  if (stock && (Number(stock.money) > 0 || Number(stock.food) > 0) && schemeReady(schemes, office, 'steal')) {
+    issues.push({
+      branch: 'scheme',
+      command: 'scheme-steal',
+      args: { sourceCityId, cityId },
+      title: '盗窃',
+    });
+  }
+
+  const seenTroops = intel && intel.resources && Number(intel.resources.troops);
+  const probe = query && query.probes && query.probes[cityId];
+  const knownTroops = Number.isFinite(seenTroops) ? seenTroops : (probe && probe.known ? Number(probe.troops) : 0);
+  if (knownTroops >= 8 && schemeReady(schemes, office, 'incite')) {
+    issues.push({
+      branch: 'scheme',
+      command: 'scheme-incite',
+      args: { sourceCityId, cityId },
+      title: '策反',
+    });
+  }
+
+  return issues;
 }
 
 export function applyRejectedFallbacks(query, rejected, stamp, thresholds) {
@@ -667,7 +886,7 @@ export function applyRejectedFallbacks(query, rejected, stamp, thresholds) {
   while (qty >= 1 && blockedRecruit.has(qty)) qty -= 1;
   next.recruitQty = qty;
   const main = (next.cities || []).find((row) => row && row.isMain) || (next.cities || [])[0] || next.mainCity;
-  next.recruitReady = !next.surviveReady && !economyBuildReady(next) && qty >= 1 && !!next.mainCity && !next.recruiting
+  next.recruitReady = !next.surviveReady && (next.economySaturated || !economyBuildReady(next)) && qty >= 1 && !!next.mainCity && !next.recruiting
     && canRecruitUnit(main, next.recruitUnit || 'infantry');
   next.recruitSwitchReady = !next.surviveReady && next.recruiting && next.recruitingUnit === 'infantry'
     && next.recruitUnit && next.recruitUnit !== 'infantry' && canRecruitUnit(main, next.recruitUnit);
@@ -684,6 +903,317 @@ export function seizeChoiceArgs(offer, garrisonMin) {
     left -= take;
   }
   return { offerId: offer.offerId, action: 'seize', garrisons };
+}
+
+function breakCfg(raw) {
+  const parsed = readBotBreakConfig(raw);
+  return parsed.ok ? parsed.config : defaultBotBreakConfig();
+}
+
+function clamp100(value) {
+  return Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+}
+
+function addPart(score, intensity, weight) {
+  return score + Math.round(clamp100(intensity) * clamp100(weight) / 100);
+}
+
+function ownFoodDays(facts) {
+  const self = facts && facts.resources && facts.resources.self;
+  const stock = self && self.resources ? self.resources : {};
+  const food = Math.max(0, Number(stock.food) || 0);
+  const troops = Math.max(0, Number(stock.troops) || 0);
+  const upkeep = Math.max(0, Number(facts && facts.rules && facts.rules.troopFoodPerDay) || 0);
+  if (troops <= 0) return food > 0 ? 99 : 0;
+  if (upkeep <= 0) return 99;
+  return food / (troops * upkeep);
+}
+
+function ownMainCity(facts) {
+  const cities = facts && facts.resources && facts.resources.self && facts.resources.self.cities;
+  return Array.isArray(cities) && cities.some((city) => city && city.isMain);
+}
+
+function defenderCityCount(map, defenderId) {
+  const id = String(defenderId || '');
+  if (!id) return 0;
+  return ((map && map.cities) || []).filter((city) => city && String(city.ownerId || '') === id).length;
+}
+
+function styleRow(style) {
+  if (style && typeof style === 'object') return style;
+  const id = style === 'aggressive' || style === 'diplomatic' ? style : 'steady';
+  return defaultBotStyles()[id];
+}
+
+export function breakChoiceArgs({ offer, facts, map, mind, style, breakConfig } = {}) {
+  if (!offer || offer.canVassal === false) return null;
+  const cfg = breakCfg(breakConfig);
+  const tilts = styleRow(style);
+  const self = facts && facts.resources && facts.resources.self;
+  const stock = self && self.resources ? self.resources : {};
+  const honor = Math.max(0, Math.floor(Number(stock.honor) || 0));
+  const raidCost = Math.max(0, Math.floor(Number(offer.raidHonorCost) || 0));
+  const hasMain = ownMainCity(facts);
+  const memory = mind && mind.memory && offer.defenderId ? mind.memory[offer.defenderId] || {} : {};
+  const canRaid = honor >= raidCost;
+  const canVassal = hasMain;
+  if (!canRaid && !canVassal) return null;
+  if (!canRaid) {
+    return {
+      offerId: offer.offerId,
+      action: 'vassal',
+      taxMoneyRate: Math.round(Number(offer.defaultTaxMoneyRate) || 30),
+      taxFoodRate: Math.round(Number(offer.defaultTaxFoodRate) || 30),
+      raidScore: 0,
+      vassalScore: 0,
+      threshold: cfg.threshold,
+      reason: '荣誉不够劫掠',
+    };
+  }
+  const foodDays = ownFoodDays(facts);
+  const foodIntensity = foodDays >= 6 ? 0 : clamp100((6 - foodDays) / 6 * 100);
+  const moneyIntensity = Math.max(0, Math.floor(Number(stock.money) || 0)) < cfg.moneyLine ? 100 : 0;
+  const revengeIntensity = memory.attacked || memory.tookCity || memory.betrayed ? 100 : 0;
+  const rateIntensity = clamp100((Number(offer.raidMoneyPercent) + Number(offer.raidFoodPercent)) / 2);
+  let raidScore = 0;
+  raidScore = addPart(raidScore, foodIntensity, cfg.food);
+  raidScore = addPart(raidScore, moneyIntensity, cfg.money);
+  raidScore = addPart(raidScore, tilts.attack, cfg.attack);
+  raidScore = addPart(raidScore, revengeIntensity, cfg.revenge);
+  raidScore = addPart(raidScore, rateIntensity, cfg.raidRate);
+  const cityCount = defenderCityCount(map, offer.defenderId);
+  const extra = Math.min(cfg.cityCap, Math.max(0, cityCount - 1));
+  const cityIntensity = cfg.cityCap > 0 ? clamp100(extra / cfg.cityCap * 100) : 0;
+  const hegemonyIntensity = facts && facts.victory && facts.victory.roomMode === 'hegemony' ? 100 : 0;
+  const oldTieIntensity = memory.accepted || (!memory.attacked && !memory.tookCity) ? 100 : 0;
+  let vassalScore = 0;
+  vassalScore = addPart(vassalScore, tilts.ally, cfg.ally);
+  vassalScore = addPart(vassalScore, tilts.caution, cfg.caution);
+  vassalScore = addPart(vassalScore, cityIntensity, cfg.cities);
+  vassalScore = addPart(vassalScore, hegemonyIntensity, cfg.hegemony);
+  vassalScore = addPart(vassalScore, oldTieIntensity, cfg.oldTie);
+  const raid = canVassal ? (raidScore - vassalScore >= cfg.threshold) : true;
+  if (!raid) {
+    return {
+      offerId: offer.offerId,
+      action: 'vassal',
+      taxMoneyRate: Math.round(Number(offer.defaultTaxMoneyRate) || 30),
+      taxFoodRate: Math.round(Number(offer.defaultTaxFoodRate) || 30),
+      raidScore,
+      vassalScore,
+      threshold: cfg.threshold,
+      reason: '附庸分不低于劫掠分',
+    };
+  }
+  const npcs = Array.isArray(offer.npcs) ? offer.npcs : [];
+  const captives = facts && facts.captives ? facts.captives : { count: 0, max: 12 };
+  let room = Math.max(0, Math.floor(Number(captives.max) || 0) - Math.floor(Number(captives.count) || 0));
+  const npcActions = npcs.map((row) => {
+    const capture = hasMain && room > 0;
+    if (capture) room -= 1;
+    return { id: row.id, action: capture ? 'capture' : 'execute' };
+  });
+  return {
+    offerId: offer.offerId,
+    action: 'raid',
+    npcActions,
+    raidScore,
+    vassalScore,
+    threshold: cfg.threshold,
+    reason: '劫掠分达到阈值',
+  };
+}
+
+function publicCityCount(facts, playerId) {
+  const self = facts && facts.resources && facts.resources.self;
+  if (self && String(self.id) === String(playerId)) {
+    return Array.isArray(self.cities) ? self.cities.length : 0;
+  }
+  const row = ((facts && facts.resources && facts.resources.players) || []).find((player) => player && String(player.id) === String(playerId));
+  return row && Array.isArray(row.cities) ? row.cities.length : 0;
+}
+
+function allianceAccept(facts, mind, otherId, scores) {
+  const day = Math.max(0, Math.floor(Number(facts && facts.resources && facts.resources.day) || 0));
+  const adjust = memoryScoreAdjust(mind && mind.memory, otherId, day);
+  if (adjust < 0) return false;
+  const picked = scores && scores.picked;
+  if (picked && picked.id === 'reply' && Number(picked.score) < 40) return false;
+  return true;
+}
+
+function cabinetSeatOpen(facts) {
+  return factionRole(facts).cabinetOpen === true;
+}
+
+export function allianceIssues(query, facts, mind, scores, lateTarget) {
+  const issues = [];
+  const requests = (facts && facts.diplomacy && facts.diplomacy.requests) || [];
+  const incoming = requests.filter((row) => row && row.role === 'incoming');
+  for (const row of incoming) {
+    const cabinet = row.kind === 'cabinet-apply';
+    issues.push({
+      branch: 'alliance',
+      command: cabinet ? 'vassal-cabinet-apply-reply' : 'vassal-response',
+      args: {
+        requestId: row.id,
+        accept: cabinet
+          ? allianceAccept(facts, mind, row.fromId, scores) && cabinetSeatOpen(facts)
+          : allianceAccept(facts, mind, row.fromId, scores),
+      },
+      title: cabinet ? '回应内阁申请' : '回应结盟',
+    });
+  }
+  if (issues.length) return issues;
+
+  const pickedId = scores && scores.picked && scores.picked.id;
+  if (pickedId && pickedId !== 'ally' && pickedId !== 'reply') return issues;
+
+  const self = facts && facts.resources && facts.resources.self;
+  const selfId = self && self.id;
+  const relations = (facts && facts.diplomacy && facts.diplomacy.relations) || [];
+  const selfLord = relations.find((row) => row && (String(row.vassalId) === String(selfId) || String(row.vassalUid) === String(facts && facts.uid)));
+  if (selfLord) {
+    issues.push({
+      branch: 'alliance',
+      command: 'vassal-cabinet-apply',
+      args: {},
+      title: '申请转内阁',
+    });
+    return issues;
+  }
+
+  const joinedIds = new Set();
+  for (const row of relations) {
+    if (row && row.lordId) joinedIds.add(String(row.lordId));
+    if (row && row.vassalId) joinedIds.add(String(row.vassalId));
+  }
+  const neighbor = ((query && query.neighbors) || []).find((row) => (
+    row && row.ownerId && String(row.ownerId) !== String(selfId) && !joinedIds.has(String(row.ownerId))
+  ));
+  const otherId = lateTarget && lateTarget.id ? lateTarget.id : (neighbor && neighbor.ownerId);
+  if (!otherId || joinedIds.has(String(otherId))) return issues;
+  const day = Math.max(0, Math.floor(Number(facts && facts.resources && facts.resources.day) || 0));
+  if (memoryScoreAdjust(mind && mind.memory, otherId, day) < 0) return issues;
+  const ownCities = publicCityCount(facts, selfId);
+  const otherCities = publicCityCount(facts, otherId);
+  const kind = lateTarget && lateTarget.kind
+    ? lateTarget.kind
+    : (otherCities > ownCities ? 'apply' : 'invite');
+  issues.push({
+    branch: 'alliance',
+    command: 'vassal-request',
+    args: { to: otherId, kind },
+    title: kind === 'apply' ? '求盟' : '纳盟',
+  });
+  return issues;
+}
+
+const CITY_OFFICE_ORDER = ['taishou', 'sinong', 'sishang', 'xiaowei'];
+
+export function officeIssue(facts) {
+  const people = facts && facts.people;
+  const family = people && Array.isArray(people.family) ? people.family : [];
+  const member = family.find((row) => row && row.appointable && row.id);
+  if (!member) return null;
+  const cities = (facts && facts.resources && facts.resources.self && facts.resources.self.cities) || [];
+  if (!cities.length) return null;
+  const offices = people && Array.isArray(people.offices) ? people.offices : [];
+  const ordered = [...cities].sort((a, b) => Number(!!(b && b.isMain)) - Number(!!(a && a.isMain)));
+  for (const city of ordered) {
+    if (!city || !city.id) continue;
+    for (const office of CITY_OFFICE_ORDER) {
+      const taken = offices.some((row) => row && String(row.cityId) === String(city.id) && row.office === office);
+      if (taken) continue;
+      return {
+        branch: 'office',
+        command: 'npc-office-set',
+        args: { cityId: city.id, office, id: member.id },
+        title: '任官',
+      };
+    }
+  }
+  return null;
+}
+
+function cityStock(city, key) {
+  if (!city) return 0;
+  if (city[key] != null) return Math.max(0, Math.floor(Number(city[key]) || 0));
+  const bag = city.resources || {};
+  return Math.max(0, Math.floor(Number(bag[key]) || 0));
+}
+
+function ownTransportCities(query, facts) {
+  const fromFacts = facts && facts.resources && facts.resources.self && facts.resources.self.cities;
+  if (Array.isArray(fromFacts) && fromFacts.length) return fromFacts;
+  return (query && query.cities) || [];
+}
+
+function sourceCooling(city, facts) {
+  const until = Math.max(0, Math.floor(Number(city && city.transportCooldownUntilMs) || 0));
+  const now = Math.max(0, Math.floor(Number(facts && facts.serverNow) || Date.now()));
+  return until > now;
+}
+
+function activeTransportTo(facts, sourceCityId, targetCityId, kind) {
+  const tasks = facts && facts.transports && Array.isArray(facts.transports.tasks) ? facts.transports.tasks : [];
+  return tasks.some((task) => (
+    task
+    && String(task.sourceCityId) === String(sourceCityId)
+    && String(task.targetCityId) === String(targetCityId)
+    && task.status !== 'done'
+    && (!kind || (Array.isArray(task.loads) && task.loads.some((load) => load && load.kind === kind)))
+  ));
+}
+
+export function transportIssue(query, facts) {
+  const cities = ownTransportCities(query, facts);
+  if (cities.length < 2) return null;
+  const kinds = ['food', 'money', 'troops'];
+  for (const kind of kinds) {
+    const needy = cities
+      .filter((city) => city && city.id && cityStock(city, kind) <= 0)
+      .sort((a, b) => Number(!!b.isMain) - Number(!!a.isMain));
+    for (const target of needy) {
+      const source = cities.find((city) => (
+        city && city.id && String(city.id) !== String(target.id)
+        && cityStock(city, kind) > 1
+        && !sourceCooling(city, facts)
+      ));
+      if (!source) continue;
+      const spare = cityStock(source, kind) - 1;
+      if (spare < 1) continue;
+      if (activeTransportTo(facts, source.id, target.id, kind)) return null;
+      const gapRepeats = cityStock(target, kind) <= 0 && spare > 20
+        && ((facts && facts.transports && facts.transports.gapDays) || 0) >= 2;
+      if (gapRepeats) {
+        return {
+          branch: 'transport',
+          command: 'transport-task-create',
+          args: {
+            sourceCityId: source.id,
+            targetCityId: target.id,
+            loads: [{ kind, amount: Math.min(spare, 20) }],
+            periodic: true,
+          },
+          title: '持续运输',
+        };
+      }
+      return {
+        branch: 'transport',
+        command: 'transport-resource',
+        args: {
+          kind,
+          sourceCityId: source.id,
+          targetCityId: target.id,
+          amount: spare,
+        },
+        title: '运输',
+      };
+    }
+  }
+  return null;
 }
 
 export function surviveIssues(facts, query) {

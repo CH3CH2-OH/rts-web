@@ -108,6 +108,21 @@ test('a failed recruit reply is rejected and a started recruit is not', async ()
     ok: true,
     notes: [{ t: 'toast', text: '接壤的己方城池没有可用兵力，请先从有兵的城池运输兵力' }],
   }), true);
+  assert.equal(commandRejected({
+    ok: true,
+    notes: [
+      { t: 'building-demolished', text: '已拆除坊市，返还 钱 40 · 粮 8（折损 20%）' },
+      { t: 'toast', text: '已拆除坊市，返还 钱 40 · 粮 8（折损 20%）' },
+    ],
+  }), false);
+  assert.equal(commandRejected({
+    ok: true,
+    notes: [{ t: 'toast', text: '已向 机器人9 邀请内阁，等待对方同意或拒绝' }],
+  }), false);
+  assert.equal(commandRejected({
+    ok: true,
+    notes: [{ t: 'toast', text: '机器人9 已成为你的内阁，你成为其领主，税收为 0' }],
+  }), false);
 });
 
 test('daily action cap drops extra commands and resets on a new day', async () => {
@@ -124,6 +139,19 @@ test('daily action cap drops extra commands and resets on a new day', async () =
   assert.equal(nextDay.issues.length, 2);
   assert.equal(nextDay.mind.day, 3);
   assert.equal(nextDay.mind.actions, 2);
+});
+
+test('daily cap prefers attack and recruit over building', async () => {
+  const { capBotIssues } = await import('./features/bots.js');
+  const mind = { day: 2, actions: 0, rejected: {} };
+  const issues = [
+    { command: 'build', args: { id: 'field' } },
+    { command: 'attack', args: { cityId: 'c2' } },
+    { command: 'recruit-troops', args: { qty: 1 } },
+  ];
+  const result = capBotIssues(mind, issues, { day: 2, maxActions: 1 });
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0].command, 'attack');
 });
 
 test('bot facts without an owned city are not ready to think', async () => {
@@ -201,6 +229,84 @@ test('a pending seize offer makes the bot occupy and leave a garrison', async ()
       assert.equal(seen[0].offerId, 'V-1');
       assert.equal(seen[0].action, 'seize');
       assert.deepEqual(seen[0].garrisons, [{ marchId: 'M1', troops: 10 }, { marchId: 'M2', troops: 0 }]);
+    });
+  } finally {
+    rooms.delete(room.id);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete api[key];
+      else api[key] = value;
+    }
+  }
+});
+
+test('main city break issues vassal or raid instead of seize', () => {
+  const room = { id: 'bot-command-break', origin: '', state: createRoomState() };
+  rooms.set(room.id, room);
+  const previous = {
+    wsHandlers: api.wsHandlers,
+    cfg: api.cfg,
+    roomMap: api.roomMap,
+    marchStatePayload: api.marchStatePayload,
+    visibleResourceFacts: api.visibleResourceFacts,
+    visibleAmbushRows: api.visibleAmbushRows,
+    relationsPayload: api.relationsPayload,
+    vassalCostsFor: api.vassalCostsFor,
+    relationProfile: api.relationProfile,
+    seizeGarrisonRows: api.seizeGarrisonRows,
+    lootNpcsAt: api.lootNpcsAt,
+    publicLootNpcs: api.publicLootNpcs,
+    raidHonorCost: api.raidHonorCost,
+    clampVassalTax: api.clampVassalTax,
+  };
+  const seen = [];
+  api.wsHandlers = {
+    'vassal-choice'(player, msg) {
+      seen.push({ action: msg.action, offerId: msg.offerId, taxMoneyRate: msg.taxMoneyRate, npcActions: msg.npcActions });
+      send(player.ws, { t: 'vassal-result', ok: true, action: msg.action });
+    },
+  };
+  api.cfg = () => ({ troopFoodPerDay: 1, recruitPrice: 10, recruitPayKind: 'money', buildingLimit: 8, maxConcurrentBuilds: 3, victoryMode: 'honor' });
+  api.roomMap = () => ({
+    id: 'm1', width: 4, height: 4, grid: [],
+    cities: [{ id: 'c0', name: '主城', x: 1, y: 1, level: 1 }, { id: 'c9', name: '辽宁', x: 2, y: 1, level: 1 }],
+  });
+  api.marchStatePayload = () => ({ marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: 1 });
+  api.visibleResourceFacts = () => ({
+    day: 2,
+    players: [{ id: 'P9', cities: [{ id: 'c9' }] }],
+    self: {
+      id: 'B2',
+      factionRootId: 'B2',
+      resources: { money: 200, food: 400, troops: 12, honor: 1 },
+      cities: [{ id: 'c0', isMain: true, x: 1, y: 1, buildingCount: 0, resources: { money: 200, food: 400, troops: 12, infantry: 12, archer: 0, cavalry: 0 } }],
+    },
+  });
+  api.visibleAmbushRows = () => [];
+  api.relationsPayload = () => [];
+  api.vassalCostsFor = () => null;
+  api.relationProfile = (uid) => ({ id: uid === 9 ? 'P9' : `U${uid}`, name: `玩家${uid}` });
+  api.seizeGarrisonRows = () => [];
+  api.lootNpcsAt = () => [];
+  api.publicLootNpcs = (rows) => rows;
+  api.raidHonorCost = () => 10;
+  api.clampVassalTax = (value) => value;
+  try {
+    inRoom(room, () => {
+      room.state.phase = 'playing';
+      room.state.players.set(-2, {
+        uid: -2, id: 'B2', role: 'player', bot: true, name: '机器人1', ws: null,
+        windowStart: 0, windowCount: 0, botStyle: 'aggressive',
+        botMind: { day: 0, actions: 0, rejected: {}, branches: {}, memory: {} },
+      });
+      room.state.vassalOffers.set('V-9', {
+        id: 'V-9', attackerUid: -2, defenderUid: 9, defenderId: 'P9', defenderName: '守方',
+        cityId: 'c9', cityName: '辽宁', expiresAt: Date.now() + 30_000,
+        canVassal: true, neutral: false, resolved: false,
+      });
+      api.refreshMatchBotFacts();
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].offerId, 'V-9');
+      assert.equal(seen[0].action, 'vassal');
     });
   } finally {
     rooms.delete(room.id);

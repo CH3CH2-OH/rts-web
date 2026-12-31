@@ -22,16 +22,22 @@ export function runBotWeights({ config, facts, map, selfId, mind, stamp, plan })
     surviveFoodDays: (weights.plan && weights.plan.surviveFoodDays != null)
       ? weights.plan.surviveFoodDays
       : thresholdsOf(weights).surviveFoodDays,
+    minMarkets: weights.plan && weights.plan.minMarkets,
+    minBarracks: weights.plan && weights.plan.minBarracks,
+    probeStep: weights.plan && weights.plan.probeStep,
+    garrisonRatioPct: weights.plan && weights.plan.garrisonRatioPct,
+    foodNetBuffer: weights.plan && weights.plan.foodNetBuffer,
   }, { probes: base.probes });
   const nextStamp = stamp || botFactStamp(facts, filled);
   const query = applyRejectedFallbacks(filled, mind && mind.rejected, nextStamp, thresholdsOf(weights));
-  const nextPlan = plan || planBotDay({ facts, query, mind, planConfig: weights.plan });
+  const nextPlan = plan || planBotDay({ facts, query, mind, planConfig: weights.plan, stamp: nextStamp });
   const day = Math.max(0, Math.floor(Number(facts && facts.resources && facts.resources.day) || 0));
   const nextMind = {
     day: mind && mind.day || 0,
     actions: mind && mind.actions || 0,
     goal: mind && mind.goal || '',
     rejected: { ...(mind && mind.rejected) },
+    rejectedDay: { ...(mind && mind.rejectedDay) },
     branches: { ...((mind && mind.branches) || {}) },
     probes: { ...(query.probes || {}) },
     plan: nextPlan,

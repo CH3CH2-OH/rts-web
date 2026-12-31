@@ -25,6 +25,8 @@ html, body {
     var(--bg);
   color: var(--text);
   font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
 }
 
 /* 顶栏 */
@@ -361,6 +363,11 @@ body:not(.admin-locked) .content {
 .ranked-head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; flex: 0 0 auto; }
 .panel-head .head-actions[hidden] { display: none; }
 .panel-head .head-actions .btn { white-space: nowrap; flex: 0 0 auto; }
+.panel-head .head-actions #botLogToggleBtn[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: rgba(63, 224, 200, 0.55);
+  background: rgba(63, 224, 200, 0.08);
+}
 /* 房间数据页：规则下拉与「更新规则」跟刷新/重置/删除同一行 */
 .panel-head .head-actions .room-rule-inline { flex: 0 0 auto; gap: 6px; }
 .panel-head .head-actions .room-rule-inline select {
@@ -3869,7 +3876,7 @@ input[type="number"] { font-family: var(--mono); }
 .bot-roster-table { display: flex; flex-direction: column; gap: 6px; }
 .bot-roster-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(140px, 180px) minmax(140px, 1fr);
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 180px);
   gap: 8px;
   align-items: center;
 }

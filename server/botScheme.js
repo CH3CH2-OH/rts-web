@@ -281,11 +281,17 @@ export function botQueries(facts, map, selfId, mind, planConfig) {
     }
   }
   const pending = self && self.buildings && Array.isArray(self.buildings.pending) ? self.buildings.pending.length : 0;
+  const fieldDef = (rules.buildings || []).find((row) => row && row.produce === 'food');
+  const fieldCount = completed.filter((row) => row && row.id === 'field').length;
+  const cityCount = Math.max(1, owned.length);
+  const dailyFood = Math.max(0, Math.floor(Number(rules.minDailyFood) || 0)) * cityCount
+    + (fieldDef ? fieldCount * Math.max(0, Math.floor(Number(fieldDef.output) || 0)) : 0);
   const seizeOffers = facts && Array.isArray(facts.seizeOffers) ? facts.seizeOffers : [];
   const query = {
     day: Math.max(0, Math.floor(Number(resources.day) || 0)),
     marchTroops: troops,
     foodDays,
+    dailyFood,
     money,
     food,
     honor,
@@ -319,11 +325,20 @@ export function botQueries(facts, map, selfId, mind, planConfig) {
     victoryTarget: null,
     victorySources: [],
     seizeOffer: seizeOffers[0] || null,
+    schemes: facts && facts.schemes ? facts.schemes : null,
     probes: syncBotProbes(mind, facts, map, selfId, planConfig),
   };
   const parsed = readBotPlanConfig(planConfig);
   const cfg = parsed.ok ? parsed.config : defaultBotPlanConfig();
-  return fillBotActionQueries(query, facts, { ...defaultBotThresholds(), surviveFoodDays: cfg.surviveFoodDays }, { probes: query.probes });
+  return fillBotActionQueries(query, facts, {
+    ...defaultBotThresholds(),
+    surviveFoodDays: cfg.surviveFoodDays,
+    minMarkets: cfg.minMarkets,
+    minBarracks: cfg.minBarracks,
+    probeStep: cfg.probeStep,
+    garrisonRatioPct: cfg.garrisonRatioPct,
+    foodNetBuffer: cfg.foodNetBuffer,
+  }, { probes: query.probes });
 }
 
 export function botFactStamp(facts, query) {
@@ -693,10 +708,11 @@ export function runBotScheme({ scheme, facts, map, selfId, mind, stamp, plan, pl
   const baseQuery = botQueries(facts, map, selfId, mind, planConfig);
   const nextStamp = stamp || botFactStamp(facts, baseQuery);
   const query = applyRejectedFallbacks(baseQuery, mind && mind.rejected, nextStamp);
-  const nextPlan = plan || planBotDay({ facts, query, mind, planConfig });
+  const nextPlan = plan || planBotDay({ facts, query, mind, planConfig, stamp: nextStamp });
   const state = {
     branches: { ...(mind && mind.branches) },
     rejected: { ...(mind && mind.rejected) },
+    rejectedDay: { ...(mind && mind.rejectedDay) },
     probes: { ...(query.probes || {}) },
     plan: nextPlan,
   };

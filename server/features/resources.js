@@ -135,6 +135,24 @@ function drainSet(set, into) {
 /** 本局库存写入次数。行军循环用前后差值判断钱粮荣誉或兵力变了，不再拼整表字符串。 */
 const stockEpoch = { economy: 0, garrison: 0 };
 
+/** bot 事实快照共享的原始资源载荷：同一轮采集阶段内只构建一次，避免每个 bot 全量重建。 */
+let botSharedRawPayload = null;
+let botSharedRawKey = '';
+
+function botSharedResourcesPayload() {
+  const epoch = stockEpoch.economy + stockEpoch.garrison;
+  const key = `${state.round}|${state.day}|${epoch}`;
+  if (botSharedRawPayload && botSharedRawKey === key) return botSharedRawPayload;
+  botSharedRawPayload = resourcesPayload();
+  botSharedRawKey = key;
+  return botSharedRawPayload;
+}
+
+function invalidateBotSharedResources() {
+  botSharedRawPayload = null;
+  botSharedRawKey = '';
+}
+
 function stockChangeEpochs() {
   return stockEpoch;
 }
@@ -616,6 +634,15 @@ function roundProfileOf(uid) {
       badgeOpenColor: online.badgeOpenColor != null ? String(online.badgeOpenColor) : String((saved && saved.badgeOpenColor) || ''),
       badgeOpenTextColor: online.badgeOpenTextColor != null ? String(online.badgeOpenTextColor) : String((saved && saved.badgeOpenTextColor) || ''),
       lordId: Number(online.lordId) || Number(saved && saved.lordId) || 0,
+      botBrain: online.bot === true
+        ? (online.botBrain === 'weights' ? 'weights' : (online.botBrain || (saved && saved.botBrain) || 'scheme'))
+        : String((saved && saved.botBrain) || ''),
+      botStyle: online.bot === true
+        ? (online.botStyle === 'aggressive' || online.botStyle === 'diplomatic' ? online.botStyle : (online.botStyle || (saved && saved.botStyle) || 'steady'))
+        : String((saved && saved.botStyle) || ''),
+      botSchemeId: online.bot === true && online.botScheme && online.botScheme.id
+        ? String(online.botScheme.id)
+        : String((saved && saved.botSchemeId) || ''),
       online: true,
       cityId: api.playerCity(online)?.id || state.cityAssignments.get(uid) || online.cityId || '',
       homeCityId: online.homeCityId || state.cityAssignments.get(uid) || '',
@@ -897,6 +924,7 @@ function totalDailyOutputOf(p) {
 }
 
 function resetRoundResources() {
+  invalidateBotSharedResources();
   if (typeof api.resetLordSkills === 'function') api.resetLordSkills();
   api.clearSchemeRuntime();
   state.roundResources.clear();
@@ -1149,7 +1177,7 @@ function compactPublicPlayer(view, prev) {
 }
 
 function visibleResourceFacts(viewerUid) {
-  const full = resourcesPayload();
+  const full = botSharedResourcesPayload();
   const viewerId = (() => {
     const uid = Number(viewerUid);
     for (const player of roundParticipantList()) {
@@ -1326,6 +1354,7 @@ function flushResourceBroadcast() {
       resourceBroadcastRound = state.round;
       resourceBroadcastMeta = '';
       resourceBroadcastPlayers = new Map();
+      invalidateBotSharedResources();
     }
     if (!dirtyAll && resourceBroadcastPlayers.size && !cityIds.length && !shellUids.length) return;
     if (dirtyAll || !resourceBroadcastPlayers.size) flushAllResources();

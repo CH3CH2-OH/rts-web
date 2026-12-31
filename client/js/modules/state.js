@@ -18,6 +18,7 @@ export const refs = {
   lobbyHeadAvatar: document.getElementById('lobbyHeadAvatar'),
   lobbyHeadName: document.getElementById('lobbyHeadName'),
   canvas: document.getElementById('game'),
+  troopCanvas: document.getElementById('gameTroops'),
 
   lobby: document.getElementById('lobby'),
   lobbyCount: document.getElementById('lobbyCount'),
@@ -148,6 +149,7 @@ export const refs = {
   vassalTabBadge: document.getElementById('vassalTabBadge'),
   vassalHint: document.getElementById('vassalHint'),
   vassalCostSection: document.getElementById('vassalCostSection'),
+  vassalDock: document.getElementById('vassalDock'),
   raiseVassalRebelBtn: document.getElementById('raiseVassalRebelBtn'),
   disbandCabinetBtn: document.getElementById('disbandCabinetBtn'),
   raiseCabinetRebelBtn: document.getElementById('raiseCabinetRebelBtn'),

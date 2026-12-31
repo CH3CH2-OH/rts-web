@@ -63,19 +63,17 @@ export function replayBotLog(rows) {
   for (const row of rows || []) {
     if (!row || row.t !== 'think') continue;
     const prev = brains.get(row.uid) || {};
-    const scheme = row.scheme || prev.scheme;
     const weights = row.weights || prev.weights;
-    if (row.scheme) brains.set(row.uid, { ...prev, scheme: row.scheme });
-    if (row.weights) brains.set(row.uid, { ...prev, weights: row.weights });
+    const style = row.style || prev.style || 'steady';
+    if (row.weights || row.style) brains.set(row.uid, { ...prev, weights: weights || prev.weights, style });
     const assembled = assembleBotThink({
-      brain: row.brain,
-      scheme,
-      weights,
       facts: row.facts,
       map: row.map,
       selfId: row.id,
       mind: row.mind,
       maxActions: row.maxActions,
+      weights,
+      style,
     });
     const replayed = [];
     const releaseRecalls = [];

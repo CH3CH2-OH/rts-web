@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { hexMetrics } from './hex.js';
 import {
   TERRAIN_BASE_CACHE_SCALE,
+  groundPatternPhase,
   padWorldRect,
+  paintHexBounds,
   rectContains,
+  releaseMatchGroundCaches,
   shouldRebuildDetailCache,
   terrainDetailScale,
   terrainNeedsDetailCache,
   viewWorldRect,
   viewportCachePadding,
 } from './mapGround.js';
+import { IOS_CANVAS_MAX_PIXELS, MOBILE_CACHE_MAX_PIXELS, terrainCachePixelBudget } from './canvasBudget.js';
+import fs from 'node:fs';
 
 test('屏幕所需地形分辨率等于镜头倍率乘屏幕像素比', () => {
   assert.equal(terrainDetailScale(1, 1), 1);
@@ -58,6 +64,59 @@ test('拖动仍在余量内时不重建高清缓存', () => {
     cacheRect,
     viewRect,
   }), false);
+});
+
+test('缩小后地形绘制范围跟着镜头盖住整张地图', () => {
+  const hex = hexMetrics(53, 40, 33);
+  const ox = -572;
+  const oy = -458;
+  const zoomedOut = paintHexBounds(hex, ox, oy, {
+    panX: 960 - (ox + hex.totalW / 2) * 0.54,
+    panY: 540 - (oy + hex.totalH / 2) * 0.54,
+    scale: 0.54,
+    viewW: 1920,
+    viewH: 1080,
+  });
+  assert.ok(zoomedOut.minX <= 0);
+  assert.ok(zoomedOut.minY <= 0);
+  assert.ok(zoomedOut.maxX >= 52);
+  assert.ok(zoomedOut.maxY >= 39);
+
+  const scaleOne = paintHexBounds(hex, ox, oy, {
+    panX: 0,
+    panY: 0,
+    scale: 1,
+    viewW: 1920,
+    viewH: 1080,
+  });
+  assert.ok(scaleOne.maxX < 52 || scaleOne.maxY < 39);
+});
+
+test('高清地面缓存换原点后同一世界坐标仍采到同一图案', () => {
+  const scale = 4;
+  const patternOrigin = 12;
+  const world = 90;
+  const sample = (frameOrigin) => {
+    const phase = groundPatternPhase(frameOrigin, scale, { patternOrigin });
+    return (world - frameOrigin) * scale - phase;
+  };
+  assert.equal(sample(40), sample(88));
+  assert.equal(sample(40), (world - patternOrigin) * scale);
+});
+
+test('手机地形缓存预算低于 iOS 17 单张画布上限', () => {
+  assert.equal(terrainCachePixelBudget({ mobile: true, ios: true }), MOBILE_CACHE_MAX_PIXELS);
+  assert.ok(MOBILE_CACHE_MAX_PIXELS < IOS_CANVAS_MAX_PIXELS);
+  const groundJs = fs.readFileSync(new URL('./mapGround.js', import.meta.url), 'utf8');
+  assert.match(groundJs, /terrainCachePixelBudget/);
+  assert.match(groundJs, /canvasMaxSide/);
+});
+
+test('离开对局后释放地形缓存画布', () => {
+  assert.equal(typeof releaseMatchGroundCaches, 'function');
+  const groundJs = fs.readFileSync(new URL('./mapGround.js', import.meta.url), 'utf8');
+  assert.match(groundJs, /export function releaseMatchGroundCaches/);
+  assert.match(groundJs, /releaseCanvas/);
 });
 
 test('缩放动画或拖出余量后才重建高清缓存', () => {

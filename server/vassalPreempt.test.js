@@ -201,3 +201,41 @@ test('打下副城时不提前收附庸', () => {
     assert.equal(state.vassalOffers.has('V-old'), true);
   });
 });
+
+test('a bot without a connection can still receive a cabinet invite', () => {
+  withRoom((state, profiles, log) => {
+    const a = person(-1, 'B1', '机器人1', 'a-main', '甲城');
+    const b = person(-2, 'B2', '机器人2', 'b-main', '乙城');
+    profiles.set(a.uid, a);
+    profiles.set(b.uid, b);
+    state.phase = 'playing';
+    state.roundPlayers = new Set([-1, -2]);
+    state.players.set(-1, { ...a, role: 'player', bot: true, ws: null });
+    state.players.set(-2, { ...b, role: 'player', bot: true, ws: null });
+    api.roundParticipantList = () => [a, b];
+    wsHandlers['vassal-request'](state.players.get(-1), { to: 'B2', kind: 'invite' });
+    assert.equal(state.vassalRequests.size, 1);
+    const request = [...state.vassalRequests.values()][0];
+    assert.equal(request.fromUid, -1);
+    assert.equal(request.targetUid, -2);
+    assert.equal(log.some((row) => row.msg && /不在线/.test(String(row.msg.text || ''))), false);
+  });
+});
+
+test('a bot lord without a connection can still receive a cabinet apply', () => {
+  withRoom((state, profiles, log) => {
+    const a = person(-1, 'B1', '机器人1', 'a-main', '甲城');
+    const b = person(-2, 'B2', '机器人2', 'b-main', '乙城');
+    profiles.set(a.uid, a);
+    profiles.set(b.uid, b);
+    state.phase = 'playing';
+    state.roundPlayers = new Set([-1, -2]);
+    state.players.set(-1, { ...a, role: 'player', bot: true, ws: null });
+    state.players.set(-2, { ...b, role: 'player', bot: true, ws: null });
+    state.vassalInfo.set(-2, { lordUid: -1, cabinet: false, taxMoneyRate: 0, taxFoodRate: 0 });
+    api.roundParticipantList = () => [a, b];
+    wsHandlers['vassal-cabinet-apply'](state.players.get(-2), {});
+    assert.equal((state.cabinetApplyRequests && state.cabinetApplyRequests.size) || 0, 1);
+    assert.equal(log.some((row) => row.msg && /不在线/.test(String(row.msg.text || ''))), false);
+  });
+});

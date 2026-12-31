@@ -653,6 +653,7 @@ function renderOfficeSwitch(offices) {
   const current = selectedOffice();
   selectedOfficeSlot = current ? current.slot : 0;
   refs.schemeOfficeSwitch.classList.toggle('hidden', offices.length === 0);
+  refs.schemeOfficeSwitch.dataset.officeCount = String(offices.length);
   refs.schemeOfficeSwitch.replaceChildren();
   for (const office of offices) {
     const label = officeButtonLabel(office);
@@ -662,7 +663,10 @@ function renderOfficeSwitch(offices) {
     button.className = `pp-transport-btn scheme-office-btn${active ? ' is-active' : ''}`;
     button.textContent = label;
     button.title = `${office.cityName} · ${label}`;
+    button.dataset.officeSlot = String(office.slot);
+    button.dataset.officeMark = chineseOrdinal(office.slot + 1);
     button.setAttribute('role', 'tab');
+    button.setAttribute('aria-label', label);
     button.setAttribute('aria-selected', active ? 'true' : 'false');
     button.addEventListener('click', () => {
       selectedOfficeCityId = office.cityId;

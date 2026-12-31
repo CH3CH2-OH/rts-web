@@ -4,6 +4,17 @@ import { DATA_DIR } from './db/index.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/* 日志总开关：关闭后不再落盘任何机器人决策日志。初始值由启动方从持久化配置注入。 */
+let logEnabled = true;
+
+export function setBotLogEnabled(value) {
+  logEnabled = value !== false;
+}
+
+export function isBotLogEnabled() {
+  return logEnabled;
+}
+
 export function botLogDir(dataDir = DATA_DIR) {
   return path.join(dataDir || DATA_DIR, 'bot-logs');
 }
@@ -47,19 +58,69 @@ export function readBotLogLines(filePath) {
     .map((line) => JSON.parse(line));
 }
 
+/* 去重记忆：避免每轮决策都把整份 jsonl 重新读回并解析。
+ * key=文件路径，value=该文件已记录“大脑配置”的 (uid,brain) 集合。 */
+const brainLoggedCache = new Map();
+const BRAIN_KEY = (brain) => (brain === 'weights' ? 'weights' : 'scheme');
+
+function touchBrainLogged(filePath, uid, brain) {
+  let entry = brainLoggedCache.get(filePath);
+  if (!entry) {
+    entry = new Map();
+    brainLoggedCache.set(filePath, entry);
+  }
+  const key = `${Number(uid)}|${BRAIN_KEY(brain)}`;
+  entry.set(key, true);
+}
+
+const BRAIN_SCAN_MAX_BYTES = 2 * 1024 * 1024;
+
 export function botBrainAlreadyLogged(filePath, uid, brain) {
-  const key = brain === 'weights' ? 'weights' : 'scheme';
-  return readBotLogLines(filePath).some((row) => (
-    row && row.t === 'think' && Number(row.uid) === Number(uid) && row[key]
-  ));
+  const key = `${Number(uid)}|${BRAIN_KEY(brain)}`;
+  const cached = brainLoggedCache.get(filePath);
+  if (cached && cached.has(key)) return true;
+  // 对局日志一大就不能在思考热路径上整文件回读，否则重启后会把本地服务卡住。
+  try {
+    if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).size > BRAIN_SCAN_MAX_BYTES) {
+      touchBrainLogged(filePath, uid, brain);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  // 缓存未命中才回读整份文件；命中后把已存在的大脑配置一并记入缓存。
+  const rows = readBotLogLines(filePath);
+  for (const row of rows) {
+    if (row && row.t === 'think' && row.uid != null) {
+      touchBrainLogged(filePath, row.uid, row.brain);
+    }
+  }
+  const next = brainLoggedCache.get(filePath);
+  return Boolean(next && next.has(key));
+}
+
+export function resetBotBrainLoggedCache() {
+  brainLoggedCache.clear();
 }
 
 function writeLine(filePath, row) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.appendFileSync(filePath, `${JSON.stringify(row)}\n`);
+  let text;
+  try {
+    text = JSON.stringify(row);
+  } catch (err) {
+    if (!row || row.t !== 'think') throw err;
+    const compact = { ...row };
+    delete compact.facts;
+    delete compact.map;
+    delete compact.mind;
+    text = JSON.stringify(compact);
+  }
+  fs.appendFileSync(filePath, `${text}\n`);
 }
 
 export function ensureBotMatchLog({ dataDir, header }) {
+  if (!logEnabled) return { ok: true, path: '' };
   const filePath = botLogFilePath({
     dataDir,
     roomId: header && header.roomId,
@@ -71,9 +132,42 @@ export function ensureBotMatchLog({ dataDir, header }) {
 }
 
 export function appendBotLogLine({ dataDir, roomId, round, startedAt, row }) {
+  if (!logEnabled) return { ok: true, path: '' };
   const filePath = botLogFilePath({ dataDir, roomId, round, startedAt });
   writeLine(filePath, row);
+  if (row && row.t === 'think' && row.uid != null) touchBrainLogged(filePath, row.uid, row.brain);
   return { ok: true, path: filePath };
+}
+
+export function botLogUsage(dataDir = DATA_DIR) {
+  const dir = botLogDir(dataDir);
+  if (!fs.existsSync(dir)) return { bytes: 0, files: 0 };
+  let bytes = 0;
+  let files = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const filePath = path.join(dir, name);
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) continue;
+    bytes += stat.size;
+    files += 1;
+  }
+  return { bytes, files };
+}
+
+/** 清空 bot-logs 目录下全部日志文件，返回删除数量。 */
+export function clearBotLogs(dataDir = DATA_DIR) {
+  const dir = botLogDir(dataDir);
+  if (!fs.existsSync(dir)) return { ok: true, removed: 0 };
+  let removed = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const filePath = path.join(dir, name);
+    const stat = fs.statSync(filePath);
+    if (stat.isFile()) {
+      fs.unlinkSync(filePath);
+      removed += 1;
+    }
+  }
+  return { ok: true, removed };
 }
 
 export function pruneBotLogs({ dataDir, now = Date.now(), maxAgeMs = 7 * DAY_MS } = {}) {

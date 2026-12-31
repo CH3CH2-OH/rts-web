@@ -194,6 +194,7 @@
       </div>
       <div class="game-viewport">
         <canvas id="game"></canvas>
+        <canvas id="gameTroops"></canvas>
         <div id="estatePlunderTag" class="estate-plunder-tag" hidden>
           <strong id="estatePlunderTitle"></strong>
           <span id="estatePlunderMeta"></span>
@@ -203,17 +204,25 @@
           <img src="/m/assets/ui/hall/mobile-city-btn.png" alt="">
         </button>
         <div id="cityInfoTag" class="city-info-tag" hidden>
-          <div id="cityInfoSwitch" class="city-info-switch" hidden aria-label="切换有收益的城池"></div>
           <div id="cityInfoHead" class="city-info-head">
             <div id="cityInfoTools" class="city-info-tools">
-              <button type="button" data-city-view="build">建筑</button>
-              <button type="button" data-city-view="detail">管理</button>
-              <button type="button" data-city-view="transport">运输</button>
-              <button type="button" data-city-view="scheme">计谋</button>
+              <button type="button" data-city-view="build" aria-label="建筑">
+                <img src="/m/assets/ui/match/city-view-build.png" alt="">
+              </button>
+              <button type="button" data-city-view="detail" aria-label="管理">
+                <img src="/m/assets/ui/match/city-view-manage.png" alt="">
+              </button>
+              <button type="button" data-city-view="transport" aria-label="运输">
+                <img src="/m/assets/ui/match/city-view-transport.png" alt="">
+              </button>
+              <button type="button" data-city-view="scheme" aria-label="计谋">
+                <img src="/m/assets/ui/match/city-view-scheme.png" alt="">
+              </button>
             </div>
           </div>
           <div class="city-info-body">
-            <div id="cityInfoBadge" class="faction-badge city-info-badge" aria-hidden="true"></div>
+            <div id="cityInfoSwitch" class="city-info-switch" hidden aria-label="切换有收益的城池"></div>
+            <div id="cityInfoBadge" class="faction-badge city-info-badge" role="button" tabindex="0" aria-label="聚焦主城"></div>
             <div class="city-info-card">
               <div class="city-info-main">
                 <div class="city-info-title">
@@ -267,15 +276,58 @@
           <div id="npcChildBoard" class="npc-child-board"></div>
         </div>
 
+        <div id="ppCityManageTabs" class="pp-manage-tabs" role="tablist" aria-label="管理操作">
+          <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="招兵">招兵</button>
+          <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="迁都">迁都</button>
+          <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="弃城">弃城</button>
+          <button id="ppOfficeTab" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="官员">官员</button>
+        </div>
+
+        <div id="ppTransportTabs" class="pp-manage-tabs" role="tablist" aria-label="运输">
+          <button id="ppTransportTabOut" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true" aria-label="运出">运出</button>
+          <button id="ppTransportTabIn" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="运入">运入</button>
+        </div>
+
+        <div id="schemeOfficeSwitch" class="pp-manage-tabs scheme-office-switch" role="tablist" aria-label="幕府"></div>
+
+        <div id="ppBuildTabs" class="pp-manage-tabs pp-build-branch-tabs" role="tablist" aria-label="建筑">
+          <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true" aria-label="建造">建造<span class="pp-tab-dot" hidden></span></button>
+          <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="已建造">已建造</button>
+          <button id="ppBuildTabQueue" class="pp-transport-btn" type="button" role="tab" aria-selected="false" aria-label="建造中">建造中</button>
+        </div>
+
+        <div id="attackTabs" class="ap-tabs" role="tablist" aria-label="部队来源">
+          <button id="apTabOwn" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-ap-tab="own" aria-label="己方">己方</button>
+          <button id="apTabVassal" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="vassal" aria-label="附庸">附庸</button>
+          <button id="apTabCabinet" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="cabinet" aria-label="内阁">内阁</button>
+          <button id="apTabOther" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="other" aria-label="非己方">非己方</button>
+        </div>
+
+        <div id="vassalTabs" class="pp-view-tabs vassal-tabs" role="tablist" aria-label="势力">
+          <button id="vassalTabSelfBtn" class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-vassal-tab="self" aria-label="自己">自己</button>
+          <button id="vassalTabCabinetBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="cabinet" aria-label="内阁">内阁</button>
+          <button id="vassalTabVassalsBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="vassals" aria-label="附庸">附庸</button>
+          <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy" aria-label="外交">外交</button>
+          <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge" aria-label="徽章">徽章</button>
+        </div>
+
+        <div id="noticeTabs" class="pp-view-tabs notice-tabs" role="tablist" aria-label="通知分类">
+          <button class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-notice-tab="battle" aria-label="战事">战事</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="resource" aria-label="资源">资源</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="loss" aria-label="政务">政务</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="warn" aria-label="预警">预警</button>
+        </div>
+
+        <div id="taskTabs" class="pp-view-tabs task-tabs" role="tablist" aria-label="任务分类">
+          <button class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-task-tab="transport" aria-label="运输">运输</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="build" aria-label="建造">建造</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="recruit" aria-label="招兵">招兵</button>
+          <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="capital" aria-label="迁都">迁都</button>
+        </div>
+
         <aside id="playerPanel" class="player-panel hidden" aria-label="城池信息" aria-hidden="true">
           <section id="ppCityDetail" class="pp-view pp-city-detail" aria-label="城池管理">
           <div class="pp-manage-layout">
-          <div class="pp-manage-tabs" role="tablist" aria-label="管理操作">
-          <button id="ppOpenRecruitBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">招兵</button>
-          <button id="ppMoveCapitalBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">迁都</button>
-          <button id="ppAbandonCityBtn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">弃城</button>
-          <button id="ppOfficeTab" class="pp-transport-btn" type="button" role="tab" aria-selected="false">官员</button>
-          </div>
           <div id="ppManagePane" class="pp-manage-pane">
           <p id="ppManageEmpty" class="pp-empty">选择左侧操作</p>
           </div>
@@ -298,10 +350,6 @@
           
           <section id="ppViewTransport" class="pp-view hidden" aria-label="运输">
           <div class="pp-manage-layout">
-          <div class="pp-manage-tabs" role="tablist" aria-label="运输">
-          <button id="ppTransportTabOut" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">运出</button>
-          <button id="ppTransportTabIn" class="pp-transport-btn" type="button" role="tab" aria-selected="false">运入</button>
-          </div>
           <div id="ppTransportOutPane" class="pp-manage-pane">
           <ul id="ppTransportOutList" class="pp-task-list"></ul>
           </div>
@@ -313,13 +361,8 @@
           </div>
           </section>
           
-          <!-- 建筑：建造、已建造、正在建造三个子标签并列。建造按城防、内城、外城三块排。已建造只排内城和外城。 -->
+          <!-- 建筑：建造、已建造、建造中三个子标签在操作面板外侧。建造按城防、内城、外城三块排。已建造只排内城和外城。 -->
           <section id="ppViewBuild" class="pp-view build-panel hidden" aria-label="建筑">
-          <div class="pp-build-branch-tabs" role="tablist" aria-label="建筑">
-          <button id="ppBuildTabConstruct" class="pp-transport-btn is-active" type="button" role="tab" aria-selected="true">建造<span class="pp-tab-dot" hidden></span></button>
-          <button id="ppBuildTabBuilt" class="pp-transport-btn" type="button" role="tab" aria-selected="false">已建造</button>
-          <button id="ppBuildTabQueue" class="pp-transport-btn" type="button" role="tab" aria-selected="false">正在建造</button>
-          </div>
           <div id="ppBuildConstructPane" class="pp-build-branch-pane">
           <section class="pp-build-block" aria-label="城防">
           <div class="pp-build-block-head">
@@ -357,9 +400,9 @@
           </div>
           </section>
           </div>
-          <section id="buildQueueSection" class="pp-build-queue pp-build-branch-pane hidden" aria-label="正在建造">
+          <section id="buildQueueSection" class="pp-build-queue pp-build-branch-pane hidden" aria-label="建造中">
           <div class="build-section-head">
-          <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」正在建造</h2>
+          <h2>在「<span id="queueCityName" class="pp-view-city">—</span>」建造中</h2>
           <div id="queuePager" class="build-pager hidden">
           <button id="queuePrev" class="pp-city-page-btn" type="button" title="上一页">◀</button>
           <button id="queueNext" class="pp-city-page-btn" type="button" title="下一页">▶</button>
@@ -372,7 +415,6 @@
           <!-- 计谋：这座城的幕府计谋。没建成幕府时仍提示去建造。 -->
           <section id="ppViewScheme" class="pp-view scheme-panel hidden" aria-label="计谋">
           <div class="pp-manage-layout">
-          <div id="schemeOfficeSwitch" class="pp-manage-tabs scheme-office-switch" role="tablist" aria-label="幕府"></div>
           <div class="pp-manage-pane">
           <section id="schemeLockSection" class="pp-section scheme-lock-section hidden">
           <h2>尚未建成幕府</h2>
@@ -402,23 +444,14 @@
 
         <aside id="noticePanel" class="player-panel notice-panel hidden" aria-label="通知" aria-hidden="true">
           <section class="pp-section">
-            <div class="pp-city-head">
-              <h2>通知</h2>
-              <button id="noticeFilterBtn" class="notice-filter-btn" type="button" title="过滤通知" aria-label="过滤通知" aria-expanded="false" aria-controls="noticeFilterMenu">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13l-5 6.2V13l-3 1.2V8.7z"/></svg>
-              </button>
-            </div>
+            <button id="noticeFilterBtn" class="notice-filter-btn" type="button" title="过滤通知" aria-label="过滤通知" aria-expanded="false" aria-controls="noticeFilterMenu" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13l-5 6.2V13l-3 1.2V8.7z"/></svg>
+            </button>
             <div id="noticeFilterMenu" class="notice-filter-menu" hidden>
               <label><span>战事</span><input type="checkbox" data-toast-kind="battle" checked></label>
               <label><span>资源</span><input type="checkbox" data-toast-kind="resource" checked></label>
               <label><span>政务</span><input type="checkbox" data-toast-kind="loss" checked></label>
               <label><span>预警</span><input type="checkbox" data-toast-kind="warn" checked></label>
-            </div>
-            <div class="pp-view-tabs notice-tabs" role="tablist" aria-label="通知分类">
-              <button class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-notice-tab="battle">战事</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="resource">资源</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="loss">政务</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-notice-tab="warn">预警</button>
             </div>
             <ul id="noticeList" class="pp-task-list">
               <li class="pp-empty">暂无战事</li>
@@ -440,12 +473,6 @@
                 </select>
               </label>
             </div>
-            <div class="pp-view-tabs task-tabs" role="tablist" aria-label="任务分类">
-              <button class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-task-tab="transport">运输</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="build">建造</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="recruit">招兵</button>
-              <button class="pp-view-tab" type="button" role="tab" aria-selected="false" data-task-tab="capital">迁都</button>
-            </div>
             <ul id="ppTaskList" class="pp-task-list">
               <li class="pp-empty">暂无运输</li>
             </ul>
@@ -463,14 +490,6 @@
               </div>
               <p id="vassalLordPayHint" class="vassal-hint">你每天按当日产出的税率向领主缴纳税钱与税粮。叛乱后可脱离领主，不再缴税。</p>
             </section>
-
-            <div id="vassalTabs" class="pp-view-tabs vassal-tabs" role="tablist" aria-label="势力">
-              <button id="vassalTabSelfBtn" class="pp-view-tab active" type="button" role="tab" aria-selected="true" data-vassal-tab="self">自己</button>
-              <button id="vassalTabCabinetBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="cabinet">内阁</button>
-              <button id="vassalTabVassalsBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="vassals">附庸</button>
-              <button id="vassalTabDiplomacyBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="diplomacy">外交</button>
-              <button id="vassalTabBadgeBtn" class="pp-view-tab" type="button" role="tab" aria-selected="false" data-vassal-tab="badge">徽章</button>
-            </div>
 
             <section id="vassalTabDiplomacy" class="pp-section hidden">
               <h2 id="pmListLabel">房间玩家</h2>
@@ -522,39 +541,42 @@
             </section>
 
             <section id="minePanel" class="mine-panel" aria-label="自己">
-          <section class="pp-section">
-            <div class="pp-city-head mine-trait-head">
-              <h2>主公<span class="pp-help">
-                <button type="button" class="pp-help-btn" aria-label="主公说明">?</button>
-                <span class="pp-help-tip" id="mineTraitHint" role="tooltip">
-                  <span>这里是主公的政治、商业、军事，不是玩家自己的人物属性。</span>
-                </span>
-              </span></h2>
-            </div>
-            <div id="mineLord" class="mine-lord" hidden>
-              <div class="mine-lord-portrait">
-                <img id="mineLordPortrait" class="mine-lord-face" alt="" />
-                <img id="mineLordFrame" class="mine-lord-frame" alt="" hidden />
-                <span id="mineLordGender" class="mine-lord-gender" hidden></span>
-              </div>
-              <div class="mine-lord-side">
-                <strong id="mineLordName">主公</strong>
-                <ul id="mineTraitList" class="mine-trait-list">
-                  <li class="pp-empty">还没有主公</li>
-                </ul>
-              </div>
-            </div>
-            <p id="mineLordEmpty" class="pp-empty" hidden>还没有主公</p>
-          </section>
-          <section class="pp-section" id="mineSkillSection">
-            <h2>技能</h2>
-            <div id="mineSkillList" class="mine-skill-list"></div>
-          </section>
           <section class="pp-section" id="mineRosterSection">
-            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="城池、人才和俘虏">
-              <button id="mineTabCity" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="city">城池</button>
-              <button id="mineTabFamily" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="family">人才 <span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
-              <button id="mineTabCaptive" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="captive">俘虏 <span id="mineCaptiveCount" class="pp-city-count">0/12</span></button>
+            <div class="ap-tabs mine-roster-tabs" role="tablist" aria-label="主公、城池、人才和俘虏">
+              <button id="mineTabLord" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-mine-tab="lord" aria-label="主公">主公</button>
+              <button id="mineTabCity" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="city" aria-label="城池">城池</button>
+              <button id="mineTabFamily" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="family" aria-label="人才">人才<span id="mineFamilyCount" class="pp-city-count">0/12</span></button>
+              <button id="mineTabCaptive" class="ap-tab" type="button" role="tab" aria-selected="false" data-mine-tab="captive" aria-label="俘虏">俘虏<span id="mineCaptiveCount" class="pp-city-count">0/12</span></button>
+            </div>
+            <div id="mineLordSection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabLord">
+              <section class="pp-section">
+                <div class="pp-city-head mine-trait-head">
+                  <h2>主公<span class="pp-help">
+                    <button type="button" class="pp-help-btn" aria-label="主公说明">?</button>
+                    <span class="pp-help-tip" id="mineTraitHint" role="tooltip">
+                      <span>这里是主公的政治、商业、军事，不是玩家自己的人物属性。</span>
+                    </span>
+                  </span></h2>
+                </div>
+                <div id="mineLord" class="mine-lord" hidden>
+                  <div class="mine-lord-portrait">
+                    <img id="mineLordPortrait" class="mine-lord-face" alt="" />
+                    <img id="mineLordFrame" class="mine-lord-frame" alt="" hidden />
+                    <span id="mineLordGender" class="mine-lord-gender" hidden></span>
+                  </div>
+                  <div class="mine-lord-side">
+                    <strong id="mineLordName">主公</strong>
+                    <ul id="mineTraitList" class="mine-trait-list">
+                      <li class="pp-empty">还没有主公</li>
+                    </ul>
+                  </div>
+                </div>
+                <p id="mineLordEmpty" class="pp-empty" hidden>还没有主公</p>
+              </section>
+              <section class="pp-section" id="mineSkillSection">
+                <h2>技能</h2>
+                <div id="mineSkillList" class="mine-skill-list"></div>
+              </section>
             </div>
             <div id="mineFamilySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabFamily" hidden>
               <div class="mine-family-bar">
@@ -580,7 +602,7 @@
                 <button id="mineCaptiveNext" class="pp-city-page-btn" type="button" title="下一页">›</button>
               </div>
             </div>
-            <div id="mineCitySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCity">
+            <div id="mineCitySection" class="mine-roster-pane" role="tabpanel" aria-labelledby="mineTabCity" hidden>
                         <div id="ppCityListView" class="pp-city-list-view">
               <section class="pp-section pp-city-picker">
                 <div class="pp-city-head">
@@ -686,12 +708,6 @@
             </section>
             <section class="pp-section ap-source-head">
               <h2>部队</h2>
-              <div class="ap-tabs" role="tablist">
-                <button id="apTabOwn" class="ap-tab is-active" type="button" role="tab" aria-selected="true" data-ap-tab="own">己方</button>
-                <button id="apTabVassal" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="vassal">附庸</button>
-                <button id="apTabCabinet" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="cabinet">内阁</button>
-                <button id="apTabOther" class="ap-tab" type="button" role="tab" aria-selected="false" data-ap-tab="other">非己方</button>
-              </div>
             </section>
           </div>
 
@@ -1026,11 +1042,11 @@
                 </header>
                 <div class="gaze-spots" aria-label="橙色主公">
                   <article class="gaze-spot">
-                    <img src="/m/assets/lords/liu-bei.png" alt="" />
+                    <img src="/m/assets/lords/liu-bei.webp" alt="" />
                     <span><strong>刘备</strong><em>橙色主公</em></span>
                   </article>
                   <article class="gaze-spot">
-                    <img src="/m/assets/lords/xiang-yu.png" alt="" />
+                    <img src="/m/assets/lords/xiang-yu.webp" alt="" />
                     <span><strong>项羽</strong><em>橙色主公</em></span>
                   </article>
                 </div>
@@ -1406,20 +1422,6 @@
           </div>
         </section>
       </div>
-
-      <!-- 对局结算：只盖住游戏区，不挡左侧聊天区。倒计时写在返回按钮上。 -->
-      <div id="roundResult" class="round-result hidden" role="dialog" aria-modal="true">
-        <div class="round-result-card">
-          <h2 id="roundResultTitle">对局结束</h2>
-          <p id="roundResultReason" class="round-result-reason"></p>
-          <div id="roundResultRankings" class="round-result-board"></div>
-          <div class="round-result-actions">
-            <button id="roundResultReplay" type="button" hidden>观看回放</button>
-            <button id="roundResultBack" type="button">返回房间</button>
-            <span id="roundResultCountdown" class="round-result-countdown" hidden></span>
-          </div>
-        </div>
-      </div>
     </section>
 
     <div id="passwordLock" class="modal-mask password-lock hidden" role="dialog" aria-modal="true" aria-labelledby="passwordLockTitle">
@@ -1602,6 +1604,20 @@
     </div>
 
   </main>
+
+  <!-- 对局结算：铺满舞台的界面。倒计时写在返回按钮上。 -->
+  <div id="roundResult" class="round-result hidden" role="dialog" aria-modal="true">
+    <div class="round-result-card">
+      <h2 id="roundResultTitle">对局结束</h2>
+      <p id="roundResultReason" class="round-result-reason"></p>
+      <div id="roundResultRankings" class="round-result-board"></div>
+      <div class="round-result-actions">
+        <button id="roundResultReplay" type="button" hidden>观看回放</button>
+        <button id="roundResultBack" type="button">返回房间</button>
+        <span id="roundResultCountdown" class="round-result-countdown" hidden></span>
+      </div>
+    </div>
+  </div>
 
   <div id="replayStage" class="replay-stage" hidden>
     <div id="replayBar" class="replay-stage-bar">

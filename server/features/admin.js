@@ -478,6 +478,8 @@ function botAdminPayload() {
     weights,
     roster,
     actionTable: botPhaseOneActionTable(),
+    logEnabled: typeof api.botLogEnabled === 'function' ? api.botLogEnabled() : true,
+    logBytes: typeof api.botLogUsage === 'function' ? Math.max(0, Math.floor(Number(api.botLogUsage().bytes) || 0)) : 0,
   };
 }
 
@@ -2227,6 +2229,20 @@ async function handleAdminApi(req, res, url) {
       dbSaveBotConfig({ schemes, weights: api.botWeights, roster: [] });
       console.log('[后台] 机器人方案已恢复默认');
       return sendJson(res, 200, botAdminPayload());
+    }
+
+    if (method === 'POST' && p === '/bots/log-toggle') {
+      const body = await readJsonBody(req, 8 * 1024);
+      const enabled = typeof api.setBotLogEnabled === 'function' ? api.setBotLogEnabled(body.enabled !== false) : true;
+      console.log(`[后台] 机器人日志${enabled ? '已开启' : '已关闭'}`);
+      return sendJson(res, 200, botAdminPayload());
+    }
+
+    if (method === 'POST' && p === '/bots/logs/clear') {
+      const result = typeof api.clearBotLogs === 'function' ? api.clearBotLogs() : { ok: true, removed: 0 };
+      const usage = typeof api.botLogUsage === 'function' ? api.botLogUsage() : { bytes: 0, files: 0 };
+      console.log(`[后台] 机器人日志已清空，共 ${result.removed} 个文件`);
+      return sendJson(res, 200, { ok: true, removed: result.removed, logBytes: Math.max(0, Math.floor(Number(usage.bytes) || 0)) });
     }
 
     if (method === 'GET' && p === '/players') {

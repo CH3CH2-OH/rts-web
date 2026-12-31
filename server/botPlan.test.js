@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultBotPlanConfig } from './botConfig.js';
-import { botQueries } from './botScheme.js';
+import { botQueries, botFactStamp } from './botScheme.js';
 import { compactBotPlan, estimateFight, planBotDay, planIssues } from './botPlan.js';
 
 function rules(extra) {
@@ -138,7 +138,7 @@ test('known targets use counters and damage levels instead of defender plus one'
   assert.equal(fight.win, true);
 });
 
-test('a weaker known army may chip if the defender is weakened and field keep remains', () => {
+test('a known city that cannot be won recruits instead of chipping', () => {
   const sample = world({
     money: 5000,
     food: 4000,
@@ -149,11 +149,72 @@ test('a weaker known army may chip if the defender is weakened and field keep re
       c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 20, infantry: 20, archer: 0, cavalry: 0 },
     },
   });
+  const defaultPlan = planOf(sample);
+  assert.equal(defaultPlan.steps.some((step) => step.id === 'chip'), false);
+  assert.equal(defaultPlan.current.command, 'recruit-troops');
+
+  const guardedPlan = planOf(sample, {}, { chipMinAttackerLeft: 999, chipDefenderDrop: 0 });
+  assert.equal(guardedPlan.steps.some((step) => step.command === 'attack'), false);
+});
+
+test('a rejected city blocks on matching stamp, reopens on stale stamp or TTL expiry', () => {
+  const sample = world({
+    money: 5000,
+    food: 4000,
+    troops: 20,
+    buildings: ['field', 'field', 'field', 'field', 'market', 'barracks'],
+    fed: true,
+    probes: {
+      c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 4, infantry: 4, archer: 0, cavalry: 0 },
+    },
+  });
+  const query = botQueries(sample.facts, sample.map, 'B1', { probes: sample.probes });
+  const factStamp = botFactStamp(sample.facts, query);
+  const key = `attack:attack:${JSON.stringify({ cityId: 'c2' })}`;
+  const day = sample.facts.resources.day;
+
+  const blocked = planBotDay({
+    facts: sample.facts, query, planConfig: {}, stamp: factStamp,
+    mind: { rejected: { [key]: factStamp }, rejectedDay: { [key]: day } },
+  });
+  assert.equal(blocked.steps.some((step) => step.command === 'attack'), false);
+
+  const stale = planBotDay({
+    facts: sample.facts, query, planConfig: {}, stamp: factStamp,
+    mind: { rejected: { [key]: 'stale' }, rejectedDay: { [key]: day } },
+  });
+  assert.equal(stale.current.command, 'attack');
+
+  const expired = planBotDay({
+    facts: sample.facts, query, planConfig: { rejectedTtlDays: 1 }, stamp: factStamp,
+    mind: { rejected: { [key]: factStamp }, rejectedDay: { [key]: 0 } },
+  });
+  assert.equal(expired.current.command, 'attack');
+});
+
+test('a known archer garrison with no cavalry sends the cavalry barracks first', () => {
+  const sample = world({
+    money: 5000,
+    food: 4000,
+    troops: 20,
+    buildings: ['field', 'field', 'market', 'barracks'],
+    fed: true,
+    probes: {
+      c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 20, infantry: 0, archer: 20, cavalry: 0 },
+    },
+  });
+  sample.facts.rules.buildings.push({ id: 'cavalryBarracks', costMoney: 60, costFood: 20, costTroops: 0, enabled: true, maxCount: 2, produce: 'none', output: 0 });
   const plan = planOf(sample);
-  assert.equal(plan.current.command, 'attack');
-  const send = (plan.current.args.sources || []).reduce((sum, row) => sum + row.troops, 0);
-  assert.equal(send >= 1, true);
-  assert.equal(send <= 5, true);
+  assert.equal(plan.current.command, 'build');
+  assert.equal(plan.current.args.id, 'cavalryBarracks');
+});
+
+test('the chosen target is locked and reused on the next plan', () => {
+  const sample = world({ money: 500, food: 500, troops: 6, neighborTroops: 8 });
+  const first = planOf(sample);
+  assert.equal(first.targetId, 'c2');
+  const second = planOf(sample, { plan: first });
+  assert.equal(second.targetId, 'c2');
 });
 
 test('keep the old plan when the current step can still finish', () => {
@@ -428,4 +489,48 @@ test('switch hopeless off keeps the hard known city', () => {
   sample.map.cities.push({ id: 'c3', x: 1, y: 2, level: 1, factionRootId: '', ownerId: '', attackable: true, neighborIds: ['c0'] });
   const plan = planOf(sample, {}, { ...defaultBotPlanConfig(), switchHopeless: 0 });
   assert.equal(plan.goal.targetId, 'c2');
+});
+
+test('known hard city recruits instead of probing again', () => {
+  const sample = world({
+    money: 5000, food: 4000, troops: 8,
+    buildings: ['field', 'field', 'field', 'field', 'market', 'barracks'],
+    fed: true,
+    probes: { c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 30, infantry: 30, archer: 0, cavalry: 0 } },
+  });
+  const plan = planOf(sample);
+  const send = plan.current && plan.current.command === 'attack'
+    ? (plan.current.args.sources || []).reduce((sum, row) => sum + row.troops, 0)
+    : 0;
+  assert.equal(plan.steps.some((step) => step.id === 'probe'), false);
+  assert.equal(send > 0 && send <= 3, false);
+  assert.equal(plan.current.command === 'recruit-troops' || plan.current.command === 'build' || send > 3, true);
+});
+
+test('unknown city stops probing after maxProbeTimes', () => {
+  const sample = world({
+    money: 5000, food: 4000, troops: 20,
+    buildings: ['field', 'field', 'field', 'field', 'market', 'barracks'],
+    fed: true,
+    probes: { c2: { ownerId: '', lastSend: 6, failures: 2, known: false, nextSend: 9 } },
+  });
+  const plan = planOf(sample, {}, { ...defaultBotPlanConfig(), maxProbeTimes: 2 });
+  assert.equal(plan.steps.some((step) => step.id === 'probe'), false);
+});
+
+test('fight estimate uses typed armies and visible wall', () => {
+  const open = estimateFight(
+    { infantry: 0, archer: 6, cavalry: 0, troops: 6 },
+    { infantry: 10, archer: 0, cavalry: 0, troops: 10 },
+    [],
+    0,
+  );
+  const walled = estimateFight(
+    { infantry: 0, archer: 6, cavalry: 0, troops: 6 },
+    { infantry: 10, archer: 0, cavalry: 0, troops: 10 },
+    [],
+    400,
+  );
+  assert.equal(open.win, true);
+  assert.equal(walled.win, false);
 });

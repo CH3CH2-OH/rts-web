@@ -14,6 +14,12 @@ export function formatBotLogExport(rows) {
       lines.push(`  seize ${row.command} ${row.ok ? '成功' : '被拒'}`);
       continue;
     }
+    if (row.intent) {
+      lines.push(`  意图 ${row.intent.stance || ''} ${row.intent.focusCityId || ''} ${row.intent.reason || ''}`.trim());
+    }
+    if (row.picked) {
+      lines.push(`  阶段 ${row.picked.id || ''} ${row.picked.score ?? ''} ${row.picked.reason || ''}`.trim());
+    }
     if (row.plan) {
       const goal = row.plan.goal && row.plan.goal.win ? row.plan.goal.win : '';
       const current = row.plan.current && row.plan.current.id ? row.plan.current.id : '';

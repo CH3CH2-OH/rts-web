@@ -72,6 +72,12 @@ import {
 } from '../db/index.js';
 import { isAvatarFrame } from '../../client/js/avatarFrames.js';
 import { factionRootFrom, hegemonyWinnerFromOwners, victoryCountdownClosed } from '../hegemony.js';
+import {
+  contestingHumanUids,
+  factionRootsOf,
+  isBotOnlyTestRoom,
+  pickRandomItem,
+} from '../botOnlyRound.js';
 import { attackFrontTouches, citiesTouch, fieldActionAllowed } from '../attackTarget.js';
 import { defaultNpcCatalog, adoptPortraitCatalog, normalizeNpcCatalog, publicNpc, portraitOf, portraitChoices, assignChildPortrait, NPC_DRAW_COUNT, NPC_OWN_MAX, unpackNpcStore, packNpcStore, rollOffspring, clampProgressDays, clampBreedLimit, clampActionCost, emptyActionCost, DEFAULT_BREED_DAYS, DEFAULT_GROWTH_DAYS, DEFAULT_BREED_LIMIT } from '../npc.js';
 import { offerAllowsVassal, secondaryCityIds } from '../vassalCapture.js';
@@ -934,7 +940,12 @@ function isRoundBot(uid) {
   const seated = state.players.get(id);
   if (seated && seated.bot === true) return true;
   const profile = state.roundProfiles && state.roundProfiles.get(id);
-  return !!(profile && profile.botBrain);
+  return !!(profile && (profile.botBrain || profile.botStyle));
+}
+
+/** 玩家自建房里的真人成员：机器人（含离线席位、本局档案里带 botBrain 的）不能当房主。 */
+function realHumanPlayers() {
+  return allPlayers().filter((p) => p && p.role === 'player' && Number(p.uid) >= 0 && p.bot !== true);
 }
 
 function roomStillHasPeople(room) {
@@ -1191,6 +1202,7 @@ function sweepOfflinePlayers() {
       notePlayerOffline(room, uid, since);
     }
     if (state.phase === 'playing') armIdleRoomEnd(room);
+    if (state.phase === 'playing') endBotOnlyRoundIfNeeded();
     if (rooms.has(room.id)) destroyRoomIfEmpty(room);
     return;
   }
@@ -1198,6 +1210,7 @@ function sweepOfflinePlayers() {
     if (!p || socketOpen(p.ws) || p.bot === true) continue;
     notePlayerOffline(room, p.uid);
   }
+  resetPlayerRoomHostIfEmpty(room);
   if (rooms.has(room.id) && room.playerCreated) destroyRoomIfEmpty(room);
 }
 
@@ -1304,7 +1317,10 @@ function handPlayerRoomToSystem(room, hostName = '') {
 function claimRoomForResultWinner(room) {
   if (!room || !room.playerCreated || !room.dissolveAfterRound) return null;
   const result = state.roundResult || {};
-  const present = (uid) => state.players.get(Number(uid)) || null;
+  const present = (uid) => {
+    const p = state.players.get(Number(uid)) || null;
+    return p && p.bot !== true && Number(p.uid) >= 0 ? p : null;
+  };
   let next = present(result.winnerUid);
   if (!next && Array.isArray(result.winnerIds)) {
     for (const id of result.winnerIds) {
@@ -1320,7 +1336,8 @@ function claimRoomForResultWinner(room) {
       if (next) break;
     }
   }
-  if (!next) next = state.players.values().next().value || null;
+  // 兜底也只能挑真人成员：机器人不能成为玩家自建房的户主。
+  if (!next) next = realHumanPlayers()[0] || null;
   if (!next) return null;
   room.hostUid = Number(next.uid);
   room.hostName = next.name || '房主';
@@ -1340,6 +1357,27 @@ function ownedPlayerRoomOf(uid) {
     if (room.playerCreated && Number(room.hostUid) === Number(uid)) return room;
   }
   return null;
+}
+
+/** 清理异常遗留：玩家自建房里若没有任何真人成员，不应再把机器人或空房主挂在房间名下。 */
+function resetPlayerRoomHostIfEmpty(room) {
+  if (!room || !room.playerCreated) return;
+  const roomHasHuman = inRoom(room, () => realHumanPlayers().length > 0);
+  if (roomHasHuman) return;
+  inRoom(room, () => {
+    const hostUid = Number(room.hostUid);
+    const hadBotHost = hostUid < 0 || room.hostName === '机器人2' || room.hostName === '机器人1';
+    // 原房主（真人）已经离场：房间转系统托管，不再占用该账号名下房间名额。
+    room.hostUid = null;
+    room.hostName = '系统';
+    room.systemHosted = true;
+    room.dissolveAfterRound = true;
+    room.startManual = false;
+    if (hadBotHost) {
+      console.log(`[房间] ${room.name}（${room.id}）已无真人成员，清除机器人房主并转为系统托管`);
+    }
+    saveRoomsConfig();
+  });
 }
 
 function saveRoomsConfig() {
@@ -1951,6 +1989,7 @@ function beginGame() {
       homeCityId: p.homeCityId || state.cityAssignments.get(p.uid) || '',
       cityIds: api.playerCities(p).map((city) => city.id),
       botBrain: p.bot === true ? (p.botBrain === 'weights' ? 'weights' : 'scheme') : '',
+      botStyle: p.bot === true ? (p.botStyle === 'aggressive' || p.botStyle === 'diplomatic' ? p.botStyle : 'steady') : '',
       botSchemeId: p.bot === true && p.botScheme && p.botScheme.id ? String(p.botScheme.id) : '',
     });
   }
@@ -2280,6 +2319,36 @@ function endRound(reason, winnerUid = '', resultMode = '', resultLabel = '') {
   );
 }
 
+/** 真人已真正退出、只剩机器人时立刻结算。断线重连窗口内的真人仍算在局。后台测试局除外。 */
+function endBotOnlyRoundIfNeeded() {
+  const room = currentRoom();
+  if (!room || state.phase !== 'playing') return false;
+  if (isBotOnlyTestRoom(room)) return false;
+  const humans = contestingHumanUids({
+    roundPlayers: state.roundPlayers,
+    roundLeft: state.roundLeft,
+    isBot: isRoundBot,
+  });
+  if (humans.length) return false;
+  const active = typeof api.activeRoundParticipants === 'function' ? api.activeRoundParticipants() : [];
+  const botUids = active.map((row) => row && row.uid).filter((uid) => isRoundBot(uid));
+  if (!botUids.length) return false;
+  const lordOf = (uid) => (typeof api.vassalLordOf === 'function' ? api.vassalLordOf(uid) : '');
+  const winnerUid = pickRandomItem(factionRootsOf(botUids, lordOf));
+  if (winnerUid === '' || winnerUid == null) return false;
+  const winner = typeof api.roundProfileOf === 'function' ? api.roundProfileOf(winnerUid) : null;
+  const winnerName = (winner && winner.name) || '一方势力';
+  const mode = roomMode();
+  console.log(`[对局] 真人已真正退出，房间只剩机器人，随机判定 ${winnerName} 获胜`);
+  endRound(
+    `真人已退出，房间只剩机器人，随机判定 ${winnerName} 获胜`,
+    winnerUid,
+    mode === 'hegemony' ? 'hegemony' : '',
+    '随机',
+  );
+  return true;
+}
+
 function checkHonorVictory() {
   if (state.phase !== 'playing') return;
   if (roomMode() !== 'endless') return;
@@ -2428,6 +2497,12 @@ function leaveRound(p, source = '退出本局', options = {}) {
     resetRoomToIdle(`${p.name}${source}，所有玩家都已退出本局，房间已清空并恢复空闲`);
     return replayMatchId;
   }
+  if (room && room.origin === 'tutorial' && room.tutorial && Number(room.tutorial.uid) === Number(p.uid)) {
+    dissolveTutorialRoom(room);
+    console.log(`[教学] ${p.name} 中途退出，教学对局已结束，下次登录重新开始`);
+    return replayMatchId;
+  }
+  if (endBotOnlyRoundIfNeeded()) return replayMatchId;
   let sysText = handedToSystem
     ? `${p.name}${source}，房间继续，结算后由胜利方接管`
     : `${p.name}${source}，房间继续保留`;
@@ -2447,12 +2522,6 @@ function leaveRound(p, source = '退出本局', options = {}) {
   api.broadcastResources();
   if (settlement && (settlement.type === 'vassal' || settlement.type === 'lord')) api.broadcastRelations();
   saveRoundSnapshotNow();
-
-  if (room && room.origin === 'tutorial' && room.tutorial && Number(room.tutorial.uid) === Number(p.uid)) {
-    dissolveTutorialRoom(room);
-    console.log(`[教学] ${p.name} 中途退出，教学对局已结束，下次登录重新开始`);
-    return replayMatchId;
-  }
 
   if (mode === 'hegemony') {
     if (!api.checkHegemonyVictory()) {
@@ -2810,6 +2879,7 @@ function restoreRoundSnapshotFromDisk() {
         taxMoneyRate: info.taxMoneyRate !== undefined ? info.taxMoneyRate : legacy,
         taxFoodRate: info.taxFoodRate !== undefined ? info.taxFoodRate : legacy,
         cabinet: info.cabinet === true,
+        cabinetAt: info.cabinet === true ? Math.max(0, Math.round(Number(info.cabinetAt) || 0)) : 0,
         record: info.record && typeof info.record === 'object' ? info.record : undefined,
       }];
     }));
@@ -2990,6 +3060,7 @@ function backToLobby() {
     p.color = '';
     if (typeof api.clearFactionBadgeFields === 'function') api.clearFactionBadgeFields(p);
   }
+  resetPlayerRoomHostIfEmpty(currentRoom());
   broadcastLobby();
 }
 
@@ -3034,6 +3105,7 @@ function resetRoomToIdle(message = '本局已结束，房间恢复空闲', optio
     p.dailyOutput = null;
   }
   promoteOverflow();
+  resetPlayerRoomHostIfEmpty(currentRoom());
   broadcast({ t: 'sys', text: message });
   broadcastLobby();
   console.log(`[对局] 房间 ${currentRoomId()} 已清空并恢复空闲：${message}`);
@@ -3283,6 +3355,7 @@ function dropOfflineLobbySeats(uid, keepRoomId) {
       state.players.delete(uid);
       if (sessions.get(uid)?.ws === seated.ws) sessions.delete(uid);
       promoteOverflow();
+      resetPlayerRoomHostIfEmpty(other);
       broadcast({ t: 'sys', text: `${seated.name}离开了` });
       broadcastLobby();
     });
@@ -3307,6 +3380,7 @@ function releaseLobbySeat(uid) {
       state.players.delete(uid);
       if (sessions.get(uid)?.ws === seated.ws) sessions.delete(uid);
       promoteOverflow();
+      resetPlayerRoomHostIfEmpty(room);
       broadcast({ t: 'sys', text: `${seated.name}离开了` });
       broadcastLobby();
       if (state.phase === 'countdown' && !seatedPlayers().every((x) => x.ready)) {
@@ -4459,6 +4533,7 @@ Object.assign(api, {
   rearmIdleRooms,
   handPlayerRoomToSystem,
   claimRoomForResultWinner,
+  resetPlayerRoomHostIfEmpty,
   ownedPlayerRoomOf,
   saveRoomsConfig,
   roomSummary,
@@ -4511,6 +4586,7 @@ Object.assign(api, {
   clearPlayerRoundForces,
   settleHegemonyExit,
   leaveRound,
+  endBotOnlyRoundIfNeeded,
   finishResultToIdle,
   buildRoundSnapshot,
   saveRoundSnapshotNow,

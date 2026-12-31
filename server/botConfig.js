@@ -147,6 +147,18 @@ export function defaultBotPlanConfig() {
     watchOtherBattles: 1,
     abortMaxRatio: 1,
     abortHopelessFight: 1,
+    expeditionLine: 0,
+    probeStep: 3,
+    chipMinAttackerLeft: 0,
+    chipDefenderDrop: 0,
+    rejectedTtlDays: 0,
+    garrisonRatioPct: 0,
+    foodNetBuffer: 0,
+    enableSchemeIntel: 0,
+    maxProbeTimes: 2,
+    switchMargin: 8,
+    memoryDays: 6,
+    moodDays: 3,
   };
 }
 
@@ -169,6 +181,18 @@ function planFieldLabel(key) {
     watchOtherBattles: '别人交战时更新守军',
     abortMaxRatio: '吃到最大倍数就召回',
     abortHopelessFight: '交战中打不下也削不动就召回',
+    expeditionLine: '出征兵力线（0 为不设额外门槛）',
+    probeStep: '未知情报试探的固定加兵步长',
+    chipMinAttackerLeft: '磨血时我方最少剩余兵',
+    chipDefenderDrop: '守军至少被削掉的数量',
+    rejectedTtlDays: '拒攻缓存过期天数（0 为不重试）',
+    garrisonRatioPct: '守城留兵占己方总兵百分比（0 用固定留兵）',
+    foodNetBuffer: '出征后净粮安全垫天数（0 只按天数判断）',
+    enableSchemeIntel: '允许派情报计谋侦察未知目标（0 关闭，仍靠出兵探路）',
+    maxProbeTimes: '同一座城连续试探上限',
+    switchMargin: '换焦点所需的分数差额',
+    memoryDays: '外交记忆持续天数',
+    moodDays: '临场倾向持续天数',
   }[key] || key;
 }
 
@@ -187,6 +211,18 @@ export function readBotPlanConfig(raw) {
     ['watchOtherBattles', 0, 1],
     ['abortMaxRatio', 0, 1],
     ['abortHopelessFight', 0, 1],
+    ['expeditionLine', 0, 99999],
+    ['probeStep', 1, 99999],
+    ['chipMinAttackerLeft', 0, 99999],
+    ['chipDefenderDrop', 0, 99999],
+    ['rejectedTtlDays', 0, 30],
+    ['garrisonRatioPct', 0, 90],
+    ['foodNetBuffer', 0, 30],
+    ['enableSchemeIntel', 0, 1],
+    ['maxProbeTimes', 1, 8],
+    ['switchMargin', 0, 40],
+    ['memoryDays', 1, 30],
+    ['moodDays', 1, 10],
   ];
   for (const [key, min, max] of ints) {
     if (source[key] == null || source[key] === '') continue;
@@ -211,7 +247,136 @@ export function defaultBotConfig() {
     config[node.id] = row;
   });
   config.plan = defaultBotPlanConfig();
+  config.styles = defaultBotStyles();
+  config.break = defaultBotBreakConfig();
+  config.late = defaultBotLateConfig();
   return config;
+}
+
+export function defaultBotLateConfig() {
+  return { allowAlly: 1, allowSplit: 1, seekRate: 5 };
+}
+
+export function readBotLateConfig(raw) {
+  const fallback = defaultBotLateConfig();
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const next = { ...fallback };
+  const fields = [
+    ['allowAlly', '可结盟'],
+    ['allowSplit', '可分工'],
+  ];
+  for (const [key, label] of fields) {
+    if (source[key] == null || source[key] === '') continue;
+    const value = readPlanInt(source[key], key, 0, 1);
+    if (value == null) return { ok: false, error: `结盟的「${label}」需要是 0 或 1` };
+    next[key] = value;
+  }
+  if (source.seekRate != null && source.seekRate !== '') {
+    const value = readPlanInt(source.seekRate, 'seekRate', 0, 100);
+    if (value == null) return { ok: false, error: '未结盟时寻求结盟概率需要是 0 到 100 的整数' };
+    next.seekRate = value;
+  }
+  return { ok: true, config: next };
+}
+
+export function defaultBotBreakConfig() {
+  return {
+    threshold: 0,
+    food: 40,
+    money: 20,
+    attack: 35,
+    revenge: 25,
+    raidRate: 15,
+    ally: 40,
+    caution: 20,
+    cities: 25,
+    hegemony: 20,
+    oldTie: 15,
+    moneyLine: 200,
+    cityCap: 4,
+  };
+}
+
+function breakFieldLabel(key) {
+  return {
+    threshold: '阈值',
+    food: '缺粮',
+    money: '缺钱',
+    attack: '进取',
+    revenge: '记仇',
+    raidRate: '劫掠比例',
+    ally: '结交',
+    caution: '谨慎',
+    cities: '对方城多',
+    hegemony: '争霸',
+    oldTie: '旧交',
+    moneyLine: '缺钱线',
+    cityCap: '对方城数计入上限',
+  }[key] || key;
+}
+
+export function readBotBreakConfig(raw) {
+  const fallback = defaultBotBreakConfig();
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const next = { ...fallback };
+  const ints = [
+    ['threshold', 0, 100],
+    ['food', 0, 100],
+    ['money', 0, 100],
+    ['attack', 0, 100],
+    ['revenge', 0, 100],
+    ['raidRate', 0, 100],
+    ['ally', 0, 100],
+    ['caution', 0, 100],
+    ['cities', 0, 100],
+    ['hegemony', 0, 100],
+    ['oldTie', 0, 100],
+    ['moneyLine', 0, 99999],
+    ['cityCap', 1, 12],
+  ];
+  for (const [key, min, max] of ints) {
+    if (source[key] == null || source[key] === '') continue;
+    const value = readPlanInt(source[key], key, min, max);
+    if (value == null) return { ok: false, error: `主城破城的「${breakFieldLabel(key)}」需要是 ${min}–${max} 的整数` };
+    next[key] = value;
+  }
+  return { ok: true, config: next };
+}
+
+const STYLE_KEYS = ['attack', 'farm', 'ally', 'scheme', 'caution'];
+const STYLE_IDS = ['aggressive', 'steady', 'diplomatic'];
+
+export function defaultBotStyles() {
+  return {
+    aggressive: { attack: 80, farm: 35, ally: 30, scheme: 45, caution: 25 },
+    steady: { attack: 40, farm: 80, ally: 45, scheme: 35, caution: 75 },
+    diplomatic: { attack: 45, farm: 50, ally: 85, scheme: 40, caution: 55 },
+  };
+}
+
+export function readBotStyle(raw) {
+  const id = String(raw || '');
+  if (id === 'aggressive' || id === 'steady' || id === 'diplomatic') return { ok: true, style: id };
+  if (!id) return { ok: true, style: 'steady' };
+  return { ok: false, error: '风格需要是进取、求稳或结交' };
+}
+
+function readBotStyles(raw) {
+  const next = defaultBotStyles();
+  if (raw == null) return { ok: true, styles: next };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '风格配置格式不对' };
+  for (const id of STYLE_IDS) {
+    const row = raw[id];
+    if (row == null) continue;
+    if (typeof row !== 'object' || Array.isArray(row)) return { ok: false, error: '风格配置格式不对' };
+    for (const key of STYLE_KEYS) {
+      if (row[key] == null || row[key] === '') continue;
+      const value = readPlanInt(row[key], key, 0, 100);
+      if (value == null) return { ok: false, error: `风格的「${key}」需要是 0–100 的整数` };
+      next[id][key] = value;
+    }
+  }
+  return { ok: true, styles: next };
 }
 
 function readField(raw, field) {
@@ -251,6 +416,15 @@ export function normalizeBotConfig(body) {
   const plan = readBotPlanConfig(source.plan);
   if (!plan.ok) return plan;
   config.plan = plan.config;
+  const styles = readBotStyles(source.styles);
+  if (!styles.ok) return styles;
+  config.styles = styles.styles;
+  const br = readBotBreakConfig(source.break);
+  if (!br.ok) return br;
+  config.break = br.config;
+  const late = readBotLateConfig(source.late);
+  if (!late.ok) return late;
+  config.late = late.config;
   const goals = ['survive', 'stockpile', 'recruit', 'expand'];
   if (goals.every((id) => config[id].weight === 0)) {
     return { ok: false, error: '保命、屯田、招兵、扩张的权重不能全是 0' };

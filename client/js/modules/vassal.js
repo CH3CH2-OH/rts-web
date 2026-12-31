@@ -320,6 +320,10 @@ function startOfferClock(msg) {
   offerClock = setInterval(tick, 250);
 }
 
+function modalHost() {
+  return document.getElementById('mobileSafe') || document.body;
+}
+
 function buildMask() {
   const el = document.createElement('div');
   el.id = 'vassalMask';
@@ -998,7 +1002,7 @@ function showVassalTab(tab) {
   if (refs.vassalMemberSection) refs.vassalMemberSection.classList.toggle('hidden', !showMembers);
   const relationTab = vassalTab === 'vassals' || vassalTab === 'cabinet';
   if (refs.vassalCostSection) refs.vassalCostSection.classList.toggle('hidden', !memberView || !relationTab);
-  if (refs.vassalDock) refs.vassalDock.classList.toggle('hidden', !memberView || !relationTab);
+  if (refs.vassalDock) refs.vassalDock.classList.toggle('hidden', !memberView || vassalTab !== 'cabinet');
   paintRaiseButtons(memberView);
   syncProfileButton();
   syncTerritoryOutline();
@@ -1283,7 +1287,7 @@ function openCabinetApply(msg) {
   actions.append(reject, accept);
   card.append(title, fromLine, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
 }
 
 function showCabinetApply(msg) {
@@ -1370,7 +1374,7 @@ function openDefenderWait(msg) {
   clockLine.append(clock, ' 秒');
   card.append(title, who, clockLine);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'defender-wait', null);
   startOfferClock(msg);
 }
@@ -1405,7 +1409,7 @@ function openDefenderNotice(msg) {
   actions.append(close);
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'defender-notice', null);
 }
 
@@ -1550,7 +1554,7 @@ function openChoice(msg) {
   actions.append(raid, vassal);
   card.append(titleRow, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'offer', null);
   rememberAttackerBreak(msg);
   startOfferClock(msg);
@@ -1646,7 +1650,7 @@ function openLootNpcs(current) {
   actions.append(back, confirm);
   card.append(title, desc, list, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'loot-npcs', error);
   rememberAttackerBreak(current);
 }
@@ -1914,7 +1918,7 @@ function openSeizeGarrison(current) {
   actions.append(back, confirm);
   card.append(titleRow, list, pager, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'seize-garrison', error);
   seizeUi = ui;
   ui.applyRows(marches);
@@ -2003,7 +2007,7 @@ function openOfferTax() {
   actions.append(back, confirm);
   card.append(title, desc, moneyField.row, foodField.row, hint, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'offer-tax', error);
   rememberAttackerBreak(current);
   setTimeout(() => {
@@ -2037,7 +2041,7 @@ function openGiftNotice(msg) {
   actions.append(confirm);
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'gift-notice', null);
   setTimeout(() => confirm.focus(), 0);
 }
@@ -2088,7 +2092,7 @@ function openCityGiftOffer(msg) {
   actions.append(reject, accept);
   card.append(title, fromLine, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
 }
 
 function showCityGiftOffer(msg) {
@@ -2121,7 +2125,7 @@ function openCabinetNotice(text, lordName) {
   actions.append(confirm);
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'cabinet-notice', null);
   setTimeout(() => confirm.focus(), 0);
 }
@@ -2152,7 +2156,7 @@ function openDeprivedNotice(text) {
 
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'deprived', null);
   setTimeout(() => confirm.focus(), 0);
 }
@@ -2340,7 +2344,7 @@ function openDisbandCabinet() {
   actions.append(cancel, confirm);
   card.append(title, desc, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'cabinet-disband', error);
 }
 
@@ -2387,7 +2391,7 @@ function openRebel(row) {
   actions.append(cancel, confirm);
   card.append(title, desc, pay, hint, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, 'rebel', error);
 }
 
@@ -2435,7 +2439,7 @@ function openRaiseRebelPrice(kind) {
   actions.append(cancel, confirm);
   card.append(title, desc, now, after, pay, hint, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   appendModal(el, card, cabinet ? 'raise-cabinet' : 'raise-vassal', error);
 }
 
@@ -2604,7 +2608,7 @@ function openConscriptPopup(order) {
   actions.append(defy, obey);
   card.append(title, desc, clockLine, hint, error, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   conscriptPopup = el;
   renderConscriptActions();
   renderConscriptClock();
@@ -3297,7 +3301,7 @@ function openReliefInvite(order) {
   actions.append(reject, accept);
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   reliefInviteEl = el;
 }
 
@@ -3339,7 +3343,7 @@ function openAidInvite(order) {
   actions.append(reject, accept);
   card.append(title, desc, actions);
   el.append(card);
-  document.body.append(el);
+  modalHost().append(el);
   aidInviteEl = el;
 }
 

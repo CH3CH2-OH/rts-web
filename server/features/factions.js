@@ -722,6 +722,7 @@ function relationsPayload() {
       levyBlink: showLevy,
       levyText: showExtort ? extort.text : '',
       cabinet,
+      cabinetAt: cabinet ? Math.max(0, Math.round(Number(info.cabinetAt) || 0)) : 0,
       rebelLevel: rebelPriceOf(lordUid)[cabinet ? 'cabinet' : 'vassal'],
       rebelCost: rebelPriceLevelCost(api.cfg(), cabinet ? 'cabinet' : 'vassal', rebelPriceOf(lordUid)[cabinet ? 'cabinet' : 'vassal']),
       record: publicVassalRecord(vassalUid, info),
@@ -1135,6 +1136,7 @@ function appointJoinedCabinet(lordUid, vassalUid, noticeText) {
   state.vassalInfo.set(vassalUid, {
     ...info,
     cabinet: true,
+    cabinetAt: Number(info.cabinetAt) || Date.now(),
     cabinetNotice: true,
     cabinetNoticeLordName: (lord && lord.name) || '',
     cabinetNoticeText: noticeText,
@@ -1180,7 +1182,7 @@ function requestVassal(p, playerId, kind) {
   const seatReason = cabinetSeatReason(prospectLordUid);
   if (seatReason) return send(p.ws, { t: 'toast', text: seatReason });
   const targetOnline = state.players.get(target.uid);
-  if (!targetOnline || !targetOnline.ws) {
+  if (!canReceiveWithoutSocket(targetOnline)) {
     return send(p.ws, { t: 'toast', text: `对方当前不在线，无法接收${verb}` });
   }
   const cooldownLeft = vassalRequestCooldownUntil(p.uid, target.uid, mode) - Date.now();
@@ -1416,7 +1418,7 @@ function requestCabinetApply(p) {
     return send(p.ws, { t: 'toast', text: `领主的内阁人数已满，上限 ${cabinetMax} 人` });
   }
   const lordOnline = state.players.get(info.lordUid);
-  if (!lordOnline || !lordOnline.ws) {
+  if (!canReceiveWithoutSocket(lordOnline)) {
     return send(p.ws, { t: 'toast', text: '领主当前不在线，无法接收申请' });
   }
   const cooldownLeft = cabinetApplyCooldownUntil(p.uid) - Date.now();
@@ -1507,6 +1509,7 @@ function resolveCabinetApply(p, msg) {
   state.vassalInfo.set(request.fromUid, {
     ...info,
     cabinet: true,
+    cabinetAt: Number(info.cabinetAt) || Date.now(),
     cabinetNotice: true,
     cabinetNoticeLordName: p.name,
     cabinetNoticeText: `${p.name} 同意了你的内阁申请。税收变为 0。领主获胜时你一并视为胜利。`,
@@ -2717,6 +2720,10 @@ function openVassalOffer(battle, attackerUid) {
   return true;
 }
 
+function canReceiveWithoutSocket(player) {
+  return !!(player && (player.ws || player.bot === true));
+}
+
 function roundPlayerByPublicId(publicId) {
   const id = String(publicId || '');
   if (!id) return null;
@@ -2754,6 +2761,7 @@ function setVassalCabinet(p, msg) {
   state.vassalInfo.set(found.vassal.uid, {
     ...found.info,
     cabinet: true,
+    cabinetAt: Number(found.info.cabinetAt) || Date.now(),
     cabinetNotice: true,
     cabinetNoticeLordName: p.name,
   });

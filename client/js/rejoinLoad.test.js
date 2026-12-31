@@ -19,6 +19,16 @@ test('对局重连确认后先进入预加载，不先露出主公选择', () =>
   assert.match(session, /if \(ok\) reveal\(\)/);
 });
 
+test('断线重连进对局后回到房间要重新露出房间内容', () => {
+  const picker = fs.readFileSync(new URL('./modules/roomPicker.js', import.meta.url), 'utf8');
+  const lobbyJs = fs.readFileSync(new URL('./modules/lobby.js', import.meta.url), 'utf8');
+  const session = fs.readFileSync(new URL('./modules/session.js', import.meta.url), 'utf8');
+  assert.match(picker, /export function restoreRoomLobby/);
+  assert.match(picker, /if \(!net\.roomId \|\| rejoinLoad\.pending\) return;/);
+  assert.match(lobbyJs, /restoreRoomLobby\(\)/);
+  assert.match(session, /restoreRoomLobby\(\)/);
+});
+
 test('断线重连确认后直接显示预加载界面，不显示正在回到对局', () => {
   const loadJs = fs.readFileSync(new URL('./modules/matchLoad.js', import.meta.url), 'utf8');
   const rooms = fs.readFileSync(new URL('../../server/features/rooms.js', import.meta.url), 'utf8');

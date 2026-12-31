@@ -1,5 +1,11 @@
-/** 地图背景在游戏里按窗口宽度整张铺开，比例不变。wild 只露出城外格子；full 整张贴上并藏起城外格子。 */
+/** 地图背景默认按窗口宽度整张铺开，比例不变。地图更大或镜头缩小时，背景至少盖住地图和看得见的范围。wild 只露出城外格子；full 整张贴上并藏起城外格子。 */
 
+import {
+  backgroundSheetCacheLimit,
+  backgroundSheetPixelBudget,
+  canvasMaxSide,
+  releaseCanvas,
+} from './canvasBudget.js';
 import { traceHex } from './hex.js';
 
 const URL_RE = /^\/assets\/map\/backgrounds\/[a-z0-9-]+\.(png|jpg|webp)$/;
@@ -137,6 +143,15 @@ export function paintMapBackground(ctx, map, hex, radius, image, cells, isCity) 
   ctx.restore();
 }
 
+/** 背景在地图坐标里的宽度。默认铺满窗口；地图更大或镜头缩小后，至少盖住地图和当前看得见的范围。 */
+export function backgroundWorldWidth(viewW, boxW, scale) {
+  const view = Number(viewW) > 0 ? Number(viewW) : 0;
+  const box = Number(boxW) > 0 ? Number(boxW) : 0;
+  const safeScale = Number(scale) > 0 ? Number(scale) : 1;
+  const visible = view > 0 ? view / safeScale : 0;
+  return Math.max(view, box, visible, 1);
+}
+
 /** 镜头倍率对应的背景档。过渡中用更高一档，这样是在缩小一张更清晰的图，而不是把小图拉大。 */
 export function backgroundZoomLevel(scale) {
   const value = Number(scale) || 1;
@@ -147,20 +162,44 @@ export function backgroundZoomLevel(scale) {
 
 const levelSheets = new Map();
 
-/** 按缩放档做一张专用背景。最大档的像素和画面一样多，贴上去时不用再放大。 */
-function backgroundSheet(image, src, level, viewW, dpr) {
-  const iw = image.naturalWidth || image.width;
-  const ih = image.naturalHeight || image.height;
-  let targetW = Math.max(1, Math.round((viewW || iw) * level * (dpr || 1)));
-  let targetH = Math.max(1, Math.round(targetW * ih / iw));
-  const maxPixels = 24000000;
+function fitSheetSize(width, height, maxPixels, maxSide) {
+  let targetW = Math.max(1, width);
+  let targetH = Math.max(1, height);
+  const side = Math.max(1, Number(maxSide) || targetW);
+  if (targetW > side || targetH > side) {
+    const k = Math.min(side / targetW, side / targetH);
+    targetW = Math.max(1, Math.floor(targetW * k));
+    targetH = Math.max(1, Math.floor(targetH * k));
+  }
   if (targetW * targetH > maxPixels) {
     const k = Math.sqrt(maxPixels / (targetW * targetH));
     targetW = Math.max(1, Math.floor(targetW * k));
     targetH = Math.max(1, Math.floor(targetH * k));
   }
+  return { width: targetW, height: targetH };
+}
+
+/** 背景专用图的目标像素。先按窗口和倍率放大，再压进当前设备的画布预算。 */
+export function backgroundSheetTargetSize(iw, ih, level, viewW, dpr, maxPixels, maxSide = 8192) {
+  const srcW = Math.max(1, Number(iw) || 1);
+  const srcH = Math.max(1, Number(ih) || 1);
+  let targetW = Math.max(1, Math.round((viewW || srcW) * level * (dpr || 1)));
+  let targetH = Math.max(1, Math.round(targetW * srcH / srcW));
+  ({ width: targetW, height: targetH } = fitSheetSize(targetW, targetH, maxPixels, maxSide));
   targetW = Math.ceil(targetW / 32) * 32;
-  targetH = Math.max(1, Math.round(targetW * ih / iw));
+  targetH = Math.max(1, Math.round(targetW * srcH / srcW));
+  return fitSheetSize(targetW, targetH, maxPixels, maxSide);
+}
+
+/** 按缩放档做一张专用背景。最大档的像素和画面一样多，贴上去时不用再放大。 */
+function backgroundSheet(image, src, level, viewW, dpr) {
+  const iw = image.naturalWidth || image.width;
+  const ih = image.naturalHeight || image.height;
+  const maxPixels = backgroundSheetPixelBudget();
+  const maxSide = canvasMaxSide();
+  const size = backgroundSheetTargetSize(iw, ih, level, viewW, dpr, maxPixels, maxSide);
+  const targetW = size.width;
+  const targetH = size.height;
   if (level <= 1 || targetW <= iw + 1 || typeof document === 'undefined') return image;
   const key = `${src}|${level}|${targetW}x${targetH}`;
   const cached = levelSheets.get(key);
@@ -169,32 +208,54 @@ function backgroundSheet(image, src, level, viewW, dpr) {
   canvas.width = targetW;
   canvas.height = targetH;
   const g = canvas.getContext('2d');
-  if (!g) return image;
+  if (!g) {
+    releaseCanvas(canvas);
+    return image;
+  }
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
   let source = image;
   let sw = iw;
   let sh = ih;
+  let owned = null;
   while (sw * 2 <= targetW && sh * 2 <= targetH) {
+    const stepW = sw * 2;
+    const stepH = sh * 2;
+    if (stepW * stepH > maxPixels || stepW > maxSide || stepH > maxSide) break;
     const step = document.createElement('canvas');
-    step.width = sw * 2;
-    step.height = sh * 2;
+    step.width = stepW;
+    step.height = stepH;
     const sg = step.getContext('2d');
-    if (!sg) break;
+    if (!sg) {
+      releaseCanvas(step);
+      break;
+    }
     sg.imageSmoothingEnabled = true;
     sg.imageSmoothingQuality = 'high';
     sg.drawImage(source, 0, 0, step.width, step.height);
+    if (owned) releaseCanvas(owned);
+    owned = step;
     source = step;
     sw = step.width;
     sh = step.height;
   }
   g.drawImage(source, 0, 0, targetW, targetH);
+  if (owned) releaseCanvas(owned);
   levelSheets.set(key, canvas);
-  while (levelSheets.size > 6) {
+  const keep = backgroundSheetCacheLimit();
+  while (levelSheets.size > keep) {
     const oldest = levelSheets.keys().next().value;
+    const stale = levelSheets.get(oldest);
     levelSheets.delete(oldest);
+    releaseCanvas(stale);
   }
   return canvas;
+}
+
+/** 离开对局后丢掉背景专用图，大厅不再留着对局里放大过的画布。 */
+export function releaseBackgroundSheets() {
+  for (const canvas of levelSheets.values()) releaseCanvas(canvas);
+  levelSheets.clear();
 }
 
 /** 游戏画面用。默认把整张图的宽度铺满窗口，比例不变。放大时换用该档的背景图，不再把小图拉糊。 */
@@ -216,13 +277,13 @@ export function drawMapBackground(ctx, map, layout, isCity, view) {
   const canvasH = ctx.canvas && ctx.canvas.height ? ctx.canvas.height : 0;
   const viewW = canvasW / dpr;
   const viewH = canvasH / dpr;
-  const fit = viewW > 0 ? viewW / iw : 1;
-  const worldW = iw * fit;
-  const worldH = ih * fit;
   const boxX = layout.boxX != null ? layout.boxX : layout.ox + frame.originX;
   const boxY = layout.boxY != null ? layout.boxY : layout.oy + frame.originY;
   const boxW = layout.boxW != null ? layout.boxW : frame.width;
   const boxH = layout.boxH != null ? layout.boxH : frame.height;
+  const worldW = backgroundWorldWidth(viewW, boxW, scale);
+  const fit = iw > 0 ? worldW / iw : 1;
+  const worldH = ih * fit;
   const worldX = boxX + (boxW - worldW) / 2;
   const worldY = boxY + (boxH - worldH) / 2;
   const left = (0 - panX) / scale;
@@ -230,7 +291,8 @@ export function drawMapBackground(ctx, map, layout, isCity, view) {
   const right = ((viewW || worldW) - panX) / scale;
   const bottom = ((viewH || worldH) - panY) / scale;
   const level = backgroundZoomLevel(scale);
-  const sheet = backgroundSheet(image, src, level, viewW, dpr);
+  const sheetViewW = Math.max(viewW || 0, worldW * Math.min(scale, 1));
+  const sheet = backgroundSheet(image, src, level, sheetViewW, dpr);
   const sheetW = sheet.naturalWidth || sheet.width;
   const sheetH = sheet.naturalHeight || sheet.height;
   if (!sheetW || !sheetH || worldW <= 0 || worldH <= 0) return;

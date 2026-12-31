@@ -93,6 +93,8 @@ test('创建房间设置标题旁有帮助，描述都收进帮助里', () => {
     assert.doesNotMatch(page, /class="create-room-field"[\s\S]*class="create-room-note"/);
   }
   assert.match(picker, /ctx\.clearRect\(0, 0, cssW, cssH\)/);
+  assert.match(picker, /canvasPaintDpr/);
+  assert.match(picker, /getBoundingClientRect/);
   assert.doesNotMatch(picker, /wash\.addColorStop/);
   assert.doesNotMatch(picker, /setCreateHint\('人数只影响本房间/);
 });

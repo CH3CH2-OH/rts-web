@@ -3,11 +3,16 @@ import test from 'node:test';
 import {
   backgroundCoversCell,
   backgroundModeOf,
+  backgroundSheetTargetSize,
+  backgroundWorldWidth,
   backgroundZoomLevel,
   cellHiddenByBackground,
   mapBackgroundUrl,
+  releaseBackgroundSheets,
   terrainHiddenByBackground,
 } from './mapBackground.js';
+import fs from 'node:fs';
+import { MOBILE_SHEET_MAX_PIXELS } from './canvasBudget.js';
 
 const map = {
   id: 'map-1',
@@ -33,12 +38,33 @@ test('非城池区去地形只盖住城外格子，并藏起那里的地形', ()
   assert.equal(cellHiddenByBackground(map, 1, 0, isCity), false);
 });
 
+test('缩小后背景宽度盖住看得见的地图，电脑默认倍率仍铺满窗口', () => {
+  assert.equal(backgroundWorldWidth(1920, 1485, 1), 1920);
+  assert.equal(backgroundWorldWidth(1920, 1485, 2), 1920);
+  assert.ok(backgroundWorldWidth(1920, 3064, 0.54) >= 1920 / 0.54);
+  assert.ok(backgroundWorldWidth(1920, 3064, 4) >= 3064);
+});
+
 test('缩放时换用不低于当前倍率的背景档', () => {
   assert.equal(backgroundZoomLevel(1), 1);
   assert.equal(backgroundZoomLevel(1.4), 2);
   assert.equal(backgroundZoomLevel(2), 2);
   assert.equal(backgroundZoomLevel(3), 4);
   assert.equal(backgroundZoomLevel(4), 4);
+});
+
+test('背景专用图压进预算后，对齐 32 像素也不会再超出去', () => {
+  const size = backgroundSheetTargetSize(2848, 1600, 4, 2337, 0.722, MOBILE_SHEET_MAX_PIXELS, 4096);
+  assert.ok(size.width * size.height <= MOBILE_SHEET_MAX_PIXELS);
+  assert.ok(size.width <= 4096);
+  assert.ok(size.height <= 4096);
+});
+
+test('离开对局后释放地图背景专用图', () => {
+  assert.equal(typeof releaseBackgroundSheets, 'function');
+  const backgroundJs = fs.readFileSync(new URL('./mapBackground.js', import.meta.url), 'utf8');
+  assert.match(backgroundJs, /export function releaseBackgroundSheets/);
+  assert.match(backgroundJs, /releaseCanvas/);
 });
 
 test('整张图作为地图背景时藏起全部非城池区格子', () => {

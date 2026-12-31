@@ -2033,8 +2033,8 @@ function renderAttackGroup(kind) {
   if (!list) return;
   const rows = groupRows(kind);
   if (list.querySelector('button:active')) return;
-  const page = groupPageOf(kind, rows.length);
-  const visible = rows.slice(page * ATTACK_SOURCE_PAGE, page * ATTACK_SOURCE_PAGE + ATTACK_SOURCE_PAGE);
+  // 移动端改为滚动列表：一次性渲染全部来源，不再按页切片。
+  const visible = rows;
   const existing = [...list.querySelectorAll('.ap-vassal-row')];
   const sameRows = existing.length === visible.length && visible.length && existing.every((li, index) => {
     const row = visible[index];
@@ -3274,14 +3274,14 @@ function syncAttackSourcePager() {
 }
 
 /** 列表里只放当前页的 5 条。其它页的输入框仍留在内存里，翻页时再挂回来。 */
+/** 移动端为滚动列表：一次性渲染全部出兵来源，不再按页切片。 */
 function showAttackSourcePage() {
   if (!refs.apSources) return;
   const pages = attackSourcePageCount();
   if (attackPanelState.page > pages - 1) attackPanelState.page = pages - 1;
   if (attackPanelState.page < 0) attackPanelState.page = 0;
-  const start = attackPanelState.page * ATTACK_SOURCE_PAGE;
   refs.apSources.textContent = '';
-  for (const entry of attackPanelState.rows.slice(start, start + ATTACK_SOURCE_PAGE)) {
+  for (const entry of attackPanelState.rows) {
     refs.apSources.append(entry.row);
   }
   syncAttackSourcePager();
@@ -4312,7 +4312,7 @@ export function initMarch() {
       march.placeAt = placeAt;
     }
     if (Number(msg.serverNow)) syncMarchClock(msg.serverNow);
-    window.dispatchEvent(new Event('rts:redraw'));
+    window.dispatchEvent(new CustomEvent('rts:redraw', { detail: { troopsOnly: true } }));
   });
 
   net.on('march-troops', (msg) => {
@@ -4355,7 +4355,7 @@ export function initMarch() {
     if (Number(msg.serverNow)) syncMarchClock(msg.serverNow);
     updateCityAlertGlow(marchView.marches, marchView.battles);
     if (attackPanelState.open) schedulePaint(paintAttackResources);
-    window.dispatchEvent(new Event('rts:redraw'));
+    window.dispatchEvent(new CustomEvent('rts:redraw', { detail: { troopsOnly: true } }));
   });
 
 function paintChasePanel() {

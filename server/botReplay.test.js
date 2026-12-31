@@ -259,6 +259,62 @@ test('replay includes recall-march when a held attack is released', () => {
   assert.equal(replayed.steps[0].issues.some((issue) => issue.command === 'recall-march' && issue.args.id === 'M1'), true);
 });
 
+test('new style logs replay without a scheme tree', () => {
+  const facts = sampleFacts({ food: 200, troops: 40, neighborTroops: 8 });
+  facts.resources.self.buildings = {
+    completed: [
+      { id: 'field', cityId: 'c0' }, { id: 'field', cityId: 'c0' }, { id: 'field', cityId: 'c0' }, { id: 'field', cityId: 'c0' },
+    ],
+    pending: [],
+  };
+  facts.resources.self.cities[0].buildingCount = 4;
+  const map = sampleMap();
+  const mind = {
+    branches: {},
+    rejected: {},
+    probes: { c2: { ownerId: '', lastSend: 3, failures: 1, known: true, troops: 4, infantry: 4, archer: 0, cavalry: 0 } },
+  };
+  const weights = defaultBotConfig();
+  const assembled = assembleBotThink({
+    facts,
+    map,
+    selfId: 'B1',
+    mind,
+    maxActions: 3,
+    weights,
+    style: 'aggressive',
+  });
+  const row = {
+    t: 'think',
+    day: 2,
+    uid: -1,
+    id: 'B1',
+    name: '机器人1',
+    style: 'aggressive',
+    maxActions: 3,
+    facts,
+    map,
+    mind,
+    weights,
+    issues: assembled.issues.filter((issue) => issue.command).map((issue) => ({
+      branch: issue.branch,
+      command: issue.command,
+      args: issue.args || {},
+      ok: true,
+    })),
+  };
+  const replayed = replayBotLog([{ t: 'match' }, row]);
+  assert.equal(replayed.ok, true);
+  assert.equal(replayed.failures.length, 0);
+});
+
+test('old scheme logs still replay without throwing', () => {
+  const row = thinkRow({ food: 200, troops: 40, neighborTroops: 300 });
+  row.brain = 'scheme';
+  row.scheme = defaultBotScheme();
+  assert.doesNotThrow(() => replayBotLog([{ t: 'match' }, row]));
+});
+
 test('replay recomputes the plan and still matches logged commands', () => {
   const row = thinkRow({ food: 200, troops: 40, neighborTroops: 300 });
   row.plan = {

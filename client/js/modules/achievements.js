@@ -8,7 +8,7 @@ import { toLayoutLength, toLayoutX, toLayoutY } from '../stageScale.js';
 const STOCK = { money: 'resMoney', food: 'resFood', troops: 'resTroops', honor: 'resHonor', premium: 'shopPremium' };
 
 let rows = [];
-let collapsed = false;
+let collapsed = mobileMatchUi();
 let primed = false;
 let generation = 0;
 const seen = new Set();
@@ -44,12 +44,12 @@ function syncGoalCount() {
   node.textContent = playable.length ? `${done}/${playable.length}` : '';
 }
 
-function syncMobileGoalChat() {
+function syncMobileGoalChat(chatOpenOverride) {
   if (!mobileMatchUi()) return;
   const panel = el('goalPanel');
   const chat = document.getElementById('inChatPanel');
   if (!panel || !chat) return;
-  const chatOpen = inChatOpen();
+  const chatOpen = typeof chatOpenOverride === 'boolean' ? chatOpenOverride : inChatOpen();
   panel.classList.toggle('is-chat-hidden', chatOpen);
   chat.classList.toggle('is-goal-hidden', !panel.hidden && !collapsed && !chatOpen);
 }
@@ -470,7 +470,7 @@ function applyGoals(list, rollback) {
 function resetGoals() {
   generation += 1;
   rows = [];
-  collapsed = false;
+  collapsed = mobileMatchUi();
   primed = false;
   seen.clear();
   celebrating.clear();
@@ -538,6 +538,8 @@ export function initAchievements() {
     if (!mobileMatchUi()) return;
     if (event.detail) collapsed = true;
     syncGoalPanel();
+    // 直接按本次打开意图同步，避免等到 is-open 动画类落位后才隐藏任务面板，造成叠层残留。
+    syncMobileGoalChat(!!event.detail);
   });
   document.addEventListener('rts-collapse-goal', () => {
     const panel = el('goalPanel');

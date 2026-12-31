@@ -4,20 +4,25 @@
  * 事实更新后按方案模型走一轮：并行的胜负和过日子各最多发一条指令。
  */
 
-import { DATA_DIR, loadBotConfig as dbLoadBotConfig, saveBotConfig as dbSaveBotConfig } from '../db/index.js';
+import { DATA_DIR, loadBotConfig as dbLoadBotConfig, saveBotConfig as dbSaveBotConfig, metaValue, setMetaValue } from '../db/index.js';
 import { citiesTouch } from '../attackTarget.js';
 import { defaultBotConfig, normalizeBotConfig } from '../botConfig.js';
+import { factionRole } from '../botLate.js';
 import { normalizeBotRoster, rosterEntryForIndex } from '../botRoster.js';
-import { seizeChoiceArgs, defaultBotThresholds, syncBotProbes } from '../botActions.js';
+import { seizeChoiceArgs, breakChoiceArgs, defaultBotThresholds, syncBotProbes } from '../botActions.js';
 import {
   appendBotLogLine,
   botBrainAlreadyLogged,
   botLogFilePath,
+  botLogUsage,
+  clearBotLogs,
   compactBotQuery,
   ensureBotMatchLog,
+  isBotLogEnabled,
   ownCityLogRows,
   pruneBotLogs,
   safeBotLog,
+  setBotLogEnabled,
 } from '../botLog.js';
 import { defaultBotScheme, normalizeBotScheme, normalizeBotSchemeStore, runBotScheme, schemeHasPhaseOneActions } from '../botScheme.js';
 import { assembleBotThink, battleAbortIssues, capBotIssues, heldAttackRecallIssues } from '../botThink.js';
@@ -40,6 +45,16 @@ let botWeights = (() => {
 let botRoster = normalizeBotRoster(stored.roster).roster;
 if (JSON.stringify(botSchemes) !== JSON.stringify(storedSchemes.schemes)) {
   dbSaveBotConfig({ schemes: botSchemes, weights: botWeights, roster: botRoster });
+}
+
+// 机器人日志总开关，持久化在 app_meta，默认开启。
+setBotLogEnabled(metaValue('bot.logEnabled').trim() !== '0');
+
+function setBotLogEnabledPersisted(value) {
+  const enabled = value !== false;
+  setMetaValue('bot.logEnabled', enabled ? '1' : '0');
+  setBotLogEnabled(enabled);
+  return enabled;
 }
 
 publishBinding('botSchemes', () => botSchemes, (value) => {
@@ -175,7 +190,7 @@ function seatMatchBots() {
   for (const seat of seats) {
     const uid = nextBotUid();
     const lordId = pickLordId();
-    const entry = rosterEntryForIndex(api.botRoster, seats.indexOf(seat), { schemeId: rule.schemeId });
+    const entry = rosterEntryForIndex(api.botRoster, seats.indexOf(seat));
     const name = entry.name;
     const badge = typeof api.factionBadgeForColor === 'function'
       ? api.factionBadgeForColor('')
@@ -195,12 +210,11 @@ function seatMatchBots() {
       badgeKey: badge.key || '',
       ready: true,
       bot: true,
-      botBrain: entry.brain,
-      botScheme: entry.brain === 'scheme' ? schemeSnapshot(entry.schemeId) : schemeSnapshot(rule.schemeId),
+      botBrain: '',
+      botStyle: entry.style,
+      botScheme: schemeSnapshot(rule.schemeId),
       botWeightConfig: weightSnapshot(),
-      botMind: entry.brain === 'weights'
-        ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
-        : { branches: {}, rejected: {}, probes: {} },
+      botMind: { day: 0, actions: 0, rejected: {}, probes: {}, memory: {}, mood: {}, intent: null },
       botCommands: botCommandCatalog(),
       ip: '',
       ws: null,
@@ -232,7 +246,7 @@ function restoreMatchBots() {
     const existing = state.players.get(uid);
     if (existing && isBot(existing)) continue;
     const profile = (state.roundProfiles && state.roundProfiles.get(uid)) || {};
-    const brain = profile.botBrain === 'weights' ? 'weights' : 'scheme';
+    const style = profile.botStyle === 'aggressive' || profile.botStyle === 'diplomatic' ? profile.botStyle : 'steady';
     const schemeId = profile.botSchemeId || rule.schemeId;
     const player = {
       uid,
@@ -249,12 +263,11 @@ function restoreMatchBots() {
       badgeKey: '',
       ready: true,
       bot: true,
-      botBrain: brain,
-      botScheme: brain === 'scheme' ? schemeSnapshot(schemeId) : schemeSnapshot(rule.schemeId),
+      botBrain: profile.botBrain === 'weights' ? 'weights' : '',
+      botStyle: style,
+      botScheme: schemeSnapshot(schemeId),
       botWeightConfig: weightSnapshot(),
-      botMind: brain === 'weights'
-        ? { day: 0, actions: 0, goal: '', rejected: {}, probes: {} }
-        : { branches: {}, rejected: {}, probes: {} },
+      botMind: { day: 0, actions: 0, rejected: {}, probes: {}, memory: {}, mood: {}, intent: null },
       botCommands: botCommandCatalog(),
       ip: '',
       ws: null,
@@ -401,6 +414,14 @@ function ruleFacts() {
       produce: row && row.produce ? String(row.produce) : 'none',
       output: Math.max(0, Math.floor(Number(row && row.output) || 0)),
     })).filter((row) => row.id),
+    farm: {
+      buildMoney: Math.max(0, Math.floor(Number(conf.farm && conf.farm.buildMoney) || 0)),
+      defense: Math.max(0, Math.floor(Number(conf.farm && conf.farm.defense) || 0)),
+    },
+    market: {
+      buildMoney: Math.max(0, Math.floor(Number(conf.market && conf.market.buildMoney) || 0)),
+      defense: Math.max(0, Math.floor(Number(conf.market && conf.market.defense) || 0)),
+    },
   };
 }
 
@@ -413,12 +434,33 @@ function seizeOfferFacts(uid) {
     if (!offer || offer.resolved || Number(offer.attackerUid) !== id) continue;
     if (Number(offer.expiresAt) && now > Number(offer.expiresAt)) continue;
     const marches = typeof api.seizeGarrisonRows === 'function' ? api.seizeGarrisonRows(offer) : [];
+    const loot = typeof api.lootNpcsAt === 'function' ? api.lootNpcsAt(offer.cityId, id) : [];
+    const npcs = typeof api.publicLootNpcs === 'function' ? api.publicLootNpcs(loot) : loot;
+    const honorCost = typeof api.lordRaidHonorCost === 'function'
+      ? api.lordRaidHonorCost(id)
+      : (typeof api.raidHonorCost === 'function' ? api.raidHonorCost() : 10);
+    const rates = typeof api.lordRaidRates === 'function'
+      ? api.lordRaidRates(id)
+      : {
+        money: typeof api.raidMoneyPercent === 'function' ? api.raidMoneyPercent() : 40,
+        food: typeof api.raidFoodPercent === 'function' ? api.raidFoodPercent() : 40,
+      };
+    const tax = typeof api.clampVassalTax === 'function' ? api.clampVassalTax : (value) => value;
     rows.push({
       offerId: offer.id,
       cityId: offer.cityId || '',
+      cityName: offer.cityName || '',
       expiresAt: Number(offer.expiresAt) || 0,
       canVassal: offer.canVassal !== false,
       neutral: offer.neutral === true,
+      defenderId: offer.defenderId || '',
+      defenderName: offer.defenderName || '',
+      raidHonorCost: Math.max(0, Math.floor(Number(honorCost) || 0)),
+      raidMoneyPercent: Math.max(0, Math.min(100, Math.round(Number(rates.money) || 0))),
+      raidFoodPercent: Math.max(0, Math.min(100, Math.round(Number(rates.food) || 0))),
+      defaultTaxMoneyRate: tax(30, 'money'),
+      defaultTaxFoodRate: tax(30, 'food'),
+      npcs: (Array.isArray(npcs) ? npcs : []).map((row) => ({ id: String(row && row.id || ''), name: String(row && row.name || '') })).filter((row) => row.id),
       marches: marches.map((row) => ({ marchId: row.marchId, troops: row.troops })),
     });
   }
@@ -540,31 +582,99 @@ function transportFacts(uid) {
   return { tasks, incoming };
 }
 
+function peopleCardOf(id) {
+  const cardId = String(id || '');
+  if (!cardId) return null;
+  const npc = (state.npcCards || []).find((row) => row && row.id === cardId);
+  if (npc) return npc;
+  for (const kids of (state.offspring || new Map()).values()) {
+    const child = (kids || []).find((row) => row && row.id === cardId);
+    if (child) return child;
+  }
+  return null;
+}
+
+function peopleAppointable(uid, card) {
+  if (!card || !card.id) return false;
+  if (card.phase === 'growing' || card.phase === 'pending') return false;
+  const cityId = state.npcPosts && state.npcPosts.get(card.id) || '';
+  if (!cityId) return true;
+  const owner = typeof api.cityOwnerOf === 'function' ? api.cityOwnerOf(cityId) : null;
+  if (owner && Number(owner.uid) !== Number(uid)) return false;
+  return true;
+}
+
+function peopleFacts(uid) {
+  const id = Number(uid);
+  const family = [];
+  const seen = new Set();
+  const pushFamily = (card) => {
+    if (!card || !card.id || seen.has(card.id)) return;
+    seen.add(card.id);
+    family.push({
+      id: card.id,
+      name: card.name || '',
+      appointable: peopleAppointable(id, card),
+    });
+  };
+  const ownedIds = (state.npcOwned && state.npcOwned.get(id)) || [];
+  for (const cardId of ownedIds) pushFamily(peopleCardOf(cardId) || { id: cardId, name: '' });
+  const kids = (state.offspring && state.offspring.get(id)) || [];
+  for (const child of kids) pushFamily(child);
+
+  const ownedCities = new Set(typeof api.ownedCityIdsOf === 'function' ? api.ownedCityIdsOf(id) : []);
+  const offices = [];
+  if (state.npcOffices) {
+    for (const [cardId, row] of state.npcOffices) {
+      if (!row || !row.cityId || !row.office) continue;
+      const ownerUid = typeof api.familyOwnerOf === 'function'
+        ? Number(api.familyOwnerOf(cardId))
+        : (ownedIds.includes(cardId) || kids.some((child) => child && child.id === cardId) ? id : 0);
+      const onOwnCity = ownedCities.has(row.cityId);
+      const ownCard = ownerUid === id;
+      if (!onOwnCity && !ownCard) continue;
+      offices.push({
+        cityId: row.cityId,
+        office: row.office,
+        cardId,
+      });
+    }
+  }
+  return { family, offices };
+}
+
 /** 这个座位当前看得到的房间数据。隐身行军、看不见的伏兵、别人的疑兵不在里面。 */
 export function collectBotFacts(uid) {
-  const march = state.marches && typeof api.marchStatePayload === 'function'
-    ? api.marchStatePayload(uid)
-    : { marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: Date.now() };
+  const march = marchSnapshotFor(uid);
   return {
     uid: Number(uid),
     collectedAt: Date.now(),
-    serverNow: Number(march.serverNow) || Date.now(),
+    serverNow: march.serverNow,
     victory: victoryFacts(),
     rules: ruleFacts(),
     seizeOffers: seizeOfferFacts(uid),
     resources: typeof api.visibleResourceFacts === 'function' ? api.visibleResourceFacts(uid) : null,
-    marches: Array.isArray(march.marches) ? march.marches : [],
-    battles: Array.isArray(march.battles) ? march.battles : [],
-    bridges: Array.isArray(march.bridges) ? march.bridges : [],
-    fortresses: Array.isArray(march.fortresses) ? march.fortresses : [],
-    estates: Array.isArray(march.estates) ? march.estates : [],
+    marches: march.marches,
+    battles: march.battles,
+    bridges: march.bridges,
+    fortresses: march.fortresses,
+    estates: march.estates,
     ambushes: typeof api.visibleAmbushRows === 'function' ? api.visibleAmbushRows(uid) : [],
     diplomacy: diplomacyFacts(uid),
+    faction: factionRole({
+      diplomacy: diplomacyFacts(uid),
+      resources: typeof api.visibleResourceFacts === 'function' ? api.visibleResourceFacts(uid) : null,
+    }),
     schemes: schemeFacts(uid),
     skills: typeof api.lordSkillFacts === 'function' ? api.lordSkillFacts(uid) : [],
     trades: tradeFacts(uid),
     reliefs: reliefFacts(uid),
     transports: transportFacts(uid),
+    people: peopleFacts(uid),
+    captives: {
+      count: typeof api.captiveCountOf === 'function' ? Math.max(0, Math.floor(Number(api.captiveCountOf(uid)) || 0)) : 0,
+      max: typeof api.captiveMax === 'function' ? Math.max(0, Math.floor(Number(api.captiveMax()) || 0)) : 12,
+    },
   };
 }
 
@@ -691,9 +801,8 @@ function syncBotMap(player) {
   if (!player.botMap || player.botMap.stamp !== stamp) {
     player.botMap = buildBotMap(live);
     player.botMap.stamp = stamp;
-  } else if (Array.isArray(live.cellAttrs)) {
-    player.botMap.cellAttrs = live.cellAttrs.map((row) => (Array.isArray(row) ? row.slice() : row));
   }
+  // 地形 cellAttrs 为静态只读，stamp 不变即复用，不再每轮复制整张网格。
   paintBotMap(player.botMap, player.botFacts, player.id);
   return player.botMap;
 }
@@ -717,6 +826,22 @@ function botRoutePreview(uid, fromCityId, toCityId) {
 }
 
 let refreshingFacts = false;
+// 复用的 bot 列表：每轮清空后回填，避免反复新建数组（refreshingFacts 保证不会并发复用）。
+const botList = [];
+
+function marchSnapshotFor(uid) {
+  const march = state.marches && typeof api.marchStatePayload === 'function'
+    ? api.marchStatePayload(uid)
+    : { marches: [], battles: [], bridges: [], fortresses: [], estates: [], serverNow: Date.now() };
+  return {
+    marches: Array.isArray(march.marches) ? march.marches : [],
+    battles: Array.isArray(march.battles) ? march.battles : [],
+    bridges: Array.isArray(march.bridges) ? march.bridges : [],
+    fortresses: Array.isArray(march.fortresses) ? march.fortresses : [],
+    estates: Array.isArray(march.estates) ? march.estates : [],
+    serverNow: Number(march.serverNow) || Date.now(),
+  };
+}
 
 export function botFactsReady(facts) {
   const self = facts && facts.resources && facts.resources.self;
@@ -739,12 +864,12 @@ export function commandRejected(issued) {
   if (notes.some((note) => note && (note.ok === false || note.t === 'scheme-fail' || note.t === 'march-recall-denied'))) {
     return true;
   }
-  if (notes.some((note) => note && (note.ok === true || note.t === 'build-started' || note.t === 'march-recalled' || note.cancelled === true))) {
+  if (notes.some((note) => note && (note.ok === true || note.t === 'build-started' || note.t === 'march-recalled' || note.t === 'building-demolished' || note.cancelled === true))) {
     return false;
   }
   const toasts = notes.filter((note) => note && note.t === 'toast');
   if (!toasts.length) return false;
-  return !toasts.some((note) => /^(已从|已出征|已召回)/.test(String(note.text || '')));
+  return !toasts.some((note) => /已从|已出征|已召回|已拆除|已向|已成为|同意了你的/.test(String(note.text || '')));
 }
 
 function releaseHeldAttack(player, previous, branch) {
@@ -768,7 +893,13 @@ function matchLogMeta() {
   if (state.players) {
     for (const player of state.players.values()) {
       if (!isBot(player)) continue;
-      bots.push({ uid: player.uid, id: player.id, name: player.name, brain: player.botBrain === 'weights' ? 'weights' : 'scheme' });
+      bots.push({
+        uid: player.uid,
+        id: player.id,
+        name: player.name,
+        brain: player.botBrain === 'weights' ? 'weights' : 'scheme',
+        style: player.botStyle || 'steady',
+      });
     }
   }
   return {
@@ -799,7 +930,7 @@ function writeMatchHeader(meta) {
   });
 }
 
-function logSeize(player, args, issued) {
+function logSeize(player, args, issued, choice) {
   safeBotLog(() => {
     const meta = matchLogMeta();
     if (!meta.roomId || !meta.startedAt) return { ok: true };
@@ -815,6 +946,12 @@ function logSeize(player, args, issued) {
       args: args || {},
       ok: !commandRejected(issued),
     };
+    if (choice && (choice.action === 'raid' || choice.action === 'vassal')) {
+      row.raidScore = choice.raidScore;
+      row.vassalScore = choice.vassalScore;
+      row.threshold = choice.threshold;
+      row.reason = choice.reason || '';
+    }
     if (!row.ok) row.notes = issued && issued.notes || [];
     return appendBotLogLine({ ...meta, row });
   });
@@ -828,6 +965,20 @@ function logThink(player, before, assembled, issuedRows) {
     const self = before.facts && before.facts.resources && before.facts.resources.self;
     const stock = self && self.resources ? self.resources : {};
     const brain = player.botBrain === 'weights' ? 'weights' : 'scheme';
+    const style = player.botStyle || 'steady';
+    const memory = assembled.mind && assembled.mind.memory ? assembled.mind.memory : {};
+    const memorySummary = {};
+    for (const [id, note] of Object.entries(memory)) {
+      if (!note || typeof note !== 'object' || id === '__owners') continue;
+      memorySummary[id] = {
+        betrayed: note.betrayed === true,
+        attacked: note.attacked === true,
+        tookCity: note.tookCity === true,
+        refused: note.refused === true,
+        accepted: note.accepted === true,
+        day: note.day || 0,
+      };
+    }
     const row = {
       t: 'think',
       at: Date.now(),
@@ -836,6 +987,12 @@ function logThink(player, before, assembled, issuedRows) {
       id: player.id,
       name: player.name,
       brain,
+      style,
+      intent: assembled.intent || null,
+      scores: assembled.scores || null,
+      picked: assembled.picked || null,
+      mood: assembled.mind && assembled.mind.mood || null,
+      memory: memorySummary,
       money: Math.max(0, Math.floor(Number(stock.money) || 0)),
       food: Math.max(0, Math.floor(Number(stock.food) || 0)),
       troops: Math.max(0, Math.floor(Number(stock.troops) || 0)),
@@ -846,31 +1003,56 @@ function logThink(player, before, assembled, issuedRows) {
       query: compactBotQuery(assembled.query),
       plan: compactBotPlan(assembled.plan || (assembled.mind && assembled.mind.plan)),
       maxActions: botMaxActions(player),
+      metrics: player.botMind && player.botMind.metrics || null,
       issues: issuedRows,
-      facts: before.facts,
-      map: before.map,
-      mind: before.mind,
     };
     const filePath = header.path || botLogFilePath(meta);
     if (botBrainAlreadyLogged(filePath, player.uid, brain)) {
       row.weightsRef = true;
-      if (brain !== 'weights') row.schemeRef = true;
     } else {
       row.weights = player.botWeightConfig;
-      if (brain !== 'weights') row.scheme = player.botScheme;
     }
     return appendBotLogLine({ ...meta, row });
   });
+}
+
+function styleTilts(player) {
+  const styles = player && player.botWeightConfig && player.botWeightConfig.styles;
+  const id = player && (player.botStyle === 'aggressive' || player.botStyle === 'diplomatic') ? player.botStyle : 'steady';
+  return (styles && styles[id]) || null;
 }
 
 function issueSeizeIfNeeded(player) {
   const offers = (player.botFacts && player.botFacts.seizeOffers) || [];
   const offer = offers[0];
   if (!offer) return false;
-  const garrisonMin = defaultBotThresholds().garrisonMin;
-  const args = seizeChoiceArgs(offer, garrisonMin);
+  let args;
+  let choice = null;
+  if (offer.canVassal) {
+    choice = breakChoiceArgs({
+      offer,
+      facts: player.botFacts,
+      map: player.botMap,
+      mind: player.botMind,
+      style: styleTilts(player) || player.botStyle,
+      breakConfig: player.botWeightConfig && player.botWeightConfig.break,
+    });
+    if (!choice) return false;
+    args = {
+      offerId: choice.offerId,
+      action: choice.action,
+    };
+    if (choice.action === 'vassal') {
+      args.taxMoneyRate = choice.taxMoneyRate;
+      args.taxFoodRate = choice.taxFoodRate;
+    }
+    if (choice.action === 'raid') args.npcActions = choice.npcActions || [];
+  } else {
+    const garrisonMin = defaultBotThresholds().garrisonMin;
+    args = seizeChoiceArgs(offer, garrisonMin);
+  }
   const issued = issueBotCommand(player.uid, 'vassal-choice', args);
-  logSeize(player, args, issued);
+  logSeize(player, args, issued, choice);
   return !commandRejected(issued);
 }
 
@@ -883,39 +1065,32 @@ function botMaxActions(player) {
 }
 
 export function thinkBot(player) {
-  if (player.botBrain === 'weights') {
-    return runBotWeights({
-      config: player.botWeightConfig,
-      facts: player.botFacts,
-      map: player.botMap,
-      selfId: player.id,
-      mind: player.botMind,
-    });
-  }
-  return runBotScheme({
-    scheme: player.botScheme,
+  return assembleBotThink({
     facts: player.botFacts,
     map: player.botMap,
     selfId: player.id,
     mind: player.botMind,
-    planConfig: player.botWeightConfig && player.botWeightConfig.plan,
+    maxActions: botMaxActions(player),
+    weights: player.botWeightConfig,
+    style: player.botStyle,
   });
 }
 
 function stepBotMind(player) {
   if (state.phase !== 'playing' || !player.botFacts) return;
   if (botFactsAreStale(player.botFacts)) {
-    player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
+    player.botFacts = collectBotFacts(player.uid);
     syncBotMap(player);
     rememberBotBattleIntel(player);
     if (botFactsReady(player.botFacts)) issueSeizeIfNeeded(player);
   }
   if (!botFactsReady(player.botFacts)) return;
   const previousMind = player.botMind || {};
+  // 日志只做只读引用，不再整份深拷贝 facts/map/mind。
   const before = {
-    facts: JSON.parse(JSON.stringify(player.botFacts)),
-    map: JSON.parse(JSON.stringify(player.botMap)),
-    mind: JSON.parse(JSON.stringify(previousMind)),
+    facts: player.botFacts,
+    map: player.botMap,
+    mind: previousMind,
   };
   const assembled = assembleBotThink({
     brain: player.botBrain,
@@ -926,6 +1101,7 @@ function stepBotMind(player) {
     selfId: player.id,
     mind: previousMind,
     maxActions: botMaxActions(player),
+    style: player.botStyle,
   });
   player.botMind = assembled.mind;
   const issuedRows = [];
@@ -939,6 +1115,8 @@ function stepBotMind(player) {
     issuedRows.push(logged);
     if (!ok) {
       player.botMind.rejected[issue.key] = assembled.stamp;
+      if (!player.botMind.rejectedDay) player.botMind.rejectedDay = {};
+      player.botMind.rejectedDay[issue.key] = botFactDay(player);
       if (player.botMind.branches) player.botMind.branches[issue.branch] = null;
       continue;
     }
@@ -948,7 +1126,7 @@ function stepBotMind(player) {
       args: issue.args || {},
       while: issue.while || null,
     };
-    console.log(`[机器人] ${player.name} ${issue.branch} ${issue.command}`);
+    if (isBotLogEnabled()) console.log(`[机器人] ${player.name} ${issue.branch} ${issue.command}`);
   }
   logThink(player, before, assembled, issuedRows);
 }
@@ -974,8 +1152,13 @@ function rememberBotBattleIntel(player) {
   );
 }
 
-function refreshBotFactsOnly(player) {
-  player.botFacts = JSON.parse(JSON.stringify(collectBotFacts(player.uid)));
+function refreshBotFactsOnly(player, force = false) {
+  // 短时间内已重建且 ready 的 facts 直接复用，避免重复广播把所有 bot 全量重建；
+  // 跨天 tick（force）或 facts 过期/未就绪时才重新采集。
+  if (!force && player.botFacts && botFactsReady(player.botFacts) && !botFactsAreStale(player.botFacts)) {
+    return;
+  }
+  player.botFacts = collectBotFacts(player.uid);
   syncBotMap(player);
   rememberBotBattleIntel(player);
   if (state.phase === 'playing' && botFactsReady(player.botFacts)) issueSeizeIfNeeded(player);
@@ -985,10 +1168,16 @@ function refreshMatchBotFacts() {
   if (refreshingFacts || !state.players) return 0;
   refreshingFacts = true;
   try {
-    let count = 0;
+    const bots = botList;
+    bots.length = 0;
     for (const player of state.players.values()) {
-      if (!isBot(player)) continue;
-      refreshBotFactsOnly(player);
+      if (isBot(player)) bots.push(player);
+    }
+    // 阶段一：整批采集事实，共享同一轮资源快照（命令尚未下发，快照不被污染）。
+    for (const player of bots) refreshBotFactsOnly(player, false);
+    // 阶段二：整批决策并下发命令。
+    let count = 0;
+    for (const player of bots) {
       if (botFactsReady(player.botFacts) && botThoughtDay(player) !== botFactDay(player)) {
         stepBotMind(player);
       } else if (botFactsReady(player.botFacts)) {
@@ -1014,10 +1203,14 @@ function tickMatchBotsDaily() {
   if (refreshingFacts || !state.players) return 0;
   refreshingFacts = true;
   try {
-    let count = 0;
+    const bots = botList;
+    bots.length = 0;
     for (const player of state.players.values()) {
-      if (!isBot(player)) continue;
-      refreshBotFactsOnly(player);
+      if (isBot(player)) bots.push(player);
+    }
+    for (const player of bots) refreshBotFactsOnly(player, true);
+    let count = 0;
+    for (const player of bots) {
       if (botFactsReady(player.botFacts) && botThoughtDay(player) !== botFactDay(player)) {
         stepBotMind(player);
       }
@@ -1058,8 +1251,16 @@ function patchMatchBotFacts(patch) {
       }
       for (const row of patch.cities || []) {
         for (const seat of resources.players) {
-          const city = (seat.cities || []).find((item) => item.id === row.id);
-          if (!city) continue;
+          const cities = seat.cities || [];
+          const idx = cities.findIndex((item) => item.id === row.id);
+          if (idx < 0) continue;
+          let city = cities[idx];
+          const willMutate = row.cardTroops != null || (row.troops != null && city.resources);
+          if (willMutate) {
+            // 写时复制：共享资源快照里的 city 不被直接改写，先克隆再改副本，避免污染其他 bot。
+            city = { ...city, resources: city.resources ? { ...city.resources } : city.resources };
+            cities[idx] = city;
+          }
           if (row.cardTroops != null) city.cardTroops = row.cardTroops;
           if (row.troops != null && city.resources) city.resources.troops = row.troops;
         }
@@ -1171,6 +1372,10 @@ Object.assign(api, {
   botFactsAreStale,
   botFactsReady,
   pruneBotLogs: () => pruneBotLogs({ dataDir: DATA_DIR }),
+  botLogEnabled: () => isBotLogEnabled(),
+  setBotLogEnabled: (value) => setBotLogEnabledPersisted(value),
+  botLogUsage: () => botLogUsage(DATA_DIR),
+  clearBotLogs: () => clearBotLogs(DATA_DIR),
 });
 /* END API */
 

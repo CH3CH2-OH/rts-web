@@ -96,7 +96,7 @@ function ownTroops(query) {
   return cityTroops + garrisonTroops;
 }
 
-function ownDaily(query, facts) {
+export function ownDaily(query, facts) {
   const rules = (facts && facts.rules) || {};
   const cities = query.cities || [];
   const cityCount = Math.max(1, cities.length);
@@ -172,9 +172,18 @@ function marchOutTo(facts, cityId) {
   ));
 }
 
-function rejectedCityIds(mind) {
+function rejectedIsActive(value, recordedDay, factStamp, currentDay, ttlDays) {
+  if (value !== factStamp) return false;
+  const ttl = Math.max(0, Math.floor(n(ttlDays) || 0));
+  if (ttl <= 0) return true;
+  return currentDay - Math.floor(n(recordedDay) || 0) <= ttl;
+}
+
+function rejectedCityIds(mind, factStamp, currentDay, ttlDays) {
   const ids = new Set();
-  for (const key of Object.keys((mind && mind.rejected) || {})) {
+  const days = (mind && mind.rejectedDay) || {};
+  for (const [key, value] of Object.entries((mind && mind.rejected) || {})) {
+    if (!rejectedIsActive(value, days[key], factStamp, currentDay, ttlDays)) continue;
     const first = key.indexOf(':');
     const second = key.indexOf(':', first + 1);
     if (first < 0 || second < 0) continue;
@@ -195,21 +204,32 @@ function cityWorthAttack(query, facts, city, keep, cfg) {
   const defend = countsOfArmy(probe);
   const levels = (facts && facts.rules && facts.rules.battleDamageLevels) || [];
   if (minWinSend(query, defend, levels, keep)) return true;
-  return cfg.allowChip !== 0 && !!minDamageSend(query, defend, levels, keep);
+  return cfg.allowChip !== 0 && !!minDamageSend(query, defend, levels, keep, cfg);
 }
 
-function pickTarget(query, facts, mind, keep, cfg) {
-  const blocked = rejectedCityIds(mind);
+function pickTarget(query, facts, mind, keep, cfg, factStamp, currentDay, intent) {
+  const blocked = rejectedCityIds(mind, factStamp, currentDay, cfg.rejectedTtlDays);
   const open = (row) => row && row.id && row.attackable && !blocked.has(String(row.id)) && !marchOutTo(facts, row.id);
   const victory = (facts && facts.victory) || {};
   const neighbors = (query.neighbors || []).filter(open);
   neighbors.sort((a, b) => (n(b.level) - n(a.level)) || String(a.id).localeCompare(String(b.id)));
   const ranked = [];
+  if (query.lateTarget && open(query.lateTarget)) ranked.push(query.lateTarget);
   if (victory.roomMode === 'hegemony' && open(query.lastHighest)) ranked.push(query.lastHighest);
   for (const row of neighbors) {
     if (!ranked.some((item) => item.id === row.id)) ranked.push(row);
   }
+  const focusId = intent && intent.focusCityId;
+  if (focusId) {
+    const focused = ranked.find((row) => String(row.id) === String(focusId));
+    if (focused) return focused;
+  }
   if (cfg.switchHopeless === 0) return ranked[0] || null;
+  const prevId = mind && mind.plan && mind.plan.targetId;
+  if (prevId && !(query.lateTarget && query.lateTarget.id)) {
+    const locked = ranked.find((row) => String(row.id) === String(prevId));
+    if (locked) return locked;
+  }
   return ranked.find((row) => cityWorthAttack(query, facts, row, keep, cfg)) || ranked[0] || null;
 }
 
@@ -218,6 +238,16 @@ function counterType(defenderType) {
   if (defenderType === 'archer') return 'cavalry';
   if (defenderType === 'cavalry') return 'infantry';
   return 'infantry';
+}
+
+function barracksIdOf(unitType) {
+  if (unitType === 'archer') return 'archerBarracks';
+  if (unitType === 'cavalry') return 'cavalryBarracks';
+  return 'barracks';
+}
+
+function ownTypeTroops(query, type) {
+  return (query.cities || []).reduce((sum, city) => sum + n(city && city[type]), 0);
 }
 
 function pickSources(query, want, keep, preferred) {
@@ -292,18 +322,27 @@ function minWinSend(query, defend, levels, keep) {
   return null;
 }
 
-function minDamageSend(query, defend, levels, keep) {
+function chipAccepts(fight, defend, cfg) {
+  if (!fight || !fight.weakened) return false;
+  const minLeft = Math.max(0, Math.floor(n(cfg && cfg.chipMinAttackerLeft) || 0));
+  const minDrop = Math.max(0, Math.floor(n(cfg && cfg.chipDefenderDrop) || 0));
+  if (fight.attackerLeft.troops < minLeft) return false;
+  return Math.max(0, defend.troops - fight.defenderLeft.troops) >= minDrop;
+}
+
+function minDamageSend(query, defend, levels, keep, cfg) {
   const available = Math.max(0, ownTroops(query) - keep);
   for (let send = 1; send <= available; send += 1) {
     const sources = pickSources(query, send, keep, counterType(majorityType(defend)));
     const fight = estimateFight(armyFromSources(sources), defend, levels);
-    if (fight.win || fight.weakened) return { send, sources, fight };
+    if (fight.win) return { send, sources, fight };
+    if (chipAccepts(fight, defend, cfg)) return { send, sources, fight };
   }
   return null;
 }
 
-function chipSend(query, defend, levels, keep) {
-  return minDamageSend(query, defend, levels, keep);
+function chipSend(query, defend, levels, keep, cfg) {
+  return minDamageSend(query, defend, levels, keep, cfg);
 }
 
 function planStamp(facts, query, mind) {
@@ -373,20 +412,23 @@ function plannedSendNeed(query, facts, target, keep, cfg) {
   const win = minWinSend(query, defend, levels, keep);
   if (win) return win.send;
   if (cfg.allowChip !== 0) {
-    const damage = minDamageSend(query, defend, levels, keep);
+    const damage = minDamageSend(query, defend, levels, keep, cfg);
     if (damage) return damage.send;
   }
   const last = Math.max(cfg.probeTroops, n(probe.lastSend) + 1);
   return Math.max(last, cfg.probeTroops);
 }
 
-function buildPlan(facts, query, mind, planConfig) {
+function buildPlan(facts, query, mind, planConfig, factStamp, intent, picked) {
   const cfg = planCfg(planConfig);
   const rules = (facts && facts.rules) || {};
   const city = mainCity(query);
   const troops = ownTroops(query);
   const fieldKeepTroops = fieldKeep(rules, cfg);
-  const target = pickTarget(query, facts, mind, 0, cfg);
+  const replanStamp = planStamp(facts, query, mind);
+  const currentDay = n(facts && facts.resources && facts.resources.day);
+  const target = pickTarget(query, facts, mind, 0, cfg, factStamp, currentDay, intent);
+  const pickedId = picked && picked.id ? String(picked.id) : '';
   const probe = target ? knownProbe(query, target.id) : null;
   const plannedTroops = Math.max(troops, plannedSendNeed(query, facts, target, 0, cfg), cfg.probeTroops);
   const fieldsNeeded = neededFields(query, facts, plannedTroops);
@@ -429,7 +471,7 @@ function buildPlan(facts, query, mind, planConfig) {
 
   const market = buildingOf(rules, 'market');
   const builtMarkets = (query.cities || []).reduce((sum, row) => sum + builtCount(row, 'market'), 0);
-  if (fieldsNeeded <= 0 && market && market.produce === 'money' && builtMarkets < cfg.minMarkets) {
+  if (fieldsNeeded <= 0 && market && market.produce === 'money' && builtMarkets < cfg.minMarkets && !query.skipMarkets) {
     const marketCity = pickBuildCity(query, facts, market);
     if (marketCity) {
       goal.gap = goal.gap || '提高每日钱粮';
@@ -443,6 +485,27 @@ function buildPlan(facts, query, mind, planConfig) {
   }
 
   const needSend = plannedSendNeed(query, facts, target, keep, cfg);
+
+  if (target && probe && fieldsNeeded <= 0 && city) {
+    const defend = countsOfArmy(probe);
+    const threat = majorityType(defend);
+    if (threat === 'archer' || threat === 'cavalry') {
+      const want = counterType(threat);
+      const barracksId = barracksIdOf(want);
+      if (barracksId !== 'barracks' && ownTypeTroops(query, want) <= 0 && builtCount(city, barracksId) <= 0) {
+        const def = buildingOf(rules, barracksId);
+        const buildCity = def ? pickBuildCity(query, facts, def) : null;
+        if (buildCity) {
+          goal.gap = goal.gap || '补克制兵种营';
+          steps.push({
+            id: 'build-counter-barracks',
+            command: 'build',
+            args: { cityId: buildCity.id, id: barracksId, qty: 1 },
+          });
+        }
+      }
+    }
+  }
   const recruitQty = n(query.recruitQty);
   let combatReady = false;
   if (target && fieldsNeeded <= 0 && city) {
@@ -450,12 +513,15 @@ function buildPlan(facts, query, mind, planConfig) {
     else {
       const defend = countsOfArmy(probe);
       const levels = rules.battleDamageLevels || [];
-      combatReady = !!(minWinSend(query, defend, levels, keep) || (cfg.allowChip !== 0 && minDamageSend(query, defend, levels, keep)));
+      const canWin = !!minWinSend(query, defend, levels, keep);
+      combatReady = canWin;
     }
   }
   if (fieldsNeeded <= 0 && city && !query.surviveReady && !combatReady) {
     const want = Math.max(1, needSend - troops);
-    const qty = recruitQty >= 1 ? Math.min(recruitQty, want) : want;
+    const qty = query.lateAssault && recruitQty >= 1
+      ? recruitQty
+      : (recruitQty >= 1 ? Math.min(recruitQty, want) : want);
     if (qty >= 1) {
       goal.gap = goal.gap || '可出征兵力不够';
       steps.push({
@@ -469,20 +535,37 @@ function buildPlan(facts, query, mind, planConfig) {
 
   if (target && fieldsNeeded <= 0 && city) {
     if (!probe) {
-      const sources = pickSources(query, cfg.probeTroops, keep, cfg.probeUnit);
-      const send = sources.reduce((sum, row) => sum + row.troops, 0);
-      if (send >= cfg.probeTroops) {
-        goal.gap = goal.gap || '目标守军未探明';
-        steps.push({
-          id: 'probe',
-          command: 'attack',
-          args: { cityId: target.id, x: target.x, y: target.y, sources },
-        });
+      const probeRow = query.probes && query.probes[target.id];
+      const probeCount = probeRow ? Math.max(0, Math.floor(Number(probeRow.failures) || 0)) : 0;
+      if (probeCount >= cfg.maxProbeTimes) {
+        goal.gap = goal.gap || '试探次数已满';
+        const qty = recruitQty >= 1 ? recruitQty : 1;
+        if (city && qty >= 1) {
+          steps.push({
+            id: 'recruit',
+            command: 'recruit-troops',
+            args: { cityId: city.id, unitType: query.recruitUnit || 'infantry', qty },
+            needTroops: troops + qty,
+          });
+        }
+      } else {
+        const want = Math.max(cfg.probeTroops, Math.floor(Number(probeRow && probeRow.nextSend) || 0));
+        const sources = pickSources(query, want, keep, cfg.probeUnit);
+        const send = sources.reduce((sum, row) => sum + row.troops, 0);
+        if (send >= cfg.probeTroops) {
+          goal.gap = goal.gap || '目标守军未探明';
+          steps.push({
+            id: 'probe',
+            command: 'attack',
+            args: { cityId: target.id, x: target.x, y: target.y, sources },
+          });
+        }
       }
     } else {
       const defend = countsOfArmy(probe);
       const levels = rules.battleDamageLevels || [];
       const win = minWinSend(query, defend, levels, keep);
+      const lateStuck = query.lateAssault && query.lateTarget && String(query.lateTarget.id) === String(target.id) && !win;
       if (win) {
         goal.gap = goal.gap || '争夺目标城';
         steps.push({
@@ -490,20 +573,8 @@ function buildPlan(facts, query, mind, planConfig) {
           command: 'attack',
           args: { cityId: target.id, x: target.x, y: target.y, sources: win.sources },
         });
-      } else if (cfg.allowChip !== 0) {
-        const chip = minDamageSend(query, defend, levels, keep);
-        if (chip) {
-          goal.gap = goal.gap || '先削弱守军';
-          steps.push({
-            id: 'chip',
-            command: 'attack',
-            args: { cityId: target.id, x: target.x, y: target.y, sources: chip.sources },
-          });
-        } else {
-          goal.gap = goal.gap || '出征会打断补粮补兵';
-        }
       } else {
-        goal.gap = goal.gap || '出征会打断补粮补兵';
+        goal.gap = goal.gap || (lateStuck ? '后期目标打不下，先招兵' : '守军打不下，先招兵');
       }
     }
   }
@@ -521,19 +592,53 @@ function buildPlan(facts, query, mind, planConfig) {
     }
   }
 
+  if ((pickedId === 'farm' || pickedId === 'recruit') && (query.lateTarget || query.lateAssault)) {
+    const kept = steps.filter((step) => (
+      step.command !== 'attack'
+      && step.id !== 'probe'
+      && step.id !== 'attack'
+      && step.id !== 'chip'
+    ));
+    steps.length = 0;
+    steps.push(...kept);
+  } else if (pickedId === 'farm') {
+    const kept = steps.filter((step) => step.id === 'build-field' || step.id === 'build-market' || step.id === 'recruit-one');
+    if (kept.length) {
+      steps.length = 0;
+      steps.push(...kept);
+    }
+  } else if (pickedId === 'recruit') {
+    const recruit = steps.filter((step) => step.command === 'recruit-troops' || step.id === 'build-field' || step.id === 'build-market');
+    if (recruit.length) {
+      steps.length = 0;
+      steps.push(...recruit);
+    }
+  } else if (pickedId === 'attack' || pickedId === 'probe' || pickedId === 'chip') {
+    const combat = steps.filter((step) => (
+      step.id === 'build-field' || step.id === 'recruit-one' || step.id === 'build-counter-barracks'
+      || step.id === 'probe' || step.id === 'attack' || step.id === 'chip' || step.id === 'recruit'
+    ));
+    if (combat.length) {
+      steps.length = 0;
+      steps.push(...combat);
+    }
+  }
+
   const current = nextOpenStep(steps, query, facts);
   if (!goal.gap && current) goal.gap = current.id;
-  return { goal, steps, current, stamp: planStamp(facts, query, mind) };
+  return { goal, steps, current, stamp: replanStamp, targetId: target && target.id || null, pickedId };
 }
 
-export function planBotDay({ facts, query, mind, forceReplan, planConfig }) {
+export function planBotDay({ facts, query, mind, forceReplan, planConfig, stamp, intent, picked }) {
   const previous = mind && mind.plan ? mind.plan : null;
-  const next = buildPlan(facts || {}, query || {}, mind || {}, planConfig);
+  const next = buildPlan(facts || {}, query || {}, mind || {}, planConfig, stamp, intent, picked);
+  const pickedId = picked && picked.id ? String(picked.id) : '';
   if (
     !forceReplan
     && previous
     && previous.stamp === next.stamp
     && previous.steps
+    && (!pickedId || !previous.pickedId || previous.pickedId === pickedId)
     && nextOpenStep(previous.steps, query, facts)
   ) {
     const current = nextOpenStep(previous.steps, query, facts);
@@ -544,6 +649,8 @@ export function planBotDay({ facts, query, mind, forceReplan, planConfig }) {
       keep: true,
       reason: '旧计划仍能完成目标',
       stamp: previous.stamp,
+      targetId: previous.targetId,
+      pickedId: previous.pickedId || pickedId,
     };
   }
   let reason = '重算计划';

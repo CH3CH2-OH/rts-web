@@ -1862,13 +1862,15 @@ function interactPanel(entry) {
 }
 
 function setMineRosterTab(tab) {
-  const name = tab === 'family' || tab === 'captive' ? tab : 'city';
+  const name = tab === 'family' || tab === 'captive' || tab === 'lord' ? tab : 'city';
   const panes = {
+    lord: document.getElementById('mineLordSection'),
     family: document.getElementById('mineFamilySection'),
     captive: document.getElementById('mineCaptiveSection'),
     city: document.getElementById('mineCitySection'),
   };
   const tabs = {
+    lord: document.getElementById('mineTabLord'),
     family: document.getElementById('mineTabFamily'),
     captive: document.getElementById('mineTabCaptive'),
     city: document.getElementById('mineTabCity'),

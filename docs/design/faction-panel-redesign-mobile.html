@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>势力面板 · 移动端重设计（设计稿）</title>
+<style>
+  /* ============================================================
+     设计稿说明：本文件是「势力面板」右侧布局的重设计原型，
+     仅为设计稿，不改动现有对局代码。
+     设计基准：移动端舞台 1920×1080（等比缩放），右侧面板宽 760px。
+     配色沿用现有对局：金 #e8b45a / 米 #f3ead4 / 暗金 #cbb892 / 墨底 #0c0a08
+     ============================================================ */
+  :root{
+    --gold:#e8b45a;
+    --gold-soft:#ffe7a8;
+    --cream:#f3ead4;
+    --muted:#cbb892;
+    --line:rgba(232,180,90,.42);
+    --ink:#0c0a08;
+    --panel:rgba(24,26,25,.78);
+    --card:rgba(48,36,18,.55);
+    --danger:#e06a5a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Noto Serif SC","Songti SC","STSong","SimSun",serif;
+    background:#101211;color:var(--cream);
+    padding:32px 28px 64px;
+    line-height:1.55;
+  }
+  .doc-head{max-width:1360px;margin:0 auto 24px}
+  .doc-head h1{font-size:30px;letter-spacing:2px}
+  .doc-head p{color:var(--muted);margin-top:6px;font-size:16px}
+  .tag{display:inline-block;border:1px solid var(--line);border-radius:6px;
+    padding:2px 10px;font-size:14px;color:var(--gold-soft);margin-right:8px}
+
+  /* ---------- 诊断区 ---------- */
+  .diagnosis{max-width:1360px;margin:0 auto 28px;display:grid;
+    grid-template-columns:1.15fr .85fr;gap:24px;align-items:start}
+  .panel-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:22px 24px}
+  .panel-card h2{font-size:20px;margin-bottom:12px;color:var(--gold-soft);letter-spacing:1px}
+  .panel-card ul{padding-left:18px;color:var(--muted);font-size:15px}
+  .panel-card li{margin:8px 0}
+  .panel-card li b{color:var(--cream)}
+  .tree{display:flex;flex-direction:column;gap:10px}
+  .tree .l1-row{display:flex;gap:10px;flex-wrap:wrap}
+  .tree .node{border:1px solid var(--line);border-radius:10px;padding:10px 14px;
+    background:var(--ink);font-size:15px}
+  .tree .node.l1{color:var(--gold-soft);border-color:var(--gold)}
+  .tree .node.l2{color:var(--muted);margin-left:26px;position:relative}
+  .tree .node.l2::before{content:"";position:absolute;left:-16px;top:50%;
+    width:12px;height:1px;background:var(--gold)}
+  .tree .node.l2::after{content:"";position:absolute;left:-16px;top:-8px;
+    bottom:8px;width:1px;background:var(--line)}
+  .tree .note{font-size:13px;color:var(--muted)}
+
+  /* ---------- 舞台 ---------- */
+  .stage-block{max-width:1360px;margin:0 auto 28px}
+  .stage-bar{display:flex;align-items:center;justify-content:space-between;
+    margin:0 0 14px}
+  .stage-bar .title{font-size:20px;color:var(--gold-soft);letter-spacing:1px}
+  .stage-bar .meta{font-size:14px;color:var(--muted)}
+  .stage-wrap{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;
+    border:1px solid var(--line);border-radius:16px;background:#1c2a1c}
+  .stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:top left}
+
+  /* 地图背景（简化示意） */
+  .map-bg{position:absolute;inset:0;
+    background:
+      radial-gradient(1200px 700px at 30% 40%, rgba(120,150,80,.28), transparent 60%),
+      radial-gradient(900px 600px at 80% 70%, rgba(90,120,70,.25), transparent 60%),
+      linear-gradient(160deg,#5d7a3a,#3c5a2c 60%,#2c4626);}
+  .map-bg::after{content:"";position:absolute;inset:0;opacity:.16;
+    background-image:
+      repeating-linear-gradient(60deg, transparent 0 56px, #fff 56px 58px),
+      repeating-linear-gradient(-60deg, transparent 0 56px, #fff 56px 58px);}
+
+  /* 顶部资源条（简化） */
+  .topbar{position:absolute;left:0;right:0;top:0;height:110px;display:flex;
+    align-items:center;gap:22px;padding:0 28px;z-index:5}
+  .timer{width:74px;height:74px;border:2px solid var(--gold);border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:var(--gold-soft);
+    font-size:24px;background:rgba(12,10,8,.5)}
+  .res{display:flex;gap:16px;flex-wrap:wrap}
+  .res .chip{display:flex;align-items:center;gap:8px;background:rgba(12,10,8,.6);
+    border:1px solid var(--line);border-radius:10px;padding:8px 16px;font-size:22px}
+  .res .dot{width:20px;height:20px;border-radius:50%}
+  .ops{margin-left:auto;display:flex;gap:16px}
+  .ops .op{width:84px;height:84px;border-radius:50%;border:1px solid var(--line);
+    background:rgba(12,10,8,.6);display:flex;flex-direction:column;align-items:center;
+    justify-content:center;font-size:15px;color:var(--cream);gap:2px}
+  .ops .op .ico{font-size:26px;color:var(--gold-soft)}
+
+  /* 左侧任务卡（简化） */
+  .task-card{position:absolute;left:28px;top:150px;width:430px;background:rgba(20,22,22,.7);
+    border:1px solid var(--line);border-radius:14px;padding:20px;z-index:4}
+  .task-card h3{font-size:22px;margin-bottom:10px}
+  .task-card .row{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:17px}
+
+  /* ============================================================
+     右侧面板（重设计）
+     ============================================================ */
+  .fp{position:absolute;right:0;top:0;width:760px;height:1080px;z-index:6;
+    background:var(--panel);border-left:1px solid var(--line);
+    display:flex;flex-direction:column;padding:22px 22px 0;gap:18px}
+  .fp-head{display:flex;align-items:center;gap:16px}
+  .fp-title{font-size:26px;color:var(--cream);letter-spacing:2px}
+  .crumb{font-size:18px;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .crumb b{color:var(--gold-soft);font-weight:600}
+  .crumb i{opacity:.5}
+  .fp-close{margin-left:auto;width:64px;height:64px;border-radius:10px;
+    border:1px solid var(--line);background:rgba(12,10,8,.7);color:var(--muted);
+    font-size:26px;cursor:pointer}
+
+  /* 一级导航：5 等分大按钮，模块平级 */
+  .l1{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .l1-btn{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;
+    min-height:108px;border:1.5px solid var(--line);border-radius:14px;
+    background:rgba(12,10,8,.9);color:#d7c4a0;cursor:pointer;padding:12px 6px;
+    font-family:inherit}
+  .l1-btn .seal{width:52px;height:52px;border-radius:50%;border:1.5px solid var(--gold);
+    display:flex;align-items:center;justify-content:center;font-size:24px;color:var(--gold-soft)}
+  .l1-btn .txt{font-size:26px;letter-spacing:2px}
+  .l1-btn .sub{font-size:14px;color:var(--muted)}
+  .l1-btn.active{border-color:var(--gold);background:rgba(72,52,20,.85);color:var(--cream)}
+  .l1-btn.active .seal{background:var(--gold);color:var(--ink)}
+
+  /* 二级子栏：仅「自己」下出现，从属缩进 + 左侧连接竖线 */
+  .l2-wrap{display:flex;gap:14px}
+  .l2-side{width:4px;border-radius:4px;background:var(--gold);margin:6px 0}
+  .l2-inner{flex:1;border-left:1px dashed var(--line);padding-left:18px}
+  .l2-head{font-size:16px;color:var(--muted);margin-bottom:10px}
+  .l2{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .l2-btn{display:flex;align-items:center;justify-content:center;gap:8px;
+    min-height:74px;border:1px solid var(--line);border-radius:999px;
+    background:rgba(255,255,255,.04);color:var(--muted);cursor:pointer;
+    font-family:inherit;font-size:24px}
+  .l2-btn .cnt{font-size:16px;color:var(--gold-soft)}
+  .l2-btn.active{border-color:var(--gold);color:var(--gold-soft);
+    background:rgba(72,52,20,.6)}
+
+  /* 面板内容区 */
+  .fp-body{flex:1;overflow:hidden;display:flex;flex-direction:column;gap:16px}
+  .section-h{font-size:20px;color:var(--cream);margin-bottom:10px}
+  .lord-card{display:flex;gap:18px;border:1px solid var(--line);border-radius:14px;
+    background:var(--card);padding:18px}
+  .lord-portrait{width:120px;height:140px;border:1.5px solid var(--gold);border-radius:12px;
+    background:rgba(12,10,8,.7);display:flex;align-items:center;justify-content:center;
+    font-size:46px;color:var(--gold-soft)}
+  .lord-side{flex:1;display:flex;flex-direction:column;gap:10px}
+  .lord-name{font-size:24px;color:var(--cream)}
+  .trait{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);
+    padding:6px 2px;font-size:18px;color:var(--muted)}
+  .trait b{color:var(--cream);font-size:20px}
+  .skill-chips{display:flex;gap:10px;flex-wrap:wrap}
+  .chip-skill{border:1px solid var(--line);border-radius:8px;padding:8px 14px;font-size:17px;
+    color:var(--gold-soft);background:rgba(12,10,8,.6)}
+  .city-card{border:1px solid var(--line);border-radius:14px;background:var(--card);
+    padding:16px;display:flex;flex-direction:column;gap:10px}
+  .city-top{display:flex;justify-content:space-between;font-size:21px}
+  .city-role{color:var(--gold-soft);font-size:16px}
+  .city-stats{display:flex;gap:18px;color:var(--muted);font-size:17px}
+  .npc-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .npc-card{border:1px solid var(--line);border-radius:14px;background:var(--card);
+    padding:16px;display:flex;gap:14px}
+  .npc-av{width:72px;height:84px;border:1.5px solid var(--line);border-radius:10px;
+    background:rgba(12,10,8,.7);display:flex;align-items:center;justify-content:center;
+    font-size:28px;color:var(--gold-soft)}
+  .npc-info{flex:1;display:flex;flex-direction:column;gap:6px}
+  .npc-name{font-size:20px}
+  .npc-tag{font-size:15px;color:var(--muted)}
+  .empty{border:1px dashed var(--line);border-radius:14px;color:var(--muted);
+    display:flex;align-items:center;justify-content:center;min-height:160px;font-size:18px}
+  .row-list{display:flex;flex-direction:column;gap:12px}
+  .row-item{display:flex;align-items:center;gap:14px;border:1px solid var(--line);
+    border-radius:12px;background:var(--card);padding:14px 16px}
+  .row-av{width:60px;height:60px;border-radius:50%;border:1.5px solid var(--gold);
+    display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--gold-soft)}
+  .row-meta{flex:1}
+  .row-meta b{font-size:19px}
+  .row-meta span{display:block;color:var(--muted);font-size:15px}
+  .badge-form{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+  .badge-preview{width:110px;height:110px;border-radius:16px;border:1.5px solid var(--gold);
+    display:flex;align-items:center;justify-content:center;font-size:46px;color:var(--gold-soft)}
+  .badge-field{display:flex;flex-direction:column;gap:6px;font-size:16px;color:var(--muted)}
+  .badge-field input{background:rgba(12,10,8,.8);border:1px solid var(--line);border-radius:8px;
+    color:var(--cream);padding:10px 12px;font-size:18px;font-family:inherit}
+  .fp-dock{border-top:1px solid var(--line);padding:16px 0;display:flex;justify-content:space-between;
+    align-items:center;color:var(--muted);font-size:16px}
+  .dock-btn{border:1px solid var(--gold);border-radius:10px;background:rgba(72,52,20,.8);
+    color:var(--gold-soft);padding:12px 22px;font-size:18px;cursor:pointer;font-family:inherit}
+
+  /* 标注引线：标记贴在面板左缘，说明气泡落在地图一侧 */
+  .anno{position:absolute;z-index:10}
+  .anno .marker{width:34px;height:34px;border-radius:50%;background:var(--gold);color:var(--ink);
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px}
+  .anno .note{position:absolute;right:48px;top:0;width:330px;background:rgba(12,10,8,.92);
+    border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:16px;color:var(--cream)}
+  .anno::after{content:"";position:absolute;left:34px;top:17px;width:56px;height:1px;background:var(--gold)}
+  .anno .note b{color:var(--gold-soft)}
+
+  /* ---------- 对比区 ---------- */
+  .compare{max-width:1360px;margin:0 auto 28px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .old-panel{width:100%;height:100%;background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px}
+  .old-row{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  .old-row.r2{grid-template-columns:repeat(4,1fr)}
+  .old-btn{min-height:96px;border:1.5px solid var(--line);border-radius:12px;
+    background:rgba(12,10,8,.9);color:#d7c4a0;display:flex;align-items:center;
+    justify-content:center;font-size:23px;position:relative}
+  .old-r2-bracket{border:1.5px dashed var(--danger);border-radius:12px;padding:10px;position:relative}
+  .old-note{color:var(--danger);font-size:15px;margin-top:8px}
+  .old-tag{position:absolute;top:-12px;right:12px;background:#101211;color:var(--danger);
+    font-size:13px;padding:0 8px}
+
+  /* ---------- 规范表 ---------- */
+  .spec{max-width:1360px;margin:0 auto;display:grid;grid-template-columns:1.2fr .8fr;gap:24px}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+  th{color:var(--gold-soft);background:rgba(72,52,20,.5)}
+  td{color:var(--muted)}
+  td b{color:var(--cream)}
+  .scheme-b{display:flex;flex-direction:column;gap:10px;font-size:17px}
+  .scheme-b .b-row{display:flex;align-items:center;gap:10px}
+  .scheme-b .b-l1{border:1px solid var(--gold);border-radius:10px;padding:10px 16px;
+    color:var(--gold-soft);background:rgba(12,10,8,.7)}
+  .scheme-b .b-l2{margin-left:30px;border:1px dashed var(--line);border-radius:10px;
+    padding:8px 14px;color:var(--muted)}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:15px;color:var(--muted)}
+  .legend i{display:inline-block;width:16px;height:16px;border-radius:4px;margin-right:6px;vertical-align:-3px}
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <h1>势力面板 · 右侧布局重设计 <span class="tag">移动端</span><span class="tag">设计稿 · 未改代码</span></h1>
+  <p>设计基准：对局舞台 1920×1080（等比缩放），右侧面板宽 760px。层级关系来自现有面板结构：一级「自己 / 内阁 / 附庸 / 外交 / 徽章」平级；二级「主公 / 城池 / 人才 / 俘虏」从属「自己」。</p>
+</header>
+
+<!-- ============ 诊断 ============ -->
+<section class="diagnosis">
+  <div class="panel-card">
+    <h2>现状问题（对照截图红框）</h2>
+    <ul>
+      <li><b>层级被抹平：</b>一级与二级按钮使用相同材质、相同尺寸、相同字重，平铺成两行，视觉上 9 个按钮平级。</li>
+      <li><b>从属关系不可见：</b>「主公 / 城池 / 人才 / 俘虏」排在第二行，位置上看起来像「内阁 / 附庸 / 外交 / 徽章」的兄弟，而不是「自己」的子页签。</li>
+      <li><b>缺少定位线索：</b>面板内没有面包屑或分组标题，玩家无法判断当前所处的层级位置。</li>
+      <li><b>触控拥挤：</b>760px 宽面板内两行大按钮并列，二级入口与一级入口争抢同一视觉权重。</li>
+    </ul>
+  </div>
+  <div class="panel-card">
+    <h2>真实层级结构</h2>
+    <div class="tree">
+      <div class="l1-row">
+        <div class="node l1">自己</div>
+        <div class="node l1">内阁</div>
+        <div class="node l1">附庸</div>
+        <div class="node l1">外交</div>
+        <div class="node l1">徽章</div>
+      </div>
+      <div class="note">仅「自己」下展开二级子页签，其余一级页签无子页签：</div>
+      <div class="node l2">主公</div>
+      <div class="node l2">城池</div>
+      <div class="node l2">人才</div>
+      <div class="node l2">俘虏</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 主舞台 ============ -->
+<section class="stage-block">
+  <div class="stage-bar">
+    <div class="title">方案 A · 两级分段导航（推荐）</div>
+    <div class="meta">点击右侧页签可交互：切到「内阁 / 附庸 / 外交 / 徽章」时二级子栏整组收起</div>
+  </div>
+  <div class="stage-wrap" id="stageWrap">
+    <div class="stage" id="stage">
+      <div class="map-bg"></div>
+
+      <!-- 顶部资源条（简化示意） -->
+      <div class="topbar">
+        <div class="timer">50s</div>
+        <div class="res">
+          <div class="chip"><span class="dot" style="background:#b8862f"></span>5400</div>
+          <div class="chip"><span class="dot" style="background:#6f9e63"></span>821</div>
+          <div class="chip"><span class="dot" style="background:#b34a4a"></span>1</div>
+          <div class="chip"><span class="dot" style="background:#4a78b3"></span>3</div>
+        </div>
+        <div class="ops">
+          <div class="op"><span class="ico">⚔</span>军事</div>
+          <div class="op"><span class="ico">旗</span>势力</div>
+          <div class="op"><span class="ico">图</span>行程</div>
+          <div class="op"><span class="ico">铃</span>通知</div>
+        </div>
+      </div>
+
+      <!-- 左侧任务卡（简化示意） -->
+      <div class="task-card">
+        <h3>对局任务　0/10</h3>
+        <div class="row">
+          <span>取得胜利</span>
+          <span>北京 · 无</span><span>重庆 · 无</span><span>上海 · 无</span>
+        </div>
+      </div>
+
+      <!-- ====== 重设计后的右侧面板 ====== -->
+      <aside class="fp" id="fp">
+        <header class="fp-head">
+          <div class="fp-title">势力</div>
+          <nav class="crumb" id="crumb"><span>势力</span><i>/</i><b>自己</b></nav>
+          <button class="fp-close" aria-label="关闭">✕</button>
+        </header>
+
+        <!-- 一级导航 -->
+        <nav class="l1" id="l1Nav" role="tablist" aria-label="势力一级页签"></nav>
+
+        <!-- 二级子栏（仅自己可见） -->
+        <section class="l2-wrap" id="l2Wrap">
+          <div class="l2-side"></div>
+          <div class="l2-inner">
+            <div class="l2-head">我的势力 · 自己</div>
+            <nav class="l2" id="l2Nav" role="tablist" aria-label="自己的子页签"></nav>
+          </div>
+        </section>
+
+        <!-- 内容区（由 JS 按当前层级渲染） -->
+        <div class="fp-body" id="fpBody"></div>
+
+        <footer class="fp-dock">
+          <span>操作消耗　剥夺 — · 抗命 —</span>
+          <button class="dock-btn" id="dockBtn">操作</button>
+        </footer>
+      </aside>
+
+      <!-- 标注 -->
+      <div class="anno" style="right:800px;top:70px">
+        <div class="marker">4</div>
+        <div class="note"><b>面包屑定位层级</b><br>「势力 / 自己」常驻面板头部，切换页签时同步更新当前位置。</div>
+      </div>
+      <div class="anno" style="right:800px;top:180px">
+        <div class="marker">1</div>
+        <div class="note"><b>一级页签 · 模块平级</b><br>5 个等宽大按钮，承担模块切换；选中态金色描边 + 亮底，视觉权重最高。</div>
+      </div>
+      <div class="anno" style="right:800px;top:350px">
+        <div class="marker">2</div>
+        <div class="note"><b>二级子页签 · 从属「自己」</b><br>药丸小按钮、细边框、暗一档底色；字号与尺寸明显小于一级，只出现在「自己」下。</div>
+      </div>
+      <div class="anno" style="right:800px;top:530px">
+        <div class="marker">3</div>
+        <div class="note"><b>从属连接：竖线 + 缩进容器</b><br>左侧金色竖线与虚线边框把二级子栏挂在父级「自己」之下，一眼可读父子关系。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 现状对照 ============ -->
+<section class="compare">
+  <div class="panel-card">
+    <h2>现状：扁平两行，层级混淆</h2>
+    <div class="old-panel">
+      <div class="old-row">
+        <div class="old-btn">自己</div><div class="old-btn">内阁</div><div class="old-btn">附庸</div>
+        <div class="old-btn">外交</div><div class="old-btn">徽章</div>
+      </div>
+      <div class="old-r2-bracket">
+        <span class="old-tag">二级被误判为一级</span>
+        <div class="old-row r2">
+          <div class="old-btn">主公</div><div class="old-btn">城池</div>
+          <div class="old-btn">人才</div><div class="old-btn">俘虏</div>
+        </div>
+      </div>
+      <div class="old-note">两行按钮同材质、同尺寸、同字重；第二行与第一行看起来平级，父子从属关系不可读。</div>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h2>新设计：层级编码规则</h2>
+    <ul>
+      <li><b>大小分级：</b>一级按钮高 108px；二级药丸高 74px，差出约 1/3。</li>
+      <li><b>材质分级：</b>一级实底墨色 + 1.5px 金边；二级半透明浅底 + 1px 细线。</li>
+      <li><b>位置分级：</b>二级子栏整体缩进、加连接竖线，收纳在父级容器内。</li>
+      <li><b>可见性规则：</b>仅「自己」展开二级；切到其他一级页签时二级整组收起，不留孤立入口。</li>
+      <li><b>状态保留：</b>一级切换不丢失二级选择，返回「自己」时回到上次子页签。</li>
+      <li><b>计数 / 红点：</b>人才、俘虏的数量徽标与红点挂在二级按钮上，与一级状态区分开。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ 规范 + 备选方案 ============ -->
+<section class="spec">
+  <div class="panel-card">
+    <h2>视觉规范（沿用现有金墨主题）</h2>
+    <table>
+      <thead><tr><th>层级</th><th>元素</th><th>尺寸 / 形态</th><th>颜色 / 状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>一级</b></td><td>模块页签<br>自己 / 内阁 / 附庸 / 外交 / 徽章</td>
+          <td>5 等分，高 108px；圆角 14px；图标 + 文字</td>
+          <td>未选：墨底 <b>#0c0a08</b>、字 <b>#d7c4a0</b>；选中：金边 <b>#e8b45a</b>、亮底、字 <b>#f3ead4</b></td>
+        </tr>
+        <tr>
+          <td><b>二级</b></td><td>子页签<br>主公 / 城池 / 人才 / 俘虏</td>
+          <td>4 等分药丸，高 74px；圆角 999px；细边框 + 计数徽标</td>
+          <td>未选：半透明浅底、字 <b>#cbb892</b>；选中：浅金边 <b>#e8b45a</b>、字 <b>#ffe7a8</b></td>
+        </tr>
+        <tr>
+          <td><b>容器</b></td><td>二级子栏</td>
+          <td>左缩进 18px；左侧 4px 金色竖线；虚线左边框</td>
+          <td>分隔线 <b>rgba(232,180,90,.42)</b></td>
+        </tr>
+        <tr>
+          <td><b>定位</b></td><td>面包屑</td>
+          <td>面板头部，18px；格式「势力 / 自己」</td>
+          <td>路径 <b>#cbb892</b>；当前页签 <b>#ffe7a8</b></td>
+        </tr>
+        <tr>
+          <td><b>卡片</b></td><td>主公 / 城池 / 人物 / 列表行</td>
+          <td>圆角 14px；内边距 16–18px</td>
+          <td>渐变底 <b>rgba(48,36,18,.55)</b> + 金边 0.42 透明度</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="legend">
+      <span><i style="background:#e8b45a"></i>主金色</span>
+      <span><i style="background:#ffe7a8"></i>浅金高亮</span>
+      <span><i style="background:#f3ead4"></i>米白正文</span>
+      <span><i style="background:#cbb892"></i>弱化说明</span>
+      <span><i style="background:#0c0a08"></i>墨色底</span>
+    </div>
+  </div>
+  <div class="panel-card">
+    <h2>备选方案 B · 树状手风琴</h2>
+    <div class="scheme-b">
+      <div class="b-row"><div class="b-l1">▾ 自己</div></div>
+      <div class="b-l2">主公</div>
+      <div class="b-l2">城池</div>
+      <div class="b-l2">人才</div>
+      <div class="b-l2">俘虏</div>
+      <div class="b-row"><div class="b-l1">▸ 内阁</div></div>
+      <div class="b-row"><div class="b-l1">▸ 附庸</div></div>
+      <div class="b-row"><div class="b-l1">▸ 外交</div></div>
+      <div class="b-row"><div class="b-l1">▸ 徽章</div></div>
+    </div>
+    <ul style="margin-top:14px">
+      <li>一级为可展开行，子项缩进 + 引导线，层级最直观。</li>
+      <li>代价：二级入口默认收起，多一步点击；当前面板信息密度较高时不如方案 A 直接。</li>
+      <li>若后续一级模块继续增多（&gt;6 个），可再切换为该方案。</li>
+    </ul>
+  </div>
+</section>
+
+<script>
+/* ================= 交互原型（仅设计稿，不接对局数据） ================= */
+const L1 = [
+  { id:'self',    seal:'自', txt:'自己', sub:'主公 · 城池 · 人才' },
+  { id:'cabinet', seal:'阁', txt:'内阁', sub:'成员 · 税收 0' },
+  { id:'vassals', seal:'藩', txt:'附庸', sub:'附庸列表' },
+  { id:'diplomacy',seal:'交', txt:'外交', sub:'房间玩家' },
+  { id:'badge',   seal:'章', txt:'徽章', sub:'势力标识' },
+];
+const L2 = [
+  { id:'lord',    txt:'主公', count:'' },
+  { id:'city',    txt:'城池', count:'1/1' },
+  { id:'family',  txt:'人才', count:'0/12' },
+  { id:'captive', txt:'俘虏', count:'0/12' },
+];
+
+const state = { l1:'self', l2:'lord', l2Cache:{ self:'lord' } };
+
+const $ = id => document.getElementById(id);
+const l1Nav = $('l1Nav'), l2Nav = $('l2Nav'), l2Wrap = $('l2Wrap'),
+      body = $('fpBody'), crumb = $('crumb'), dockBtn = $('dockBtn');
+
+function renderL1(){
+  l1Nav.innerHTML = L1.map(t=>`
+    <button class="l1-btn ${state.l1===t.id?'active':''}" data-l1="${t.id}" role="tab" aria-selected="${state.l1===t.id}">
+      <span class="seal">${t.seal}</span>
+      <span class="txt">${t.txt}</span>
+      <span class="sub">${t.sub}</span>
+    </button>`).join('');
+}
+function renderL2(){
+  const show = state.l1 === 'self';
+  l2Wrap.style.display = show ? 'flex' : 'none';
+  if(!show) return;
+  l2Nav.innerHTML = L2.map(t=>`
+    <button class="l2-btn ${state.l2===t.id?'active':''}" data-l2="${t.id}" role="tab" aria-selected="${state.l2===t.id}">
+      ${t.txt}${t.count?`<span class="cnt">${t.count}</span>`:''}
+    </button>`).join('');
+}
+
+function paneLord(){
+  return `
+    <div class="section-h">主公</div>
+    <div class="lord-card">
+      <div class="lord-portrait">盔</div>
+      <div class="lord-side">
+        <div class="lord-name">示例主公 · 刘玄德</div>
+        <div class="trait"><span>政治</span><b>85</b></div>
+        <div class="trait"><span>商业</span><b>72</b></div>
+        <div class="trait"><span>军事</span><b>90</b></div>
+        <div class="skill-chips">
+          <span class="chip-skill">宽农安民</span>
+          <span class="chip-skill">宽政</span>
+        </div>
+      </div>
+    </div>`;
+}
+function paneCity(){
+  return `
+    <div class="section-h">我的城池　1/1</div>
+    <div class="city-card">
+      <div class="city-top"><span>吉林</span><span class="city-role">主城</span></div>
+      <div class="city-stats"><span>钱 5400 +100/天</span><span>粮 821 +100/天</span></div>
+      <div class="city-stats"><span>步兵 1</span><span>弓兵 0</span><span>骑兵 0</span></div>
+    </div>`;
+}
+function paneFamily(){
+  return `
+    <div class="section-h">人才</div>
+    <div class="npc-grid">
+      <div class="npc-card"><div class="npc-av">士</div><div class="npc-info">
+        <div class="npc-name">暂无在册人才</div><div class="npc-tag">点击上方「招募人才」招揽</div></div></div>
+      <div class="npc-card"><div class="npc-av">士</div><div class="npc-info">
+        <div class="npc-name">空栏位</div><div class="npc-tag">0/12</div></div></div>
+    </div>`;
+}
+function paneCaptive(){
+  return `<div class="empty">暂无俘虏 · 战胜敌对势力后可收为俘虏</div>`;
+}
+function paneCabinet(){
+  return `
+    <div class="section-h">内阁</div>
+    <div class="row-list">
+      <div class="row-item"><div class="row-av">阁</div><div class="row-meta">
+        <b>暂无内阁成员</b><span>在附庸页点「设置内阁」，内阁成员税收为 0</span></div></div>
+    </div>`;
+}
+function paneVassals(){
+  return `
+    <div class="section-h">附庸列表</div>
+    <div class="empty">暂无附庸 · 攻城胜利后可将守方收为附庸</div>`;
+}
+function paneDiplomacy(){
+  return `
+    <div class="section-h">房间玩家</div>
+    <div class="row-list">
+      <div class="row-item"><div class="row-av">自</div><div class="row-meta">
+        <b>己方</b><span>当前势力 · 与内阁 / 附庸同属一派</span></div></div>
+      <div class="row-item"><div class="row-av">敌</div><div class="row-meta">
+        <b>其他玩家</b><span>中立 · 可结盟 / 开战</span></div></div>
+    </div>`;
+}
+function paneBadge(){
+  return `
+    <div class="section-h">势力徽章</div>
+    <div class="badge-form">
+      <div class="badge-preview">★</div>
+      <div class="badge-field"><span>徽章文字</span><input value="汉" maxlength="2"></div>
+      <div class="badge-field"><span>底色 / 字色</span><input type="color" value="#3fe0c8"></div>
+      <div class="badge-field"><span>操作</span>
+        <div style="display:flex;gap:10px"><button class="dock-btn">保存</button>
+        <button class="dock-btn">恢复默认</button></div></div>
+    </div>`;
+}
+
+function renderBody(){
+  const map = {
+    lord:paneLord, city:paneCity, family:paneFamily, captive:paneCaptive,
+    cabinet:paneCabinet, vassals:paneVassals, diplomacy:paneDiplomacy, badge:paneBadge
+  };
+  const key = state.l1 === 'self' ? state.l2 : state.l1;
+  body.innerHTML = map[key]();
+  const l1txt = L1.find(t=>t.id===state.l1).txt;
+  crumb.innerHTML = `<span>势力</span><i>/</i><b>${state.l1==='self' ? (L2.find(t=>t.id===state.l2)||{}).txt || '自己' : l1txt}</b>`;
+  dockBtn.textContent =
+    state.l1==='cabinet' ? '解散内阁' :
+    state.l1==='vassals' ? '提升附庸叛乱代价' :
+    state.l1==='diplomacy' ? '外交操作' :
+    state.l1==='badge' ? '' : '操作';
+  dockBtn.style.display = state.l1==='badge' ? 'none' : '';
+}
+
+l1Nav.addEventListener('click', e=>{
+  const btn = e.target.closest('[data-l1]'); if(!btn) return;
+  state.l1 = btn.dataset.l1;
+  if(state.l1==='self') state.l2 = state.l2Cache.self || 'lord';
+  renderL1(); renderL2(); renderBody();
+});
+l2Nav.addEventListener('click', e=>{
+  const btn = e.target.closest('[data-l2]'); if(!btn) return;
+  state.l2 = btn.dataset.l2; state.l2Cache.self = state.l2;
+  renderL2(); renderBody();
+});
+
+/* 舞台等比缩放 */
+function fit(){
+  const wrap = $('stageWrap'), stage = $('stage');
+  const s = wrap.clientWidth / 1920;
+  stage.style.transform = `scale(${s})`;
+}
+window.addEventListener('resize', fit);
+
+renderL1(); renderL2(); renderBody(); fit();
+</script>
+</body>
+</html>

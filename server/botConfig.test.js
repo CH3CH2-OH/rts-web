@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { botTree, defaultBotConfig, normalizeBotConfig } from './botConfig.js';
+import { botTree, defaultBotConfig, defaultBotPlanConfig, defaultBotStyles, normalizeBotConfig, readBotPlanConfig } from './botConfig.js';
 import { normalizeBotRule, normalizeConfig } from './config-defaults.js';
 
 test('default bot config matches the behavior tree fields', () => {
@@ -65,17 +65,17 @@ test('admin bot payload includes the phase-one action table', async () => {
   const { botPhaseOneActionTable } = await import('./botActions.js');
   const rows = botPhaseOneActionTable();
   assert.equal(rows.some((row) => row.id === 'expand' && row.supported === true), true);
-  assert.equal(rows.some((row) => row.id === 'alliance' && row.supported === false), true);
+  assert.equal(rows.some((row) => row.id === 'alliance' && row.supported === true), true);
 });
 
 test('admin bot payload shape keeps weights and roster beside schemes', async () => {
   const { defaultBotConfig, normalizeBotConfig } = await import('./botConfig.js');
   const { normalizeBotRoster } = await import('./botRoster.js');
   const weights = normalizeBotConfig({ weights: defaultBotConfig() });
-  const roster = normalizeBotRoster([{ name: '张角', brain: 'weights' }]);
+  const roster = normalizeBotRoster([{ name: '张角', style: 'diplomatic' }]);
   assert.equal(weights.ok, true);
   assert.equal(weights.config.daily.maxActions, 3);
-  assert.equal(roster.roster[0].brain, 'weights');
+  assert.equal(roster.roster[0].style, 'diplomatic');
 });
 
 test('default bot config includes the plan section', () => {
@@ -91,6 +91,11 @@ test('default bot config includes the plan section', () => {
   assert.equal(config.plan.watchOtherBattles, 1);
   assert.equal(config.plan.abortMaxRatio, 1);
   assert.equal(config.plan.abortHopelessFight, 1);
+  assert.equal(config.plan.expeditionLine, 0);
+  assert.equal(config.plan.probeStep, 3);
+  assert.equal(config.plan.chipMinAttackerLeft, 0);
+  assert.equal(config.plan.chipDefenderDrop, 0);
+  assert.equal(config.plan.rejectedTtlDays, 0);
 });
 
 test('missing plan section falls back to defaults', () => {
@@ -114,4 +119,66 @@ test('plan probe unit must be infantry archer or cavalry', () => {
   const parsed = normalizeBotConfig(config);
   assert.equal(parsed.ok, false);
   assert.match(parsed.error, /试探兵种/);
+});
+
+test('plan defaults include probe cap, switch margin and memory days', () => {
+  const plan = defaultBotPlanConfig();
+  assert.equal(plan.maxProbeTimes, 2);
+  assert.equal(plan.switchMargin, 8);
+  assert.equal(plan.memoryDays, 6);
+  assert.equal(plan.moodDays, 3);
+});
+
+test('default styles expose aggressive, steady and diplomatic tilts', () => {
+  const styles = defaultBotStyles();
+  assert.equal(styles.aggressive.attack > styles.steady.attack, true);
+  assert.equal(styles.steady.farm > styles.aggressive.farm, true);
+  assert.equal(styles.diplomatic.ally > styles.aggressive.ally, true);
+});
+
+test('normalize fills missing style defaults and rejects out of range probe cap', () => {
+  const parsed = normalizeBotConfig({ daily: { maxActions: 3 } });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.config.plan.maxProbeTimes, 2);
+  assert.equal(parsed.config.styles.steady.farm, defaultBotStyles().steady.farm);
+  const bad = readBotPlanConfig({ maxProbeTimes: 0 });
+  assert.equal(bad.ok, false);
+});
+
+test('break defaults expose raid and vassal weights', async () => {
+  const { defaultBotBreakConfig, defaultBotConfig } = await import('./botConfig.js');
+  const br = defaultBotBreakConfig();
+  assert.equal(br.threshold, 0);
+  assert.equal(br.food, 40);
+  assert.equal(br.ally, 40);
+  assert.equal(br.moneyLine, 200);
+  assert.equal(br.cityCap, 4);
+  assert.equal(defaultBotConfig().break.threshold, 0);
+});
+
+test('normalize fills missing break defaults and rejects out of range threshold', async () => {
+  const { normalizeBotConfig, readBotBreakConfig } = await import('./botConfig.js');
+  const parsed = normalizeBotConfig({ daily: { maxActions: 3 } });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.config.break.food, 40);
+  const bad = readBotBreakConfig({ threshold: 101 });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /阈值/);
+});
+
+test('alliance switches default on and seek rate defaults to 5', async () => {
+  const { defaultBotLateConfig, defaultBotConfig, normalizeBotConfig, readBotLateConfig } = await import('./botConfig.js');
+  assert.deepEqual(defaultBotLateConfig(), { allowAlly: 1, allowSplit: 1, seekRate: 5 });
+  assert.equal(defaultBotConfig().late.seekRate, 5);
+  const parsed = normalizeBotConfig({ daily: { maxActions: 3 } });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.config.late.allowAlly, 1);
+  assert.equal(parsed.config.late.allowSplit, 1);
+  assert.equal(parsed.config.late.seekRate, 5);
+  const off = readBotLateConfig({ allowAlly: 0, allowSplit: 0, seekRate: 0 });
+  assert.equal(off.ok, true);
+  assert.equal(off.config.seekRate, 0);
+  const bad = readBotLateConfig({ seekRate: 101 });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /寻求结盟概率/);
 });

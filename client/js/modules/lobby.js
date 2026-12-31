@@ -14,7 +14,7 @@ import { cancelAttackMode } from './march.js';
 import { hideRoundResultPanel } from './modals.js';
 import { commitViewedRoomLord, confirmRoomSeatLord, syncRoomSeatLords } from './generals.js';
 import { createRoomEmptySeat, createRoomSeatCard } from './seatCard.js';
-import { openRoomFriendInvite } from './roomPicker.js';
+import { openRoomFriendInvite, restoreRoomLobby } from './roomPicker.js';
 import { inGameView, lobby, me, refs, rejoinLoad, roundClock } from './state.js';
 import { isMatchLoading } from './matchLoad.js';
 
@@ -35,7 +35,10 @@ export function cardOf(id) {
 
 export function renderLobby() {
   const inGame = inGameView();
-  if (!inGame) hideRoundResultPanel();
+  if (!inGame) {
+    hideRoundResultPanel();
+    restoreRoomLobby();
+  }
   refs.lobby.classList.toggle('hidden', inGame || rejoinLoad.pending || isMatchLoading());
   refs.gameBar?.classList.toggle('hidden', !inGame);
   refs.gameOps.classList.toggle('hidden', !inGame);

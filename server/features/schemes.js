@@ -716,12 +716,21 @@ function schemeStatePayload(p) {
       };
     }
   }
+  const recentIntel = data.results
+    .filter((item) => item && item.kind === 'intel' && item.ok === true && item.targetCityId)
+    .slice(-8)
+    .map((item) => ({
+      cityId: String(item.targetCityId || ''),
+      intel: item.intel || null,
+      at: Number(item.readyAt) || 0,
+    }));
   return {
     t: 'scheme-state',
     now: Date.now(),
     day: state.day,
     config: api.cfg().scheme,
     offices,
+    recentIntel,
     block: {
       active: Object.values(blockMap).some((row) => row.active),
       since: 0,

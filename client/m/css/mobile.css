@@ -13,6 +13,8 @@ body {
   overflow: hidden;
   background: #060c0d;
   touch-action: pan-x pan-y;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
 }
 
 #mobileStage {
@@ -163,6 +165,10 @@ body {
 }
 
 #mobileStage:has(#lobby:not(.hidden)) #game {
+  visibility: hidden;
+}
+
+#mobileStage:has(#lobby:not(.hidden)) #gameTroops {
   visibility: hidden;
 }
 
@@ -517,6 +523,45 @@ body {
   right: 0;
 }
 
+/* 公屏广播条：移动端贴在顶部操作栏下沿，居中展开，字号与高度适配横屏 */
+#mobileStage .room-broadcast {
+  top: 132px;
+  left: 12px;
+  right: 12px;
+  height: 64px;
+  border: 1px solid rgba(255, 231, 168, 0.28);
+  border-radius: 8px;
+  background: linear-gradient(90deg, transparent, rgba(26, 21, 12, 0.86) 14%, rgba(26, 21, 12, 0.86) 86%, transparent);
+}
+
+#mobileStage .room-broadcast.is-danger {
+  border-color: rgba(255, 120, 120, 0.34);
+}
+
+#mobileStage .room-broadcast-text {
+  max-width: 100%;
+  padding: 0 16px;
+  font-size: 28px;
+  letter-spacing: 0.06em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 局内 toast：移动端同样收在操作栏下沿，字号适配 */
+#mobileStage .game-toast-stack {
+  top: 132px;
+}
+
+#mobileStage .game-toast {
+  max-width: min(620px, 86%);
+  padding: 12px 18px;
+  font-size: 26px;
+}
+
+#mobileStage .game-toast-stack .game-toast {
+  max-width: min(620px, 86%);
+}
+
 #mobileStage #mobileCityBtn {
   display: none;
   position: absolute;
@@ -559,7 +604,7 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden) .game-viewport:has(> .player-panel:not(.hidden)) #mobileCityBtn {
-  right: calc(920px + 12px);
+  right: calc(520px + 12px);
 }
 
 #mobileStage:has(#lobby.hidden) .city-info-tag {
@@ -569,7 +614,7 @@ body {
 }
 
 #mobileStage:has(#lobby.hidden) .game-viewport:has(> .player-panel:not(.hidden)) > .city-info-tag {
-  right: calc(920px + 12px);
+  right: calc(520px + 12px);
 }
 
 #mobileStage .chat-dock,
@@ -598,13 +643,13 @@ body {
 #mobileStage #taskPanel,
 #mobileStage #noticePanel,
 #mobileStage #playerPanel {
-  width: 920px;
+  width: 520px;
 }
 
 #mobileStage #chasePanel,
 #mobileStage #mobilizePanel,
 #mobileStage #reliefPanel {
-  width: 920px;
+  width: 520px;
 }
 
 #mobileStage .player-panel button,
@@ -771,6 +816,29 @@ body {
 #mobileStage #liveOps button.active {
   filter: brightness(1.16);
   box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+#mobileStage #liveOps button.active img {
+  opacity: 0;
+}
+
+#mobileStage #liveOps button[data-action="attack"].active {
+  background-image: url("/m/assets/ui/match/live-ops-military-on.png");
+}
+
+#mobileStage #liveOps button[data-action="subordinate"].active {
+  background-image: url("/m/assets/ui/match/live-ops-faction-on.png");
+}
+
+#mobileStage #liveOps button[data-action="tasks"].active {
+  background-image: url("/m/assets/ui/match/live-ops-progress-on.png");
+}
+
+#mobileStage #liveOps button[data-action="notice"].active {
+  background-image: url("/m/assets/ui/match/live-ops-notice-on.png");
 }
 
 #mobileStage #liveOps .ops-task-badge {
@@ -831,16 +899,31 @@ body {
 
 #mobileStage:has(#lobby.hidden) .goal-panel:not(.is-collapsed) {
   height: auto;
-  max-height: 824px;
+  max-height: none;
   bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 #mobileStage .goal-panel.is-collapsed {
   height: auto;
   max-height: none;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 #mobileStage .goal-panel.is-collapsed .goal-panel-body {
+  display: block;
+  min-height: 0;
+  overflow: visible;
+}
+
+#mobileStage .goal-panel.is-collapsed .goal-panel-list {
+  min-height: auto;
+  overflow: visible;
+}
+
+#mobileStage .goal-panel.is-collapsed .goal-card:not(.is-pinned) {
   display: none;
 }
 
@@ -878,7 +961,7 @@ body {
 }
 
 #mobileStage .goal-victory-title {
-  color: #fff4d4;
+  color: #ffe7a8;
 }
 
 #mobileStage .goal-card-main strong {
@@ -921,6 +1004,7 @@ body {
 #mobileStage .goal-panel-list {
   gap: 0;
   padding: 0;
+  max-height: calc(4 * 102px);
 }
 
 #mobileStage .goal-card {
@@ -929,13 +1013,27 @@ body {
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 0;
-  background: url("/m/assets/ui/match/task-cell-fade.png") left center / 100% 100% no-repeat;
+  background-color: rgba(20, 22, 22, 0.55);
+  background-image: url("/m/assets/ui/match/task-cell-fade.png");
+  background-position: left center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+#mobileStage .goal-card.goal-victory.is-pinned {
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(20, 22, 22, 0.55);
+  background-image: url("/m/assets/ui/match/task-cell-fade.png");
+  background-position: left center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: none;
 }
 
 #mobileStage .goal-card:not(.goal-victory) {
   display: grid;
-  grid-template-columns: 20px auto 1fr;
-  align-items: start;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
 }
 
 #mobileStage .goal-card:not(.goal-victory)::before {
@@ -948,14 +1046,16 @@ body {
 }
 
 #mobileStage .goal-card:not(.goal-victory) .goal-card-progress {
-  grid-column: 2;
+  grid-column: 3;
   grid-row: 1;
+  justify-self: end;
   align-self: center;
 }
 
 #mobileStage .goal-card:not(.goal-victory) .goal-card-main {
-  grid-column: 3;
+  grid-column: 2;
   grid-row: 1;
+  min-width: 0;
 }
 
 #mobileStage .goal-card-main {
@@ -1028,8 +1128,52 @@ body {
   display: none;
 }
 
+#mobileStage .goal-card.goal-victory {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  min-height: 102px;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+#mobileStage .goal-card.goal-victory .goal-victory-title {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+#mobileStage .goal-card.goal-victory .goal-victory-cities {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
 #mobileStage .goal-victory-item {
-  min-width: 96px;
+  min-width: 76px;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  border: 1px solid rgba(255, 231, 168, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+#mobileStage .goal-victory-item button.ghost.small {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1.1;
+  color: #ffe7a8;
+}
+
+#mobileStage .goal-victory-item .goal-victory-owner {
+  line-height: 1.1;
 }
 
 #mobileStage .city-info-tag {
@@ -1037,11 +1181,15 @@ body {
   bottom: 12px;
   width: 800px;
   font-size: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
 }
 
 #mobileStage .city-info-tag.is-own {
   height: auto;
-  min-height: 360px;
+  min-height: 300px;
   overflow: visible;
 }
 
@@ -1055,16 +1203,51 @@ body {
 }
 
 #mobileStage .city-info-head {
-  flex: 0 0 88px;
-  height: 88px;
+  flex: 0 0 68px;
+  height: 68px;
   overflow: visible;
 }
 
-#mobileStage .city-info-tools {
-  gap: 10px;
+#mobileStage .city-info-body {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
 }
 
-#mobileStage .city-info-tools button,
+#mobileStage .city-info-switch {
+  position: relative;
+  top: auto;
+  right: auto;
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+  justify-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  width: auto;
+  height: auto;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#mobileStage .city-info-switch button {
+  pointer-events: auto;
+}
+
+#mobileStage .faction-badge.city-info-badge {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: center;
+  align-self: center;
+  z-index: 2;
+  cursor: pointer;
+}
+
+#mobileStage .city-info-tools {
+  gap: 8px;
+}
+
 #mobileStage #cityInfoAction {
   min-width: 120px;
   height: 88px;
@@ -1072,6 +1255,59 @@ body {
   padding: 0 18px;
   font-size: 28px;
   line-height: 86px;
+}
+
+#mobileStage .city-info-tag.is-own #cityInfoAction:not([hidden]) {
+  top: 0;
+  right: calc(125px * 4 + 8px * 3 + 8px);
+  bottom: auto;
+  left: auto;
+  height: 68px;
+  min-height: 68px;
+  line-height: 66px;
+  z-index: 3;
+}
+
+#mobileStage .city-info-tag.is-own:has(#cityInfoAction:not([hidden])) .city-info-head {
+  padding-left: 0;
+}
+
+/* 建筑 / 管理 / 运输 / 计谋：同宽金边字图，灰底半透 */
+#mobileStage .city-info-tools button {
+  position: relative;
+  min-width: 125px;
+  width: 125px;
+  height: 68px;
+  min-height: 68px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+  color: transparent;
+  font-size: 0;
+}
+
+#mobileStage .city-info-tools button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+#mobileStage .city-info-tools button.is-active,
+#mobileStage .city-info-tools button:hover:not(:disabled) {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+  background: transparent;
+  background-color: transparent;
+}
+
+#mobileStage .city-info-tools button:disabled {
+  filter: grayscale(0.25) brightness(0.82);
 }
 
 #mobileStage .city-info-yield,
@@ -1092,17 +1328,25 @@ body {
 }
 
 #mobileStage .city-info-stock {
-  flex-basis: 300px;
-  width: 300px;
-  min-width: 300px;
-  max-width: 300px;
+  flex-basis: 400px;
+  width: 400px;
+  min-width: 400px;
+  max-width: 400px;
   gap: 10px;
 }
 
 #mobileStage .city-info-yields > .city-info-yield {
-  height: 56px;
-  padding: 0 8px;
+  height: 48px;
+  padding: 0 12px;
   border-width: 8px;
+}
+
+#mobileStage .city-info-yield-money {
+  border-image: var(--res-money-plate-sm) 36 fill / 8px / 0 stretch;
+}
+
+#mobileStage .city-info-yield-food {
+  border-image: var(--res-food-plate-sm) 36 fill / 8px / 0 stretch;
 }
 
 #mobileStage .city-info-yields .res-kind-icon,
@@ -1112,21 +1356,60 @@ body {
 }
 
 #mobileStage .city-info-troops > span {
-  padding: 10px 12px;
-  gap: 6px;
+  padding: 8px 12px;
+  gap: 4px;
+  border: 0;
+  background: url("/m/assets/ui/match/city-info-troop-bg.png") center / 100% 100% no-repeat;
+}
+
+#mobileStage .city-info-troop-line,
+#mobileStage .city-info-troops em,
+#mobileStage .city-info-troops b,
+#mobileStage .city-info-troops i {
+  white-space: nowrap;
 }
 
 #mobileStage .city-info-card {
-  gap: 14px;
-  padding: 28px 12px 10px;
+  grid-column: 2;
+  grid-row: 1;
+  gap: 8px;
+  padding: 16px 16px 8px;
+  border: 10px solid transparent;
+  border-image-source: url("/m/assets/ui/match/city-info-tag-bg.png");
+  border-image-slice: 56 fill;
+  border-image-width: 10px;
+  border-image-repeat: stretch;
+  background: transparent;
 }
 
 #mobileStage .city-info-switch button {
-  min-width: 88px;
-  max-width: 140px;
-  height: 72px;
+  box-sizing: border-box;
+  min-width: 125px;
+  width: 125px;
+  max-width: 125px;
+  height: 68px;
+  min-height: 68px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: url("/m/assets/ui/match/city-view-switch.png") center / 100% 100% no-repeat;
+  color: #fff2cc;
   font-size: 26px;
-  line-height: 70px;
+  font-weight: 700;
+  line-height: 68px;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 0 rgba(36, 26, 14, 0.92);
+  white-space: nowrap;
+}
+
+#mobileStage .city-info-switch button:hover {
+  border: 0;
+  background: url("/m/assets/ui/match/city-view-switch.png") center / 100% 100% no-repeat;
+  color: #fff8e4;
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
 }
 
 #mobileStage .chat-peek,
@@ -1144,6 +1427,10 @@ body {
 
 #mobileStage #attackPanel .ap-target-cards {
   align-items: stretch;
+}
+
+#mobileStage #attackPanel #apHoverBox {
+  display: none;
 }
 
 #mobileStage #attackPanel .ap-target-cards > .ap-target-box {
@@ -1213,14 +1500,31 @@ body {
 #mobileStage #attackPanel,
 #mobileStage #vassalPanel,
 #mobileStage #taskPanel,
-#mobileStage #noticePanel,
 #mobileStage #playerPanel,
 #mobileStage #chasePanel,
 #mobileStage #mobilizePanel,
 #mobileStage #reliefPanel {
-  background: url("/m/assets/ui/match/ops-panel-fade.png") left center / 100% 100% no-repeat;
+  background-color: rgba(20, 22, 22, 0.55);
+  background-image: url("/m/assets/ui/match/ops-panel-fade.png");
+  background-position: right center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   border-left: 0;
   box-shadow: none;
+}
+
+#mobileStage #noticePanel {
+  background-color: rgba(20, 22, 22, 0.55);
+  background-image: url("/m/assets/ui/match/ops-panel-fade.png");
+  background-position: right center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+#mobileStage #noticePanel .pp-section,
+#mobileStage #noticePanel .pp-task-list {
+  background: transparent;
+  background-color: transparent;
 }
 
 #mobileStage .player-panel .pp-sticky {
@@ -1263,19 +1567,10 @@ body {
 #mobileStage #playerPanel .pp-view-tab,
 #mobileStage #attackPanel .ap-tab,
 #mobileStage #vassalPanel .vassal-tabs button,
-#mobileStage #noticePanel .notice-tabs .pp-view-tab,
 #mobileStage #taskPanel .pp-view-tab {
   background-color: rgba(12, 10, 8, 0.9);
 }
 
-#mobileStage #playerPanel .pp-section,
-#mobileStage #attackPanel .pp-section,
-#mobileStage #vassalPanel .pp-section,
-#mobileStage #taskPanel .pp-section,
-#mobileStage #noticePanel .pp-section,
-#mobileStage #chasePanel .pp-section,
-#mobileStage #mobilizePanel .pp-section,
-#mobileStage #reliefPanel .pp-section,
 #mobileStage #playerPanel .build-modal-row,
 #mobileStage #playerPanel .outdoor-build-card,
 #mobileStage #playerPanel .defense-info-card,
@@ -1309,8 +1604,11 @@ body {
 #mobileStage #playerPanel .transport-task-card,
 #mobileStage #playerPanel .manage-action-modal,
 #mobileStage #playerPanel .scheme-card {
-  background: rgba(12, 10, 8, 0.92);
-  background-color: rgba(12, 10, 8, 0.92);
+  background-color: rgba(20, 22, 22, 0.55);
+  background-image: url("/m/assets/ui/match/ops-panel-fade.png");
+  background-position: right center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
 }
 
 #mobileStage #playerPanel .recruit-kind-card.is-locked,
@@ -1384,13 +1682,29 @@ body {
 
 #mobileStage #attackPanel .ap-source-title,
 #mobileStage #attackPanel .ap-source-board .ap-source-title {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   height: auto;
   min-height: 48px;
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 28px;
   line-height: 1.3;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-row:not(.is-garrison) .ap-source-name {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+#mobileStage #attackPanel #apSources .ap-source-row:not(.is-garrison) .ap-source-side {
+  width: 100%;
+  margin-left: 0;
+  justify-content: flex-end;
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-meta,
@@ -1406,10 +1720,21 @@ body {
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-side .ap-source-check {
-  width: 72px;
-  height: 72px;
-  min-width: 72px;
-  min-height: 72px;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  min-height: 56px;
+  border: 2px solid rgba(232, 180, 90, 0.72);
+  border-radius: 8px;
+  background: rgba(12, 10, 8, 0.88);
+  accent-color: #e8b45a;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-side .ap-source-check:checked {
+  background: #e8b45a;
+  box-shadow: inset 0 0 0 6px rgba(12, 10, 8, 0.88);
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-copy {
@@ -1417,69 +1742,442 @@ body {
   gap: 8px;
 }
 
+#mobileStage #attackPanel #apSources .ap-source-row {
+  gap: 10px;
+  padding: 12px;
+}
+
 #mobileStage #attackPanel .ap-source-board .ap-source-card {
-  height: 72px;
+  height: 88px;
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-card em {
-  flex: 0 0 28px;
-  height: 28px;
+  flex: 0 0 32px;
+  height: 32px;
   font-size: 22px;
-  line-height: 28px;
+  line-height: 32px;
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-card b,
 #mobileStage #attackPanel .ap-source-board .ap-source-num {
-  height: 42px;
-  font-size: 22px;
+  height: 52px;
+  font-size: 26px;
 }
 
 #mobileStage #attackPanel .ap-source-board .ap-source-stock {
-  min-height: 72px;
+  min-height: 88px;
   margin-top: 0;
-  gap: 6px;
+  gap: 8px;
 }
 
 #mobileStage #attackPanel #apSources .ap-source-meta {
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
 }
 
 #mobileStage #attackPanel #apSources .ap-source-stock {
-  flex: 1 1 auto;
-  width: auto;
+  flex: 0 0 auto;
+  width: 100%;
   min-width: 0;
 }
 
 #mobileStage #attackPanel #apSources .ap-source-cmds {
   flex: 0 0 auto;
-  width: auto;
+  width: 100%;
   margin-top: 0;
-  gap: 6px;
+  gap: 8px;
 }
 
 #mobileStage #attackPanel #apSources .ap-source-cmds > .ap-source-op,
 #mobileStage #attackPanel .ap-source-board .ap-source-stock > .ap-source-op {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 112px;
-  height: 72px;
-  min-height: 72px;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 80px;
+  min-height: 80px;
   padding: 0 10px;
   font-size: 26px;
 }
 
-#mobileStage #playerPanel .pp-manage-tabs {
-  flex-basis: 112px;
+/* 各面板标签侧栏：管理 / 运输 / 军事 / 势力 / 通知 / 进程 统一移出面板，贴在操作面板外侧竖向排列 */
+#mobileStage .game-viewport > #ppCityManageTabs,
+#mobileStage .game-viewport > #ppTransportTabs,
+#mobileStage .game-viewport > #schemeOfficeSwitch,
+#mobileStage .game-viewport > #ppBuildTabs,
+#mobileStage .game-viewport > #attackTabs,
+#mobileStage .game-viewport > #vassalTabs,
+#mobileStage .game-viewport > #noticeTabs,
+#mobileStage .game-viewport > #taskTabs {
+  position: absolute;
+  top: 128px;
+  right: calc(520px + 12px);
+  z-index: 6;
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 112px;
+  flex: 0 0 auto;
 }
 
-#mobileStage #playerPanel .pp-manage-tabs > .pp-transport-btn {
-  flex-basis: 112px;
-  height: 112px;
-  min-height: 112px;
+/* 仅在对应面板已打开、处于对应视图时显示；面板关闭或切到其他面板/视图时隐藏 */
+#mobileStage .game-viewport:has(> #playerPanel:not(.hidden) #ppCityDetail:not(.hidden)) > #ppCityManageTabs,
+#mobileStage .game-viewport:has(> #playerPanel:not(.hidden) #ppViewTransport:not(.hidden)) > #ppTransportTabs,
+#mobileStage .game-viewport:has(> #playerPanel:not(.hidden) #ppViewScheme:not(.hidden)) > #schemeOfficeSwitch:not(.hidden),
+#mobileStage .game-viewport:has(> #playerPanel:not(.hidden) #ppViewBuild:not(.hidden)) > #ppBuildTabs,
+#mobileStage .game-viewport:has(> #attackPanel:not(.hidden)) > #attackTabs,
+#mobileStage .game-viewport:has(> #vassalPanel:not(.hidden)) > #vassalTabs,
+#mobileStage .game-viewport:has(> #noticePanel:not(.hidden)) > #noticeTabs,
+#mobileStage .game-viewport:has(> #taskPanel:not(.hidden)) > #taskTabs {
+  display: flex;
+}
+
+#mobileStage .game-viewport > #ppCityManageTabs > .pp-transport-btn,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn,
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn,
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn,
+#mobileStage .game-viewport > #attackTabs > .ap-tab,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab {
+  flex: 0 0 80px;
+  width: 100%;
+  height: 80px;
+  min-height: 80px;
+  -webkit-tap-highlight-color: transparent;
+  tap-highlight-color: transparent;
+  outline: none;
+}
+
+#mobileStage .game-viewport > #ppCityManageTabs > .pp-transport-btn:focus,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn:focus,
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn:focus,
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn:focus,
+#mobileStage .game-viewport > #attackTabs > .ap-tab:focus,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab:focus,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab:focus,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab:focus {
+  outline: none;
+}
+
+/* 军事 / 势力 / 通知 / 进程侧栏：跟管理侧栏同一套长方形图标 */
+#mobileStage .game-viewport > #attackTabs,
+#mobileStage .game-viewport > #vassalTabs,
+#mobileStage .game-viewport > #noticeTabs,
+#mobileStage .game-viewport > #taskTabs {
+  gap: 8px;
+  width: 112px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+}
+
+#mobileStage .game-viewport > #attackTabs > .ap-tab,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab,
+#mobileStage .game-viewport > #attackTabs > .ap-tab:hover,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab:hover,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab:hover,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab:hover,
+#mobileStage .game-viewport > #attackTabs > .ap-tab.is-active,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab.active,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab.active,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab.active {
+  display: block;
+  box-sizing: border-box;
+  width: 112px;
+  height: 80px;
+  min-height: 80px;
+  padding: 0;
+  border: 0;
+  border-image: none;
+  border-radius: 12px;
+  background-color: transparent;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: none;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  writing-mode: horizontal-tb;
+  overflow: hidden;
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabOwn {
+  background-image: url("/m/assets/ui/match/attack-tab-own.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabVassal,
+#mobileStage .game-viewport > #vassalTabs > #vassalTabVassalsBtn {
+  background-image: url("/m/assets/ui/match/side-tab-vassal.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabCabinet,
+#mobileStage .game-viewport > #vassalTabs > #vassalTabCabinetBtn {
+  background-image: url("/m/assets/ui/match/side-tab-cabinet.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabOther {
+  background-image: url("/m/assets/ui/match/attack-tab-other.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabSelfBtn {
+  background-image: url("/m/assets/ui/match/vassal-tab-self.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabDiplomacyBtn {
+  background-image: url("/m/assets/ui/match/vassal-tab-diplo.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabBadgeBtn {
+  background-image: url("/m/assets/ui/match/vassal-tab-badge.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="battle"] {
+  background-image: url("/m/assets/ui/match/notice-tab-war.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="resource"] {
+  background-image: url("/m/assets/ui/match/notice-tab-resource.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="loss"] {
+  background-image: url("/m/assets/ui/match/notice-tab-gov.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="warn"] {
+  background-image: url("/m/assets/ui/match/notice-tab-alert.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="transport"] {
+  background-image: url("/m/assets/ui/match/task-tab-transport.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="build"] {
+  background-image: url("/m/assets/ui/match/task-tab-build.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="recruit"] {
+  background-image: url("/m/assets/ui/match/task-tab-recruit.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="capital"] {
+  background-image: url("/m/assets/ui/match/task-tab-capital.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabOwn.is-active {
+  background-image: url("/m/assets/ui/match/attack-tab-own-on.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabVassal.is-active,
+#mobileStage .game-viewport > #vassalTabs > #vassalTabVassalsBtn.active {
+  background-image: url("/m/assets/ui/match/side-tab-vassal-on.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabCabinet.is-active,
+#mobileStage .game-viewport > #vassalTabs > #vassalTabCabinetBtn.active {
+  background-image: url("/m/assets/ui/match/side-tab-cabinet-on.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > #apTabOther.is-active {
+  background-image: url("/m/assets/ui/match/attack-tab-other-on.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabSelfBtn.active {
+  background-image: url("/m/assets/ui/match/vassal-tab-self-on.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabDiplomacyBtn.active {
+  background-image: url("/m/assets/ui/match/vassal-tab-diplo-on.png");
+}
+
+#mobileStage .game-viewport > #vassalTabs > #vassalTabBadgeBtn.active {
+  background-image: url("/m/assets/ui/match/vassal-tab-badge-on.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="battle"].active {
+  background-image: url("/m/assets/ui/match/notice-tab-war-on.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="resource"].active {
+  background-image: url("/m/assets/ui/match/notice-tab-resource-on.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="loss"].active {
+  background-image: url("/m/assets/ui/match/notice-tab-gov-on.png");
+}
+
+#mobileStage .game-viewport > #noticeTabs > [data-notice-tab="warn"].active {
+  background-image: url("/m/assets/ui/match/notice-tab-alert-on.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="transport"].active {
+  background-image: url("/m/assets/ui/match/task-tab-transport-on.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="build"].active {
+  background-image: url("/m/assets/ui/match/task-tab-build-on.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="recruit"].active {
+  background-image: url("/m/assets/ui/match/task-tab-recruit-on.png");
+}
+
+#mobileStage .game-viewport > #taskTabs > [data-task-tab="capital"].active {
+  background-image: url("/m/assets/ui/match/task-tab-capital-on.png");
+}
+
+#mobileStage .game-viewport > #attackTabs > .ap-tab.is-active,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab.active,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab.active,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab.active,
+#mobileStage .game-viewport > #attackTabs > .ap-tab:hover,
+#mobileStage .game-viewport > #vassalTabs > .pp-view-tab:hover,
+#mobileStage .game-viewport > #noticeTabs > .pp-view-tab:hover,
+#mobileStage .game-viewport > #taskTabs > .pp-view-tab:hover {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+}
+
+/* 运输页：标签已移到外侧侧栏，面板内不再保留左侧竖栏；表单收窄适配窄面板。 */
+#mobileStage #ppViewTransport .pp-manage-layout {
+  min-width: 0;
+  gap: 10px;
+}
+
+/* 军事面板：去掉底部翻页按钮与页码，改为可滚动列表（scrollview） */
+#mobileStage #attackPanel .ap-source-pager {
+  display: none;
+}
+
+/* 所有面板：隐藏滚动条（保留可滚动） */
+#mobileStage,
+#mobileStage * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#mobileStage ::-webkit-scrollbar,
+#mobileStage *::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* 表单：约束在面板宽度内，避免横向溢出 */
+#mobileStage #ppViewTransport .pp-manage-pane {
+  width: 100%;
+  min-width: 0;
+}
+
+#mobileStage #ppViewTransport .transport-task-card,
+#mobileStage #ppViewTransport .manage-action-modal,
+#mobileStage #ppViewTransport .transport-task-form,
+#mobileStage #ppViewTransport .transport-task-side,
+#mobileStage #ppViewTransport .transport-stock-grid,
+#mobileStage #ppViewTransport .transport-troop-grid,
+#mobileStage #ppViewTransport .transport-task-foot {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#mobileStage #ppViewTransport .transport-stock-grid .transport-task-resource,
+#mobileStage #ppViewTransport .transport-troop-grid .transport-task-resource,
+#mobileStage #ppViewTransport .transport-task-foot .transport-task-resource {
+  min-width: 0;
+  gap: 12px;
+  padding: 14px 12px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-name,
+#mobileStage #ppViewTransport .transport-amount-stepper,
+#mobileStage #ppViewTransport .transport-amount-fills {
+  min-width: 0;
+}
+
+#mobileStage #ppViewTransport .transport-amount-name {
+  flex: 0 1 auto;
+  gap: 10px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-stepper {
+  gap: 8px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-stepper input[type="number"] {
+  min-width: 0;
+  min-height: 56px;
+  width: 100%;
+  height: 56px;
+  font-size: 28px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-step {
+  flex: 0 0 56px;
+  width: 56px;
+  height: 56px;
+  min-height: 56px;
+  font-size: 32px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-fills {
+  gap: 8px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-fill {
+  min-width: 72px;
+  flex: 1 1 auto;
+  height: 52px;
+  min-height: 52px;
+  padding: 0 10px;
+  font-size: 24px;
+  line-height: 50px;
+}
+
+/* 表单内资源卡片：去掉青色描边 */
+#mobileStage #ppViewTransport .transport-task-form .transport-task-resource {
+  border-color: rgba(255, 231, 168, 0.18);
+}
+
+/* 步进 / 全部一半按钮：去掉青色描边、底色与高亮，改为中性金色 */
+#mobileStage #ppViewTransport .transport-amount-step,
+#mobileStage #ppViewTransport .transport-amount-fill {
+  border-color: rgba(255, 231, 168, 0.28);
+  background: rgba(12, 10, 8, 0.6);
+  color: #f3ead4;
+}
+
+#mobileStage #ppViewTransport .transport-amount-step:hover:not(:disabled),
+#mobileStage #ppViewTransport .transport-amount-fill:hover:not(:disabled) {
+  border-color: rgba(255, 231, 168, 0.55);
+  background: rgba(255, 231, 168, 0.12);
+}
+
+/* 库存 / 兵种数量文字：去掉青色，改为中性金色 */
+#mobileStage #ppViewTransport .transport-amount-have:not(.res-value),
+#mobileStage #ppViewTransport .transport-troop-grid .transport-amount-have,
+#mobileStage #ppViewTransport .transport-troop-have {
+  color: #ffe7a8;
+}
+
+/* 周期自动运输勾选态：去掉青色底与描边 */
+#mobileStage #ppViewTransport .transport-task-form .transport-task-periodic:has(input:checked) {
+  color: #ffe7a8;
+  background: rgba(255, 231, 168, 0.1);
+  border-color: rgba(255, 231, 168, 0.4);
+}
+
+/* 目的地选择中按钮：去掉青色描边与文字，改为中性金色 */
+#mobileStage #ppViewTransport .transport-task-place .transport-dest-btn.is-picking {
+  color: #ffe7a8;
+  border-color: rgba(255, 231, 168, 0.55);
 }
 
 #mobileStage #taskPanel select,
@@ -1526,10 +2224,26 @@ body {
 }
 
 #mobileStage #noticePanel .notice-filter-btn {
-  width: 72px;
-  height: 72px;
-  min-width: 72px;
-  min-height: 72px;
+  display: none;
+}
+
+#mobileStage #noticePanel .notice-tabs .pp-view-tab {
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-image: url("/m/assets/ui/match/vassal-btn-bg.png") 48 fill / 16px / 0 stretch;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  color: #d7c4a0;
+}
+
+#mobileStage #noticePanel .notice-tabs .pp-view-tab.active,
+#mobileStage #noticePanel .notice-tabs .pp-view-tab:hover {
+  border-image: url("/m/assets/ui/match/vassal-tab-on-bg.png") 48 fill / 16px / 0 stretch;
+  background: transparent;
+  background-color: transparent;
+  color: #fff4d4;
 }
 
 #mobileStage #noticePanel .notice-filter-btn svg {
@@ -1608,22 +2322,117 @@ body {
   max-height: 200px;
 }
 
-#mobileStage #vassalPanel .pp-city-cards {
-  grid-auto-rows: 200px;
-  height: calc(200px * 3 + 12px * 2);
-  gap: 12px;
+#mobileStage #vassalPanel #mineCitySection .pp-city-list-view,
+#mobileStage #vassalPanel #mineCitySection .pp-city-picker {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-#mobileStage #vassalPanel .pp-city-card,
-#mobileStage #vassalPanel .pp-city-card-name,
-#mobileStage #vassalPanel .pp-city-card-role,
-#mobileStage #vassalPanel .pp-city-card-meta,
-#mobileStage #vassalPanel .pp-city-card-stock {
-  font-size: 26px;
+#mobileStage #vassalPanel .pp-city-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: auto;
+  align-content: start;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  gap: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+#mobileStage #vassalPanel button.pp-city-card:not(.pp-help-btn):not(.ap-tab) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(232, 180, 90, 0.42);
+  border-image: none;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
+  background-color: transparent;
+  box-shadow: none;
+  color: #f3ead4;
+  font-size: 22px;
+  text-align: left;
+}
+
+#mobileStage #vassalPanel .pp-city-card-top {
+  gap: 8px;
 }
 
 #mobileStage #vassalPanel .pp-city-card-name {
-  line-height: 1.3;
+  font-size: 26px;
+  line-height: 1.25;
+}
+
+#mobileStage #vassalPanel .pp-city-card-role,
+#mobileStage #vassalPanel .pp-city-card-meta {
+  font-size: 20px;
+}
+
+#mobileStage #vassalPanel .pp-city-swatch {
+  flex-basis: 12px;
+  width: 12px;
+  height: 22px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock {
+  gap: 8px;
+  padding-top: 8px;
+  font-size: 22px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock > span:has(.res-kind-icon) {
+  height: 44px;
+  padding: 0 8px;
+  border-width: 6px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock > span:has(.res-kind-icon.money) {
+  border-image: var(--res-money-plate-sm) 36 fill / 6px / 0 stretch;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock > span:has(.res-kind-icon.food) {
+  border-image: var(--res-food-plate-sm) 36 fill / 6px / 0 stretch;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock span,
+#mobileStage #vassalPanel .pp-city-card-stock b,
+#mobileStage #vassalPanel .pp-city-card-delta {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock em.res-kind-icon {
+  width: 24px;
+  height: 24px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-troops {
+  gap: 6px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-stock .pp-city-card-troops span {
+  gap: 2px;
+  min-height: 56px;
+  padding: 6px 0 4px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-troops em {
+  font-size: 18px;
+}
+
+#mobileStage #vassalPanel .pp-city-card-troops b {
+  font-size: 22px;
 }
 
 #mobileStage .pp-city-page-btn {
@@ -1655,13 +2464,86 @@ body {
   height: 80px;
 }
 
-#mobileStage #vassalPanel .pm-player-item {
-  min-height: 96px;
-  padding: 16px;
+#mobileStage #vassalPanel .pm-player-list {
+  gap: 10px;
 }
 
-#mobileStage #vassalPanel .pm-player-btn {
+#mobileStage #vassalPanel .pm-player-item {
+  min-height: 112px;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+#mobileStage #vassalPanel button.pm-player-btn:not(.pp-help-btn):not(.ap-tab),
+#mobileStage #vassalPanel button.pm-player-info:not(.pp-help-btn):not(.ap-tab) {
+  border: 0;
+  border-image: none;
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #vassalPanel button.pm-player-btn:not(.pp-help-btn):not(.ap-tab) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  color: #f3ead4;
   font-size: 28px;
+  text-align: left;
+}
+
+#mobileStage #vassalPanel .pm-player-avatar {
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+}
+
+#mobileStage #vassalPanel .pm-player-main {
+  gap: 6px;
+}
+
+#mobileStage #vassalPanel .pm-player-main strong {
+  color: #f3ead4;
+  font-size: 28px;
+}
+
+#mobileStage #vassalPanel .pm-player-main small,
+#mobileStage #vassalPanel .pm-player-faction {
+  max-width: none;
+  color: #cbb892;
+  font-size: 22px;
+}
+
+#mobileStage #vassalPanel .pm-player-sub {
+  gap: 8px 12px;
+}
+
+#mobileStage #vassalPanel .pm-player-status {
+  padding: 2px 10px;
+  font-size: 20px;
+}
+
+#mobileStage #vassalPanel button.pm-player-info:not(.pp-help-btn):not(.ap-tab) {
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+  color: #ffe7a8;
+  border: 1px solid rgba(232, 180, 90, 0.55);
+  border-radius: 50%;
+  background: rgba(232, 180, 90, 0.12);
+}
+
+#mobileStage #vassalPanel .pm-player-info .cell-action-icon {
+  width: 32px;
+  height: 32px;
 }
 
 #mobileStage .lobby-card:has(#shopPage:not([hidden])) > .lobby-head {
@@ -3926,7 +4808,7 @@ body {
   overflow: auto;
   align-content: start;
   align-items: start;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 #mobileStage #playerPanel .pp-build-queue .build-list > .pp-empty {
@@ -3962,6 +4844,7 @@ body {
   color: #f3ead4;
 }
 
+/* 按钮采用与右上角徽标一致的皮革金边底图（矩形，非圆形）；选中/悬停切换为高亮金边底图 */
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn,
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn:hover,
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn.is-active,
@@ -3975,7 +4858,7 @@ body {
   border-width: 14px;
   border-color: transparent;
   border-radius: 0;
-  border-image: url("/m/assets/ui/match/build-btn-bg.png") 52 fill / 14px / 0 stretch;
+  border-image: url("/m/assets/ui/match/live-ops-btn.png") 56 fill / 14px / 0 stretch;
   background: transparent;
   box-shadow: none;
   color: #ffe7a8;
@@ -3983,12 +4866,13 @@ body {
 }
 
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn {
-  color: #d7c4a0;
+  color: #ffe7a8;
 }
 
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn.is-active,
 #mobileStage #ppViewBuild .pp-build-branch-tabs .pp-transport-btn:hover {
-  color: #ffe7a8;
+  border-image: url("/m/assets/ui/match/live-ops-btn-on.png") 56 fill / 14px / 0 stretch;
+  color: #fff4d4;
 }
 
 #mobileStage #ppViewBuild button:disabled {
@@ -4039,9 +4923,10 @@ body {
 #mobileStage #ppViewBuild .outdoor-build-card,
 #mobileStage #ppViewBuild .defense-fort-card,
 #mobileStage #ppViewBuild .build-card {
-  border-color: rgba(232, 180, 90, 0.42);
-  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
-  background-color: rgba(12, 10, 8, 0.54);
+  border: 2px solid rgba(232, 180, 90, 0.92);
+  box-shadow: inset 0 0 0 1px rgba(255, 220, 140, 0.28);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.36), rgba(12, 10, 8, 0.32));
+  background-color: rgba(12, 10, 8, 0.32);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -4156,7 +5041,7 @@ body {
 #mobileStage #playerPanel .outdoor-build-list,
 #mobileStage #playerPanel .defense-fort-list,
 #mobileStage #ppBuildInnerPane .pp-manage-embedded .build-modal .build-modal-list {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -4292,8 +5177,33 @@ body {
 
 #mobileStage #playerPanel .recruit-kind-cost,
 #mobileStage #playerPanel .recruit-kind-lock {
-  font-size: 24px;
-  line-height: 72px;
+  font-size: 26px;
+  line-height: 1;
+}
+
+#mobileStage #playerPanel .recruit-kind-cost.res-value:has(.res-kind-icon) {
+  box-sizing: border-box;
+  min-width: 140px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0 12px;
+  gap: 8px;
+  border-width: 8px;
+  font-size: 26px;
+  line-height: 1;
+}
+
+#mobileStage #playerPanel .recruit-kind-cost.res-value.money:has(.res-kind-icon) {
+  border-image: var(--res-money-plate-sm) 36 fill / 8px / 0 stretch;
+}
+
+#mobileStage #playerPanel .recruit-kind-cost.res-value.food:has(.res-kind-icon) {
+  border-image: var(--res-food-plate-sm) 36 fill / 8px / 0 stretch;
+}
+
+#mobileStage #playerPanel .recruit-kind-cost .res-kind-icon {
+  width: 32px;
+  height: 32px;
 }
 
 #mobileStage #playerPanel .recruit-kind-head button {
@@ -4401,9 +5311,6 @@ body {
   color: #f3ead4;
 }
 
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn,
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:hover,
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn.is-active,
 #mobileStage #ppCityDetail button {
   display: inline-flex;
   align-items: center;
@@ -4414,27 +5321,93 @@ body {
   border-width: 14px;
   border-color: transparent;
   border-radius: 0;
-  border-image: url("/m/assets/ui/match/build-btn-bg.png") 52 fill / 14px / 0 stretch;
+  border-image: url("/m/assets/ui/match/live-ops-btn.png") 56 fill / 14px / 0 stretch;
   background: transparent;
   box-shadow: none;
   color: #ffe7a8;
   line-height: 1.2;
 }
 
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn {
-  color: #d7c4a0;
-  font-size: 28px;
+/* 管理侧栏四个按钮：长方形金边图标 */
+#mobileStage .game-viewport > #ppCityManageTabs {
+  gap: 8px;
 }
 
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn.is-active,
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:hover {
-  color: #ffe7a8;
+#mobileStage #ppCityManageTabs > .pp-transport-btn,
+#mobileStage #ppCityManageTabs > .pp-transport-btn:hover,
+#mobileStage #ppCityManageTabs > .pp-transport-btn.is-active {
+  display: block;
+  box-sizing: border-box;
+  width: 112px;
+  height: 80px;
+  min-height: 80px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background-color: transparent;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: none;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  overflow: visible;
 }
 
-#mobileStage #ppCityDetail button:disabled,
-#mobileStage #ppCityDetail .pp-manage-tabs > .pp-transport-btn:disabled {
+#mobileStage #ppOpenRecruitBtn {
+  background-image: url("/m/assets/ui/match/manage-recruit.png");
+}
+
+#mobileStage #ppMoveCapitalBtn {
+  background-image: url("/m/assets/ui/match/manage-capital.png");
+}
+
+#mobileStage #ppAbandonCityBtn {
+  background-image: url("/m/assets/ui/match/manage-abandon.png");
+}
+
+#mobileStage #ppOfficeTab {
+  background-image: url("/m/assets/ui/match/manage-office.png");
+}
+
+#mobileStage #ppOpenRecruitBtn.is-active {
+  background-image: url("/m/assets/ui/match/manage-recruit-on.png");
+}
+
+#mobileStage #ppMoveCapitalBtn.is-active {
+  background-image: url("/m/assets/ui/match/manage-capital-on.png");
+}
+
+#mobileStage #ppAbandonCityBtn.is-active {
+  background-image: url("/m/assets/ui/match/manage-abandon-on.png");
+}
+
+#mobileStage #ppOfficeTab.is-active {
+  background-image: url("/m/assets/ui/match/manage-office-on.png");
+}
+
+#mobileStage #ppCityManageTabs > .pp-transport-btn.is-active,
+#mobileStage #ppCityManageTabs > .pp-transport-btn:hover:not(:disabled) {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+}
+
+#mobileStage #ppCityDetail button:disabled {
   opacity: 0.72;
   color: #d7c4a0;
+}
+
+#mobileStage #ppCityManageTabs > .pp-transport-btn:disabled {
+  opacity: 0.82;
+  filter: grayscale(0.25) brightness(0.82);
+}
+
+#mobileStage #ppCityDetail .recruit-kind-head button {
+  border: 0;
+  border-image: none;
+  background: url("/m/assets/ui/match/nav-action-btn.png") center / 100% 100% no-repeat;
+  color: #ffe7a8;
 }
 
 #mobileStage #ppCityDetail .manage-modal-head h3,
@@ -4519,7 +5492,29 @@ body {
 #mobileStage #ppCityDetail .recruit-kind-cost,
 #mobileStage #ppCityDetail .recruit-kind-lock {
   font-size: 26px;
-  line-height: 1.3;
+  line-height: 1;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost.res-value:has(.res-kind-icon) {
+  min-width: 140px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0 12px;
+  gap: 8px;
+  border-width: 8px;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost.res-value.money:has(.res-kind-icon) {
+  border-image: var(--res-money-plate-sm) 36 fill / 8px / 0 stretch;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost.res-value.food:has(.res-kind-icon) {
+  border-image: var(--res-food-plate-sm) 36 fill / 8px / 0 stretch;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-cost .res-kind-icon {
+  width: 32px;
+  height: 32px;
 }
 
 #mobileStage #ppCityDetail .recruit-kind-head button,
@@ -4949,8 +5944,7 @@ body {
 }
 
 #mobileStage #vassalPanel .vassal-tabs button,
-#mobileStage #vassalPanel .mine-roster-tabs .ap-tab,
-#mobileStage #vassalPanel button:not(.pp-help-btn) {
+#mobileStage #vassalPanel button:not(.pp-help-btn):not(.ap-tab):not(.pm-player-btn):not(.pm-player-info):not(.pp-city-card) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4965,8 +5959,7 @@ body {
   color: #ffe7a8;
 }
 
-#mobileStage #vassalPanel .vassal-tabs button,
-#mobileStage #vassalPanel .mine-roster-tabs .ap-tab {
+#mobileStage #vassalPanel .vassal-tabs button {
   min-height: 112px;
   height: 112px;
   color: #d7c4a0;
@@ -4974,13 +5967,80 @@ body {
 }
 
 #mobileStage #vassalPanel .vassal-tabs button.active,
-#mobileStage #vassalPanel .vassal-tabs button:hover,
-#mobileStage #vassalPanel .mine-roster-tabs .ap-tab.is-active,
-#mobileStage #vassalPanel .mine-roster-tabs .ap-tab:hover {
+#mobileStage #vassalPanel .vassal-tabs button:hover {
   border-image: url("/m/assets/ui/match/vassal-tab-on-bg.png") 48 fill / 16px / 0 stretch;
   color: #fff4d4;
   background: transparent;
   box-shadow: none;
+}
+
+/* 自己页顶部主公 / 城池 / 人才 / 俘虏：金框背景图，外轮廓跟顶部导航圆钮同一套金边 */
+#mobileStage #vassalPanel .mine-roster-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab:hover,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab.is-active {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: 76px;
+  min-height: 76px;
+  margin-bottom: 0;
+  padding: 8px 6px 6px;
+  white-space: nowrap;
+  border: 0;
+  border-image: none;
+  border-radius: 0;
+  background: url("/m/assets/ui/match/mine-roster-tab-bg.png") center / 100% 100% no-repeat;
+  background-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+  color: #d7c4a0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+  filter: none;
+  text-shadow: none;
+}
+
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab:hover {
+  color: #ffe7a8;
+}
+
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab.is-active,
+#mobileStage #vassalPanel .mine-roster-tabs .ap-tab.is-active:hover {
+  color: #ffe7a8;
+  background: url("/m/assets/ui/match/mine-roster-tab-on-bg.png") center / 100% 100% no-repeat;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #vassalPanel .mine-roster-tabs .pp-city-count {
+  position: static;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: none;
+  background: transparent;
+  pointer-events: none;
 }
 
 #mobileStage #vassalPanel h2,
@@ -5071,5 +6131,793 @@ body {
   background: rgba(12, 10, 8, 0.72);
   color: #e8b45a;
   box-shadow: none;
+}
+
+/* 计谋幕府、运输运出运入：长方形金边图标，贴在操作面板外侧 */
+#mobileStage .game-viewport > #schemeOfficeSwitch,
+#mobileStage .game-viewport > #ppTransportTabs {
+  gap: 8px;
+  width: 112px;
+}
+
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn,
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn:hover,
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn.is-active,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn:hover,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn.is-active {
+  display: block;
+  box-sizing: border-box;
+  width: 112px;
+  height: 80px;
+  min-height: 80px;
+  padding: 0;
+  border: 0;
+  border-image: none;
+  border-radius: 12px;
+  background-color: transparent;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: none;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  writing-mode: horizontal-tb;
+  overflow: visible;
+}
+
+#mobileStage .game-viewport > #schemeOfficeSwitch > .scheme-office-btn {
+  position: relative;
+  background-image: url("/m/assets/ui/match/scheme-office.png");
+}
+
+#mobileStage .game-viewport > #ppTransportTabs > #ppTransportTabOut {
+  background-image: url("/m/assets/ui/match/transport-out.png");
+}
+
+#mobileStage .game-viewport > #ppTransportTabs > #ppTransportTabIn {
+  background-image: url("/m/assets/ui/match/transport-in.png");
+}
+
+#mobileStage .game-viewport > #schemeOfficeSwitch > .scheme-office-btn.is-active {
+  background-image: url("/m/assets/ui/match/scheme-office-on.png");
+}
+
+#mobileStage .game-viewport > #ppTransportTabs > #ppTransportTabOut.is-active {
+  background-image: url("/m/assets/ui/match/transport-out-on.png");
+}
+
+#mobileStage .game-viewport > #ppTransportTabs > #ppTransportTabIn.is-active {
+  background-image: url("/m/assets/ui/match/transport-in-on.png");
+}
+
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn.is-active,
+#mobileStage .game-viewport > #schemeOfficeSwitch > .pp-transport-btn:hover:not(:disabled),
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn.is-active,
+#mobileStage .game-viewport > #ppTransportTabs > .pp-transport-btn:hover:not(:disabled) {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+}
+
+#mobileStage #schemeOfficeSwitch[data-office-count]:not([data-office-count="0"]):not([data-office-count="1"]) > .scheme-office-btn::after {
+  content: attr(data-office-mark);
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 14px;
+  background: rgba(12, 10, 8, 0.82);
+  color: #ffe7a8;
+  font-size: 20px;
+  line-height: 28px;
+  text-align: center;
+}
+
+#mobileStage #ppViewScheme > .pp-manage-layout,
+#mobileStage #ppViewScheme .pp-manage-pane {
+  width: 100%;
+  min-width: 0;
+}
+
+#mobileStage #schemeSkillsSection > .pp-city-head {
+  display: none;
+}
+
+#mobileStage #ppViewScheme .scheme-skills {
+  gap: 12px;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-card {
+  align-items: center;
+  gap: 12px;
+  min-height: 148px;
+  padding: 14px 12px;
+  border-color: rgba(232, 180, 90, 0.42);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.58), rgba(12, 10, 8, 0.54));
+}
+
+#mobileStage #ppViewScheme .scheme-skill-card:hover:not(:disabled) {
+  border-color: rgba(232, 180, 90, 0.72);
+  background: linear-gradient(180deg, rgba(64, 48, 22, 0.66), rgba(18, 14, 10, 0.6));
+}
+
+#mobileStage #ppViewScheme .scheme-skill-ring {
+  width: 64px;
+  height: 64px;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-mark {
+  font-size: 28px;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-body {
+  gap: 4px;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-name {
+  color: #f3ead4;
+  font-size: 28px;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-meta,
+#mobileStage #ppViewScheme .scheme-skill-cost {
+  color: #e8d7b0;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppViewScheme .scheme-skill-cost .res-kind-icon {
+  width: 24px;
+  height: 24px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-section h2,
+#mobileStage #ppViewScheme .scheme-lock-section h2,
+#mobileStage #ppViewScheme .scheme-hint,
+#mobileStage #ppViewScheme .scheme-empty {
+  font-size: 26px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-section {
+  min-height: 0;
+  padding: 12px;
+  border: 2px solid rgba(232, 180, 90, 0.72);
+  background: linear-gradient(180deg, rgba(48, 36, 18, 0.42), rgba(12, 10, 8, 0.36));
+}
+
+#mobileStage #ppViewScheme .scheme-ops-body {
+  gap: 12px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-hint,
+#mobileStage #ppViewScheme .scheme-modal-tip,
+#mobileStage #ppViewScheme .scheme-modal-hint,
+#mobileStage #ppViewScheme .scheme-result-text {
+  color: #f3ead4;
+  font-size: 26px;
+  line-height: 1.45;
+}
+
+#mobileStage #ppViewScheme .scheme-modal-cost {
+  color: #e8b45a;
+  font-size: 24px;
+  line-height: 1.4;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-building {
+  height: 72px;
+  min-height: 72px;
+  padding: 0 12px;
+  border: 2px solid rgba(232, 120, 74, 0.72);
+  border-radius: 6px;
+  background: rgba(232, 120, 74, 0.16);
+  color: #ffd0bf;
+  font-size: 26px;
+  line-height: 68px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-building.is-selected {
+  border-color: rgba(255, 214, 90, 0.95);
+  background: rgba(255, 214, 90, 0.2);
+  color: #ffe7a8;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-actions {
+  gap: 12px;
+}
+
+#mobileStage #ppViewScheme .scheme-ops-actions button {
+  height: 72px;
+  min-height: 72px;
+  font-size: 28px;
+}
+
+#mobileStage #ppViewTransport .transport-task-title {
+  height: auto;
+}
+
+#mobileStage #ppViewTransport .transport-task-head h2 {
+  color: #f3ead4;
+  font-size: 32px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppViewTransport .transport-task-head h2::before {
+  width: 6px;
+  height: 24px;
+  margin-right: 10px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-name:has(.res-kind-icon) {
+  height: 48px;
+  padding: 0 10px;
+  border-width: 8px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-name .res-kind-icon {
+  width: 32px;
+  height: 32px;
+}
+
+#mobileStage #ppViewTransport .transport-amount-have,
+#mobileStage #ppViewTransport .transport-amount-have:not(.res-value),
+#mobileStage #ppViewTransport .transport-troop-grid .transport-amount-name,
+#mobileStage #ppViewTransport .transport-troop-grid .transport-amount-have,
+#mobileStage #ppViewTransport .transport-troop-have,
+#mobileStage #ppViewTransport .transport-troop-title,
+#mobileStage #ppViewTransport .transport-task-periodic span {
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+#mobileStage #ppViewTransport .transport-troop-title {
+  color: #e8d7b0;
+}
+
+#mobileStage #ppViewTransport .transport-task-form .transport-task-periodic {
+  min-height: 56px;
+  gap: 10px;
+}
+
+#mobileStage #ppViewTransport .transport-task-form .transport-task-periodic input {
+  width: 32px;
+  height: 32px;
+}
+
+#mobileStage #ppViewTransport .transport-add-btn,
+#mobileStage #ppViewTransport .transport-task-foot .transport-add-btn {
+  height: 72px;
+  min-height: 72px;
+  padding: 0 16px;
+  border-color: rgba(255, 231, 168, 0.4);
+  background: rgba(12, 10, 8, 0.6);
+  color: #ffe7a8;
+  font-size: 28px;
+  line-height: 70px;
+}
+
+#mobileStage #ppViewTransport .pp-task-head strong,
+#mobileStage #ppViewTransport .pp-task-meta,
+#mobileStage #ppViewTransport .pp-empty {
+  font-size: 26px;
+}
+
+#mobileStage #ppViewTransport .pp-task-actions button {
+  width: 48px;
+  height: 48px;
+}
+
+/* 建筑页签：跟管理侧栏同一位置、同一套长方形图标 */
+#mobileStage .game-viewport > #ppBuildTabs {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 112px;
+  border: 0;
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn,
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn:hover,
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn.is-active {
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  width: 112px;
+  height: 80px;
+  min-height: 80px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-image: none;
+  border-radius: 12px;
+  background-color: transparent;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: none;
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+  writing-mode: horizontal-tb;
+  overflow: visible;
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabConstruct {
+  background-image: url("/m/assets/ui/match/build-tab-construct.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabBuilt {
+  background-image: url("/m/assets/ui/match/build-tab-built.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabQueue {
+  background-image: url("/m/assets/ui/match/build-tab-queue.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabConstruct.is-active {
+  background-image: url("/m/assets/ui/match/build-tab-construct-on.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabBuilt.is-active {
+  background-image: url("/m/assets/ui/match/build-tab-built-on.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > #ppBuildTabQueue.is-active {
+  background-image: url("/m/assets/ui/match/build-tab-queue-on.png");
+}
+
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn.is-active,
+#mobileStage .game-viewport > #ppBuildTabs > .pp-transport-btn:hover:not(:disabled) {
+  filter: brightness(1.16);
+  box-shadow: 0 0 18px rgba(255, 214, 120, 0.72);
+}
+
+#mobileStage .game-viewport > #ppBuildTabs .pp-tab-dot {
+  top: 10px;
+  right: 12px;
+  width: 16px;
+  height: 16px;
+}
+
+/* 招兵确定、建筑修复升级建造：导航栏同款皮革金边，只显示文字 */
+#mobileStage #ppCityDetail .recruit-kind-head button,
+#mobileStage #ppViewBuild .build-go,
+#mobileStage #ppViewBuild .outdoor-build-go,
+#mobileStage #ppViewBuild .defense-fort-card button,
+#mobileStage #ppViewBuild .defense-info-actions button,
+#mobileStage #ppViewBuild #cityDefenseRepairBtn,
+#mobileStage #ppViewBuild #cityDefenseUpgradeBtn {
+  border: 0;
+  border-image: none;
+  border-radius: 0;
+  background: url("/m/assets/ui/match/nav-action-btn.png") center / 100% 100% no-repeat;
+  color: #ffe7a8;
+}
+
+#mobileStage #ppCityDetail .recruit-kind-head button:hover:not(:disabled),
+#mobileStage #ppViewBuild .build-go:hover:not(:disabled),
+#mobileStage #ppViewBuild .outdoor-build-go:hover:not(:disabled),
+#mobileStage #ppViewBuild .defense-fort-card button:hover:not(:disabled),
+#mobileStage #ppViewBuild .defense-info-actions button:hover:not(:disabled),
+#mobileStage #ppViewBuild #cityDefenseRepairBtn:hover:not(:disabled),
+#mobileStage #ppViewBuild #cityDefenseUpgradeBtn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+/* 城破提示、设置留守兵数：去掉青色，按舞台放大 */
+#mobileStage #vassalMask {
+  position: absolute;
+  padding: 48px;
+}
+
+#mobileStage #vassalMask .modal-card {
+  width: min(1100px, calc(100% - 96px));
+  padding: 48px 56px 40px;
+  background: url("/m/assets/ui/match/dialog-bg.png") center / 100% 100% no-repeat;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: #f3ead4;
+}
+
+#mobileStage #vassalMask .modal-card.seize-garrison-card,
+#mobileStage #vassalMask .attack-card:has(.choice-title-row) {
+  width: min(1180px, calc(100% - 96px));
+  max-height: calc(100% - 96px);
+}
+
+#mobileStage #vassalMask .modal-card h2,
+#mobileStage #vassalMask .choice-title-row h2 {
+  margin: 0;
+  color: #f3ead4;
+  font-size: 40px;
+}
+
+#mobileStage #vassalMask .choice-title-row {
+  gap: 16px;
+  margin: 0 0 24px;
+}
+
+#mobileStage #vassalMask .choice-title-clock,
+#mobileStage #vassalMask .conscript-clock-line,
+#mobileStage #vassalMask .conscript-clock-line strong {
+  color: #e8b45a;
+  font-size: 28px;
+}
+
+#mobileStage #vassalMask .conscript-clock-line strong {
+  font-size: 40px;
+}
+
+#mobileStage #vassalMask .modal-card p,
+#mobileStage #vassalMask .attack-desc,
+#mobileStage #vassalMask .attack-hint,
+#mobileStage #vassalMask .attack-field label {
+  color: #f3ead4;
+  font-size: 28px;
+  line-height: 1.6;
+}
+
+#mobileStage #vassalMask .pp-help-btn {
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(226, 195, 122, 0.72);
+  color: #e8b45a;
+  font-size: 24px;
+}
+
+#mobileStage #vassalMask .pp-help-btn:hover,
+#mobileStage #vassalMask .pp-help-btn:focus {
+  background: rgba(232, 180, 90, 0.16);
+}
+
+#mobileStage #vassalMask .pp-help-tip {
+  border-color: rgba(226, 195, 122, 0.42);
+  background: rgba(18, 14, 10, 0.96);
+  color: #f3ead4;
+  font-size: 24px;
+}
+
+#mobileStage #vassalMask .attack-field input,
+#mobileStage #vassalMask .attack-field select {
+  min-height: 72px;
+  padding: 0 20px;
+  color: #f3ead4;
+  background: rgba(8, 10, 14, 0.72);
+  border: 1px solid rgba(226, 195, 122, 0.55);
+  font-size: 28px;
+}
+
+#mobileStage #vassalMask .attack-field input:focus,
+#mobileStage #vassalMask .attack-field select:focus {
+  border-color: rgba(232, 180, 90, 0.9);
+}
+
+#mobileStage #vassalMask .modal-actions {
+  gap: 20px;
+}
+
+#mobileStage #vassalMask .modal-actions button {
+  min-height: 96px;
+  padding: 0 24px;
+  border: 0;
+  background: transparent url("/m/assets/ui/match/dialog-btn.png") center / 100% 100% no-repeat;
+  color: #f3ead4;
+  font-size: 32px;
+}
+
+#mobileStage #vassalMask .modal-actions button.primary {
+  background: transparent url("/m/assets/ui/match/dialog-btn-ok.png") center / 100% 100% no-repeat;
+  color: #ffe7a8;
+}
+
+#mobileStage #vassalMask .modal-actions button:disabled {
+  filter: grayscale(0.25) brightness(0.82);
+  color: rgba(243, 234, 212, 0.55);
+}
+
+/* 结算界面：铺满舞台，背景与商城一致 */
+#mobileStage #roundResult.round-result {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 56px 72px 48px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(36, 58, 110, 0.45), transparent 46%),
+    linear-gradient(180deg, #07111f 0%, #0c1830 48%, #140c14 100%);
+}
+
+#mobileStage #roundResult.round-result.hidden {
+  display: none;
+}
+
+#mobileStage #roundResult .round-result-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#mobileStage #roundResult .round-result-card h2 {
+  margin: 0 0 16px;
+  color: #f5d785;
+  font-size: 48px;
+  text-align: center;
+}
+
+#mobileStage #roundResult .round-result-reason {
+  margin: 0 0 28px;
+  color: #d8c7a4;
+  font-size: 28px;
+  text-align: center;
+}
+
+#mobileStage #roundResult .round-result-board {
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: 28px;
+  margin: 0 0 32px;
+  overflow: auto;
+}
+
+#mobileStage #roundResult .round-result-row,
+#mobileStage #roundResult .round-result-row.is-single,
+#mobileStage #roundResult .round-result-row.is-lose {
+  justify-content: center;
+  gap: 20px;
+}
+
+#mobileStage #roundResult .round-result-player {
+  width: 240px;
+  gap: 8px;
+  padding: 24px 16px 18px;
+  border: 1px solid rgba(226, 195, 122, 0.38);
+  border-radius: 10px;
+  background: rgba(8, 12, 20, 0.55);
+}
+
+#mobileStage #roundResult .round-result-player.is-lord,
+#mobileStage #roundResult .round-result-player.is-win {
+  border-color: rgba(245, 215, 133, 0.78);
+  background: rgba(255, 210, 74, 0.12);
+}
+
+#mobileStage #roundResult .round-result-player.is-cabinet {
+  border-color: rgba(226, 195, 122, 0.5);
+  background: rgba(232, 180, 90, 0.08);
+}
+
+#mobileStage #roundResult .round-result-crown {
+  width: 44px;
+  height: 28px;
+}
+
+#mobileStage #roundResult .round-result-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+}
+
+#mobileStage #roundResult .round-result-player strong {
+  font-size: 28px;
+  color: #f3ead4;
+}
+
+#mobileStage #roundResult .round-result-player em,
+#mobileStage #roundResult .round-result-player.is-cabinet em {
+  color: #f5d785;
+  font-size: 24px;
+}
+
+#mobileStage #roundResult .round-result-player.is-lose em,
+#mobileStage #roundResult .round-result-city,
+#mobileStage #roundResult .round-result-stats {
+  color: #d8c7a4;
+  font-size: 22px;
+}
+
+#mobileStage #roundResult .round-result-stats .res-kind-icon {
+  width: 24px;
+  height: 24px;
+}
+
+#mobileStage #roundResult .round-result-rank {
+  color: #e8b45a;
+  font-size: 22px;
+}
+
+#mobileStage #roundResult .round-result-actions {
+  justify-content: center;
+  gap: 20px;
+}
+
+#mobileStage #roundResult .round-result-actions button {
+  min-width: 280px;
+  min-height: 96px;
+  padding: 0 32px;
+  border: 0;
+  background: transparent url("/m/assets/ui/match/dialog-btn-ok.png") center / 100% 100% no-repeat;
+  color: #ffe7a8;
+  font-size: 32px;
+}
+
+#mobileStage #roundResult .round-result-countdown {
+  color: #d8c7a4;
+  font-size: 28px;
+}
+
+/* 军事面板：己方 / 附庸 / 内阁 / 非己方跟势力、管理同一套金色，去掉青色。 */
+#mobileStage #attackPanel {
+  color: #f3ead4;
+}
+
+#mobileStage #attackPanel h2,
+#mobileStage #attackPanel .ap-target-box strong,
+#mobileStage #attackPanel .ap-source-name,
+#mobileStage #attackPanel .ap-vassal-name,
+#mobileStage #attackPanel .ap-player-detail-name,
+#mobileStage #attackPanel .ap-source-board .ap-source-card b,
+#mobileStage #attackPanel #apOtherList .ap-source-card b,
+#mobileStage #attackPanel .pp-help-tip,
+#mobileStage #attackPanel .pp-help-tip span {
+  color: #f3ead4;
+}
+
+#mobileStage #attackPanel .ap-target-kicker,
+#mobileStage #attackPanel .ap-target-meta,
+#mobileStage #attackPanel .ap-source-fixed,
+#mobileStage #attackPanel .ap-source-meta,
+#mobileStage #attackPanel .ap-source-meta span,
+#mobileStage #attackPanel .pp-view-sub,
+#mobileStage #attackPanel .pp-empty,
+#mobileStage #attackPanel .ap-vassal-meta,
+#mobileStage #attackPanel .ap-source-total,
+#mobileStage #attackPanel #apOtherList .troop-card-owner,
+#mobileStage #attackPanel #apOtherList .troop-conscript {
+  color: #cbb892;
+}
+
+#mobileStage #attackPanel .ap-target-meta.is-warn,
+#mobileStage #attackPanel .ap-error {
+  color: #ff8a7a;
+}
+
+#mobileStage #attackPanel .pp-help-tip b {
+  color: #e8b45a;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-num {
+  color: #ffe7a8;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-num.is-ready,
+#mobileStage #attackPanel .ap-source-board .ap-source-card b.is-ready,
+#mobileStage #attackPanel #apOtherList .ap-source-card b.is-ready {
+  color: #7ee0a8;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-num.is-spent,
+#mobileStage #attackPanel .ap-source-board .ap-source-card b.is-spent,
+#mobileStage #attackPanel #apOtherList .ap-source-card b.is-spent {
+  color: #ff8a7a;
+}
+
+#mobileStage #attackPanel .ap-target-box,
+#mobileStage #attackPanel .ap-source-row,
+#mobileStage #attackPanel .ap-vassal-row,
+#mobileStage #attackPanel .ap-source-card,
+#mobileStage #attackPanel .ap-source-side,
+#mobileStage #attackPanel .ap-source-board {
+  border-color: rgba(232, 180, 90, 0.42);
+  color: #f3ead4;
+}
+
+#mobileStage #attackPanel .ap-target-box.is-empty {
+  border-color: rgba(232, 180, 90, 0.28);
+  border-left-color: #cbb892;
+}
+
+#mobileStage #attackPanel .ap-sources > .pp-empty,
+#mobileStage #attackPanel .ap-vassal-list > .pp-empty {
+  border-color: rgba(232, 180, 90, 0.28);
+  color: #cbb892;
+}
+
+#mobileStage #attackPanel .ap-source-board .ap-source-card em,
+#mobileStage #attackPanel #apOtherList .ap-source-card em {
+  background: rgba(232, 180, 90, 0.22);
+  color: #ffe7a8;
+}
+
+#mobileStage #attackPanel .ap-source-amount,
+#mobileStage #attackPanel input {
+  border: 1px solid rgba(232, 180, 90, 0.42);
+  background: rgba(12, 10, 8, 0.72);
+  color: #f3ead4;
+}
+
+#mobileStage #attackPanel .ap-source-amount:focus {
+  border-color: #e8b45a;
+}
+
+#mobileStage #attackPanel button:not(.pp-help-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: 14px;
+  border-color: transparent;
+  border-radius: 0;
+  border-image: url("/m/assets/ui/match/vassal-btn-bg.png") 48 / 16px / 0 stretch;
+  background: rgba(28, 24, 18, 0.55);
+  background-color: rgba(28, 24, 18, 0.55);
+  box-shadow: none;
+  color: #ffe7a8;
+}
+
+#mobileStage #attackPanel button:not(.pp-help-btn):hover:not(:disabled) {
+  border-image: url("/m/assets/ui/match/vassal-tab-on-bg.png") 48 / 16px / 0 stretch;
+  background: rgba(48, 38, 20, 0.62);
+  background-color: rgba(48, 38, 20, 0.62);
+  color: #fff4d4;
+}
+
+#mobileStage #attackPanel button:not(.pp-help-btn):disabled {
+  opacity: 0.72;
+  color: #d7c4a0;
+}
+
+#mobileStage #attackPanel .ap-vassal-cancel {
+  color: #ffb0a0;
+}
+
+#mobileStage #attackPanel .ap-vassal-relief,
+#mobileStage #attackPanel .ap-vassal-relief.is-relief-aiding {
+  color: #f0c26a;
+}
+
+#mobileStage #attackPanel .ap-vassal-relief.is-relief-rejected {
+  color: #e07070;
+}
+
+#mobileStage #attackPanel .pp-help-btn {
+  border: 1px solid rgba(232, 180, 90, 0.55);
+  background: rgba(12, 10, 8, 0.55);
+  color: #e8b45a;
+  box-shadow: none;
+}
+
+#mobileStage #attackPanel .pp-help-btn:hover,
+#mobileStage #attackPanel .pp-help-btn:focus {
+  background: rgba(232, 180, 90, 0.16);
+}
+
+#mobileStage #attackPanel .pp-help-tip {
+  border-color: rgba(232, 180, 90, 0.42);
+  background: rgba(12, 10, 8, 0.94);
+  color: #f3ead4;
+}
+
+#mobileStage #attackPanel .ap-source-pager,
+#mobileStage #attackPanel .ap-source-pager span {
+  color: #cbb892;
 }
 

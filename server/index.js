@@ -2775,6 +2775,8 @@ function start() {
   // 服务重启后按房间恢复未结束的对局快照，并把停机期间的每日产出补上
   for (const room of rooms.values()) inRoom(room, () => api.restoreRoundSnapshotFromDisk());
   for (const room of [...rooms.values()]) inRoom(room, () => api.sweepOfflinePlayers());
+  // 启动时清理历史遗留：没有真人成员的自建房，不能残留机器人/空房主
+  for (const room of [...rooms.values()]) inRoom(room, () => api.resetPlayerRoomHostIfEmpty(room));
   const lan = [];
   for (const list of Object.values(os.networkInterfaces())) {
     for (const it of list || []) {
@@ -2788,7 +2790,7 @@ function start() {
   for (const ip of lan) console.log(`  局域网访问: http://${ip}:${PORT}`);
   console.log(`  WebSocket:  ws://<同一地址>:${PORT}/ws`);
   console.log(`  管理后台:   http://localhost:${PORT}/admin  （局域网同地址 /admin）`);
-  startHttps(lan);
+  if (!process.env.RTS_NO_HTTPS) startHttps(lan);
   console.log(`  座位：${api.cfg().capacity} 名玩家（无房主），满员且全员准备后开始；地图 ${api.roomMap()?.name || '无'}`);
   const summary = storageSummary();
   console.log(

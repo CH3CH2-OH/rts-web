@@ -7,11 +7,15 @@ import {
   appendBotLogLine,
   botBrainAlreadyLogged,
   botLogFileName,
+  botLogUsage,
+  clearBotLogs,
   compactBotQuery,
   ensureBotMatchLog,
   pruneBotLogs,
   readBotLogLines,
+  resetBotBrainLoggedCache,
   safeBotLog,
+  setBotLogEnabled,
 } from './botLog.js';
 import { formatBotLogExport } from './botLogExport.js';
 
@@ -95,6 +99,45 @@ test('prune deletes files older than 7 days and keeps newer files', () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+test('disabled switch skips writing log lines', () => {
+  setBotLogEnabled(false);
+  try {
+    const dataDir = tempDir();
+    const created = ensureBotMatchLog({ dataDir, header: { t: 'match', roomId: 'r1', round: 1, startedAt: Date.now() } });
+    assert.equal(created.path, '');
+    const appended = appendBotLogLine({ dataDir, roomId: 'r1', round: 1, startedAt: Date.now(), row: { t: 'think' } });
+    assert.equal(appended.path, '');
+    assert.equal(fs.existsSync(created.path), false);
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  } finally {
+    setBotLogEnabled(true);
+  }
+});
+
+test('botLogUsage sums current log file sizes', () => {
+  const dataDir = tempDir();
+  assert.deepEqual(botLogUsage(dataDir), { bytes: 0, files: 0 });
+  const dir = path.join(dataDir, 'bot-logs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.jsonl'), '12345');
+  fs.writeFileSync(path.join(dir, 'b.jsonl'), 'abc');
+  fs.mkdirSync(path.join(dir, 'nested'));
+  assert.deepEqual(botLogUsage(dataDir), { bytes: 8, files: 2 });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('clearBotLogs removes all log files', () => {
+  const dataDir = tempDir();
+  const dir = path.join(dataDir, 'bot-logs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.jsonl'), '{}\n');
+  fs.writeFileSync(path.join(dir, 'b.jsonl'), '{}\n');
+  const result = clearBotLogs(dataDir);
+  assert.equal(result.removed, 2);
+  assert.equal(fs.readdirSync(dir).length, 0);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
 test('safeBotLog swallows write errors', () => {
   const result = safeBotLog(() => {
     throw new Error('disk full');
@@ -172,4 +215,55 @@ test('export prints plan goal, keep, current step, and reason', () => {
   assert.equal(text.includes('占领最高等级城'), true);
   assert.equal(text.includes('还没有计划'), true);
   assert.equal(text.includes('build-field'), true);
+});
+
+test('export prints intent and picked stage goal', () => {
+  const text = formatBotLogExport([
+    { t: 'match', roomId: 'room-2', round: 3, mapName: '15城' },
+    {
+      t: 'think',
+      day: 3,
+      name: '机器人1',
+      money: 10,
+      food: 20,
+      troops: 30,
+      honor: 1,
+      intent: { stance: 'expand', focusCityId: 'c2', reason: '焦点城仍可打' },
+      picked: { id: 'attack', score: 88, reason: '推演能打下' },
+      issues: [],
+    },
+  ]);
+  assert.equal(text.includes('expand'), true);
+  assert.equal(text.includes('c2'), true);
+  assert.equal(text.includes('attack'), true);
+});
+
+test('brain lookup rereads a small log after the cache is cleared', () => {
+  const dataDir = tempDir();
+  const startedAt = Date.parse('2026-12-29T04:05:06');
+  const created = ensureBotMatchLog({
+    dataDir,
+    header: { t: 'match', roomId: 'room-2', round: 1, startedAt, bots: [] },
+  });
+  appendBotLogLine({
+    dataDir,
+    roomId: 'room-2',
+    round: 1,
+    startedAt,
+    row: { t: 'think', uid: -2, brain: 'scheme', issues: [] },
+  });
+  resetBotBrainLoggedCache();
+  assert.equal(botBrainAlreadyLogged(created.path, -2, 'scheme'), true);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('brain lookup does not reread a log that is already too large', () => {
+  const dataDir = tempDir();
+  const filePath = path.join(dataDir, 'huge.jsonl');
+  fs.writeFileSync(filePath, `${'x'.repeat(2 * 1024 * 1024 + 10)}\n`);
+  resetBotBrainLoggedCache();
+  const started = Date.now();
+  assert.equal(botBrainAlreadyLogged(filePath, -2, 'scheme'), true);
+  assert.equal(Date.now() - started < 200, true);
+  fs.rmSync(dataDir, { recursive: true, force: true });
 });

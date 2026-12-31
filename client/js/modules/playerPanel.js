@@ -2864,7 +2864,7 @@ function taskKindMatch(kind) {
 }
 
 function paintTaskTabs() {
-  const root = refs.taskPanel;
+  const root = document;
   if (!root) return;
   for (const button of root.querySelectorAll('[data-task-tab]')) {
     const on = button.dataset.taskTab === taskKindFilter;
@@ -5506,9 +5506,9 @@ export function initPlayerPanel() {
       renderTransportTasks();
     });
   }
-  if (refs.taskPanel && refs.taskPanel.dataset.tabsBound !== '1') {
-    refs.taskPanel.dataset.tabsBound = '1';
-    refs.taskPanel.addEventListener('click', (event) => {
+  if (!document.body.dataset.taskTabsBound) {
+    document.body.dataset.taskTabsBound = '1';
+    document.addEventListener('click', (event) => {
       const tab = event.target instanceof Element ? event.target.closest('[data-task-tab]') : null;
       if (!tab || !TASK_TABS.some((item) => item.id === tab.dataset.taskTab)) return;
       taskKindFilter = tab.dataset.taskTab;
