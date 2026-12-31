@@ -3,6 +3,7 @@ import test from 'node:test';
 import { hexMetrics } from './hex.js';
 import {
   TERRAIN_BASE_CACHE_SCALE,
+  fitTerrainCacheScale,
   groundPatternPhase,
   padWorldRect,
   paintHexBounds,
@@ -11,6 +12,7 @@ import {
   shouldRebuildDetailCache,
   terrainDetailScale,
   terrainNeedsDetailCache,
+  terrainUsesViewportCache,
   viewWorldRect,
   viewportCachePadding,
 } from './mapGround.js';
@@ -32,6 +34,16 @@ test('所需分辨率不超过基础缓存档时继续用全图缓存', () => {
   assert.equal(terrainNeedsDetailCache(4, 1), true);
 });
 
+test('手机对局只建当前窗口地形缓存，不建整张大地图缓存', () => {
+  assert.equal(terrainUsesViewportCache(4, 0.722, true), true);
+  assert.equal(terrainUsesViewportCache(0.5, 0.722, true), true);
+  assert.equal(terrainUsesViewportCache(1, 1, false), false);
+  assert.equal(terrainUsesViewportCache(4, 1, false), true);
+  const groundJs = fs.readFileSync(new URL('./mapGround.js', import.meta.url), 'utf8');
+  assert.match(groundJs, /terrainUsesViewportCache/);
+  assert.match(groundJs, /isMobileCanvasBudget/);
+});
+
 test('可见区按镜头和窗口换成世界坐标', () => {
   assert.deepEqual(viewWorldRect(-100, -40, 2, 800, 600), {
     x0: 50,
@@ -51,6 +63,43 @@ test('高清缓存比当前窗口多留半屏余量', () => {
     x1: 35,
     y1: 46,
   });
+});
+
+test('手机窗口地形缓存按屏幕分辨率绘制，缩小后也不对半发糊', () => {
+  const viewW = 2337;
+  const viewH = 1080;
+  const dpr = 1687 / 2337;
+  const mobilePad = viewportCachePadding(viewW, viewH, 1, true);
+  assert.ok(mobilePad.x < viewW * 0.5);
+  for (const scale of [0.285, 1, 4]) {
+    const needed = terrainDetailScale(scale, dpr);
+    const pad = viewportCachePadding(viewW, viewH, scale, true);
+    const frame = {
+      width: viewW / scale + pad.x * 2,
+      height: viewH / scale + pad.y * 2,
+    };
+    const fitted = fitTerrainCacheScale(frame, needed, {
+      maxPixels: MOBILE_CACHE_MAX_PIXELS,
+      maxSide: 4096,
+    });
+    assert.ok(fitted, `scale ${scale} 应能建缓存`);
+    assert.ok(
+      fitted.scale >= needed * 0.95,
+      `scale ${scale}: 缓存分辨率 ${fitted.scale} 低于镜头所需 ${needed}`,
+    );
+    assert.ok(fitted.width * fitted.height <= MOBILE_CACHE_MAX_PIXELS);
+  }
+});
+
+test('地形缓存超出预算时按比例缩小，不直接对半砍分辨率', () => {
+  const fitted = fitTerrainCacheScale({ width: 2000, height: 1200 }, 2, {
+    maxPixels: 4_000_000,
+    maxSide: 4096,
+  });
+  assert.ok(fitted);
+  assert.ok(fitted.width * fitted.height <= 4_000_000);
+  assert.ok(fitted.scale > 1.2, `按比例缩小后仍应接近预算，实际 ${fitted.scale}`);
+  assert.ok(fitted.scale < 2);
 });
 
 test('拖动仍在余量内时不重建高清缓存', () => {

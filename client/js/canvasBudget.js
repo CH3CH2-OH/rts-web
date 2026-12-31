@@ -10,7 +10,7 @@ export const DESKTOP_SHEET_MAX_PIXELS = 24_000_000;
 export const MOBILE_SHEET_MAX_PIXELS = 6_000_000;
 
 export const DESKTOP_CACHE_MAX_PIXELS = 18_000_000;
-export const MOBILE_CACHE_MAX_PIXELS = 8_000_000;
+export const MOBILE_CACHE_MAX_PIXELS = 4_000_000;
 
 export function isIosCanvasDevice(nav = typeof navigator === 'undefined' ? null : navigator) {
   if (!nav) return false;

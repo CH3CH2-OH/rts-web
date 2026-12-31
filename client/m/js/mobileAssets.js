@@ -1,14 +1,25 @@
 /** 手机页把 /assets/ 转到 /m/assets/，电脑页不加载这个脚本。 */
 
 (function () {
+  function rewriteMapRasterToWebp(value) {
+    return String(value == null ? '' : value).replace(
+      /(\/m\/assets\/map\/[^?"'\s)]+)\.(png|jpe?g)(?=$|[?"'\s),])/gi,
+      '$1.webp',
+    );
+  }
+
   function rewriteAssetText(value) {
-    return String(value == null ? '' : value).replace(/(^|["'(\s,])\/assets\//g, '$1/m/assets/');
+    return rewriteMapRasterToWebp(
+      String(value == null ? '' : value).replace(/(^|["'(\s,])\/assets\//g, '$1/m/assets/'),
+    );
   }
 
   function rewriteAssetUrl(value) {
     const text = String(value == null ? '' : value);
-    if (text.startsWith('/assets/')) return '/m' + text;
-    return rewriteAssetText(text).replace(/^(https?:\/\/[^/]+)\/assets\//, '$1/m/assets/');
+    if (text.startsWith('/assets/')) return rewriteMapRasterToWebp('/m' + text);
+    return rewriteMapRasterToWebp(
+      rewriteAssetText(text).replace(/^(https?:\/\/[^/]+)\/assets\//, '$1/m/assets/'),
+    );
   }
 
   window.rtsMobileAssets = { rewriteAssetText, rewriteAssetUrl };

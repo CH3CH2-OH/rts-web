@@ -4,6 +4,7 @@ import {
   backgroundSheetCacheLimit,
   backgroundSheetPixelBudget,
   canvasMaxSide,
+  isMobileCanvasBudget,
   releaseCanvas,
 } from './canvasBudget.js';
 import { traceHex } from './hex.js';
@@ -191,6 +192,15 @@ export function backgroundSheetTargetSize(iw, ih, level, viewW, dpr, maxPixels, 
   return fitSheetSize(targetW, targetH, maxPixels, maxSide);
 }
 
+/** 电脑放大时另做更清晰的背景图。手机直接用原图，避免开局再铺一张六百万像素画布。 */
+export function shouldUpsampleBackgroundSheet({
+  mobile = isMobileCanvasBudget(),
+  level = 1,
+} = {}) {
+  if (mobile) return false;
+  return Number(level) > 1;
+}
+
 /** 按缩放档做一张专用背景。最大档的像素和画面一样多，贴上去时不用再放大。 */
 function backgroundSheet(image, src, level, viewW, dpr) {
   const iw = image.naturalWidth || image.width;
@@ -200,7 +210,7 @@ function backgroundSheet(image, src, level, viewW, dpr) {
   const size = backgroundSheetTargetSize(iw, ih, level, viewW, dpr, maxPixels, maxSide);
   const targetW = size.width;
   const targetH = size.height;
-  if (level <= 1 || targetW <= iw + 1 || typeof document === 'undefined') return image;
+  if (!shouldUpsampleBackgroundSheet({ level }) || targetW <= iw + 1 || typeof document === 'undefined') return image;
   const key = `${src}|${level}|${targetW}x${targetH}`;
   const cached = levelSheets.get(key);
   if (cached) return cached;

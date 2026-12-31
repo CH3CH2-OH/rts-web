@@ -2,7 +2,7 @@
  * 新地面层绘制：地面材质按同类格子合并后连续平铺，自然特征再按行叠在上面。
  * 游戏前端和管理后台共用这里的实现。
  */
-import { canvasMaxSide, releaseCanvas, terrainCachePixelBudget } from './canvasBudget.js';
+import { canvasMaxSide, isMobileCanvasBudget, releaseCanvas, terrainCachePixelBudget } from './canvasBudget.js';
 import { DECOR_EMPTY, decorCodeAt, decorImage, decorImageVersion, drawDecorSprite } from './decor.js';
 import { SQRT3, traceHex } from './hex.js';
 import {
@@ -18,6 +18,8 @@ export const TERRAIN_BASE_CACHE_SCALE = 2;
 const CACHE_SCALE = TERRAIN_BASE_CACHE_SCALE;
 const TILE_HEXES = 2.4;
 const DETAIL_PAD_RATIO = 0.5;
+/** 手机半屏余量会把窗口缓存抬到四百万像素以上，预算再对半缩小后地形发糊。 */
+const MOBILE_DETAIL_PAD_RATIO = 0.25;
 
 const FEATURE_STYLE = {
   forest: { scale: 1.3, y: 0.04, anchor: 'center' },
@@ -57,6 +59,12 @@ export function terrainNeedsDetailCache(cameraScale, dpr) {
   return terrainDetailScale(cameraScale, dpr) > TERRAIN_BASE_CACHE_SCALE + 0.001;
 }
 
+/** 手机只缓存当前窗口。整张地图按六边形半径放大后，开局会再铺一张近八百万像素的底图。 */
+export function terrainUsesViewportCache(cameraScale, dpr, mobile = isMobileCanvasBudget()) {
+  if (mobile) return true;
+  return terrainNeedsDetailCache(cameraScale, dpr);
+}
+
 export function viewWorldRect(panX, panY, scale, viewW, viewH) {
   const safeScale = Number(scale) > 0 ? Number(scale) : 1;
   return {
@@ -67,11 +75,12 @@ export function viewWorldRect(panX, panY, scale, viewW, viewH) {
   };
 }
 
-export function viewportCachePadding(viewW, viewH, scale) {
+export function viewportCachePadding(viewW, viewH, scale, mobile = isMobileCanvasBudget()) {
   const safeScale = Number(scale) > 0 ? Number(scale) : 1;
+  const ratio = mobile ? MOBILE_DETAIL_PAD_RATIO : DETAIL_PAD_RATIO;
   return {
-    x: ((Number(viewW) || 0) * DETAIL_PAD_RATIO) / safeScale,
-    y: ((Number(viewH) || 0) * DETAIL_PAD_RATIO) / safeScale,
+    x: ((Number(viewW) || 0) * ratio) / safeScale,
+    y: ((Number(viewH) || 0) * ratio) / safeScale,
   };
 }
 
@@ -172,19 +181,38 @@ function takeDetailGroundCanvas(width, height) {
   return { canvas: detailGroundCanvas, ctx };
 }
 
-function fitCacheScale(frame, wanted) {
-  const maxPixels = terrainCachePixelBudget();
-  const maxSide = canvasMaxSide();
-  let scale = Math.max(0.2, Number(wanted) || CACHE_SCALE);
+export function fitTerrainCacheScale(frame, wanted, {
+  maxPixels = terrainCachePixelBudget(),
+  maxSide = canvasMaxSide(),
+} = {}) {
+  const wantedScale = Number(wanted) || CACHE_SCALE;
+  const minScale = Math.min(0.2, Math.max(0.02, wantedScale));
+  let scale = Math.max(minScale, wantedScale);
   let width = Math.ceil(frame.width * scale);
   let height = Math.ceil(frame.height * scale);
-  while (scale > 0.2 && (width * height > maxPixels || width > maxSide || height > maxSide)) {
-    scale /= 2;
+  const side = Math.max(1, Number(maxSide) || width);
+  const pixels = Math.max(1, Number(maxPixels) || width * height);
+  if (width > side || height > side) {
+    scale *= Math.min(side / width, side / height);
     width = Math.ceil(frame.width * scale);
     height = Math.ceil(frame.height * scale);
   }
-  if (width < 1 || height < 1 || width * height > maxPixels || width > maxSide || height > maxSide) return null;
+  if (width * height > pixels) {
+    scale *= Math.sqrt(pixels / (width * height));
+    width = Math.ceil(frame.width * scale);
+    height = Math.ceil(frame.height * scale);
+  }
+  while (scale > minScale && (width * height > pixels || width > side || height > side)) {
+    scale *= 0.98;
+    width = Math.ceil(frame.width * scale);
+    height = Math.ceil(frame.height * scale);
+  }
+  if (width < 1 || height < 1 || width * height > pixels || width > side || height > side) return null;
   return { scale, width, height };
+}
+
+function fitCacheScale(frame, wanted) {
+  return fitTerrainCacheScale(frame, wanted);
 }
 
 function cellBoundsForWorld(hex, rect, radius) {
@@ -406,7 +434,7 @@ function ensureDetailGround(map, layout, terrainAt, bounds, state) {
 export function drawGroundBase(ctx, map, layout, terrainAt, bounds) {
   if (!map || !layout || !layout.hex || !layout.radius) return;
   const state = terrainViewState(layout);
-  if (state && (terrainNeedsDetailCache(state.view.scale, state.view.dpr) || (detailGround && !state.view.settled))) {
+  if (state && (terrainUsesViewportCache(state.view.scale, state.view.dpr) || (detailGround && !state.view.settled))) {
     const detail = ensureDetailGround(map, layout, terrainAt, bounds, state);
     if (detail && detail.canvas && (state.view.settled || rectContains(detail.viewRect, state.viewRect))) {
       blitLayer(ctx, detail, layout);
@@ -558,7 +586,7 @@ export function drawFeatureCover(ctx, map, layout, terrainAt, bounds) {
     }
   };
   const state = terrainViewState(layout);
-  if (state && (terrainNeedsDetailCache(state.view.scale, state.view.dpr) || (detailFeatureSlot.cache && detailFeatureSlot.cache.canvas && !state.view.settled))) {
+  if (state && (terrainUsesViewportCache(state.view.scale, state.view.dpr) || (detailFeatureSlot.cache && detailFeatureSlot.cache.canvas && !state.view.settled))) {
     if (drawDetailScaledLayer(detailFeatureSlot, ctx, layout, area, `${key}|detail|${state.neededScale}`, paint, state)) {
       return true;
     }
@@ -601,7 +629,7 @@ export function drawDecorCover(ctx, map, layout, bounds, keep) {
     }
   };
   const state = terrainViewState(layout);
-  if (state && (terrainNeedsDetailCache(state.view.scale, state.view.dpr) || (detailDecorSlot.cache && detailDecorSlot.cache.canvas && !state.view.settled))) {
+  if (state && (terrainUsesViewportCache(state.view.scale, state.view.dpr) || (detailDecorSlot.cache && detailDecorSlot.cache.canvas && !state.view.settled))) {
     if (drawDetailScaledLayer(detailDecorSlot, ctx, layout, area, `${key}|detail|${state.neededScale}`, paint, state)) {
       return true;
     }

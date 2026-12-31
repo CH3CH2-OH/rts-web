@@ -6,6 +6,7 @@ import {
   backgroundSheetTargetSize,
   backgroundWorldWidth,
   backgroundZoomLevel,
+  shouldUpsampleBackgroundSheet,
   cellHiddenByBackground,
   mapBackgroundUrl,
   releaseBackgroundSheets,
@@ -51,6 +52,14 @@ test('缩放时换用不低于当前倍率的背景档', () => {
   assert.equal(backgroundZoomLevel(2), 2);
   assert.equal(backgroundZoomLevel(3), 4);
   assert.equal(backgroundZoomLevel(4), 4);
+});
+
+test('手机开局最大缩放时不再另做一张放大背景图', () => {
+  assert.equal(shouldUpsampleBackgroundSheet({ mobile: true, level: 4 }), false);
+  assert.equal(shouldUpsampleBackgroundSheet({ mobile: true, level: 2 }), false);
+  assert.equal(shouldUpsampleBackgroundSheet({ mobile: false, level: 4 }), true);
+  const backgroundJs = fs.readFileSync(new URL('./mapBackground.js', import.meta.url), 'utf8');
+  assert.match(backgroundJs, /shouldUpsampleBackgroundSheet/);
 });
 
 test('背景专用图压进预算后，对齐 32 像素也不会再超出去', () => {

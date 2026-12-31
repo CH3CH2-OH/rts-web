@@ -32,6 +32,7 @@ test('手机和 iOS 的背景图、地形缓存都低于 iOS 17 单张画布上�
   assert.equal(terrainCachePixelBudget({ mobile: true, ios: true }), MOBILE_CACHE_MAX_PIXELS);
   assert.ok(MOBILE_SHEET_MAX_PIXELS < IOS_CANVAS_MAX_PIXELS);
   assert.ok(MOBILE_CACHE_MAX_PIXELS < IOS_CANVAS_MAX_PIXELS);
+  assert.ok(MOBILE_CACHE_MAX_PIXELS <= 4_000_000);
   assert.equal(canvasMaxSide({ ios: true }), 4096);
   assert.equal(backgroundSheetCacheLimit({ mobile: true, ios: true }), 2);
 });
